@@ -126,6 +126,7 @@ class ApprovedExecutionTaskTests(unittest.TestCase):
             execute_approved_task(
                 changed, approval, sandbox=self.sandbox,
                 verify_approval=lambda _approval, _task: True, audit=Mock(),
+                consume_approval=lambda _approval, _task: True,
             )
         run.assert_not_called()
 
