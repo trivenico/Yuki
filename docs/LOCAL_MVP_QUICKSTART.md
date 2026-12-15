@@ -42,7 +42,8 @@ Use the same virtual-environment Python interpreter for all subsequent commands.
    - Offline: no model or credentials are needed. Yuki provides deterministic, limited responses and no network inference.
    - OpenAI: set `OPENAI_API_KEY` in the current user's environment or secret manager.
    - Ollama: start Ollama and install the model selected during setup.
-   - Unsloth-compatible local inference: run a local OpenAI-compatible model server, choose `unsloth` in setup, provide its served model name, and set `YUKI_LOCAL_OPENAI_API_KEY` in your OS secret manager. The configured endpoint must use a literal loopback IP address.\n   - Gemini: install and authenticate the supported Gemini CLI.
+   - Unsloth-compatible local inference: run a local OpenAI-compatible model server, choose `unsloth` in setup, provide its served model name, and set `YUKI_LOCAL_OPENAI_API_KEY` in your OS secret manager. The configured endpoint must use a literal loopback IP address.
+   - Gemini: install and authenticate the supported Gemini CLI.
    - Hybrid: install Ollama and its local model. Cloud routing stays off until you explicitly set `YUKI_CLOUD_TASKS`, `YUKI_CLOUD_MODEL`, and the environment variable named by `YUKI_CLOUD_API_KEY_ENV` (default `OPENAI_API_KEY`).
 
 4. Check provider availability, then explicitly verify a live request:
