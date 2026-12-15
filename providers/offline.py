@@ -19,6 +19,8 @@ class OfflineProvider:
     def generate(self, prompt: str) -> str:
         if not isinstance(prompt, str) or not prompt.strip():
             return "I'm Yuki in offline mode. Please enter a message."
+        if len(prompt) > 20_000:
+            raise ValueError("prompt exceeds the offline limit.")
         return self._reply(prompt.strip())
 
     def generate_chat(
@@ -39,7 +41,7 @@ class OfflineProvider:
             if not isinstance(item, Mapping) or set(item) != {"role", "content"}:
                 raise ValueError("each message must contain only role and content.")
             role, content = item["role"], item["content"]
-            if role not in {"system", "user", "assistant"} or not isinstance(content, str):
+            if not isinstance(role, str) or role not in {"system", "user", "assistant"} or not isinstance(content, str):
                 raise ValueError("message role or content is invalid.")
             total_chars += len(content)
             if total_chars > 20_000:
