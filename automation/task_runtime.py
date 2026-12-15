@@ -149,7 +149,7 @@ class TaskRuntime:
 
     def _evidence_stager(self) -> ExecutionEvidenceStager:
         """Lazily compose evidence staging with this runtime's trusted policy."""
-        if self.authorize is None:
+        if self.authorize is None and self.authorization_gateway is None:
             raise PermissionError("execution evidence staging is unavailable without task authorization.")
         if self._execution_evidence_stager is None:
             self._execution_evidence_stager = ExecutionEvidenceStager(
