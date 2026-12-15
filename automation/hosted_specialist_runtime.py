@@ -23,6 +23,7 @@ from automation.specialist_worker import (
 )
 from automation.provider_health import ProviderHealthStore
 from automation.task_runtime import TaskRuntime
+from core.delegation_authority import DelegationAuthority
 from automation.workflow_store import WorkflowRunStore
 from core.portable_paths import ensure_private_directory
 from core.authorization_gateway import AuthorizationGateway
@@ -137,10 +138,14 @@ def build_hosted_specialist_runtime(
         for agent in agents
     }
 
+    task_database = str(root / "hosted-specialist-tasks.sqlite3")
+    workflow_store = WorkflowRunStore(task_database)
+    delegation_authority = DelegationAuthority(task_database)
     task_runtime = TaskRuntime(
-        WorkflowRunStore(str(root / "hosted-specialist-tasks.sqlite3")),
+        workflow_store,
         authorize=lambda _actor, _action, _task: False,
         learning_service=learning_service,
+        delegation_authority=delegation_authority,
     )
 
     def authorize_registry(actor_id: str, action: str, _resource_id: str) -> bool:
