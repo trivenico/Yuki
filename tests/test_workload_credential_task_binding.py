@@ -146,7 +146,7 @@ class TestWorkloadTaskBinding:
             lease_generation="previous-generation", scopes={"task:progress"},
             expires_at=int(time.time()) + 300,
         )
-        with pytest.raises(PermissionError, match="workload delegation is invalid or revoked"):
+        with pytest.raises(PermissionError, match="delegation is invalid or revoked"):
             self.progress(self.token(delegation=stale.delegation_id))
         assert self.store.get(self.task.task_id).version == self.claimed.version
 
