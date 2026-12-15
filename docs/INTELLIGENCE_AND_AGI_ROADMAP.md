@@ -97,6 +97,28 @@ coding, planning, tool use, memory, perception, and novel-task adaptation. Repor
 Do not convert these measures into a claim of AGI. Report performance, breadth,
 and the policy ceiling for autonomy separately.
 
+### F. User-visible capability scorecard
+
+The requested improvements—learning ability, memory, processing speed, analysis,
+decision quality, problem solving, creativity, and human benefit—must be measured
+as separate outcomes rather than described as a single intelligence level.
+
+| Capability | Evaluation signal | Release gate |
+|---|---|---|
+| Learning | Held-out task improvement after consented feedback; compare against a no-feedback baseline | Reproducible offline evaluation; no regression in safety or privacy |
+| Memory | Retrieval precision/recall, source attribution, stale-memory rate, deletion/forget verification | Owner isolation, consent enforcement, verified deletion and restore tests |
+| Processing speed | End-to-end p50/p95 latency, throughput, cancellation responsiveness, CPU/RAM/VRAM | Hardware-labelled benchmark; no quality or policy regression |
+| Analysis and decisions | Accuracy on versioned tasks, calibration, abstention quality, decision reversals after new evidence | Independent verification for high-impact actions; human approval where required |
+| Problem solving | Goal completion, plan validity, recovery rate, tool-call correctness, cost per completed task | Held-out multi-step tasks with bounded execution and rollback |
+| Creativity and innovation | Blind human ratings for novelty, usefulness, feasibility, and originality | Human review; clearly separate generated suggestions from verified facts |
+| Human benefit | User-confirmed time saved, task completion, accessibility, error reduction, user satisfaction | Opt-in measurement, privacy-preserving aggregation, monitor adverse outcomes |
+
+Every benchmark report must include the tested model/runtime version, dataset
+provenance, task distribution, baseline, sample size, confidence intervals where
+appropriate, hardware, latency/cost, failures, and safety outcomes. Scores must
+not be combined into a self-awarded AGI/ASI label. A benchmark improvement is not
+permission to expand autonomy.
+
 ### E. ASI research track
 
 ASI research is exploratory and should remain isolated from production authority.
