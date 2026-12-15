@@ -137,6 +137,10 @@ class WorkflowRunStore:
             for column in ("approved_by", "approved_at", "approval_digest", "approved_session_hash", "owner_hash", "lease_generation", "approval_id"):
                 if column not in columns:
                     db.execute("ALTER TABLE workflow_runs ADD COLUMN " + column + " TEXT")
+            db.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_workflow_runs_approval_id "
+                "ON workflow_runs(approval_id) WHERE approval_id IS NOT NULL"
+            )
             db.execute("CREATE INDEX IF NOT EXISTS idx_workflow_runs_owner_created ON workflow_runs(owner_hash, created_at, run_id)")
             db.execute(
                 "CREATE INDEX IF NOT EXISTS idx_workflow_runs_state_updated "
