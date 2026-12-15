@@ -15,6 +15,8 @@ from typing import Any, Callable
 from automation.workflow_store import WorkflowConflict, WorkflowRun, WorkflowRunStore, WorkflowTransitionError
 from automation.execution_evidence_stager import ExecutionEvidenceStager, StagedExecutionEvidence
 from core.workload_identity import WorkloadCredentialClaims, WorkloadCredentialVerifier
+from core.authorization import AuthorizationRequest, Principal
+from core.authorization_gateway import AuthorizationGateway
 
 _EVENT_KINDS = frozenset({"task.created", "task.approved", "task.progress", "task.artifact", "task.completed", "task.failed", "task.cancelled", "task.interrupted"})
 _CODE = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
@@ -71,11 +73,26 @@ class TaskRuntime:
         workload_credential_verifier: WorkloadCredentialVerifier | None = None,
         workload_audience: str | None = None,
         credential_clock: Callable[[], float] = time.time,
+        authorization_gateway: AuthorizationGateway | None = None,
+        principal_for_actor: Callable[[str], Principal] | None = None,
+        policy_revision: str | None = None,
     ):
         if not isinstance(store, WorkflowRunStore):
             raise TypeError("store must be a WorkflowRunStore.")
         if authorize is not None and not callable(authorize):
             raise TypeError("authorize must be callable.")
+        if authorization_gateway is not None and not isinstance(authorization_gateway, AuthorizationGateway):
+            raise TypeError("authorization_gateway must be an AuthorizationGateway.")
+        if (authorization_gateway is None) != (principal_for_actor is None):
+            raise ValueError("authorization gateway and trusted principal resolver must be configured together.")
+        if principal_for_actor is not None and not callable(principal_for_actor):
+            raise TypeError("principal_for_actor must be callable.")
+        if authorization_gateway is not None and authorize is not None:
+            raise ValueError("configure either central authorization or the legacy authorize callback, not both.")
+        if policy_revision is not None and (
+            not isinstance(policy_revision, str) or not policy_revision.strip() or len(policy_revision) > 128
+        ):
+            raise ValueError("policy_revision must be bounded non-empty text.")
         if (learning_service is not None
                 and not callable(getattr(learning_service, "record_task_outcome", None))):
             raise TypeError("learning_service must provide record_task_outcome().")
@@ -92,6 +109,9 @@ class TaskRuntime:
             raise TypeError("credential_clock must be callable.")
         self.store = store
         self.authorize = authorize
+        self.authorization_gateway = authorization_gateway
+        self.principal_for_actor = principal_for_actor
+        self.policy_revision = policy_revision
         self.learning_service = learning_service
         self.workload_credential_verifier = workload_credential_verifier
         self.workload_audience = workload_audience.strip() if workload_audience else None
@@ -160,6 +180,21 @@ class TaskRuntime:
         return actor_id.strip()
 
     def _allowed(self, actor: str, action: str, task_id: str) -> bool:
+        if self.authorization_gateway is not None:
+            try:
+                principal = self.principal_for_actor(actor)
+                if not isinstance(principal, Principal):
+                    return False
+                request = AuthorizationRequest(
+                    principal=principal,
+                    action=action,
+                    resource=("task:" + task_id) if task_id else "task:collection",
+                    task_id=task_id or None,
+                    expected_policy_revision=self.policy_revision,
+                )
+                return self.authorization_gateway.authorize(request).allowed is True
+            except Exception:
+                return False
         if self.authorize is None:
             return False
         try:
