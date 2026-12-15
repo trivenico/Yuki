@@ -5,6 +5,7 @@ from pathlib import Path
 
 from automation.hosted_specialist_runtime import build_hosted_specialist_runtime
 from automation.event_inbox import EventInboxStore
+from providers.hybrid import HybridProvider
 
 
 class StubProvider:
@@ -43,6 +44,22 @@ class HostedSpecialistRuntimeTests(unittest.TestCase):
             self.assertEqual(handler("first request"), "provider-one")
             adapter.provider = StubProvider("provider-two")
             self.assertEqual(handler("second request"), "provider-two")
+
+    def test_hosted_proxy_preserves_classified_local_only_specialist_routing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            local = StubProvider("local specialist")
+            cloud = StubProvider("cloud specialist")
+            adapter = SimpleNamespace(provider=HybridProvider(
+                local, cloud,
+                cloud_tasks=("general", "research", "coding", "testing", "reporting"),
+            ))
+            runtime = build_hosted_specialist_runtime(directory, adapter)
+            handler = runtime.activation_registry.handler_bindings["research"].handler
+
+            self.assertEqual(handler("owner research material"), "local specialist")
+            self.assertEqual(len(local.prompts), 1)
+            self.assertEqual(cloud.prompts, [])
+
 
     def test_hosted_task_runtime_denies_execution_until_separate_service_is_configured(self):
         with tempfile.TemporaryDirectory() as directory:
