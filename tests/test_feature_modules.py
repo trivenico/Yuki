@@ -3,9 +3,8 @@ import unittest
 from pathlib import Path
 from core.planner import Planner
 from core.config import load_config
-from main import build_agent
+from core.yuki_application_runtime import build_yuki_application_runtime
 from core.vector_memory import VectorMemory
-from core.permissions import PermissionGate
 from defense.firewall import FirewallManager, FirewallError
 from defense.ids import PortScanDetector
 from knowledge.indexer import KnowledgeIndexer
@@ -53,16 +52,26 @@ class FeatureModuleTests(unittest.TestCase):
         self.assertEqual(alert["type"], "possible_port_scan")
 
 
-    def test_main_runtime_registers_connected_skills(self):
-        agent = build_agent(load_config())
-        self.assertIn("interview", agent.registry.names())
-        self.assertIn("web_fetch", agent.registry.names())
-        self.assertIn("gmail_search", agent.registry.names())
-        # This test verifies the skill integration, not the interactive approval UI.
-        agent.permission_gate = PermissionGate(lambda request: True)
-        result = agent.run_skill("interview", "technical")
-        self.assertTrue(result.ok)
-        self.assertIn("technical decision", result.data["prompt"])
+    def test_application_runtime_registers_approval_gated_skills(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = load_config()
+            config["workspace"] = directory
+            runtime = build_yuki_application_runtime(
+                config,
+                include_skills=True,
+                skill_approver=lambda _request: True,
+            )
+            try:
+                agent = runtime.agent
+                self.assertIsNotNone(agent)
+                self.assertIn("interview", agent.registry.names())
+                self.assertIn("web_fetch", agent.registry.names())
+                self.assertIn("gmail_search", agent.registry.names())
+                result = agent.run_skill("interview", "technical")
+                self.assertTrue(result.ok)
+                self.assertIn("technical decision", result.data["prompt"])
+            finally:
+                runtime.close()
 
     def test_live_firewall_mutation_fails_closed(self):
         manager = FirewallManager(enabled=True, dry_run=False, approver=lambda _: True)
