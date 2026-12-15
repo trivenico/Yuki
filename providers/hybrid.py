@@ -5,7 +5,7 @@ from threading import RLock
 
 
 class HybridProvider:
-    """Route only explicitly named cloud tasks to cloud; all other work stays local.
+    """Keep default and compatibility generation local; gate cloud by explicit consent.
 
     This router only generates text. It never executes tools or actions. A missing
     local provider never triggers an implicit cloud fallback. Child provider
