@@ -70,7 +70,7 @@ class OwnerLearningService:
         namespace = ensure_private_directory(requested)
         if namespace.is_symlink() or not namespace.is_dir():
             raise RuntimeError("learning_owner_namespace_unsafe")
-        if os.name == "posix"):
+        if os.name == "posix":
             namespace.chmod(0o700)
         return namespace
 
