@@ -821,3 +821,9 @@ This marker is an internal ownership handoff signal, not a general-purpose resou
 ### Hosted specialist workspace boundary — 2026-12-15
 
 - The hosted specialist runtime previously used ordinary `Path.mkdir` even though the canonical API launcher secured its workspace first. Direct callers could therefore bypass the workspace privacy policy. `build_hosted_specialist_runtime` now calls `ensure_private_directory` itself, and `tests/test_hosted_specialist_runtime.py` covers nested missing workspace components and POSIX `0700` permissions while checking the 104-agent catalog remains available. This is defense in depth, not a substitute for OS-level service-account isolation or multi-host storage controls.
+
+### Task lease terminal-transition fence — 2026-12-15
+
+- Review of the unified task runtime found an asymmetric lease check: successful completion rejected an expired worker lease, but `TaskRuntime.fail()` checked only the worker ID and task state. A worker whose lease had expired could therefore still commit a failure transition if no competing worker had reclaimed the task yet.
+- `TaskRuntime.fail()` now applies the same expiry fence as completion and raises `WorkflowConflict` before the durable state/event transition. `tests/test_task_runtime.py` verifies that an expired lease leaves state, version, and error code unchanged.
+- This is a targeted task-runtime correctness/security fix. It does not change retry semantics, authorize execution, or permit automatic replay.
