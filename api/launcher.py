@@ -18,6 +18,7 @@ from core.provider_application_runtime import build_provider_application_runtime
 from companion.memory import MemoryConsentStore, OwnerMemoryContextFactory
 from automation.hosted_specialist_runtime import build_hosted_specialist_runtime
 from learning.service import OwnerLearningService
+from core.resource_lifecycle import rollback_resources
 
 
 def create_app():
@@ -30,7 +31,6 @@ def create_app():
     provider_runtime = None
     try:
         auth = BuiltInAuthService(str(workspace / "auth.sqlite3"))
-        startup_resources.append(auth)
         bootstrap_username = os.environ.get("YUKI_BOOTSTRAP_ADMIN_USERNAME", "").strip()
         bootstrap_password = os.environ.get("YUKI_BOOTSTRAP_ADMIN_PASSWORD", "")
         if bootstrap_username or bootstrap_password:
@@ -64,6 +64,9 @@ def create_app():
             workspace, provider_runtime.adapter,
             learning_service=learning_service,
         )
+        # Ownership of provider_runtime transfers to build_conversation_runtime
+        # at this call. That builder marks exceptions after its rollback attempt;
+        # pre-validation failures remain the launcher's responsibility.
         return build_conversation_runtime(
             config,
             auth_service=auth,
@@ -85,16 +88,14 @@ def create_app():
             event_inbox_store=specialists.event_inbox_store,
             owned_resources=(provider_runtime,),
         )
-    except Exception:
-        # Roll back every resource whose construction completed. Cleanup is
-        # best-effort here so the original startup exception remains primary.
-        for resource in reversed(startup_resources):
-            close = getattr(resource, "close", None)
-            if callable(close):
-                try:
-                    close()
-                except Exception:
-                    pass
+    except Exception as startup_error:
+        # The API runtime owns and rolls back transferred resources once its
+        # validation/composition boundary is entered. Avoid double-closing them.
+        resources = (
+            () if getattr(startup_error, "yuki_owned_resources_rolled_back", False)
+            else tuple(startup_resources)
+        )
+        rollback_resources(startup_error, resources)
         raise
 
 
