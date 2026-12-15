@@ -11,7 +11,7 @@ from typing import Any, Callable
 from core.agent_execution_loop import AgentExecutionLoop
 from core.conversation_service import ConversationService
 from core.conversation_store_factory import create_conversation_store
-from core.resource_lifecycle import ResourceLifecycle, ResourceShutdownError
+from core.resource_lifecycle import ResourceLifecycle, ResourceShutdownError, rollback_resources
 
 
 @dataclass
