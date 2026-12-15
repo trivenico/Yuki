@@ -64,6 +64,25 @@ class LocalCliRuntimeTests(unittest.TestCase):
             )
         self.assertEqual(initialized, [])
 
+
+    def test_provider_cleanup_failure_does_not_mask_agent_setup_error(self):
+        provider = FakeProvider()
+        def fail_close():
+            provider.close_count += 1
+            raise OSError("provider cleanup failed")
+        provider.close = fail_close
+        with self.assertRaisesRegex(RuntimeError, "agent setup failed"):
+            with unittest.mock.patch(
+                "core.local_cli_runtime.ProviderAgentAdapter",
+                side_effect=RuntimeError("agent setup failed"),
+            ):
+                build_local_conversation_runtime(
+                    {},
+                    provider_factory=lambda config: provider,
+                    owner_id_factory=lambda: "local-test-owner-identity-000000000000",
+                )
+        self.assertEqual(provider.close_count, 1)
+
     def test_runtime_uses_guarded_agent_loop_and_persists_conversation(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
