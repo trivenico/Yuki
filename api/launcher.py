@@ -25,8 +25,7 @@ from core.portable_paths import ensure_private_directory
 def create_app():
     """Build the authenticated ASGI application without starting a server."""
     config = load_config()
-    workspace = Path(config["workspace"]).expanduser()
-    ensure_private_directory(workspace)
+    workspace = ensure_private_directory(Path(config["workspace"]).expanduser())
 
     startup_resources = []
     provider_runtime = None
