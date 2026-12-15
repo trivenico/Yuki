@@ -48,3 +48,26 @@ The authenticated conversation API exposes:
 - Preference identifiers are validated against bounded allowlists by the
   preference ledger. A successful response confirms storage only; it does not
   trigger training or model changes.
+
+
+## Authenticated learning consent lifecycle
+
+The authenticated conversation API also exposes:
+
+- `GET /v1/learning/consent` — read consent for the authenticated session owner.
+- `PUT /v1/learning/consent` — set `local_learning` and
+  `model_training` with an exact request shape and `confirm: true`.
+  Model-training consent cannot be enabled unless local learning is enabled.
+- Revoking either previously enabled consent scope revokes the consent state
+  before attempting to erase that owner's experience and preference ledgers.
+- `DELETE /v1/learning` requires `{"confirm": true}` and erases the
+  authenticated owner's collected learning signals without changing consent.
+
+The API derives owner identity from the authenticated principal. The local
+operator CLI and hosted API are separate control surfaces; neither should
+accept a caller-supplied owner identifier.
+
+Account deletion, backup-retention expiry, and deletion propagation into
+backups are not yet demonstrated by this implementation. Do not describe
+learning-data erasure as complete account-wide erasure until those lifecycle
+integrations and recovery tests exist.
