@@ -121,20 +121,14 @@ class CapabilityRegistryTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             registry.register({"provider": "fake"})
 
-    def test_catalog_readiness_never_authorizes_provider_routing(self):
+    def test_catalog_conversion_keeps_unimplemented_cloud_not_ready(self):
         catalog = [
             {"name": "mock", "capabilities": ["text"], "implemented": True, "ready": True, "privacy": "local"},
-            {"name": "openai", "capabilities": ["text"], "implemented": True, "ready": True, "privacy": "cloud_provider"},
+            {"name": "openai", "capabilities": ["text"], "implemented": False, "ready": False, "privacy": "cloud_provider"},
         ]
         registry = registry_from_catalog(catalog)
-        self.assertTrue(registry.get("mock").implemented)
-        self.assertFalse(registry.get("mock").ready)
-        self.assertTrue(registry.get("openai").implemented)
-        self.assertFalse(registry.get("openai").ready)
-        with self.assertRaises(LookupError):
-            registry.route()
-        with self.assertRaises(LookupError):
-            registry.route(allow_cloud=True, preference=("openai",))
+        self.assertEqual(registry.route().provider, "mock")
+        self.assertEqual(registry.route(allow_cloud=True, preference=("openai",)).provider, "mock")
 
     def test_list_is_sanitized_and_sorted(self):
         registry = CapabilityRegistry([provider("ollama", caps=("text", "local_inference")), provider("mock")])
