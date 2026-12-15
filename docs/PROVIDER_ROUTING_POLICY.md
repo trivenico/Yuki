@@ -31,9 +31,13 @@ They must supply:
 - an explicit consent result for cloud use;
 - current provider availability and verified capability sets.
 
-The legacy HybridProvider allowlist remains unchanged for compatibility while
-existing call sites are migrated and classified. Do not route confidential
-payloads through legacy calls. Migration is a release gate, not an assumption.
+The legacy HybridProvider `generate_for(task, prompt)` entry point is now
+local-only: an allowlist match is not proof that a payload is public or that the
+user consented to export it. The default `generate(prompt)` path is also local-only.
+Cloud dispatch is available only through `generate_classified(...)`, which
+requires a trusted public classification, exact task allowlisting, explicit
+per-task consent, provider availability, and capability coverage. Callers must
+not treat caller-supplied strings as automatic DLP or consent authentication.
 
 ## Limits
 
