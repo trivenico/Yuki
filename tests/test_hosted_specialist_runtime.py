@@ -48,7 +48,7 @@ class HostedSpecialistRuntimeTests(unittest.TestCase):
             if os.name == "posix":
                 self.assertEqual(os.stat(workspace).st_mode & 0o777, 0o700)
                 self.assertEqual(os.stat(workspace.parent).st_mode & 0o777, 0o700)
-            self.assertEqual(runtime.coordinator.list_agents(actor_id="admin-user"), runtime.coordinator.list_agents(actor_id="admin-user"))
+            self.assertEqual(len(runtime.coordinator.list_agents(actor_id="admin-user")), 104)
 
     def test_provider_switches_are_used_by_existing_specialist_handlers(self):
         with tempfile.TemporaryDirectory() as directory:
