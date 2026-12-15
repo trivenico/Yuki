@@ -27,7 +27,7 @@ from core.local_brain_application_runtime import (
     build_local_brain_application_runtime,
 )
 from core.local_owner_identity import load_or_create_local_owner_id
-from core.resource_lifecycle import ResourceLifecycle
+from core.resource_lifecycle import ResourceLifecycle, rollback_resources
 from core.structured_tool_protocol import StructuredToolProtocol
 from providers.agent_adapter import ProviderAgentAdapter
 
