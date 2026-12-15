@@ -6,6 +6,7 @@ code or automatically replay work after an expired worker lease.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from datetime import datetime, timezone
 import hashlib
 import re
@@ -15,6 +16,7 @@ from typing import Any, Callable
 from automation.workflow_store import WorkflowConflict, WorkflowRun, WorkflowRunStore, WorkflowTransitionError
 from automation.execution_evidence_stager import ExecutionEvidenceStager, StagedExecutionEvidence
 from core.workload_identity import WorkloadCredentialClaims, WorkloadCredentialVerifier
+from core.delegation_authority import DelegationAuthority
 from core.authorization import AuthorizationRequest, Principal
 from core.authorization_gateway import AuthorizationGateway
 
@@ -72,6 +74,8 @@ class TaskRuntime:
         learning_service: Any | None = None,
         workload_credential_verifier: WorkloadCredentialVerifier | None = None,
         workload_audience: str | None = None,
+        delegation_authority: DelegationAuthority | None = None,
+        require_workload_delegation: bool = False,
         credential_clock: Callable[[], float] = time.time,
         authorization_gateway: AuthorizationGateway | None = None,
         principal_for_actor: Callable[[str], Principal] | None = None,
@@ -98,6 +102,19 @@ class TaskRuntime:
             raise TypeError("learning_service must provide record_task_outcome().")
         if workload_credential_verifier is not None and not callable(getattr(workload_credential_verifier, "verify", None)):
             raise TypeError("workload_credential_verifier must implement verify().")
+        if delegation_authority is not None and not isinstance(delegation_authority, DelegationAuthority):
+            raise TypeError("delegation_authority must be a DelegationAuthority.")
+        if type(require_workload_delegation) is not bool:
+            raise TypeError("require_workload_delegation must be a boolean.")
+        if require_workload_delegation and (
+            workload_credential_verifier is None or delegation_authority is None
+        ):
+            raise ValueError("required workload delegation needs a verifier and delegation authority.")
+        if delegation_authority is not None and (
+            Path(store.database_path).expanduser().resolve()
+            != Path(delegation_authority.database_path).expanduser().resolve()
+        ):
+            raise ValueError("atomic delegation enforcement requires the delegation authority and workflow store to share one SQLite database.")
         if workload_credential_verifier is not None and (
             not isinstance(workload_audience, str) or not workload_audience.strip()
             or len(workload_audience) > 256
@@ -115,6 +132,8 @@ class TaskRuntime:
         self.learning_service = learning_service
         self.workload_credential_verifier = workload_credential_verifier
         self.workload_audience = workload_audience.strip() if workload_audience else None
+        self.delegation_authority = delegation_authority
+        self.require_workload_delegation = require_workload_delegation
         self.credential_clock = credential_clock
         self._execution_evidence_stager: ExecutionEvidenceStager | None = None
 
@@ -205,18 +224,19 @@ class TaskRuntime:
     def _verify_worker_credential(
         self, run: WorkflowRun, worker_id: str,
         credential: str | None, action: str,
-    ) -> str:
-        """Bind one-use workload proof to this exact task and lease generation.
+    ) -> tuple[str, Callable[[Any], None] | None]:
+        """Verify one-use workload proof and bind delegation to the task write.
 
-        Without a verifier, legacy local callers retain lease-owner checks only;
-        that mode is not cryptographic worker authentication.
+        The returned fence is repeated inside the workflow database transaction.
+        When delegation is required, revocation and task mutation serialize on
+        the same SQLite write lock.
         """
         if self.workload_credential_verifier is None:
             if credential is not None:
                 raise PermissionError("workload credential verifier is not configured.")
             if not run.lease_generation:
                 raise PermissionError("task lease generation is unavailable.")
-            return run.lease_generation
+            return run.lease_generation, None
         if not isinstance(credential, str) or not credential:
             raise PermissionError("workload credential is required.")
         if not run.lease_generation:
@@ -225,12 +245,13 @@ class TaskRuntime:
             now = self.credential_clock()
             if type(now) not in (int, float) or now < 0:
                 raise ValueError("invalid credential clock")
+            now_epoch = int(now)
             claims = self.workload_credential_verifier.verify(
                 credential,
                 expected_audience=self.workload_audience,
                 expected_task_id=run.run_id,
                 expected_lease_generation=run.lease_generation,
-                now=int(now),
+                now=now_epoch,
             )
         except Exception as exc:
             raise PermissionError("workload credential rejected.") from exc
@@ -244,7 +265,33 @@ class TaskRuntime:
             or action not in claims.scopes
         ):
             raise PermissionError("workload credential is not authorized for this task action.")
-        return run.lease_generation
+
+        delegation_fence = None
+        if self.require_workload_delegation or claims.delegation_id is not None:
+            if not claims.delegation_id or self.delegation_authority is None:
+                raise PermissionError("a trusted workload delegation is required.")
+            delegation_context = {
+                "grantee_id": claims.subject,
+                "tenant_id": claims.tenant_id,
+                "agent_id": claims.agent_id,
+                "task_id": run.run_id,
+                "lease_generation": run.lease_generation,
+                "scopes": frozenset({action}),
+                "now": now_epoch,
+            }
+            try:
+                # Preflight provides a clear rejection. The authoritative check
+                # is repeated inside the protected mutation transaction below.
+                self.delegation_authority.verify(claims.delegation_id, **delegation_context)
+            except Exception as exc:
+                raise PermissionError("workload delegation is not authorized.") from exc
+
+            def delegation_fence(db) -> None:
+                self.delegation_authority.verify_in_transaction(
+                    db, claims.delegation_id, **delegation_context,
+                )
+
+        return run.lease_generation, delegation_fence
 
     def active_lease(self, task_id: str):
         """Return a bounded active lease snapshot for the trusted credential issuer."""
@@ -432,12 +479,15 @@ class TaskRuntime:
             raise KeyError("task not found.")
         if run.state != "running":
             raise WorkflowTransitionError("progress can only be recorded for a running task.")
-        lease_generation = self._verify_worker_credential(run, worker_id, workload_credential, "task:progress")
+        lease_generation, delegation_fence = self._verify_worker_credential(
+            run, worker_id, workload_credential, "task:progress"
+        )
         self.store.append_task_event(task_id, kind="task.progress", actor_id=actor,
                                      payload={"message": message.strip(), "percent": percent},
                                      expected_version=expected_version,
                                      expected_lease_owner=worker_id,
-                                     expected_lease_generation=lease_generation)
+                                     expected_lease_generation=lease_generation,
+                                     delegation_fence=delegation_fence)
         return self._record(self.store.get_for_owner(task_id, owner_id=actor))
 
     def renew_lease(
@@ -458,12 +508,13 @@ class TaskRuntime:
             raise KeyError("task not found.")
         if current.state != "running" or current.lease_owner != worker_id.strip():
             raise WorkflowTransitionError("only the current worker may renew a running task.")
-        self._verify_worker_credential(
+        _, delegation_fence = self._verify_worker_credential(
             current, worker_id.strip(), workload_credential, "task:lease:renew"
         )
         renewed = self.store.renew_lease(
             task_id, worker_id=worker_id.strip(),
             expected_version=expected_version, lease_seconds=lease_seconds,
+            delegation_fence=delegation_fence,
         )
         return self._record(renewed)
 
@@ -487,13 +538,16 @@ class TaskRuntime:
             raise KeyError("task not found.")
         if run.state != "running":
             raise WorkflowTransitionError("artifacts can only be attached to a running task.")
-        lease_generation = self._verify_worker_credential(run, worker_id, workload_credential, "task:artifact")
+        lease_generation, delegation_fence = self._verify_worker_credential(
+            run, worker_id, workload_credential, "task:artifact"
+        )
         self.store.append_task_event(task_id, kind="task.artifact", actor_id=actor,
                                      payload={"artifact_type": artifact_type, "reference": reference.strip(),
                                               "metadata": metadata},
                                      expected_version=expected_version,
                                      expected_lease_owner=worker_id,
-                                     expected_lease_generation=lease_generation)
+                                     expected_lease_generation=lease_generation,
+                                     delegation_fence=delegation_fence)
         return self._record(self.store.get_for_owner(task_id, owner_id=actor))
 
     def complete(
@@ -517,13 +571,16 @@ class TaskRuntime:
             raise WorkflowTransitionError("only the current worker may complete a running task.")
         if not run.lease_expires_at or datetime.fromisoformat(run.lease_expires_at) < datetime.now(timezone.utc):
             raise WorkflowConflict("expired lease cannot complete task.")
-        lease_generation = self._verify_worker_credential(run, worker_id, workload_credential, "task:complete")
+        lease_generation, delegation_fence = self._verify_worker_credential(
+            run, worker_id, workload_credential, "task:complete"
+        )
         completed = self.store.transition_with_event(
             task_id, expected_version=expected_version, to_state="succeeded",
             result=result, event_kind="task.completed", actor_id=actor,
             event_payload={"state_version": expected_version + 1},
             expected_lease_owner=worker_id,
             expected_lease_generation=lease_generation,
+            delegation_fence=delegation_fence,
         )
         if learning_owner is not None:
             self._record_experience(learning_owner, "success")
@@ -549,7 +606,9 @@ class TaskRuntime:
             raise WorkflowTransitionError("only the current worker may fail a running task.")
         if not run.lease_expires_at or datetime.fromisoformat(run.lease_expires_at) < datetime.now(timezone.utc):
             raise WorkflowConflict("expired lease cannot fail task.")
-        lease_generation = self._verify_worker_credential(run, worker_id, workload_credential, "task:fail")
+        lease_generation, delegation_fence = self._verify_worker_credential(
+            run, worker_id, workload_credential, "task:fail"
+        )
         if not isinstance(error_code, str) or not _CODE.fullmatch(error_code):
             raise ValueError("error_code must be a bounded identifier.")
         failed = self.store.transition_with_event(
@@ -557,7 +616,8 @@ class TaskRuntime:
             error_code=error_code, event_kind="task.failed", actor_id=actor,
             event_payload={"error_code": error_code, "state_version": expected_version + 1},
             expected_lease_owner=worker_id,
-            expected_lease_generation=run.lease_generation,
+            expected_lease_generation=lease_generation,
+            delegation_fence=delegation_fence,
         )
         if learning_owner is not None:
             self._record_experience(learning_owner, "failure")
