@@ -794,3 +794,21 @@ proof that every model call site is classified: the remaining call graph and
 provider adapters still require a source-wide audit, and caller-supplied
 classification is not content inspection or DLP. Run the exact PR-head CI
 before merge.
+
+
+## Specialist inference privacy migration — 2026-12-15
+
+A source audit found that `automation.specialist_worker.build_provider_specialist_handlers`
+used the legacy `generate_for(role, prompt)` path when present. Since role names
+can be configured in the hybrid cloud allowlist, specialist material could have
+been routed to cloud without a consent-bearing task context. This is now changed:
+providers exposing `generate_classified` receive `data_classification="unspecified"`
+and `cloud_consent=False`, which fails closed to local inference; other provider
+adapters use only their default `generate` method. The legacy `generate_for`
+method is no longer used by this specialist handler.
+
+A regression test configures every specialist role as cloud-allowlisted and
+asserts that research material still reaches only the local provider. This closes
+the specialist-handler path, not every provider path in the repository. A full
+call-site audit, exact-head CI, and DLP/consent architecture review remain
+required before any privacy-hardening claim.
