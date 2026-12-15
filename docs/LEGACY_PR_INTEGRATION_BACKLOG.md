@@ -43,6 +43,16 @@ This is a review of the currently visible open-PR backlog and selected older PR 
 
 This is a selective metadata and patch review of named capability families, not a claim that every historical PR has been exhaustively code-reviewed or that the MVP release gates have passed.
 
+## Intelligence and provider-routing recovery update — 2026-12-15
+
+- PR #1589 adds a read-only, model-independent intelligence status command and a research roadmap for AGI-oriented evaluation and isolated ASI research. It does not claim AGI/ASI.
+- The command is exposed through the existing `yuki_cli.py` parser; `main.py` remains the lightweight canonical dispatcher. Do not move service composition into `main.py`.
+- Added `providers/routing_policy.py` and `HybridProvider.generate_classified`: cloud use requires public data, an allowlisted task, explicit per-task consent, provider availability and capability coverage. Internal, confidential, restricted and unspecified data remain local; private work fails closed if local inference is unavailable.
+- The existing `HybridProvider.generate_for` allowlist path remains for compatibility. All call sites must be audited and migrated to the classified API before the legacy path can be considered safe for arbitrary user data. Do not pass private prompts to legacy cloud-allowlisted task names.
+- Focused tests were added for privacy classes, consent, capability mismatch, invalid inputs and fail-closed behavior. They have not been executed in this session. Exact-head CI must pass before merge.
+- The active dependency chain remains #1585 -> #1588 -> #1589, with #1587 providing production acceptance documentation on the #1585 integration base. PR #1589 is stacked on #1588; do not merge out of order.
+- This is an incremental policy foundation, not a completed dynamic model router. Hardware-aware model fit, measured quality/latency/cost, live health and task-specific capability manifests remain follow-up work.
+
 ## Production-readiness gate (release blocking)
 
 Yuki must not be called production-ready until each gate below has implementation evidence and a passing automated or operational check. A feature catalog entry is not evidence.
