@@ -317,7 +317,8 @@ class TaskRuntime:
         self.store.append_task_event(task_id, kind="task.progress", actor_id=actor,
                                      payload={"message": message.strip(), "percent": percent},
                                      expected_version=expected_version,
-                                     expected_lease_owner=worker_id)
+                                     expected_lease_owner=worker_id,
+                                     expected_lease_generation=run.lease_generation)
         return self._record(self.store.get_for_owner(task_id, owner_id=actor))
 
     def renew_lease(
@@ -361,7 +362,8 @@ class TaskRuntime:
                                      payload={"artifact_type": artifact_type, "reference": reference.strip(),
                                               "metadata": metadata},
                                      expected_version=expected_version,
-                                     expected_lease_owner=worker_id)
+                                     expected_lease_owner=worker_id,
+                                     expected_lease_generation=run.lease_generation)
         return self._record(self.store.get_for_owner(task_id, owner_id=actor))
 
     def complete(
@@ -389,6 +391,7 @@ class TaskRuntime:
             result=result, event_kind="task.completed", actor_id=actor,
             event_payload={"state_version": expected_version + 1},
             expected_lease_owner=worker_id,
+            expected_lease_generation=run.lease_generation,
         )
         if learning_owner is not None:
             self._record_experience(learning_owner, "success")
@@ -420,6 +423,7 @@ class TaskRuntime:
             error_code=error_code, event_kind="task.failed", actor_id=actor,
             event_payload={"error_code": error_code, "state_version": expected_version + 1},
             expected_lease_owner=worker_id,
+            expected_lease_generation=run.lease_generation,
         )
         if learning_owner is not None:
             self._record_experience(learning_owner, "failure")
