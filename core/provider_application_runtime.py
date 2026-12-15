@@ -77,12 +77,15 @@ def build_provider_application_runtime(
     *,
     state_path: str | Path,
     environ: Mapping[str, str] | None = None,
+    tool_protocol: StructuredToolProtocol | None = None,
 ) -> ProviderApplicationRuntime:
     """Construct the shared provider stack, rolling back partial startup safely."""
     if not isinstance(config, dict):
         raise TypeError("config must be a dictionary")
     if not isinstance(state_path, (str, Path)):
         raise TypeError("state_path must be a path")
+    if tool_protocol is not None and not isinstance(tool_protocol, StructuredToolProtocol):
+        raise TypeError("tool_protocol must be a StructuredToolProtocol when provided")
     environment = os.environ if environ is None else environ
     provider = create_provider(config, environ=environment)
     manager = None
@@ -95,7 +98,13 @@ def build_provider_application_runtime(
         # The manager owns providers it creates during selection. The initial
         # provider remains separately owned by this application runtime.
         provider = None
-        protocol = StructuredToolProtocol(GuardedToolRuntime({}, DenyAllTools()))
+        # A host may inject a fully composed guarded protocol after it has
+        # established trusted identity, tool policy, handler classification,
+        # and audit dependencies. Without that explicit composition, tools
+        # remain disabled by the default-deny policy.
+        protocol = tool_protocol or StructuredToolProtocol(
+            GuardedToolRuntime({}, DenyAllTools())
+        )
         agent_loop = AgentExecutionLoop(
             adapter,
             protocol,
