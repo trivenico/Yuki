@@ -7,6 +7,7 @@ SkillRegistry after normal imports/instantiation. This is not a sandbox.
 from __future__ import annotations
 
 import ast
+import os
 from dataclasses import dataclass
 from pathlib import Path
 import re
@@ -33,25 +34,57 @@ class SkillCatalogReport:
     failed: tuple[dict, ...]
 
 
-def discover_skill_candidates(package_dir: str | Path) -> SkillCatalogReport:
-    """Statically inspect direct Python files without importing/executing them."""
-    directory = Path(package_dir).expanduser().resolve()
-    if not directory.is_dir():
-        raise ValueError("package_dir must be an existing directory")
+def discover_skill_candidates(package_dir: str | Path, *, max_files: int = 256) -> SkillCatalogReport:
+    """Statically inspect a bounded set of direct Python files without importing them."""
+    if type(max_files) is not int or not 1 <= max_files <= 4096:
+        raise ValueError("max_files must be an integer between 1 and 4096")
+    supplied = Path(package_dir).expanduser()
+    try:
+        supplied.lstat()
+    except OSError as exc:
+        raise ValueError("package_dir must be an existing directory") from exc
+    if supplied.is_symlink() or not supplied.is_dir():
+        raise ValueError("package_dir must be a real directory, not a symlink")
+    directory = supplied.resolve(strict=True)
     candidates = []
     skipped = []
     failed = []
-    for path in sorted(directory.glob("*.py"), key=lambda p: p.name):
-        module = path.stem
+    try:
+        with os.scandir(directory) as entries:
+            python_entries = sorted(
+                (entry for entry in entries if entry.name.endswith(".py")),
+                key=lambda entry: entry.name,
+            )
+    except OSError as exc:
+        raise ValueError("package_dir could not be enumerated") from exc
+    if len(python_entries) > max_files:
+        skipped.append({
+            "module": "*",
+            "reason": f"file count exceeds scan limit ({max_files})",
+        })
+        python_entries = python_entries[:max_files]
+
+    for entry in python_entries:
+        module = entry.name[:-3]
         if module.startswith("_") or module in _EXCLUDED or not _MODULE_RE.fullmatch(module):
-            skipped.append({"module": module, "reason": "excluded module name"})
+            skipped.append({"module": module[:128], "reason": "excluded module name"})
             continue
         try:
+            if entry.is_symlink():
+                skipped.append({"module": module, "reason": "symlink source rejected"})
+                continue
+            if not entry.is_file(follow_symlinks=False):
+                skipped.append({"module": module, "reason": "non-regular source rejected"})
+                continue
+            path = directory / entry.name
+            if path.is_symlink():
+                skipped.append({"module": module, "reason": "source changed during scan"})
+                continue
             raw = path.read_bytes()
             if len(raw) > MAX_SOURCE_BYTES:
                 skipped.append({"module": module, "reason": "source exceeds size limit"})
                 continue
-            tree = ast.parse(raw.decode("utf-8"), filename=str(path))
+            tree = ast.parse(raw.decode("utf-8"), filename=entry.name)
         except (OSError, UnicodeError, SyntaxError) as exc:
             failed.append({"module": module, "error": type(exc).__name__})
             continue
@@ -62,19 +95,21 @@ def discover_skill_candidates(package_dir: str | Path) -> SkillCatalogReport:
             if isinstance(node, ast.ClassDef):
                 bases = {base.id for base in node.bases if isinstance(base, ast.Name)}
                 bases.update(base.attr for base in node.bases if isinstance(base, ast.Attribute))
-                # Static shape hint only; imports/aliases/dynamic inheritance may be missed.
+                # Static shape hint only; aliases and dynamic inheritance may be missed.
                 if "Skill" in bases or any("Skill" in base for base in bases):
                     classes.append(node.name)
                     for child in node.body:
-                        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) and child.name == "execute":
-                            has_execute = True
+                        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                            if child.name == "execute":
+                                has_execute = True
             elif isinstance(node, (ast.Assign, ast.AnnAssign)):
                 targets = node.targets if isinstance(node, ast.Assign) else [node.target]
                 if any(isinstance(t, ast.Name) and t.id in {"SKILL_NAME", "name"} for t in targets):
                     names.append("declared-name")
         if classes:
-            candidates.append(SkillCandidate(module, str(path), tuple(sorted(set(classes))),
-                                             tuple(names), has_execute))
+            candidates.append(SkillCandidate(
+                module, str(path), tuple(sorted(set(classes))), tuple(names), has_execute,
+            ))
         else:
             skipped.append({"module": module, "reason": "no statically identifiable Skill subclass"})
     return SkillCatalogReport(tuple(candidates), tuple(skipped), tuple(failed))
