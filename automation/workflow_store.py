@@ -536,16 +536,6 @@ class WorkflowRunStore:
             current = self._row(row)
             if current.version != expected_version:
                 raise WorkflowConflict("workflow run version changed; reload before updating.")
-            if expected_lease_owner is not None:
-                if (not isinstance(expected_lease_owner, str) or not expected_lease_owner.strip()
-                        or current.state != "running" or current.lease_owner != expected_lease_owner):
-                    raise WorkflowConflict("worker lease is no longer owned by this worker.")
-                try:
-                    lease_expiry = datetime.fromisoformat(current.lease_expires_at or "")
-                except (TypeError, ValueError):
-                    raise WorkflowConflict("worker lease expiry is invalid.") from None
-                if lease_expiry.tzinfo is None or lease_expiry <= datetime.now(timezone.utc):
-                    raise WorkflowConflict("worker lease has expired.")
             if to_state == "running" and self._requires_approval(current.definition):
                 if not (
                     row["approved_by"] and row["approved_at"]
