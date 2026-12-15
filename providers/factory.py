@@ -106,7 +106,7 @@ def create_provider(config=None, *, environ=None, resource_profile_builder=build
             max_output_chars=cfg.get("gemini_max_output_chars", 50000),
         )
     if selected not in {"ollama", "hybrid"}:
-        raise ValueError("provider must be one of: offline, openai, ollama, unsloth, gemini, hybrid (mock is test-only).")
+        raise ValueError("provider must be one of: offline, openai, ollama, unsloth, llama_cpp, gemini, hybrid (mock is test-only).")
     local = OllamaProvider(
         base_url=ollama_base_url,
         model=str(cfg.get("ollama_model", env.get("YUKI_OLLAMA_MODEL", ""))),
