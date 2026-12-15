@@ -35,7 +35,9 @@ class SkillCatalogReport:
 
 
 def discover_skill_candidates(package_dir: str | Path, *, max_files: int = 256) -> SkillCatalogReport:
-    """Statically inspect a bounded set of direct Python files without importing them."""
+    """Statically inspect bounded direct Python children without importing them."""
+    import stat
+
     if type(max_files) is not int or not 1 <= max_files <= 4096:
         raise ValueError("max_files must be an integer between 1 and 4096")
     supplied = Path(package_dir).expanduser()
@@ -50,44 +52,65 @@ def discover_skill_candidates(package_dir: str | Path, *, max_files: int = 256) 
     skipped = []
     failed = []
     try:
+        python_entries = []
         with os.scandir(directory) as entries:
-            python_entries = sorted(
-                (entry for entry in entries if entry.name.endswith(".py")),
-                key=lambda entry: entry.name,
-            )
+            for index, entry in enumerate(entries):
+                if index >= max_files:
+                    skipped.append({"module": "*", "reason": f"directory entry limit reached ({max_files})"})
+                    break
+                if entry.name.endswith(".py"):
+                    python_entries.append(entry)
+        python_entries.sort(key=lambda entry: entry.name)
     except OSError as exc:
         raise ValueError("package_dir could not be enumerated") from exc
-    if len(python_entries) > max_files:
-        skipped.append({
-            "module": "*",
-            "reason": f"file count exceeds scan limit ({max_files})",
-        })
-        python_entries = python_entries[:max_files]
 
     for entry in python_entries:
         module = entry.name[:-3]
         if module.startswith("_") or module in _EXCLUDED or not _MODULE_RE.fullmatch(module):
             skipped.append({"module": module[:128], "reason": "excluded module name"})
             continue
+        descriptor = None
         try:
-            if entry.is_symlink():
-                skipped.append({"module": module, "reason": "symlink source rejected"})
+            if entry.is_symlink() or not entry.is_file(follow_symlinks=False):
+                skipped.append({"module": module, "reason": "symlink or non-regular source rejected"})
                 continue
-            if not entry.is_file(follow_symlinks=False):
+            source_path = directory / entry.name
+            before = source_path.lstat()
+            if not stat.S_ISREG(before.st_mode):
                 skipped.append({"module": module, "reason": "non-regular source rejected"})
                 continue
-            path = directory / entry.name
-            if path.is_symlink():
+            flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+            descriptor = os.open(source_path, flags)
+            opened = os.fstat(descriptor)
+            if not stat.S_ISREG(opened.st_mode) or (
+                getattr(before, "st_ino", 0) and getattr(opened, "st_ino", 0)
+                and (before.st_dev, before.st_ino) != (opened.st_dev, opened.st_ino)
+            ):
                 skipped.append({"module": module, "reason": "source changed during scan"})
                 continue
-            raw = path.read_bytes()
-            if len(raw) > MAX_SOURCE_BYTES:
+            if opened.st_size > MAX_SOURCE_BYTES:
                 skipped.append({"module": module, "reason": "source exceeds size limit"})
                 continue
+            chunks = []
+            total = 0
+            while total <= MAX_SOURCE_BYTES:
+                chunk = os.read(descriptor, min(65536, MAX_SOURCE_BYTES + 1 - total))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                total += len(chunk)
+            if total > MAX_SOURCE_BYTES:
+                skipped.append({"module": module, "reason": "source exceeds size limit"})
+                continue
+            raw = b"".join(chunks)
             tree = ast.parse(raw.decode("utf-8"), filename=entry.name)
         except (OSError, UnicodeError, SyntaxError) as exc:
             failed.append({"module": module, "error": type(exc).__name__})
             continue
+        finally:
+            if descriptor is not None:
+                os.close(descriptor)
+
         classes = []
         names = []
         has_execute = False
@@ -95,20 +118,18 @@ def discover_skill_candidates(package_dir: str | Path, *, max_files: int = 256) 
             if isinstance(node, ast.ClassDef):
                 bases = {base.id for base in node.bases if isinstance(base, ast.Name)}
                 bases.update(base.attr for base in node.bases if isinstance(base, ast.Attribute))
-                # Static shape hint only; aliases and dynamic inheritance may be missed.
                 if "Skill" in bases or any("Skill" in base for base in bases):
                     classes.append(node.name)
                     for child in node.body:
-                        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                            if child.name == "execute":
-                                has_execute = True
+                        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) and child.name == "execute":
+                            has_execute = True
             elif isinstance(node, (ast.Assign, ast.AnnAssign)):
                 targets = node.targets if isinstance(node, ast.Assign) else [node.target]
                 if any(isinstance(t, ast.Name) and t.id in {"SKILL_NAME", "name"} for t in targets):
                     names.append("declared-name")
         if classes:
             candidates.append(SkillCandidate(
-                module, str(path), tuple(sorted(set(classes))), tuple(names), has_execute,
+                module, str(source_path), tuple(sorted(set(classes))), tuple(names), has_execute,
             ))
         else:
             skipped.append({"module": module, "reason": "no statically identifiable Skill subclass"})
