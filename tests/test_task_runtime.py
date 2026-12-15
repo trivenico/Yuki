@@ -278,6 +278,39 @@ class TaskRuntimeTests(unittest.TestCase):
             broken.enqueue(actor_id="alice", idempotency_key="broken-auth",
                            name="task", steps=self.steps)
 
+    def test_stale_lease_generation_cannot_record_progress_or_complete(self):
+        progress_task = self.create("stale-generation-progress")
+        progress_claim = self.claim(progress_task)
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE workflow_runs SET lease_generation=? WHERE run_id=?",
+                ("rotated-generation", progress_task.task_id),
+            )
+        with self.assertRaises(WorkflowConflict):
+            self.runtime.record_progress(
+                actor_id="alice", task_id=progress_task.task_id,
+                expected_version=progress_claim.version, worker_id="worker-a",
+                message="stale generation",
+            )
+        self.assertEqual(self.store.get(progress_task.task_id).version, progress_claim.version)
+
+        complete_task = self.create("stale-generation-completion")
+        complete_claim = self.claim(complete_task)
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE workflow_runs SET lease_generation=? WHERE run_id=?",
+                ("rotated-generation", complete_task.task_id),
+            )
+        with self.assertRaises(WorkflowConflict):
+            self.runtime.complete(
+                actor_id="alice", task_id=complete_task.task_id,
+                expected_version=complete_claim.version, worker_id="worker-a",
+                result={"ok": True},
+            )
+        unchanged = self.store.get(complete_task.task_id)
+        self.assertEqual(unchanged.state, "running")
+        self.assertEqual(unchanged.version, complete_claim.version)
+
     def test_progress_is_versioned_and_durable(self):
         task = self.create()
         claimed = self.claim(task)
