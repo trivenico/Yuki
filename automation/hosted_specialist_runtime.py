@@ -24,6 +24,7 @@ from automation.specialist_worker import (
 from automation.provider_health import ProviderHealthStore
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
+from core.portable_paths import ensure_private_directory
 
 
 class _SelectedProviderProxy:
@@ -86,8 +87,9 @@ def build_hosted_specialist_runtime(
     """
     provider = _SelectedProviderProxy(provider_adapter)
     provider._current()
-    root = Path(workspace).expanduser()
-    root.mkdir(parents=True, exist_ok=True)
+    # Enforce workspace privacy at this composition boundary too; callers may
+    # construct the specialist runtime without going through api.launcher.
+    root = ensure_private_directory(Path(workspace).expanduser())
     if provider_health_store is not None and not isinstance(provider_health_store, ProviderHealthStore):
         raise TypeError("provider_health_store must be a ProviderHealthStore")
     if provider_health_store is not None and provider_manager is None:
