@@ -539,6 +539,8 @@ class TaskRuntime:
             raise KeyError("task not found.")
         if current.state != "running" or current.lease_owner != worker_id.strip():
             raise WorkflowTransitionError("only the current worker may renew a running task.")
+        if not expected_lease_generation or current.lease_generation != expected_lease_generation:
+            raise WorkflowConflict("worker lease generation changed; reload the claimed lease.")
         lease_generation, delegation_fence = self._verify_worker_credential(
             current, worker_id.strip(), workload_credential, "task:lease:renew"
         )
@@ -656,7 +658,7 @@ class TaskRuntime:
             error_code=error_code, event_kind="task.failed", actor_id=actor,
             event_payload={"error_code": error_code, "state_version": expected_version + 1},
             expected_lease_owner=worker_id,
-            expected_lease_generation=lease_generation,
+            expected_lease_generation=expected_lease_generation,
             delegation_fence=delegation_fence,
         )
         if learning_owner is not None:
