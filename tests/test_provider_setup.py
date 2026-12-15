@@ -130,6 +130,21 @@ class ProviderSetupTests(unittest.TestCase):
             self.assertTrue(any("YUKI_LOCAL_OPENAI_API_KEY" in line for line in output))
             self.assertFalse(any("secret-value" in line for line in output))
 
+    def test_llama_cpp_setup_saves_only_model_preference(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.yaml"
+            answers = iter(["llama_cpp", "served-local-model"])
+            output = []
+            result = run_provider_setup(
+                input_fn=lambda _prompt: next(answers), output_fn=output.append, path=path,
+            )
+            self.assertEqual(result, 0)
+            config = yaml.safe_load(path.read_text(encoding="utf-8"))
+            self.assertEqual(config["provider"], "llama_cpp")
+            self.assertEqual(config["llama_cpp_model"], "served-local-model")
+            self.assertNotIn("api_key", path.read_text(encoding="utf-8").lower())
+            self.assertTrue(any("loopback IP" in line for line in output))
+
     def test_cancelled_setup_leaves_config_unchanged(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "config.yaml"
