@@ -14,6 +14,7 @@ from core.portable_paths import desktop_data_root
 from core.auth import BuiltInAuthService
 from ui.desktop.storage import prepare_private_desktop_root
 from core.readiness import build_readiness_report
+from core.provider_readiness import build_provider_readiness
 from providers.factory import create_provider
 from core.provider_setup import run_provider_setup
 
@@ -22,7 +23,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="yuki", description="Yuki AI assistant")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    sub.add_parser("doctor", help="Report local runtime and Ollama readiness")
+    doctor = sub.add_parser("doctor", help="Report local runtime and selected-provider setup readiness")
+    doctor.add_argument("--strict", action="store_true", help="Return non-zero when the selected provider is not configured")
     sub.add_parser("setup", help="Choose a provider and save non-secret preferences")
     sub.add_parser("provider-status", help="Check the configured provider")
     sub.add_parser("provider-test", help="Send a minimal live request to verify provider connectivity")
@@ -156,6 +158,7 @@ def run_cli(
     config_loader: Callable = load_config,
     provider_factory: Callable = create_provider,
     readiness_builder: Callable = build_readiness_report,
+    provider_readiness_builder: Callable = build_provider_readiness,
     conversation_runtime_factory: Callable = build_local_conversation_runtime,
     input_fn: Callable[[str], str] = input,
     output_fn: Callable[[str], object] = print,
@@ -194,8 +197,29 @@ def run_cli(
 
     if args.command == "doctor":
         report = readiness_builder().to_dict()
+        try:
+            report["provider"] = provider_readiness_builder(config_loader())
+        except Exception as exc:
+            report["provider"] = {
+                "provider": "unknown",
+                "status": "configuration_error",
+                "verified": False,
+                "detail": f"Configuration could not be loaded ({type(exc).__name__}).",
+            }
+        blocking_reasons = []
+        provider_status = report["provider"].get("status")
+        if provider_status in {"configuration_error", "invalid_configuration"}:
+            blocking_reasons.append("provider_configuration_invalid")
+        elif args.strict and provider_status != "configured":
+            blocking_reasons.append("provider_setup_required")
+        report["readiness_gate"] = {
+            "mode": "strict" if args.strict else "informational",
+            "passed": not blocking_reasons,
+            "blocking_reasons": blocking_reasons,
+            "provider_inference_verified": report["provider"].get("verified") is True,
+        }
         _write_json(report, output_fn)
-        return 0
+        return 2 if blocking_reasons else 0
 
     if args.command == "chat":
         runtime = None
