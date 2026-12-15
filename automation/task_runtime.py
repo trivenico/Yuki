@@ -63,6 +63,7 @@ class TaskRecord:
     updated_at: str
     lease_owner: str | None
     lease_expires_at: str | None
+    approval_id: str | None = None
 
 
 class TaskRuntime:
@@ -316,7 +317,7 @@ class TaskRuntime:
     def _record(run: WorkflowRun) -> TaskRecord:
         return TaskRecord(run.run_id, run.workflow_name, run.state, run.definition, run.result,
                           run.error_code, run.version, run.attempts, run.created_at, run.updated_at,
-                          run.lease_owner, run.lease_expires_at)
+                          run.lease_owner, run.lease_expires_at, run.approval_id)
 
     def is_authorized(self, *, actor_id: str, action: str, resource_id: str = "") -> bool:
         """Expose a fail-closed permission check for host-controlled runtime actions."""
