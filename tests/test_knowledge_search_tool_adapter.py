@@ -113,6 +113,16 @@ def test_supports_builtin_auth_principals_without_authorization_version():
     assert len(repository.calls) == 1
 
 
+@pytest.mark.parametrize("authorization_version", [0, -1, True, "1", 1.5])
+def test_rejects_malformed_authorization_version_before_search(authorization_version):
+    auth = Auth()
+    auth.principal.authorization_version = authorization_version
+    tool, _, repository = build(auth=auth)
+    assert tool.invoke_with_context('{"query":"roadmap"}', context()) == "Knowledge search denied."
+    assert repository.calls == []
+    assert auth.calls == 1
+
+
 def test_rejects_revoked_session_before_search():
     auth = Auth()
     auth.principal = None
