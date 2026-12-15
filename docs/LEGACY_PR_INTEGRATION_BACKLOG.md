@@ -822,3 +822,53 @@ classified-routing contract and falling back to a cloud-allowlisted `general`
 task. A hosted-runtime regression test configures both `general` and all
 specialist roles as cloud-allowlisted and verifies specialist content remains
 local.
+
+
+## Historical PR reconciliation — learning, evolution, companion and runtime — 2026-12-15
+
+A targeted review of the older draft stacks found the following disposition.
+These are not instructions to merge the original branches; the consolidated
+runtime branch remains the integration target.
+
+| Historical PR | Capability | Current disposition |
+|---|---|---|
+| #1380 | Consent-aware experience ledger | The existing owner-scoped ledger is present; current branch hardens persisted-record validation. |
+| #1388 | Task outcome integration | The TaskRuntime hook is now composed by the local worker runtime through OwnerLearningService; outcomes are recorded after durable completion/failure and learning errors do not reverse task state. |
+| #1389 | Deterministic learning insights | The aggregate-only insight engine remains available through the owner learning service; thresholds and recommendations remain advisory. |
+| #1381 | Guarded capability evolution | Reviewed as a useful state-machine foundation. It still needs durable candidate storage, authenticated actor binding, trusted test/evaluation evidence, lifecycle API/CLI integration and end-to-end tests before production use. It must not apply code, train models, merge or deploy by itself. |
+| #1382 | JARVIS companion operating model | Product requirements reference; use as design input, not as evidence that cockpit or sensor capabilities are shipped. |
+| #1383–#1384 | Live cockpit and authorized task activity | Separate web UI/API stack. Reconcile against the current authenticated API and task summary contracts before porting; do not expose task payloads or worker internals. |
+| #1385–#1387 | Desktop wake-word lifecycle and safety tests | Separate opt-in voice stack. Preserve explicit enable/start semantics and ensure microphone remains closed on model initialization failure. |
+| #1491 | Shared local Brain runtime | Its runtime composition is already represented in the consolidated branch. |
+| #1492 and #1499 | 100 specialist profiles and intent routing | Already reconciled into the consolidated specialist catalog and Brain planner. Profiles are not 100 permanent autonomous processes. |
+| #1500 | Provider setup/readiness doctor | Provider readiness and setup diagnostics are already represented in the consolidated CLI/runtime. |
+| #1528 | Bounded planner initialization | Planner construction is already part of the current Brain runtime. |
+| #1556 and #1585 | Digest-bound evidence and approval-bound sandbox execution | Remain a separate security dependency lineage. Sandbox execution stays disabled until host isolation, rootless/user-namespace mapping, quotas, attestation, cross-platform behavior and independent security acceptance are complete. |
+| #1587–#1588 | Production acceptance docs and Knowledge Core workspace resolution | Keep bottom-up dependency ordering. Workspace resolution alone does not enable hosted Knowledge Search. |
+
+### Learning lifecycle integration in the consolidated branch
+
+- OwnerLearningService is now instantiated by build_local_worker_runtime
+  and injected into TaskRuntime.
+- YukiApplicationRuntime.learning_service exposes the same service instance.
+- The CLI learning status, enable, training-enable, training-disable, disable,
+  and delete commands manage explicit local-operator consent.
+- Pairwise preference records are owner-isolated and share the same consent policy.
+- Revoking either local-learning or model-training consent erases that owner's
+  experience and preference ledgers. Aggregates are hidden when local-learning
+  consent is disabled.
+- Experience and preference stores reject malformed persisted records before
+  summary or append. These signals are not automatically exported or trained.
+
+### Remaining gaps
+
+- Hosted API learning must bind consent to the authenticated session owner and
+  account-deletion lifecycle; the local operator CLI is not a multi-user control.
+- Preference capture is available as a service method but has no chat feedback UI.
+- Task outcomes currently use a fixed workflow / task_runtime_v1 label;
+  task-family attribution needs trusted task metadata.
+- There is no reviewed export, reward model, SFT/preference-optimization
+  pipeline, training scheduler, or model-promotion/rollback workflow.
+- The guarded evolution state machine is not durable or integrated with
+  candidate execution. No autonomous source modification or production
+  self-deployment is enabled.
