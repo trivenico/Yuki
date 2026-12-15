@@ -84,7 +84,7 @@ class DesktopWakeWordBridgeTests(unittest.TestCase):
         self.assertEqual(wakes, [])
 
     def test_start_runs_listener_and_dispatches_wake_once(self):
-        bridge, source, detector, wakes, states, errors = self._build([b"noise", b"wake"])
+        bridge, source, detector, wakes, states, errors = self._build([b"noise!", b"wake"])
         bridge.enable()
         bridge.start()
         self.assertTrue(self._wait(lambda: bool(wakes)))
