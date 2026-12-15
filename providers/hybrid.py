@@ -73,6 +73,58 @@ class HybridProvider:
             raise RuntimeError("Local provider is not available; cloud fallback is disabled.") from exc
         return self.local_provider.generate(prompt)
 
+    def generate_classified(
+        self,
+        task: str,
+        prompt: str,
+        *,
+        data_classification: str,
+        cloud_consent: bool = False,
+        required_capabilities=(),
+        local_capabilities=("text",),
+        cloud_capabilities=("text",),
+    ) -> str:
+        """Generate only after an explicit privacy- and capability-aware route decision.
+
+        Unlike the legacy allowlist-only generate_for method, this entry point
+        requires a caller-supplied data classification and consent decision.
+        Unspecified/private data is never sent to cloud.
+        """
+        from providers.routing_policy import decide_provider_route
+
+        if self._closed:
+            raise RuntimeError("Hybrid provider is closed.")
+        try:
+            local_available = self.local_provider.is_available() is True
+        except Exception:
+            local_available = False
+        try:
+            cloud_available = (
+                self.cloud_provider is not None
+                and self.cloud_provider.is_available() is True
+            )
+        except Exception:
+            cloud_available = False
+
+        decision = decide_provider_route(
+            task=task,
+            data_classification=data_classification,
+            cloud_task_allowlist=self.cloud_tasks,
+            cloud_consent=cloud_consent,
+            local_available=local_available,
+            cloud_available=cloud_available,
+            required_capabilities=required_capabilities,
+            local_capabilities=local_capabilities,
+            cloud_capabilities=cloud_capabilities,
+        )
+        if not decision.allowed:
+            raise RuntimeError(
+                "No provider is authorized and capable for this task: "
+                + decision.reason
+            )
+        provider = self.cloud_provider if decision.provider == "cloud" else self.local_provider
+        return provider.generate(prompt)
+
     def close(self) -> None:
         """Close child providers only when ownership was explicitly transferred."""
         with self._close_lock:
