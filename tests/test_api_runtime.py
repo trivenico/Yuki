@@ -80,7 +80,6 @@ class ConversationRuntimeTests(unittest.TestCase):
             self.assertIsNotNone(lifecycle)
             lifecycle.close()
             self.assertEqual(resource.calls, 2)
-            auth.close()
 
     def test_runtime_uses_configured_store_and_closes_idempotently(self):
         with tempfile.TemporaryDirectory() as directory:
