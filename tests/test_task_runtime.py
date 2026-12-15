@@ -5,6 +5,7 @@ from contextlib import closing
 from pathlib import Path
 
 from automation.task_runtime import TaskRuntime
+from automation.execution_evidence_stager import StagedEvidenceDenied
 from automation.workflow_store import WorkflowConflict, WorkflowRunStore, WorkflowTransitionError
 
 
@@ -229,6 +230,44 @@ class TaskRuntimeTests(unittest.TestCase):
         self.assertIsNone(unchanged.result)
         self.assertEqual([event.kind for event in self.store.list_task_events(task.task_id)],
                          ["task.created"])
+
+    def test_execution_evidence_is_owner_scoped_and_recoverable_only_after_success(self):
+        self.grants.update({
+            "agent:evidence:stage",
+            "agent:evidence:recover",
+            "agent:evidence:recover:list",
+        })
+        task = self.create("staged-output")
+        claimed = self.claim(task)
+        payload = b"bounded worker output"
+        staged = self.runtime.stage_execution_evidence(
+            actor_id="alice", task_id=task.task_id, content=payload,
+        )
+        self.assertEqual(staged.content, payload)
+        self.assertEqual(staged.size_bytes, len(payload))
+        with self.assertRaises(StagedEvidenceDenied):
+            self.runtime.get_execution_evidence(
+                actor_id="alice", task_id=task.task_id,
+            )
+        with self.assertRaises(PermissionError):
+            self.runtime.get_execution_evidence(
+                actor_id="bob", task_id=task.task_id,
+            )
+
+        completed = self.runtime.complete(
+            actor_id="alice", task_id=task.task_id,
+            expected_version=claimed.version, worker_id="worker-a",
+            result={"ok": True},
+        )
+        self.assertEqual(completed.state, "succeeded")
+        recovered = self.runtime.get_execution_evidence(
+            actor_id="alice", task_id=task.task_id,
+        )
+        self.assertEqual(recovered.content, payload)
+        self.assertEqual(
+            self.runtime.list_recoverable_execution_evidence(actor_id="alice"),
+            (task.task_id,),
+        )
 
     def test_authorization_fails_closed(self):
         with self.assertRaises(PermissionError):
