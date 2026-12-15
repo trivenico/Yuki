@@ -87,6 +87,39 @@ class ProviderApplicationRuntimeTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "provider_application_runtime_closed"):
             runtime.catalog()
 
+    def test_factory_retains_failed_startup_cleanup_for_retry(self):
+        provider = Mock()
+        manager = Mock()
+        manager.close.side_effect = [RuntimeError("temporary close failure"), None]
+        adapter = SimpleNamespace(provider=provider, stream_model=Mock())
+        with tempfile.TemporaryDirectory() as directory, patch(
+            "core.provider_application_runtime.create_provider", return_value=provider
+        ), patch(
+            "core.provider_application_runtime.ProviderAgentAdapter", return_value=adapter
+        ), patch(
+            "core.provider_application_runtime.ProviderRuntimeManager", return_value=manager
+        ), patch(
+            "core.provider_application_runtime.AgentExecutionLoop",
+            side_effect=RuntimeError("agent loop startup failed"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "agent loop startup failed") as caught:
+                build_provider_application_runtime(
+                    {"provider": "test"},
+                    state_path=Path(directory) / "selection.json",
+                    environ={},
+                )
+
+        lifecycle = caught.exception.yuki_cleanup_lifecycle
+        self.assertFalse(lifecycle.closed)
+        # The manager's first close failed, but the initial provider was still
+        # closed and is not closed a second time during the retry.
+        provider.close.assert_called_once_with()
+        manager.close.assert_called_once_with()
+        lifecycle.close()
+        self.assertTrue(lifecycle.closed)
+        manager.close.assert_has_calls([unittest.mock.call(), unittest.mock.call()])
+        provider.close.assert_called_once_with()
+
     def test_manager_construction_failure_closes_initial_provider(self):
         provider = Mock()
         adapter = SimpleNamespace(provider=provider, stream_model=Mock())
