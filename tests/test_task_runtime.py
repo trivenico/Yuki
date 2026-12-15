@@ -300,6 +300,55 @@ class TaskRuntimeTests(unittest.TestCase):
         self.assertEqual(event.kind, "task.artifact")
         self.assertEqual(event.payload["reference"], "artifact://report-1")
 
+    def test_learning_outcome_is_recorded_only_after_durable_completion(self):
+        class Learning:
+            def __init__(self):
+                self.records = []
+            def record_task_outcome(self, owner_id, outcome):
+                self.records.append((owner_id, outcome))
+
+        learning = Learning()
+        runtime = TaskRuntime(
+            self.store,
+            authorize=lambda actor, action, task: actor == "alice" and action in self.grants,
+            learning_service=learning,
+        )
+        task = runtime.enqueue(
+            actor_id="alice", idempotency_key="learning-outcome",
+            name="learning-test", steps=self.steps,
+        )
+        claimed = self.store.claim_next(worker_id="worker-learning")
+        done = runtime.complete(
+            actor_id="alice", task_id=task.task_id,
+            expected_version=claimed.version, worker_id="worker-learning",
+            result={"ok": True}, learning_owner_id="alice",
+        )
+        self.assertEqual(done.state, "succeeded")
+        self.assertEqual(learning.records, [("alice", "success")])
+
+    def test_learning_failure_does_not_reverse_committed_task_completion(self):
+        class BrokenLearning:
+            def record_task_outcome(self, owner_id, outcome):
+                raise OSError("learning store unavailable")
+
+        runtime = TaskRuntime(
+            self.store,
+            authorize=lambda actor, action, task: actor == "alice" and action in self.grants,
+            learning_service=BrokenLearning(),
+        )
+        task = runtime.enqueue(
+            actor_id="alice", idempotency_key="learning-failure-isolated",
+            name="learning-test", steps=self.steps,
+        )
+        claimed = self.store.claim_next(worker_id="worker-learning")
+        done = runtime.complete(
+            actor_id="alice", task_id=task.task_id,
+            expected_version=claimed.version, worker_id="worker-learning",
+            result={"ok": True}, learning_owner_id="alice",
+        )
+        self.assertEqual(done.state, "succeeded")
+        self.assertEqual(self.store.get(task.task_id).state, "succeeded")
+
     def test_only_current_worker_can_complete(self):
         task = self.create()
         claimed = self.claim(task)
