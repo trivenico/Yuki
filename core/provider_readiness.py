@@ -20,7 +20,7 @@ def build_provider_readiness(
         raise TypeError("config must be a mapping")
     env = os.environ if environ is None else environ
     provider = str(config.get("provider", "openai")).strip().lower()
-    if provider not in {"offline", "openai", "ollama", "unsloth", "gemini", "hybrid"}:
+    if provider not in {"offline", "openai", "ollama", "unsloth", "llama_cpp", "gemini", "hybrid"}:
         return {
             "provider": provider or "unknown",
             "status": "invalid_configuration",
@@ -48,6 +48,32 @@ def build_provider_readiness(
             "Ollama executable and model name are configured; server availability and inference are not verified."
             if ready else
             "Install Ollama and select an installed model. Server availability is not checked by doctor."
+        )
+    elif provider == "llama_cpp":
+        model = str(env.get("YUKI_LLAMACPP_MODEL", config.get("llama_cpp_model", ""))).strip()
+        endpoint = str(env.get("YUKI_LLAMACPP_BASE_URL", config.get(
+            "llama_cpp_base_url", "http://127.0.0.1:8080/v1"
+        ))).strip().rstrip("/")
+        endpoint_valid = False
+        try:
+            parsed = urlsplit(endpoint)
+            host = (parsed.hostname or "").rstrip(".").lower()
+            port = parsed.port
+            address = ipaddress.ip_address(host)
+            endpoint_valid = (
+                parsed.scheme.lower() == "http" and address.is_loopback
+                and (port is None or port > 0)
+                and not parsed.username and not parsed.password
+                and not parsed.query and not parsed.fragment
+                and parsed.path in ("", "/", "/v1") and len(endpoint) <= 2048
+            )
+        except ValueError:
+            endpoint_valid = False
+        ready = bool(model and len(model) <= 120 and endpoint_valid)
+        detail = (
+            "llama.cpp model and literal loopback endpoint are configured; server availability and inference are not verified."
+            if ready else
+            "Configure YUKI_LLAMACPP_MODEL and a plain-HTTP literal loopback YUKI_LLAMACPP_BASE_URL. No remote endpoint is permitted."
         )
     elif provider == "unsloth":
         model = str(env.get("YUKI_UNSLOTH_MODEL", config.get("unsloth_model", ""))).strip()
