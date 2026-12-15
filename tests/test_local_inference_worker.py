@@ -36,7 +36,7 @@ class LocalWorkerTests(unittest.TestCase):
    authorization_gateway=kwargs.pop("authorization_gateway",self.gateway),
    principal_for_device=kwargs.pop("principal_for_device",lambda device: Principal(
     device.device_id,"workload",tenant_id=device.owner_id,agent_id="inference-worker",
-    permissions=frozenset({"inference:claim","inference:execute"}),
+    permissions=frozenset({"inference:claim","inference:execute","inference:complete"}),
    )),
    policy_revision=kwargs.pop("policy_revision","policy-v1"),
    **kwargs,
@@ -94,6 +94,12 @@ class LocalWorkerTests(unittest.TestCase):
   self.assertTrue(self.policy.requests[-2].resource.startswith("inference-request:sha256:"))
   self.assertNotIn("hello",self.policy.requests[-1].resource)
   self.assertEqual(len(self.audit_events),3)
+ def test_stale_policy_revision_denies_claim_before_consumption(self):
+  job=self.submit()
+  worker=self.make_worker(policy_revision="stale-policy")
+  with self.assertRaises(PermissionError): worker.run_once()
+  self.assertEqual(self.jobs.get_job("owner",job.job_id).status,"queued")
+  self.assertEqual(self.provider.calls,[])
  def test_claim_denial_prevents_job_consumption(self):
   job=self.submit(); self.policy.allowed=False
   with self.assertRaises(PermissionError): self.worker.run_once()
