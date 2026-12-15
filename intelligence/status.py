@@ -45,7 +45,7 @@ def build_intelligence_status(
             "name": item.get("name"),
             "label": item.get("label"),
             "implemented": item.get("implemented") is True,
-            "ready": item.get("ready") is True,
+            "catalog_ready": item.get("ready") is True,
             "selected": item.get("selected") is True,
             "privacy": item.get("privacy", "unknown"),
             "capabilities": list(item.get("capabilities", []))
@@ -59,7 +59,7 @@ def build_intelligence_status(
         selected_entry = {
             "name": selected,
             "implemented": False,
-            "ready": False,
+            "catalog_ready": False,
             "selected": True,
             "privacy": "unknown",
             "capabilities": [],
