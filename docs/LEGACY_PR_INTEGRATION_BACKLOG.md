@@ -862,8 +862,11 @@ runtime branch remains the integration target.
 
 ### Remaining gaps
 
-- Hosted API learning must bind consent to the authenticated session owner and
-  account-deletion lifecycle; the local operator CLI is not a multi-user control.
+- The authenticated API now exposes owner-bound learning consent (`GET/PUT
+  /v1/learning/consent`), aggregate summaries, preference feedback, and explicit
+  signal deletion. Identity comes from the authenticated principal, not payload.
+- Account deletion, backup-retention expiry, and deletion propagation into
+  backups are still not demonstrated; do not claim account-wide erasure.
 - Preference capture is available as a service method but has no chat feedback UI.
 - Task outcomes currently use a fixed workflow / task_runtime_v1 label;
   task-family attribution needs trusted task metadata.
@@ -872,3 +875,26 @@ runtime branch remains the integration target.
 - The guarded evolution state machine is not durable or integrated with
   candidate execution. No autonomous source modification or production
   self-deployment is enabled.
+
+
+## Authenticated learning API follow-up — 2026-12-15
+
+Source inspection of the current PR head confirms that hosted learning consent
+is already owner-bound through the authenticated principal:
+
+- `GET/PUT /v1/learning/consent` reads and updates the session owner's two
+  separate consent flags; the write requires exact fields and `confirm: true`.
+- Model-training consent requires local-learning consent.
+- Revoking a previously enabled consent scope erases the owner's experience
+  and preference ledgers after consent has been revoked.
+- `DELETE /v1/learning` explicitly erases collected signals while leaving the
+  consent setting unchanged.
+- Preference feedback is available through authenticated GET/POST endpoints;
+  no chat feedback UI is present in this branch.
+
+The earlier backlog statement that hosted API consent was not yet bound to the
+authenticated owner is superseded by the current implementation. Account
+deletion integration, backup retention/deletion propagation, task-family
+attribution, and an end-user feedback UI remain open. Exact-head CI and security
+review are still required; this source audit does not establish production
+readiness.
