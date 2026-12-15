@@ -694,3 +694,13 @@ Selectively recovered the filesystem safety layer from PR #1574 into the active 
 - Add regressions for symlink swaps, hardlinks, bounded enumeration, strict JSON inputs, audit failure and unsupported-platform behavior.
 
 This does **not** enable automatic workspace access. The manifest-authorized read gateway remains an application-level authorization layer, and hosted provider handlers still do not receive this gateway by default. Read results remain untrusted provider input. A race against an already-authorized read cannot be retroactively revoked, and the descriptor layer is not an OS sandbox. The current change ports the runtime hardening and regression coverage; it does not merge PR #1574's separate dependency branch or its workflow files wholesale.
+
+## Retryable partial-startup cleanup — 2026-12-15
+
+A lifecycle review found that three application factories silently discarded resource handles when rollback cleanup itself failed. That contradicted the retryable ResourceLifecycle contract and could leave provider, worker, or SQLite resources alive with no owner able to retry shutdown.
+
+- Added rollback_resources, which performs reverse-construction cleanup and attaches the retryable lifecycle to the original startup exception when any close operation fails. The original construction exception remains the primary error, with a diagnostic note pointing to exception.yuki_cleanup_lifecycle.close().
+- Applied it to local Brain composition (worker supervisor before provider), shared Yuki application composition (conversation before Brain/provider), and conversation runtime composition (store before owned dependencies).
+- Added a regression test proving failed startup cleanup remains reachable and can be retried successfully.
+
+This preserves cleanup ownership; it does not claim every third-party close implementation is interruption-safe. Exact-head CI is required before treating the change as validated.
