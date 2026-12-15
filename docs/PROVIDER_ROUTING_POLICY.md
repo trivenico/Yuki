@@ -22,6 +22,15 @@ cannot satisfy every required capability. Do not infer capabilities from model
 names or marketing descriptions; populate them from adapter contracts and
 measured tests.
 
+The provider catalog is descriptive configuration metadata. Its `ready` field
+means configured/CLI-present, not a successful live health probe or proof that
+a remote model supports a capability. Catalog-derived routing entries are only
+candidate hints. Before returning a routed adapter, the runtime must construct
+the selected adapter and call its availability check; a failed check is terminal
+for that selection and must not trigger an unapproved fallback. Future automatic
+model selection must use authenticated policy inputs and measured runtime
+evidence, not catalog readiness alone.
+
 ## Integration contract
 
 New classified call sites should use `decide_provider_route` before dispatch.
