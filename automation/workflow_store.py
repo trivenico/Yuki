@@ -379,6 +379,7 @@ class WorkflowRunStore:
     def renew_lease(
         self, run_id: str, *, worker_id: str, expected_version: int,
         lease_seconds: int = 60,
+        expected_lease_generation: str | None = None,
         delegation_fence: Callable[[Any], None] | None = None,
     ) -> WorkflowRun:
         """Renew only the active worker's unexpired lease using compare-and-swap."""
@@ -411,7 +412,9 @@ class WorkflowRunStore:
                 UPDATE workflow_runs SET lease_expires_at=?, lease_generation=?, updated_at=?, version=version+1
                 WHERE run_id=? AND version=? AND state='running'
                     AND lease_owner=? AND lease_expires_at>=?
-            """, (lease_expires, lease_generation, now, run_id, expected_version, worker_id, now))
+                    AND (? IS NULL OR lease_generation=?)
+            """, (lease_expires, lease_generation, now, run_id, expected_version, worker_id, now,
+                  expected_lease_generation, expected_lease_generation))
             if updated.rowcount != 1:
                 raise WorkflowConflict("workflow lease changed concurrently or expired.")
             renewed = db.execute(
