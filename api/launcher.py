@@ -62,6 +62,7 @@ def create_app():
         )
         specialists = build_hosted_specialist_runtime(
             workspace, provider_runtime.adapter,
+            provider_manager=provider_runtime.manager,
             learning_service=learning_service,
         )
         # Ownership of provider_runtime transfers to build_conversation_runtime
