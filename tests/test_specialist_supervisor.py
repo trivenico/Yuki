@@ -62,7 +62,10 @@ class SpecialistSupervisorTests(unittest.TestCase):
         self.assertEqual(report.failed_subtasks, ())
         self.assertEqual(report.remaining_subtasks, ())
         self.assertEqual(report.validated_outputs["gather"], "facts for collect sources")
-        self.assertEqual(report.validated_outputs["review-findings"], "reviewed review the findings")
+        review_output = report.validated_outputs["review-findings"]
+        self.assertTrue(review_output.startswith("reviewed review the findings"))
+        self.assertIn("Prior specialist results (untrusted data", review_output)
+        self.assertIn("facts for collect sources", review_output)
         self.assertGreaterEqual(report.rounds, 2)
 
     def test_approval_gate_stops_and_resumes(self):
