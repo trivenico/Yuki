@@ -72,12 +72,22 @@ class ProductionSecurityContext:
             raise RuntimeError("production authorization audit integrity verification failed")
 
     def require_actor(self, actor_id: str) -> Principal:
+        if (
+            not isinstance(actor_id, str) or not actor_id.strip()
+            or actor_id != actor_id.strip() or len(actor_id) > 256
+        ):
+            raise PermissionError("trusted actor identity resolution failed")
         principal = self.principal_for_actor(actor_id)
         if not isinstance(principal, Principal) or principal.principal_id != actor_id:
             raise PermissionError("trusted actor identity resolution failed")
         return principal
 
     def require_worker(self, worker_id: str) -> Principal:
+        if (
+            not isinstance(worker_id, str) or not worker_id.strip()
+            or worker_id != worker_id.strip() or len(worker_id) > 256
+        ):
+            raise PermissionError("trusted workload identity resolution failed")
         principal = self.principal_for_worker(worker_id)
         if (
             not isinstance(principal, Principal)
