@@ -186,7 +186,7 @@ class ApiLauncherTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             class ProviderManager:
                 def create_selected_adapter(self):
-                    return SimpleNamespace(provider=Provider())
+                    return Provider()
 
             provider_runtime = SimpleNamespace(
                 adapter=SimpleNamespace(provider=Provider()),
