@@ -149,19 +149,38 @@ class DelegationAuthority:
         scope_set = frozenset(scopes)
         if not 1 <= len(scope_set) <= 64 or any(not isinstance(s, str) or not _SCOPE.fullmatch(s) for s in scope_set):
             raise ValueError("delegation scopes must contain 1-64 bounded identifiers")
-        parent = self.verify(parent_id, grantee_id=grantor, tenant_id=tenant,
-                             agent_id=agent, task_id=task, lease_generation=generation,
-                             scopes=scope_set, now=current) if parent_id is not None else None
-        if parent is not None and (not scope_set.issubset(parent.scopes) or expires_at > parent.expires_at):
-            raise PermissionError("child delegation exceeds parent authority")
         delegation_id = secrets.token_urlsafe(24)
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            parent = None
             if parent_id is not None:
-                row = db.execute("SELECT revoked_at, expires_at FROM workload_delegations WHERE delegation_id=?", (parent_id,)).fetchone()
-                if row is None or row["revoked_at"] is not None or row["expires_at"] <= current:
-                    db.rollback()
-                    raise PermissionError("parent delegation is no longer active")
+                # Verify the complete parent chain and create the child under one
+                # write transaction. This prevents an ancestor revocation race and
+                # ensures adding the child cannot exceed the maximum chain depth.
+                parent = self.verify_in_transaction(
+                    db, parent_id, grantee_id=grantor, tenant_id=tenant,
+                    agent_id=agent, task_id=task, lease_generation=generation,
+                    scopes=scope_set, now=current,
+                )
+                depth = 0
+                cursor = parent_id
+                seen = set()
+                while cursor is not None:
+                    if cursor in seen or depth >= _MAX_DEPTH:
+                        raise PermissionError("delegation chain is invalid")
+                    seen.add(cursor)
+                    row = db.execute(
+                        "SELECT parent_id FROM workload_delegations WHERE delegation_id=?",
+                        (cursor,),
+                    ).fetchone()
+                    if row is None:
+                        raise PermissionError("delegation parent is unavailable")
+                    depth += 1
+                    cursor = row["parent_id"]
+                if depth >= _MAX_DEPTH:
+                    raise PermissionError("delegation chain depth limit reached")
+                if not scope_set.issubset(parent.scopes) or expires_at > parent.expires_at:
+                    raise PermissionError("child delegation exceeds parent authority")
             db.execute("""
                 INSERT INTO workload_delegations
                 (delegation_id,grantor_id,grantee_id,tenant_id,agent_id,task_id,lease_generation,scopes_json,issued_at,expires_at,parent_id)
