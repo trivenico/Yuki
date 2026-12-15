@@ -21,6 +21,19 @@ class AllowPolicy:
         return AuthorizationDecision(True, "decision-1", "revision-1", "allowed")
 
 
+class MemoryAnchor:
+    def __init__(self):
+        self.value = None
+
+    def publish(self, checkpoint):
+        if self.value is not None and checkpoint.event_id < self.value.event_id:
+            raise ValueError("checkpoint_rollback")
+        self.value = checkpoint
+
+    def latest(self):
+        return self.value
+
+
 class Provider:
     model = "test-model"
 
@@ -33,10 +46,10 @@ class Provider:
 
 
 def make_security(root):
-    gateway = AuthorizationGateway(
-        AllowPolicy(),
-        audit=SQLiteAuthorizationAuditLog(root / "authorization-audit.sqlite3"),
-    )
+    audit = SQLiteAuthorizationAuditLog(str(root / "authorization-audit.sqlite3"))
+    anchor = MemoryAnchor()
+    audit.publish_checkpoint(anchor)
+    gateway = AuthorizationGateway(AllowPolicy(), audit=audit)
     actor = Principal("alice", "human", tenant_id="tenant-1")
     security = ProductionSecurityContext(
         authorization_gateway=gateway,
@@ -45,6 +58,7 @@ def make_security(root):
             worker, "workload", tenant_id="tenant-1", agent_id="worker-agent",
         ),
         policy_revision="revision-1",
+        audit_anchor=anchor,
     )
     return gateway, actor, security
 
