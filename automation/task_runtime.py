@@ -194,7 +194,7 @@ class TaskRuntime:
                 credential,
                 expected_audience=self.workload_audience,
                 expected_task_id=run.run_id,
-                expected_lease_generation=lease_generation,
+                expected_lease_generation=run.lease_generation,
                 now=int(now),
             )
         except Exception as exc:
