@@ -12,6 +12,7 @@ from providers.ollama import OllamaProvider
 from providers.local_openai_compatible import LocalOpenAICompatibleProvider
 from providers.openai_compatible import OpenAICompatibleProvider
 from providers.offline import OfflineProvider
+from providers.llama_cpp import LlamaCppProvider
 from core.resource_profile import build_resource_profile
 
 
@@ -51,7 +52,7 @@ def create_provider(config=None, *, environ=None, resource_profile_builder=build
         raise ValueError("Provider Timeout must be between 1 and 120 seconds.")
     selected = str(cfg.get("provider", "openai")).strip().lower()
     ollama_base_url = str(cfg.get("ollama_base_url", "http://127.0.0.1:11434"))
-    needs_local_model_budget = selected in {"unsloth", "hybrid"} or (
+    needs_local_model_budget = selected in {"unsloth", "llama_cpp", "hybrid"} or (
         selected == "ollama" and _ollama_endpoint_is_loopback(ollama_base_url)
     )
     if needs_local_model_budget:
@@ -74,6 +75,17 @@ def create_provider(config=None, *, environ=None, resource_profile_builder=build
             base_url=str(env.get("YUKI_OPENAI_BASE_URL", "https://api.openai.com/v1")),
             timeout=timeout,
             environ=env,
+        )
+    if selected == "llama_cpp":
+        model = str(env.get("YUKI_LLAMACPP_MODEL", cfg.get("llama_cpp_model", ""))).strip()
+        if not model:
+            raise ValueError("Configure llama_cpp_model or YUKI_LLAMACPP_MODEL for local inference.")
+        return LlamaCppProvider(
+            model,
+            base_url=str(env.get("YUKI_LLAMACPP_BASE_URL", cfg.get(
+                "llama_cpp_base_url", "http://127.0.0.1:8080/v1"
+            ))),
+            timeout=timeout,
         )
     if selected == "unsloth":
         model = str(env.get("YUKI_UNSLOTH_MODEL", cfg.get("unsloth_model", ""))).strip()
