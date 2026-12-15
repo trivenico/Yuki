@@ -775,3 +775,22 @@ This marker is an internal ownership handoff signal, not a general-purpose resou
 - Recovered `automation/execution_evidence_stager.py` and its regression tests from PR #1428. It persists bounded immutable output in the existing workflow SQLite database, binds rows to owner/task, and exposes bytes only after the authoritative task-state callback reports success. Recovery listing uses a durable rotating cursor so bounded scans do not starve newer succeeded tasks. It is now lazily composed by `TaskRuntime` through `stage_execution_evidence`, `list_recoverable_execution_evidence`, and `get_execution_evidence`; task state is resolved from the owner-scoped durable workflow journal, and the same trusted authorization callback enforces dedicated stage/recover/list permissions. It is not yet wired into every specialist worker's output handoff or scheduler recovery loop; remaining work includes explicit audit-event semantics, lifecycle ownership, and end-to-end crash/restart worker integration tests.
 - Recovered the canonical successor-review manifest normalizer/digest and deterministic evidence verifier from PRs #1425/#1428, with focused contract tests. The verifier checks proposal/decision owner and mission binding, current live mission scope, exact acceptance criteria, evidence metadata, byte lengths, and SHA-256. It requires an owner-scoped `resolve_for_review` evidence-store implementation and trusted live-scope resolver. Those production adapters and the decision lifecycle are not yet composed in this branch, so this is a reusable verification boundary, not an enabled review workflow.
 - Neither recovered component grants task execution, approves successor work, or makes staged output trusted instructions. Staged output remains untrusted data; review approval must continue to bind exact immutable bytes and current owner/mission state.
+
+
+## Classified routing migration — interactive cloud command — 2026-12-15
+
+The integrated terminal's `/ask-cloud` call site has been migrated from the legacy
+allowlist-only `generate_for()` method to `generate_classified()` through a
+small testable boundary. The one-shot confirmation now explicitly states that
+the prompt must contain only public information and no personal, internal,
+confidential, restricted or otherwise private data. Cancellation sends no
+data; non-allowlisted tasks are rejected before confirmation. The classified
+route supplies the exact task, public classification, explicit consent and
+text capability requirement.
+
+Regression tests cover the approved public route, cancellation, allowlist
+rejection and non-Hybrid provider rejection. This is a targeted migration, not
+proof that every model call site is classified: the remaining call graph and
+provider adapters still require a source-wide audit, and caller-supplied
+classification is not content inspection or DLP. Run the exact PR-head CI
+before merge.
