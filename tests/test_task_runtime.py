@@ -249,7 +249,7 @@ class TaskRuntimeTests(unittest.TestCase):
             self.runtime.get_execution_evidence(
                 actor_id="alice", task_id=task.task_id,
             )
-        with self.assertRaises(PermissionError):
+        with self.assertRaises(StagedEvidenceDenied):
             self.runtime.get_execution_evidence(
                 actor_id="bob", task_id=task.task_id,
             )
