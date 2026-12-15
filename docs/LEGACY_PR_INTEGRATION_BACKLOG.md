@@ -682,3 +682,15 @@ Do not register or advertise `knowledge.search` yet. The production host must fi
 The current API request context is an important prerequisite, not proof that workspace membership or filesystem roots are trusted. Keep Knowledge Core model-facing search disabled until the above host integration and independent security review pass. CLI `knowledge status` and `knowledge verify` remain local read-only diagnostics; they do not enable ingestion or search.
 
 PR #1585 remains an open draft integration branch based on `integration/digest-bound-sandbox-evidence`. Its approval-bound sandbox execution stack is deliberately disabled by default and explicitly documents missing host attestation, real rootless/user-namespace validation, independent isolation review, per-user quotas and multi-host coordination. Passing component tests does not remove those deployment blockers.
+
+
+## Descriptor-safe specialist workspace reads — historical PR #1363 / integration PR #1574 — 2026-12-15
+
+Selectively recovered the filesystem safety layer from PR #1574 into the active #1585 integration branch:
+- Pin the trusted workspace root with a directory descriptor and use descriptor-relative, no-follow traversal for listing, reading and recursive search.
+- Reject symlinks, hard-linked files and non-regular files; enforce actual bytes read and bounded directory enumeration rather than trusting directory-entry metadata.
+- Fail closed when the platform lacks the required descriptor-relative primitives; there is no path-based fallback.
+- Require exact bounded JSON argument values through the shared agent-result validator.
+- Add regressions for symlink swaps, hardlinks, bounded enumeration, strict JSON inputs, audit failure and unsupported-platform behavior.
+
+This does **not** enable automatic workspace access. The manifest-authorized read gateway remains an application-level authorization layer, and hosted provider handlers still do not receive this gateway by default. Read results remain untrusted provider input. A race against an already-authorized read cannot be retroactively revoked, and the descriptor layer is not an OS sandbox. The current change ports the runtime hardening and regression coverage; it does not merge PR #1574's separate dependency branch or its workflow files wholesale.
