@@ -64,6 +64,13 @@ class PreferenceStoreTests(unittest.TestCase):
         args["criterion"] = "arbitrary"
         with self.assertRaises(PreferenceStoreError):
             self.store.record(**args)
+        args["criterion"] = []
+        with self.assertRaises(PreferenceStoreError):
+            self.store.record(**args)
+        args["criterion"] = "other"
+        args["task_type"] = []
+        with self.assertRaises(PreferenceStoreError):
+            self.store.record(**args)
 
     def test_delete_all_erases_comparisons(self):
         self.store.record(
