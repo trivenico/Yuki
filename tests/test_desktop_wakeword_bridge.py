@@ -78,7 +78,9 @@ class DesktopWakeWordBridgeTests(unittest.TestCase):
         self.assertFalse(source.started.is_set())
         self.assertFalse(detector.closed.is_set())
         bridge.close()
-        self.assertTrue(self._wait(source.closed.is_set))
+        self.assertTrue(bridge.wait_closed(2))
+        self.assertEqual(bridge.state, "closed")
+        self.assertFalse(source.started.is_set())
         self.assertEqual(wakes, [])
 
     def test_start_runs_listener_and_dispatches_wake_once(self):
@@ -114,7 +116,9 @@ class DesktopWakeWordBridgeTests(unittest.TestCase):
         with self.assertRaises(WakeWordError):
             bridge.start()
         bridge.close()
-        self.assertTrue(self._wait(source.closed.is_set))
+        self.assertTrue(bridge.wait_closed(2))
+        self.assertEqual(bridge.state, "closed")
+        self.assertFalse(source.started.is_set())
         with self.assertRaises(Exception):
             bridge.enable()
         self.assertFalse(bridge.enabled)
