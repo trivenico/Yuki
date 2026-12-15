@@ -198,8 +198,27 @@ def load_config(path=None):
     if not isinstance(execution_worker_id, str) or not execution_worker_id.strip() or len(execution_worker_id) > 220:
         raise RuntimeError("sandbox_execution_worker_id must be non-empty and at most 220 characters.")
     provider = os.environ.get("YUKI_PROVIDER", str(raw.get("provider", "openai"))).strip().lower()
-    if provider not in {"openai", "ollama", "gemini", "hybrid"}:
-        raise RuntimeError("provider must be one of: openai, ollama, gemini, hybrid.")
+    if provider not in {"openai", "ollama", "unsloth", "gemini", "hybrid"}:
+        raise RuntimeError("provider must be one of: openai, ollama, unsloth, gemini, hybrid.")
+    unsloth_model = os.environ.get("YUKI_UNSLOTH_MODEL", str(raw.get("unsloth_model", ""))).strip()
+    if len(unsloth_model) > 120:
+        raise RuntimeError("unsloth_model must be at most 120 characters.")
+    if provider == "unsloth" and not unsloth_model:
+        raise RuntimeError("unsloth_model must be configured when provider is unsloth.")
+    unsloth_base_url = os.environ.get(
+        "YUKI_UNSLOTH_BASE_URL",
+        str(raw.get("unsloth_base_url", "http://127.0.0.1:30000/v1")),
+    ).strip().rstrip("/")
+    try:
+        local_url = urlsplit(unsloth_base_url)
+        local_host = (local_url.hostname or "").lower()
+        local_url.port
+        local_ip = ipaddress.ip_address(local_host)
+        if (local_url.scheme not in {"http", "https"} or not local_ip.is_loopback
+                or local_url.username or local_url.password or local_url.query or local_url.fragment):
+            raise ValueError("unsafe local inference URL")
+    except ValueError as exc:
+        raise RuntimeError("unsloth_base_url must use a literal loopback IP and contain no credentials, query, or fragment.") from exc
     openai_model = os.environ.get("YUKI_OPENAI_MODEL", str(raw.get("openai_model", "gpt-4.1-mini"))).strip()
     if not openai_model or len(openai_model) > 120:
         raise RuntimeError("openai_model must be non-empty and at most 120 characters.")
@@ -237,7 +256,7 @@ def load_config(path=None):
         "sandbox_execution_worker_id": execution_worker_id.strip(),
         "sandbox_execution_poll_interval_seconds": float(poll_interval),
         "web_allowed_hosts": _string_list(raw, "web_allowed_hosts"),
-        "provider": provider, "openai_model": openai_model,
+        "provider": provider, "openai_model": openai_model,\n        "unsloth_model": unsloth_model, "unsloth_base_url": unsloth_base_url,
         "provider_timeout_seconds": provider_timeout,
         "ollama_base_url": base_url, "ollama_model": model,
         "stt_model": str(raw.get("stt_model", "small")),
