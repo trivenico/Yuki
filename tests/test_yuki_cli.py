@@ -37,6 +37,44 @@ class FakeReport:
 
 
 class YukiCliTests(unittest.TestCase):
+    def test_intelligence_status_command_is_exposed_and_read_only(self):
+        parser = build_parser()
+        choices = parser._subparsers._group_actions[0].choices
+        intelligence_choices = choices["intelligence"]._subparsers._group_actions[0].choices
+        self.assertIn("status", intelligence_choices)
+
+        report = {
+            "read_only": True,
+            "network_requests_performed": False,
+            "tool_execution_enabled": False,
+            "agi_claim": False,
+            "asi_claim": False,
+        }
+        output = []
+        with patch("intelligence.status.build_intelligence_status", return_value=report) as build:
+            code = run_cli(
+                ["intelligence", "status"],
+                config_loader=lambda: {"provider": "offline"},
+                output_fn=output.append,
+            )
+        self.assertEqual(code, 0)
+        build.assert_called_once_with({"provider": "offline"})
+        self.assertEqual(json.loads(output[0]), report)
+
+    def test_intelligence_status_does_not_initialize_a_provider(self):
+        output = []
+        with patch("intelligence.status.build_intelligence_status", return_value={"agi_claim": False}):
+            code = run_cli(
+                ["intelligence", "status"],
+                config_loader=lambda: {"provider": "offline"},
+                provider_factory=lambda *_args, **_kwargs: (_ for _ in ()).throw(
+                    AssertionError("status must not initialize a provider")
+                ),
+                output_fn=output.append,
+            )
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(output[0]), {"agi_claim": False})
+
     def test_skills_audit_is_static_and_does_not_initialize_provider(self):
         report = {
             "skill_module_count": 2,
