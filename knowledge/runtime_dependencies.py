@@ -23,6 +23,7 @@ class KnowledgeSQLiteAuthorizationCallbacks:
     """Fresh-connection callbacks backed by the Knowledge Core authorization tables."""
 
     membership_check: Callable[[str, str, str, str, str], bool]
+    workspace_resolver: Callable[[str], str | None]
     authorization_audit: Callable[[dict[str, Any]], None]
     policy_revision_resolver: Callable[[str, str], str]
 
@@ -51,6 +52,13 @@ def build_sqlite_knowledge_authorization_callbacks(
             return operation(connection)
         finally:
             connection.close()
+
+    def workspace_resolver(actor_id: str) -> str | None:
+        return with_connection(
+            lambda connection: KnowledgeAuthorizationRepository(
+                connection
+            ).resolve_unique_active_workspace(actor_id)
+        )
 
     def membership_check(
         actor_id: str, workspace_id: str, source_id: str,
@@ -115,6 +123,7 @@ def build_sqlite_knowledge_authorization_callbacks(
 
     return KnowledgeSQLiteAuthorizationCallbacks(
         membership_check=membership_check,
+        workspace_resolver=workspace_resolver,
         authorization_audit=authorization_audit,
         policy_revision_resolver=policy_revision_resolver,
     )
