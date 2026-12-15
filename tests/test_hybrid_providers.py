@@ -59,10 +59,20 @@ class HybridProviderTests(unittest.TestCase):
             router.generate_for("private_task", "private")
         self.assertEqual(cloud.calls, [])
 
-    def test_cloud_task_requires_configured_available_provider(self):
+    def test_legacy_task_allowlist_does_not_authorize_cloud_without_consent(self):
+        local, cloud = FakeProvider("local"), FakeProvider("cloud")
+        router = HybridProvider(local, cloud, cloud_tasks={"cloud_task"})
+        self.assertEqual(router.generate_for("cloud_task", "text"), "local")
+        self.assertEqual(local.calls, ["text"])
+        self.assertEqual(cloud.calls, [])
+
+    def test_classified_cloud_route_requires_available_configured_provider(self):
         router = HybridProvider(FakeProvider(), None, cloud_tasks={"cloud_task"})
-        with self.assertRaisesRegex(RuntimeError, "no cloud provider"):
-            router.generate_for("cloud_task", "text")
+        with self.assertRaisesRegex(RuntimeError, "No provider is authorized"):
+            router.generate_classified(
+                "cloud_task", "public text", data_classification="public",
+                cloud_consent=True,
+            )
 
     def test_rejects_insecure_cloud_endpoint_and_remote_plain_http_local_endpoint(self):
         with self.assertRaises(ValueError):
