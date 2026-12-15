@@ -21,11 +21,16 @@ def _ollama_endpoint_is_loopback(value: str) -> bool:
         parsed = urlsplit(value)
         host = (parsed.hostname or "").rstrip(".").lower()
         parsed.port
+        if not host or parsed.username or parsed.password:
+            return True
         if host == "localhost":
             return True
-        return ipaddress.ip_address(host).is_loopback
     except ValueError:
         return True  # The provider's strict URL validator will reject malformed URLs.
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False  # A non-loopback DNS host is an explicitly remote endpoint.
 
 
 def create_provider(config=None, *, environ=None, resource_profile_builder=build_resource_profile):
