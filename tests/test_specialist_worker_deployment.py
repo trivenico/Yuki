@@ -127,6 +127,16 @@ class SpecialistWorkerDeploymentTests(unittest.TestCase):
         self.assertEqual(len(self.adapter.started), 1)
         self.assertEqual(deployment.stop()["status"], "stopped")
 
+    def test_production_deployment_rejects_non_callable_credential_provider(self):
+        with self.assertRaisesRegex(TypeError, "workload_credential_provider_invalid"):
+            build_specialist_worker_deployment(
+                runtime=self.runtime, worker_id="research-worker",
+                service_actor_id="worker", handlers={"research": lambda value: value},
+                activation_registry=self.registry, agent_health_store=self.health,
+                process_adapter=self.adapter, workload_credential_provider="static-token",
+            )
+        self.assertEqual(self.adapter.started, [])
+
     def test_production_deployment_rejects_legacy_worker_id_only_runtime(self):
         insecure = TaskRuntime(
             WorkflowRunStore(str(Path(self.tmp.name) / "insecure.sqlite")),
