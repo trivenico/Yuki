@@ -13,6 +13,7 @@ from voice.openwakeword_detector import (
     OpenWakeWordDetectorError,
 )
 from voice.openwakeword_session import create_openwakeword_session
+from voice.wakeword_session import WakeWordError
 
 
 class FakeModel:
@@ -139,6 +140,27 @@ class OpenWakeWordDetectorTests(unittest.TestCase):
 
 @unittest.skipIf(numpy is None, "NumPy is an optional wake-word dependency")
 class OpenWakeWordSessionTests(unittest.TestCase):
+    def test_model_load_failure_never_opens_microphone(self):
+        with tempfile.TemporaryDirectory() as temp:
+            model_path = Path(temp) / "hey_yuki.onnx"
+            model_path.write_bytes(b"fake-model")
+            sounddevice = FakeSoundDevice()
+
+            def fail_model(**kwargs):
+                raise RuntimeError("invalid local model")
+
+            session = create_openwakeword_session(
+                model_path=str(model_path),
+                on_wake=lambda: None,
+                model_factory=fail_model,
+                sounddevice_module=sounddevice,
+            )
+            self.assertEqual(sounddevice.streams, [])
+            with self.assertRaises(WakeWordError):
+                session.start()
+            self.assertEqual(sounddevice.streams, [])
+            self.assertEqual(session.state, "failed")
+
     def test_factory_is_lazy_and_matches_80ms_audio_contract(self):
         with tempfile.TemporaryDirectory() as temp:
             model_path = Path(temp) / "hey_yuki.onnx"
