@@ -47,19 +47,36 @@ def analyze_experience_summary(
             or not 0.0 <= failure_threshold <= 1.0):
         raise LearningInsightError("failure_threshold must be between 0 and 1")
     grouped = summary.get("by_task_type")
-    if not isinstance(grouped, dict):
-        raise LearningInsightError("by_task_type aggregates are required")
+    by_outcome = summary.get("by_outcome")
+    total = summary.get("total")
+    training_eligible = summary.get("training_eligible_signals")
+    outcomes = ("success", "partial", "failure", "user_corrected")
+    if not isinstance(grouped, dict) or not isinstance(by_outcome, dict):
+        raise LearningInsightError("task and outcome aggregates are required")
+    if type(total) is not int or total < 0:
+        raise LearningInsightError("total must be a non-negative integer")
+    if type(training_eligible) is not int or not 0 <= training_eligible <= total:
+        raise LearningInsightError("training eligibility count is invalid")
+    if set(by_outcome) != set(outcomes) or any(
+        type(by_outcome[name]) is not int or by_outcome[name] < 0
+        for name in outcomes
+    ):
+        raise LearningInsightError("outcome aggregate is malformed")
+    observed_by_outcome = {name: 0 for name in outcomes}
     insights = []
     for task_type, counts in grouped.items():
         if (not isinstance(task_type, str) or task_type not in _RECOMMENDATIONS
                 or not isinstance(counts, dict)):
             raise LearningInsightError("task aggregate is malformed")
+        if set(counts) != set(outcomes):
+            raise LearningInsightError("task outcome aggregate is incomplete or contains unknown fields")
         values = {}
-        for outcome in ("success", "partial", "failure", "user_corrected"):
-            value = counts.get(outcome, 0)
+        for outcome in outcomes:
+            value = counts[outcome]
             if type(value) is not int or value < 0:
                 raise LearningInsightError("outcome counts must be non-negative integers")
             values[outcome] = value
+            observed_by_outcome[outcome] += value
         denominator = values["success"] + values["failure"] + values["user_corrected"]
         negative = values["failure"] + values["user_corrected"]
         if denominator < min_samples:
@@ -70,4 +87,6 @@ def analyze_experience_summary(
                 task_type, denominator, negative, round(rate, 4),
                 _RECOMMENDATIONS[task_type],
             ))
+    if observed_by_outcome != by_outcome or sum(observed_by_outcome.values()) != total:
+        raise LearningInsightError("aggregate totals are inconsistent")
     return sorted(insights, key=lambda item: (-item.failure_rate, item.task_type))
