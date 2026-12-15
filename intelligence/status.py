@@ -97,6 +97,10 @@ def build_intelligence_status(
             "default": "explicitly_selected_provider",
             "implicit_cloud_fallback": False,
             "cloud_requires_explicit_task_allowlist": True,
+            "classified_routing_api": "HybridProvider.generate_classified",
+            "cloud_requires_public_data_and_explicit_task_consent": True,
+            "internal_confidential_restricted_and_unspecified_data": "local_only",
             "privacy_policy_overrides_model_preference": True,
+            "capability_matching": "caller_supplied_verified_capability_sets",
         },
     }
