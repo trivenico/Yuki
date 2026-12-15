@@ -54,6 +54,41 @@ class ApiLauncherTests(unittest.TestCase):
                 launcher.create_app()
         provider_runtime.close.assert_called_once_with()
 
+    def test_create_app_retains_retryable_provider_cleanup_when_pre_api_startup_fails(self):
+        import tempfile
+
+        class FlakyProviderRuntime:
+            def __init__(self):
+                self.calls = 0
+
+            def close(self):
+                self.calls += 1
+                if self.calls == 1:
+                    raise OSError("temporary provider close failure")
+
+        provider_runtime = FlakyProviderRuntime()
+        provider_runtime.agent_loop = object()
+        provider_runtime.catalog = Mock(return_value=[])
+        provider_runtime.select = Mock(return_value={})
+        startup_error = RuntimeError("specialist construction failed")
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            launcher, "load_config", return_value={"workspace": directory}
+        ), patch.object(
+            launcher, "BuiltInAuthService", return_value=object()
+        ), patch.object(
+            launcher, "build_provider_application_runtime", return_value=provider_runtime
+        ), patch.object(
+            launcher, "DevicePairingService", side_effect=startup_error
+        ):
+            with self.assertRaisesRegex(RuntimeError, "specialist construction failed") as caught:
+                launcher.create_app()
+        self.assertIs(caught.exception, startup_error)
+        lifecycle = getattr(startup_error, "yuki_cleanup_lifecycle", None)
+        self.assertIsNotNone(lifecycle)
+        self.assertEqual(provider_runtime.calls, 1)
+        lifecycle.close()
+        self.assertEqual(provider_runtime.calls, 2)
+
     def test_create_app_wires_persistent_owner_memory_with_consent_off_by_default(self):
         import tempfile
         from companion.memory import MemoryConsentStore, OwnerMemoryContextFactory
