@@ -5,7 +5,7 @@ must use a shared transactional state service implementing the same protocol.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from contextlib import contextmanager
 from pathlib import Path
 import sqlite3
 import time
@@ -47,13 +47,17 @@ class SQLiteWorkloadCredentialState:
             if version == 0:
                 db.execute("PRAGMA user_version=1")
 
+    @contextmanager
     def _connect(self):
         db = sqlite3.connect(self.database_path, timeout=10, isolation_level=None)
-        db.row_factory = sqlite3.Row
-        db.execute("PRAGMA foreign_keys=ON")
-        db.execute("PRAGMA busy_timeout=10000")
-        db.execute("PRAGMA synchronous=FULL")
-        return db
+        try:
+            db.row_factory = sqlite3.Row
+            db.execute("PRAGMA foreign_keys=ON")
+            db.execute("PRAGMA busy_timeout=10000")
+            db.execute("PRAGMA synchronous=FULL")
+            yield db
+        finally:
+            db.close()
 
     @staticmethod
     def _identity(issuer: object, token_id: object) -> tuple[str, str]:
