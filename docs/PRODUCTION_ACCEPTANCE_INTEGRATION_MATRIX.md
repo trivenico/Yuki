@@ -147,3 +147,18 @@ Knowledge Core must not be enabled merely by registering `knowledge.search`. The
 4. Reconcile sandbox approval/evidence/execution stack; require isolated worker deployment and host policy acceptance before production execution.
 5. Reconcile remaining desktop, portable, model-research and historical capability clusters selectively.
 6. Merge to `main` only after branch-specific PR CI, full repository quality gates, clean-install smoke tests, migration/backup restore tests and security acceptance all pass on the exact merge candidate.
+
+## Latest dependency PR and CI snapshot — 2026-12-15
+
+GitHub metadata confirms the canonical runtime chain remains a stack of open draft PRs rather than merged `main` functionality: #1488 shared provider runtime → #1489 desktop runtime → #1490 CLI runtime → #1491 local Brain runtime → #1492 specialist catalog → #1495 CLI planning → #1498 shared application runtime. #1499 specialist intent routing and #1502 shared runtime provider/skill integration are also open drafts. Hosted specialist composition #1555, local Brain approved-specialist enforcement #1562, Knowledge Core #1376 and sandbox execution #1585 remain open drafts. Do not describe these PRs as merged into main.
+
+For sandbox PR #1585 head `f6dfd8c35428a0f9b921bdeb5a4f979e61f9dd2f`, the pull-request event has 30 completed focused checks passing and the Yuki quality-gates workflow still in progress at the time of inspection. The push event includes successful workflow engine, dependency manifest, evidence staging, durable workflow, authentication, inference payload and consent-aware learning checks, but its `Yuki quality gates` run `49482007259` concluded failure; several matrix jobs were cancelled, and the Python 3.12 Ubuntu job is marked failure with its unit-test step cancelled. A separate push run was cancelled. This is not a clean full quality-gate result.
+
+PR #1587 documentation head `cfe25429ddef678fda577149966b10ab4e60fa6c` had no workflow runs returned for either push or pull_request at the time of inspection. It remains an open draft. A missing workflow-run result is not evidence that checks passed.
+
+### Immediate CI recovery requirements
+
+- Re-run the full quality-gate workflow on the exact current #1585 head and collect logs for the Python 3.12 Ubuntu failure before updating its conclusion.
+- Wait for the PR-event Yuki quality-gates job to finish; the focused green checks do not replace it.
+- Trigger/verify CI for the latest #1587 documentation commit and retain the resulting run IDs.
+- Keep #1585 and #1587 unmerged until all required checks and dependency/base-branch conditions are satisfied.
