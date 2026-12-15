@@ -8,6 +8,7 @@ from companion import DEFAULT_PERSONA
 from companion.proactive import ReminderQueue
 from companion.evolution import DailyEvolutionCycle
 from core.config import load_config
+from core.portable_paths import ensure_private_directory
 from core.planner import Planner
 from core.permissions import ApprovalRequest
 from core.vector_memory import VectorMemory
@@ -126,8 +127,7 @@ def _planning_memory_context(searchable_memory, consent_store, owner_id: str, go
 
 def main():
     config = load_config()
-    workspace = Path(config["workspace"])
-    workspace.mkdir(parents=True, exist_ok=True)
+    workspace = ensure_private_directory(Path(config["workspace"]).expanduser())
     brain_application = build_yuki_application_runtime(
         config, include_skills=True, skill_approver=_ask_approval,
     )
