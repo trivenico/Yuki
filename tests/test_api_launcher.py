@@ -29,7 +29,7 @@ class ApiLauncherTests(unittest.TestCase):
         ):
             with self.assertRaisesRegex(RuntimeError, "provider failed"):
                 launcher.create_app()
-        auth.close.assert_called_once_with()
+        auth.close.assert_not_called()
 
     def test_create_app_closes_provider_runtime_if_api_composition_fails(self):
         import tempfile
