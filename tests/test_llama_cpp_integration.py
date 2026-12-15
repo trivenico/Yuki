@@ -48,6 +48,25 @@ class LlamaCppIntegrationTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     LlamaCppProvider("served-model", base_url=endpoint)
 
+    def test_chat_tool_calls_are_normalized_for_yuki_guarded_protocol(self):
+        provider = LlamaCppProvider("served-model")
+        provider._request = lambda *_args, **_kwargs: {"choices": [{
+            "message": {"content": "", "tool_calls": [{
+                "id": "call-1", "type": "function",
+                "function": {"name": "echo", "arguments": "{\\"value\\":\\"hello\\"}"},
+            }]},
+            "finish_reason": "tool_calls",
+        }]}
+        tools = [{"type": "function", "function": {
+            "name": "echo", "description": "Echo",
+            "parameters": {"type": "object", "properties": {"value": {"type": "string"}}},
+        }}]
+        result = provider.generate_chat(
+            messages=[{"role": "user", "content": "hello"}], tools=tools,
+        )
+        self.assertEqual(result["tool_calls"]["tool_calls"][0]["name"], "echo")
+        self.assertEqual(result["tool_calls"]["tool_calls"][0]["arguments"], {"value": "hello"})
+
     def test_readiness_does_not_claim_server_or_inference_verified(self):
         result = build_provider_readiness(
             {"provider": "llama_cpp", "llama_cpp_model": "served-model",
