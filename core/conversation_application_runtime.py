@@ -86,18 +86,7 @@ def build_conversation_application_runtime(
             conversations=conversations, store=store, owner_id=owner_id,
             owned_resources=tuple(owned_resources),
         )
-    except Exception:
-        close = getattr(store, "close", None)
-        if callable(close):
-            try:
-                close()
-            except Exception:
-                pass
-        for resource in reversed(tuple(owned_resources)):
-            close_resource = getattr(resource, "close", None)
-            if callable(close_resource):
-                try:
-                    close_resource()
-                except Exception:
-                    pass
+    except Exception as startup_error:
+        resources = tuple(owned_resources) + ((store,) if store is not None else ())
+        rollback_resources(startup_error, resources)
         raise
