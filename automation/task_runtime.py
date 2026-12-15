@@ -13,6 +13,7 @@ from typing import Any, Callable
 
 from automation.workflow_store import WorkflowConflict, WorkflowRun, WorkflowRunStore, WorkflowTransitionError
 from automation.execution_evidence_stager import ExecutionEvidenceStager, StagedExecutionEvidence
+from core.workload_identity import WorkloadCredentialClaims, WorkloadCredentialVerifier
 
 _EVENT_KINDS = frozenset({"task.created", "task.approved", "task.progress", "task.artifact", "task.completed", "task.failed", "task.cancelled", "task.interrupted"})
 _CODE = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
@@ -66,6 +67,9 @@ class TaskRuntime:
         self, store: WorkflowRunStore, *,
         authorize: Callable[[str, str, str], bool] | None = None,
         learning_service: Any | None = None,
+        workload_credential_verifier: WorkloadCredentialVerifier | None = None,
+        workload_audience: str | None = None,
+        credential_clock: Callable[[], float] = __import__("time").time,
     ):
         if not isinstance(store, WorkflowRunStore):
             raise TypeError("store must be a WorkflowRunStore.")
@@ -74,9 +78,23 @@ class TaskRuntime:
         if (learning_service is not None
                 and not callable(getattr(learning_service, "record_task_outcome", None))):
             raise TypeError("learning_service must provide record_task_outcome().")
+        if workload_credential_verifier is not None and not callable(getattr(workload_credential_verifier, "verify", None)):
+            raise TypeError("workload_credential_verifier must implement verify().")
+        if workload_credential_verifier is not None and (
+            not isinstance(workload_audience, str) or not workload_audience.strip()
+            or len(workload_audience) > 256
+        ):
+            raise ValueError("workload_audience is required with a credential verifier.")
+        if workload_credential_verifier is None and workload_audience is not None:
+            raise ValueError("workload_audience requires a credential verifier.")
+        if not callable(credential_clock):
+            raise TypeError("credential_clock must be callable.")
         self.store = store
         self.authorize = authorize
         self.learning_service = learning_service
+        self.workload_credential_verifier = workload_credential_verifier
+        self.workload_audience = workload_audience.strip() if workload_audience else None
+        self.credential_clock = credential_clock
         self._execution_evidence_stager: ExecutionEvidenceStager | None = None
 
     def _evidence_task_state(self, owner_id: str, task_id: str) -> str:
@@ -147,6 +165,69 @@ class TaskRuntime:
             return self.authorize(actor, action, task_id) is True
         except Exception:
             return False
+
+    def _verify_worker_credential(
+        self, run: WorkflowRun, worker_id: str,
+        credential: str | None, action: str,
+    ) -> str:
+        """Bind one-use workload proof to this exact task and lease generation.
+
+        Without a verifier, legacy local callers retain lease-owner checks only;
+        that mode is not cryptographic worker authentication.
+        """
+        if self.workload_credential_verifier is None:
+            if credential is not None:
+                raise PermissionError("workload credential verifier is not configured.")
+            if not run.lease_generation:
+                raise PermissionError("task lease generation is unavailable.")
+            return run.lease_generation
+        if not isinstance(credential, str) or not credential:
+            raise PermissionError("workload credential is required.")
+        if not run.lease_generation:
+            raise PermissionError("task lease generation is unavailable.")
+        try:
+            now = self.credential_clock()
+            if type(now) not in (int, float) or now < 0:
+                raise ValueError("invalid credential clock")
+            claims = self.workload_credential_verifier.verify(
+                credential,
+                expected_audience=self.workload_audience,
+                expected_task_id=run.run_id,
+                expected_lease_generation=lease_generation,
+                now=int(now),
+            )
+        except Exception as exc:
+            raise PermissionError("workload credential rejected.") from exc
+        if not isinstance(claims, WorkloadCredentialClaims):
+            raise PermissionError("workload credential verifier returned invalid claims.")
+        if (
+            claims.subject != worker_id
+            or claims.task_id != run.run_id
+            or claims.lease_generation != run.lease_generation
+            or claims.audience != self.workload_audience
+            or action not in claims.scopes
+        ):
+            raise PermissionError("workload credential is not authorized for this task action.")
+        return run.lease_generation
+
+    def active_lease(self, task_id: str):
+        """Return a bounded active lease snapshot for the trusted credential issuer."""
+        from core.workload_credential_issuer import ActiveTaskLease
+        run = self.store.get(task_id)
+        if (
+            run is None or run.state != "running"
+            or not run.lease_owner or not run.lease_generation
+        ):
+            return None
+        try:
+            expiry = datetime.fromisoformat(run.lease_expires_at or "")
+        except (TypeError, ValueError):
+            return None
+        if expiry.tzinfo is None or expiry <= datetime.now(timezone.utc):
+            return None
+        return ActiveTaskLease(
+            run.run_id, run.lease_owner, run.lease_generation, int(expiry.timestamp())
+        )
 
     @staticmethod
     def _record(run: WorkflowRun) -> TaskRecord:
@@ -301,7 +382,8 @@ class TaskRuntime:
         )
 
     def record_progress(self, *, actor_id: str, task_id: str, expected_version: int,
-                        worker_id: str, message: str, percent: int | None = None) -> TaskRecord:
+                        worker_id: str, message: str, percent: int | None = None,
+                        workload_credential: str | None = None) -> TaskRecord:
         actor = self._actor(actor_id)
         if not self._allowed(actor, "task:progress", task_id):
             raise PermissionError("task progress update is not authorized.")
@@ -312,18 +394,20 @@ class TaskRuntime:
         run = self.store.get_for_owner(task_id, owner_id=actor)
         if run is None:
             raise KeyError("task not found.")
-        if run.state != "running":
-            raise WorkflowTransitionError("progress can only be recorded for a running task.")
+        if run.state != "running" or run.lease_owner != worker_id:
+            raise WorkflowTransitionError("progress requires the current running task lease.")
+        lease_generation = self._verify_worker_credential(run, worker_id, workload_credential, "task:progress")
         self.store.append_task_event(task_id, kind="task.progress", actor_id=actor,
                                      payload={"message": message.strip(), "percent": percent},
                                      expected_version=expected_version,
                                      expected_lease_owner=worker_id,
-                                     expected_lease_generation=run.lease_generation)
+                                     expected_lease_generation=lease_generation)
         return self._record(self.store.get_for_owner(task_id, owner_id=actor))
 
     def renew_lease(
         self, *, actor_id: str, task_id: str, worker_id: str,
         expected_version: int, lease_seconds: int = 60,
+        workload_credential: str | None = None,
     ) -> TaskRecord:
         """Renew the current worker lease with authorization and compare-and-swap."""
         actor = self._actor(actor_id)
@@ -333,6 +417,14 @@ class TaskRuntime:
             raise ValueError("worker_id must be non-empty bounded text.")
         if type(expected_version) is not int or expected_version < 0:
             raise ValueError("expected_version must be a non-negative integer.")
+        current = self.store.get(task_id)
+        if current is None:
+            raise KeyError("task not found.")
+        if current.state != "running" or current.lease_owner != worker_id.strip():
+            raise WorkflowTransitionError("only the current worker may renew a running task.")
+        self._verify_worker_credential(
+            current, worker_id.strip(), workload_credential, "task:lease:renew"
+        )
         renewed = self.store.renew_lease(
             task_id, worker_id=worker_id.strip(),
             expected_version=expected_version, lease_seconds=lease_seconds,
@@ -341,7 +433,8 @@ class TaskRuntime:
 
     def record_artifact(self, *, actor_id: str, task_id: str, expected_version: int,
                         worker_id: str, artifact_type: str, reference: str,
-                        metadata: dict[str, Any] | None = None) -> TaskRecord:
+                        metadata: dict[str, Any] | None = None,
+                        workload_credential: str | None = None) -> TaskRecord:
         actor = self._actor(actor_id)
         if not self._allowed(actor, "task:artifact", task_id):
             raise PermissionError("task artifact update is not authorized.")
@@ -356,20 +449,22 @@ class TaskRuntime:
         run = self.store.get_for_owner(task_id, owner_id=actor)
         if run is None:
             raise KeyError("task not found.")
-        if run.state != "running":
-            raise WorkflowTransitionError("artifacts can only be attached to a running task.")
+        if run.state != "running" or run.lease_owner != worker_id:
+            raise WorkflowTransitionError("artifacts require the current running task lease.")
+        lease_generation = self._verify_worker_credential(run, worker_id, workload_credential, "task:artifact")
         self.store.append_task_event(task_id, kind="task.artifact", actor_id=actor,
                                      payload={"artifact_type": artifact_type, "reference": reference.strip(),
                                               "metadata": metadata},
                                      expected_version=expected_version,
                                      expected_lease_owner=worker_id,
-                                     expected_lease_generation=run.lease_generation)
+                                     expected_lease_generation=lease_generation)
         return self._record(self.store.get_for_owner(task_id, owner_id=actor))
 
     def complete(
         self, *, actor_id: str, task_id: str, expected_version: int,
         worker_id: str, result: dict[str, Any] | list[Any],
         learning_owner_id: str | None = None,
+        workload_credential: str | None = None,
     ) -> TaskRecord:
         actor = self._actor(actor_id)
         if not self._allowed(actor, "task:complete", task_id):
@@ -386,12 +481,13 @@ class TaskRuntime:
             raise WorkflowTransitionError("only the current worker may complete a running task.")
         if not run.lease_expires_at or datetime.fromisoformat(run.lease_expires_at) < datetime.now(timezone.utc):
             raise WorkflowConflict("expired lease cannot complete task.")
+        lease_generation = self._verify_worker_credential(run, worker_id, workload_credential, "task:complete")
         completed = self.store.transition_with_event(
             task_id, expected_version=expected_version, to_state="succeeded",
             result=result, event_kind="task.completed", actor_id=actor,
             event_payload={"state_version": expected_version + 1},
             expected_lease_owner=worker_id,
-            expected_lease_generation=run.lease_generation,
+            expected_lease_generation=lease_generation,
         )
         if learning_owner is not None:
             self._record_experience(learning_owner, "success")
@@ -400,6 +496,7 @@ class TaskRuntime:
     def fail(
         self, *, actor_id: str, task_id: str, expected_version: int,
         worker_id: str, error_code: str, learning_owner_id: str | None = None,
+        workload_credential: str | None = None,
     ) -> TaskRecord:
         actor = self._actor(actor_id)
         if not self._allowed(actor, "task:fail", task_id):
@@ -416,6 +513,7 @@ class TaskRuntime:
             raise WorkflowTransitionError("only the current worker may fail a running task.")
         if not run.lease_expires_at or datetime.fromisoformat(run.lease_expires_at) < datetime.now(timezone.utc):
             raise WorkflowConflict("expired lease cannot fail task.")
+        lease_generation = self._verify_worker_credential(run, worker_id, workload_credential, "task:fail")
         if not isinstance(error_code, str) or not _CODE.fullmatch(error_code):
             raise ValueError("error_code must be a bounded identifier.")
         failed = self.store.transition_with_event(
