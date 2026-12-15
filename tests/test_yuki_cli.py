@@ -903,6 +903,35 @@ class YukiCliTests(unittest.TestCase):
         self.assertNotIn("YUKI_CONNECTION_OK", output[0])
         self.assertTrue(provider.closed)
 
+    def test_provider_test_does_not_claim_offline_mode_is_model_inference(self):
+        from providers.offline import OfflineProvider
+
+        output = []
+        code = run_cli(
+            ["provider-test"],
+            config_loader=lambda: {},
+            provider_factory=lambda _config: OfflineProvider(),
+            output_fn=output.append,
+        )
+        report = json.loads(output[0])
+        self.assertEqual(code, 0)
+        self.assertEqual(report["status"], "offline_mode_available")
+        self.assertFalse(report["verified"])
+        self.assertNotIn("YUKI_CONNECTION_OK", output[0])
+
+    def test_provider_status_labels_offline_mode_distinctly(self):
+        from providers.offline import OfflineProvider
+
+        output = []
+        code = run_cli(
+            ["provider-status"],
+            config_loader=lambda: {},
+            provider_factory=lambda _config: OfflineProvider(),
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(output[0])["status"], "offline_mode_available")
+
     def test_provider_test_reports_failure_without_leaking_provider_error(self):
         class FailingProvider(FakeProvider):
             def generate(self, prompt):
