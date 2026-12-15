@@ -42,7 +42,6 @@ class SpecialistSupervisorTests(unittest.TestCase):
                 "research": lambda prompt: "facts for " + prompt,
                 "review": lambda prompt: "reviewed " + prompt,
             },
-            agent_ids=("research", "review"),
         )
         self.supervisor = SpecialistSupervisor(self.coordinator, self.worker)
 
