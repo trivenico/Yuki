@@ -74,6 +74,15 @@ class HybridClassifiedRoutingTests(unittest.TestCase):
         )
         self.assertEqual(result, "local:hello")
 
+    def test_text_capability_is_required_by_default(self):
+        with self.assertRaisesRegex(RuntimeError, "No provider is authorized"):
+            self.provider.generate_classified(
+                "summarize", "hello", data_classification="confidential",
+                local_capabilities=[],
+            )
+        self.assertEqual(self.local.calls, [])
+        self.assertEqual(self.cloud.calls, [])
+
     def test_capability_mismatch_fails_closed(self):
         with self.assertRaisesRegex(RuntimeError, "No provider is authorized"):
             self.provider.generate_classified(
