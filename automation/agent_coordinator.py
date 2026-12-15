@@ -457,6 +457,10 @@ class SpecialistAgentCoordinator:
         digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
         key = idempotency_key.strip()
         plan_id = hashlib.sha256(("yuki-agent-plan\0" + key).encode("utf-8")).hexdigest()[:32]
+        # Returning the persisted plan is a separate read operation and must
+        # pass the same central policy boundary as get_plan().
+        if not self._allowed(actor_id, "agent:read", plan_id):
+            raise PermissionError("agent plan read is not authorized.")
         now = datetime.now(timezone.utc).isoformat()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
