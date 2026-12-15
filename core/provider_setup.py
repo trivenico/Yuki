@@ -118,7 +118,7 @@ def run_provider_setup(
     try:
         provider = input_fn("Provider [offline/openai/ollama/unsloth/llama_cpp/gemini/hybrid] (default openai): ").strip().lower() or "openai"
         if provider not in PROVIDERS:
-            output_fn("Yuki setup: choose offline, openai, ollama, unsloth, gemini, or hybrid.")
+            output_fn("Yuki setup: choose offline, openai, ollama, unsloth, llama_cpp, gemini, or hybrid.")
             return 2
         model = ""
         if provider == "openai":
@@ -156,8 +156,11 @@ def run_provider_setup(
     elif provider == "llama_cpp":
         output_fn("Start llama.cpp with its OpenAI-compatible server on a literal loopback IP; Yuki will not download models or start the server.")
         output_fn("No cloud fallback is enabled.")
+    elif provider == "llama_cpp":
+        output_fn("Start llama.cpp with its OpenAI-compatible server on a literal loopback IP; Yuki will not download models or start the server.")
+        output_fn("No cloud fallback is enabled.")
     elif provider == "unsloth":
-        output_fn("Start your local Unsloth/llama.cpp-compatible server and set YUKI_LOCAL_OPENAI_API_KEY in your secret manager.")
+        output_fn("Start your local Unsloth-compatible server and set YUKI_LOCAL_OPENAI_API_KEY in your secret manager.")
         output_fn("The configured endpoint must use a literal loopback IP address; no cloud fallback is enabled.")
     elif provider == "hybrid":
         output_fn("Ensure Ollama is running and the selected local model is installed.")
