@@ -841,6 +841,15 @@ def run_cli(
                         "verified": False,
                     }, output_fn)
                     return 3
+                availability_scope = getattr(provider, "availability_scope", "provider_defined")
+                if availability_scope == "local_deterministic":
+                    _write_json({
+                        "provider": type(provider).__name__,
+                        "status": "offline_mode_available",
+                        "verified": False,
+                        "detail": "Deterministic offline mode is available; no model inference or remote connection was tested.",
+                    }, output_fn)
+                    return 0
                 # Explicit, fixed probe; never display or persist model output.
                 answer = provider.generate("Reply with exactly: YUKI_CONNECTION_OK")
                 if not isinstance(answer, str) or not answer.strip():
@@ -873,6 +882,8 @@ def run_cli(
                 status = "installed_authentication_unverified"
             elif availability_scope == "api_key_present_only":
                 status = "configured_connection_unverified"
+            elif availability_scope == "local_deterministic":
+                status = "offline_mode_available"
             else:
                 status = "ready"
             _write_json({
