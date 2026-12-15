@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import hashlib
 from typing import Any, Callable
 
 from api.conversations import YukiConversationAPI
@@ -17,6 +18,9 @@ from api.oauth_connections import AuthenticatedOAuthConnectionAPI
 from api.oauth_authorization import AuthenticatedOAuthAuthorizationAPI
 from api.web import YukiWebApplication
 from core.agent_execution_loop import AgentExecutionLoop
+from core.authorization import AuthorizationRequest, Principal
+from core.authorization_gateway import AuthorizationGateway
+from core.production_security import ProductionSecurityContext
 from core.auth import BuiltInAuthService
 from core.owner_memory_service import OwnerMemoryService
 from automation.sandbox_execution_runtime import SandboxExecutionRuntime
@@ -40,6 +44,7 @@ from core.oauth_connection_registry import SQLiteOAuthConnectionRegistry
 from core.oauth_provider_registry import PreparedOAuthProviderRegistry
 from core.mcp_runtime import MCPRuntimeService
 from evaluation.service import EvaluationService
+from providers.authorized_agent_adapter import AuthorizedProviderAgentAdapter
 
 
 class ConversationRuntime:
@@ -122,6 +127,9 @@ def build_conversation_runtime(
     specialist_tool_audit_store: SpecialistToolAuditStore | None = None,
     event_inbox_store: EventInboxStore | None = None,
     sandbox_execution_runtime: SandboxExecutionRuntime | None = None,
+    authorization_gateway: AuthorizationGateway | None = None,
+    production_security: ProductionSecurityContext | None = None,
+    require_central_authorization: bool = False,
     owned_resources: tuple[Any, ...] = (),
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
@@ -129,6 +137,60 @@ def build_conversation_runtime(
     Provider/auth construction belongs to the caller. API owner identity is
     always derived by the authenticated API from its session, never from config.
     """
+    if type(require_central_authorization) is not bool:
+        raise TypeError("require_central_authorization must be a boolean")
+    if authorization_gateway is not None and not isinstance(authorization_gateway, AuthorizationGateway):
+        raise TypeError("authorization_gateway must be an AuthorizationGateway")
+    if production_security is not None and not isinstance(production_security, ProductionSecurityContext):
+        raise TypeError("production_security must be a ProductionSecurityContext")
+    if require_central_authorization:
+        if production_security is None:
+            raise ValueError("production_runtime_requires_security_context")
+        if authorization_gateway is None:
+            authorization_gateway = production_security.authorization_gateway
+        if authorization_gateway is not production_security.authorization_gateway:
+            raise ValueError("production_runtime_security_context_gateway_mismatch")
+        if agent_loop_for_owner is None:
+            raise ValueError("production_runtime_requires_owner_scoped_authorized_agent_loops")
+        # Until the corresponding adapters are composed, do not expose independent
+        # execution surfaces that could bypass the shared gateway.
+        if mcp_runtime is not None:
+            raise ValueError("production_mcp_runtime_requires_shared_central_authorization")
+        if agent_coordinator is not None:
+            raise ValueError("production_specialist_coordinator_requires_shared_central_authorization")
+        if sandbox_execution_runtime is not None:
+            raise ValueError("production_sandbox_runtime_requires_shared_central_authorization")
+        trusted_loop_factory = agent_loop_for_owner
+
+        def agent_loop_for_owner(owner_id: str) -> AgentExecutionLoop:
+            loop = trusted_loop_factory(owner_id)
+            if not isinstance(loop, AgentExecutionLoop):
+                raise TypeError("agent_loop_for_owner must return an AgentExecutionLoop")
+            guarded = loop.guarded_tool_runtime
+            if guarded.authorization_gateway is not authorization_gateway:
+                raise ValueError("owner_agent_loop_not_bound_to_shared_authorization_gateway")
+            principal = guarded.principal
+            expected_principal = production_security.require_actor(owner_id)
+            if not isinstance(principal, Principal) or principal != expected_principal:
+                raise ValueError("owner_agent_loop_principal_mismatch")
+            if guarded.policy_revision != production_security.policy_revision:
+                raise ValueError("owner_agent_loop_policy_revision_mismatch")
+            provider_adapter = loop.model
+            if not isinstance(provider_adapter, AuthorizedProviderAgentAdapter):
+                raise ValueError("owner_agent_loop_requires_authorized_provider_adapter")
+            if provider_adapter.authorization_gateway is not authorization_gateway:
+                raise ValueError("owner_provider_adapter_not_bound_to_shared_authorization_gateway")
+            if provider_adapter.principal != principal:
+                raise ValueError("owner_provider_adapter_principal_mismatch")
+            if provider_adapter.policy_revision != production_security.policy_revision:
+                raise ValueError("owner_provider_adapter_policy_revision_mismatch")
+            if loop.stream_model is not None and (
+                getattr(loop.stream_model, "__self__", None) is not provider_adapter
+                or getattr(loop.stream_model, "__func__", None)
+                is not AuthorizedProviderAgentAdapter.stream_model
+            ):
+                raise ValueError("owner_stream_model_not_bound_to_authorized_provider_adapter")
+            return loop
     if not isinstance(auth_service, BuiltInAuthService):
         raise TypeError("auth_service must be a BuiltInAuthService.")
     if not isinstance(agent_loop, AgentExecutionLoop):
@@ -241,9 +303,22 @@ def build_conversation_runtime(
             config, agent_loop=agent_loop, agent_loop_for_owner=agent_loop_for_owner,
             memory_for_owner=memory_for_owner,
         )
+        provider_selection_authorizer = None
+        if require_central_authorization and provider_selector is not None:
+            def provider_selection_authorizer(user, provider_name: str) -> None:
+                principal = production_security.require_actor(user.user_id)
+                fingerprint = hashlib.sha256(provider_name.encode("utf-8")).hexdigest()
+                authorization_gateway.require(AuthorizationRequest(
+                    principal=principal,
+                    action="inference:provider:select",
+                    resource="provider-selection:sha256:" + fingerprint,
+                    risk="high",
+                    expected_policy_revision=production_security.policy_revision,
+                ))
         app = YukiConversationAPI(
             auth_service, application.conversations, tools_for_user=tools_for_user,
             provider_catalog=provider_catalog, provider_selector=provider_selector,
+            provider_selection_authorizer=provider_selection_authorizer,
             memory_consent_store=memory_consent_store,
             memory_service=memory_service,
             learning_service=learning_service,
