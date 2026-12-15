@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import hashlib
+import json
 from typing import Any, Callable
 
 from api.conversations import YukiConversationAPI
@@ -55,6 +56,7 @@ class ConversationRuntime:
         *, rate_limit_database_path: str,
         rate_limit_bucket_hasher: Callable[[str, str], str],
         owned_resources: tuple[Any, ...] = (),
+        production_security: ProductionSecurityContext | None = None,
     ):
         self.app = app
         limited_app = SensitiveEndpointRateLimitMiddleware(
@@ -62,6 +64,7 @@ class ConversationRuntime:
         )
         self.web = YukiWebApplication(limited_app)
         self.application = application
+        self.production_security = production_security
         self.store = application.store
         # Close the application first, then API-owned dependencies in reverse
         # construction order. The shared owner retains failed closes for retry.
@@ -69,6 +72,30 @@ class ConversationRuntime:
 
     async def __call__(self, scope, receive, send):
         if scope.get("type") == "http":
+            if (
+                self.production_security is not None
+                and scope.get("method") == "GET"
+                and scope.get("path") == "/health/ready"
+            ):
+                try:
+                    self.production_security.verify_audit_integrity()
+                    status = 200
+                    payload = {"status": "ready", "checks": {"authorization_audit": "ok"}}
+                except Exception:
+                    status = 503
+                    payload = {"status": "not_ready", "checks": {"authorization_audit": "failed"}}
+                body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+                await send({
+                    "type": "http.response.start",
+                    "status": status,
+                    "headers": [
+                        (b"content-type", b"application/json"),
+                        (b"content-length", str(len(body)).encode("ascii")),
+                        (b"cache-control", b"no-store"),
+                    ],
+                })
+                await send({"type": "http.response.body", "body": body})
+                return
             await self.web(scope, receive, send)
             return
         if scope.get("type") != "lifespan":
@@ -378,6 +405,7 @@ def build_conversation_runtime(
             rate_limit_database_path=auth_service.database_path,
             rate_limit_bucket_hasher=auth_service.rate_limit_bucket_hash,
             owned_resources=tuple(owned_resources),
+            production_security=(production_security if require_central_authorization else None),
         )
     except Exception as startup_error:
         resources = tuple(owned_resources) + ((application,) if application is not None else ())
