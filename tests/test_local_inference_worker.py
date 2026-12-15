@@ -31,8 +31,9 @@ class LocalWorkerTests(unittest.TestCase):
   self.gateway=AuthorizationGateway(self.policy,audit=lambda request,decision:self.audit_events.append((request.action,decision.allowed)))
   self.worker=self.make_worker()
  def make_worker(self, **kwargs):
+  providers=kwargs.pop("providers",{"local/model":self.provider})
   return LocalInferenceWorker(
-   self.jobs,self.device.token,{"local/model":self.provider},
+   self.jobs,self.device.token,providers,
    authorization_gateway=kwargs.pop("authorization_gateway",self.gateway),
    principal_for_device=kwargs.pop("principal_for_device",lambda device: Principal(
     device.device_id,"workload",tenant_id=device.owner_id,agent_id="inference-worker",
@@ -69,10 +70,10 @@ class LocalWorkerTests(unittest.TestCase):
   class SlowProvider(FakeOllamaProvider):
    def __init__(self): super().__init__(); self.timeout=120
   with self.assertRaisesRegex(ValueError,"job_lease_must_exceed_provider_timeout_by_15_seconds"):
-   LocalInferenceWorker(self.jobs,self.device.token,{"local/model":SlowProvider()})
+   self.make_worker(providers={"local/model":SlowProvider()})
  def test_provider_mapping_validated(self):
-  with self.assertRaises(ValueError): LocalInferenceWorker(self.jobs,self.device.token,{})
-  with self.assertRaises(TypeError): LocalInferenceWorker(self.jobs,self.device.token,{"m":object()})
+  with self.assertRaises(ValueError): self.make_worker(providers={})
+  with self.assertRaises(TypeError): self.make_worker(providers={"m":object()})
  def test_revocation_during_generation_prevents_completion(self):
   job=self.submit()
   original=self.provider.generate_chat
@@ -83,7 +84,7 @@ class LocalWorkerTests(unittest.TestCase):
   with self.assertRaises(PermissionError):
    self.worker.run_once()
   persisted=self.jobs.get_job("owner",job.job_id)
-  self.assertEqual(persisted.status,"running")
+  self.assertEqual(persisted.status,"cancelled")
   self.assertIsNone(persisted.result_text)
 
  def test_claim_and_provider_invocation_are_authorized_and_audited(self):
