@@ -1,3 +1,5 @@
+"""Regression coverage for lease-bound workload credentials and atomic delegation revocation."""
+
 from __future__ import annotations
 
 import tempfile
