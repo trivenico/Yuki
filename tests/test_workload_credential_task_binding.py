@@ -59,12 +59,12 @@ class TestWorkloadTaskBinding:
         suffix = f"|{delegation}" if delegation else ""
         return f"{worker}|{generation or self.claimed.lease_generation}|{scopes}{suffix}"
 
-    def delegation(self, scopes={"task:progress"}, task_id=None):
+    def delegation(self, scopes={"task:progress"}, task_id=None, lease_generation=None):
         now = int(time.time())
         return self.delegations.create_grant(
             grantor_id="supervisor", grantee_id="worker-a",
             tenant_id="tenant-a", agent_id="agent-a", task_id=task_id or self.task.task_id,
-            lease_generation=self.claimed.lease_generation,
+            lease_generation=lease_generation or self.claimed.lease_generation,
             scopes=scopes, expires_at=now + 300, now=now,
         )
 
@@ -303,7 +303,10 @@ class TestWorkloadTaskBinding:
         assert approved.approval_id
         claimed = self.store.claim_next(worker_id="worker-a")
         assert claimed.approval_id == approved.approval_id
-        delegation = self.delegation(scopes={"task:progress"}, task_id=approved.task_id)
+        delegation = self.delegation(
+            scopes={"task:progress"}, task_id=approved.task_id,
+            lease_generation=claimed.lease_generation,
+        )
         runtime.record_progress(
             actor_id="supervisor", task_id=approved.task_id, worker_id="worker-a",
             expected_version=claimed.version, expected_lease_generation=claimed.lease_generation, message="approved delegated work",
