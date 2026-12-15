@@ -126,7 +126,7 @@ def run_provider_setup(
         elif provider == "unsloth":
             model = input_fn("Model name served by your local OpenAI-compatible endpoint: ").strip()
             if not model:
-                output_fn("Yuki setup: enter the name of an installed Ollama model.")
+                output_fn("Yuki setup: enter the model name served by the local inference endpoint.")
                 return 2
         target = save_provider_preferences(
             path or (config_path() if os.environ.get("YUKI_CONFIG", "").strip() else user_config_path()),
