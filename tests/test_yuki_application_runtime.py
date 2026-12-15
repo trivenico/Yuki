@@ -210,6 +210,33 @@ class YukiApplicationRuntimeTests(unittest.TestCase):
             conversation.close.assert_called_once_with()
             brain.close.assert_called_once_with()
 
+    def test_closed_application_runtime_rejects_service_access(self):
+        with tempfile.TemporaryDirectory() as directory:
+            brain = self._brain_runtime()
+            conversation = SimpleNamespace(
+                owner_id="local-test-owner",
+                conversations=Mock(),
+                close=Mock(),
+            )
+            consent = MemoryConsentStore(Path(directory) / "consent.json")
+            memory_service = OwnerMemoryService(
+                Path(directory) / "owner-memory", consent,
+            )
+            runtime = YukiApplicationRuntime(
+                brain, conversation, consent, memory_service,
+            )
+            runtime.close()
+
+            for accessor in (
+                lambda: runtime.brain,
+                lambda: runtime.workers,
+                lambda: runtime.provider,
+                lambda: runtime.conversations,
+                lambda: runtime.owner_id,
+            ):
+                with self.assertRaisesRegex(RuntimeError, "yuki_application_runtime_closed"):
+                    accessor()
+
     def test_invalid_turn_bound_fails_before_brain_startup(self):
         with tempfile.TemporaryDirectory() as directory, patch(
             "core.yuki_application_runtime.build_local_brain_application_runtime"
