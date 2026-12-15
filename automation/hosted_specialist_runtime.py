@@ -25,7 +25,6 @@ from automation.provider_health import ProviderHealthStore
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
 from core.portable_paths import ensure_private_directory
-from core.authorization import Principal
 from core.authorization_gateway import AuthorizationGateway
 
 
