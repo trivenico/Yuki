@@ -84,6 +84,7 @@ def build_local_brain_application_runtime(
         resolved_config,
         state_path=root / "provider-selection.json",
     )
+    workers = None
     try:
         hosted_specialists = build_hosted_specialist_runtime(
             root, provider_runtime.adapter, provider_manager=provider_runtime.manager,
@@ -99,6 +100,14 @@ def build_local_brain_application_runtime(
         brain = BrainRuntime(planner, workers)
         return LocalBrainApplicationRuntime(provider_runtime, workers, brain)
     except Exception:
+        # Workers are created after the provider and borrow it. If any later
+        # composition step fails, stop the supervisor before releasing provider
+        # resources. Cleanup failures must not hide the original startup error.
+        if workers is not None:
+            try:
+                workers.supervisor.close()
+            except Exception:
+                pass
         try:
             provider_runtime.close()
         except Exception:
