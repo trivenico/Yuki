@@ -5,6 +5,8 @@ provider: openai
 openai_model: gpt-4.1-mini
 ollama_base_url: http://127.0.0.1:11434
 ollama_model: ""
+llama_cpp_model: ""
+llama_cpp_base_url: http://127.0.0.1:8080/v1
 max_agent_steps: 3
 voice_enabled: false
 language_behavior: auto_detect
