@@ -86,6 +86,23 @@ class AuthorizationGatewayTests(unittest.TestCase):
             self.assertEqual(policy.requests[0].resource, "task:collection")
             self.assertEqual(policy.requests[0].expected_policy_revision, "policy-v1")
 
+    def test_task_runtime_rejects_principal_resolver_identity_mismatch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = WorkflowRunStore(str(Path(directory) / "mismatch.sqlite3"))
+            gateway = AuthorizationGateway(Policy(), audit=lambda *_: None)
+            runtime = TaskRuntime(
+                store, authorization_gateway=gateway,
+                principal_for_actor=lambda actor: Principal("mallory", "human"),
+                policy_revision="policy-v1",
+            )
+            with self.assertRaises(PermissionError):
+                runtime.enqueue(
+                    actor_id="alice", idempotency_key="mismatch-task",
+                    name="mismatch", steps=[{"name": "run", "action": "emit",
+                                              "argument": "blocked", "requires_approval": False}],
+                )
+            self.assertEqual(store.list_runs(limit=10), [])
+
     def test_task_runtime_denial_prevents_store_mutation(self):
         with tempfile.TemporaryDirectory() as directory:
             store = WorkflowRunStore(str(Path(directory) / "denied.sqlite3"))
