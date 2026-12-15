@@ -11,7 +11,6 @@ from pathlib import Path
 from api.runtime import build_conversation_runtime
 from core.auth import BuiltInAuthService
 from core.agent_execution_loop import AgentExecutionLoop
-from core.authorization import Principal
 from core.production_security import ProductionSecurityContext
 from core.guarded_tool_runtime import GuardedToolRuntime
 from core.structured_tool_protocol import StructuredToolProtocol
