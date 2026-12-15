@@ -12,6 +12,7 @@ from automation.specialist_worker import (
     SpecialistTaskWorker, build_provider_specialist_handlers, build_handlers_from_provider_manager,
     observe_provider_handler,
 )
+from providers.hybrid import HybridProvider
 from automation.provider_health import ProviderHealthStore
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
@@ -624,6 +625,22 @@ class SpecialistWorkerTests(unittest.TestCase):
                 provider_health_store=health,
                 provider_ids={"other-agent": "provider-a"},
             )
+
+
+    def test_specialist_prompts_never_use_legacy_cloud_allowlist_routing(self):
+        local = FakeProvider("local specialist response")
+        cloud = FakeProvider("cloud specialist response")
+        provider = HybridProvider(
+            local, cloud,
+            cloud_tasks=("research", "coding", "testing", "reporting"),
+        )
+        handlers = build_provider_specialist_handlers(provider)
+
+        result = handlers["research"]("owner-provided research material")
+
+        self.assertEqual(result, "local specialist response")
+        self.assertEqual(len(local.prompts), 1)
+        self.assertEqual(cloud.prompts, [])
 
 
 if __name__ == "__main__":
