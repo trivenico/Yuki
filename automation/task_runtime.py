@@ -94,6 +94,10 @@ class TaskRuntime:
             raise TypeError("principal_for_actor must be callable.")
         if authorization_gateway is not None and authorize is not None:
             raise ValueError("configure either central authorization or the legacy authorize callback, not both.")
+        if authorization_gateway is not None and (
+            not isinstance(policy_revision, str) or not policy_revision.strip()
+        ):
+            raise ValueError("central task authorization requires an exact policy revision.")
         if policy_revision is not None and (
             not isinstance(policy_revision, str) or not policy_revision.strip() or len(policy_revision) > 128
         ):
@@ -266,6 +270,27 @@ class TaskRuntime:
             or action not in claims.scopes
         ):
             raise PermissionError("workload credential is not authorized for this task action.")
+
+        if self.authorization_gateway is not None:
+            workload_principal = Principal(
+                claims.subject, "workload",
+                tenant_id=claims.tenant_id,
+                agent_id=claims.agent_id,
+                permissions=claims.scopes,
+            )
+            workload_request = AuthorizationRequest(
+                principal=workload_principal,
+                action=action,
+                resource="task:" + run.run_id,
+                risk="high",
+                task_id=run.run_id,
+                delegation_id=claims.delegation_id,
+                approval_id=run.approval_id,
+                expected_policy_revision=self.policy_revision,
+            )
+            decision = self.authorization_gateway.authorize(workload_request)
+            if decision.allowed is not True:
+                raise PermissionError("workload principal is not authorized.")
 
         delegation_fence = None
         if self.require_workload_delegation or claims.delegation_id is not None:
