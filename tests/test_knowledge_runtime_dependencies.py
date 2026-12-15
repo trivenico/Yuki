@@ -13,6 +13,16 @@ from knowledge.sqlite_generation_repository import KnowledgeGenerationRepository
 from knowledge.sqlite_repository import initialize_knowledge_schema
 
 
+class TrackingConnection(sqlite3.Connection):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.was_closed = False
+
+    def close(self):
+        self.was_closed = True
+        super().close()
+
+
 class KnowledgeRuntimeDependencyFactoryTests(unittest.TestCase):
     def setUp(self):
         self.db = sqlite3.connect(":memory:")
@@ -170,12 +180,18 @@ class KnowledgeRuntimeDependencyFactoryTests(unittest.TestCase):
             setup.execute("PRAGMA user_version=3")
             setup.commit()
             setup.close()
-            callbacks = build_sqlite_knowledge_authorization_callbacks(
-                lambda: sqlite3.connect(path)
-            )
+            opened = []
+            def connect():
+                connection = sqlite3.connect(path, factory=TrackingConnection)
+                opened.append(connection)
+                return connection
+
+            callbacks = build_sqlite_knowledge_authorization_callbacks(connect)
             self.assertIsNone(
                 callbacks.workspace_resolver(SimpleNamespace(user_id="user-a"))
             )
+            self.assertEqual(len(opened), 1)
+            self.assertTrue(opened[0].was_closed)
 
     def test_factory_composes_repository_authorizer_and_secure_source_verifier(self):
         dependencies = build_knowledge_core_read_dependencies(
