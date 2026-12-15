@@ -11,6 +11,11 @@ on:
       - "tests/test_yuki_provider_worker.py"
       - "tests/test_yuki_agent_worker.py"
       - "tests/test_yuki_agent_runtime.py"
+      - "automation/local_inference_worker.py"
+      - "automation/inference_worker_supervisor.py"
+      - "tests/test_local_inference_worker.py"
+      - "tests/test_inference_worker_supervisor.py"
+      - "tests/test_authorized_agent_adapter.py"
       - "docs/PHASE71_PROVIDER_WORKER_INTEGRATION.md"
   workflow_dispatch:
 
@@ -27,4 +32,8 @@ jobs:
         with:
           python-version: "3.11"
       - name: Run provider-worker integration tests
-        run: python -m unittest discover -s tests -p 'test_yuki_provider_worker.py'
+        run: |
+          python -m unittest discover -s tests -p 'test_yuki_provider_worker.py'
+          python -m unittest discover -s tests -p 'test_local_inference_worker.py' -v
+          python -m unittest discover -s tests -p 'test_inference_worker_supervisor.py' -v
+          python -m unittest discover -s tests -p 'test_authorized_agent_adapter.py' -v
