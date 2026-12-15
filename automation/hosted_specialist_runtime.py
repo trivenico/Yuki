@@ -25,6 +25,8 @@ from automation.provider_health import ProviderHealthStore
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
 from core.portable_paths import ensure_private_directory
+from core.authorization import Principal
+from core.authorization_gateway import AuthorizationGateway
 
 
 class _SelectedProviderProxy:
@@ -76,6 +78,10 @@ def build_hosted_specialist_runtime(
     provider_manager=None,
     provider_health_store: ProviderHealthStore | None = None,
     learning_service=None,
+    authorization_gateway: AuthorizationGateway | None = None,
+    principal_for_actor=None,
+    workload_principal_for_agent=None,
+    policy_revision: str | None = None,
 ) -> HostedSpecialistRuntime:
     """Build a fail-closed hosted specialist control plane for API composition.
 
@@ -148,7 +154,11 @@ def build_hosted_specialist_runtime(
         task_runtime,
         str(root / "hosted-specialist-registry.sqlite3"),
         agents,
-        authorize=authorize_registry,
+        authorize=(None if authorization_gateway is not None else authorize_registry),
+        authorization_gateway=authorization_gateway,
+        principal_for_actor=principal_for_actor,
+        workload_principal_for_agent=workload_principal_for_agent,
+        policy_revision=policy_revision,
     )
     manifest_store = AgentManifestStore(
         str(root / "hosted-specialist-manifests.sqlite3"),
