@@ -27,6 +27,7 @@ from core.local_brain_application_runtime import (
     build_local_brain_application_runtime,
 )
 from core.local_owner_identity import load_or_create_local_owner_id
+from core.portable_paths import ensure_private_directory
 from core.resource_lifecycle import ResourceLifecycle, rollback_resources
 from core.structured_tool_protocol import StructuredToolProtocol
 from providers.agent_adapter import ProviderAgentAdapter
@@ -133,8 +134,7 @@ def build_yuki_application_runtime(
     if type(max_turns) is not int or not 1 <= max_turns <= 10:
         raise ValueError("max_agent_steps must be an integer from 1 to 10.")
 
-    workspace = Path(workspace_value).expanduser()
-    workspace.mkdir(parents=True, exist_ok=True)
+    workspace = ensure_private_directory(Path(workspace_value).expanduser())
     brain_runtime = build_local_brain_application_runtime(resolved, workspace=workspace)
     conversation_runtime = None
     try:
