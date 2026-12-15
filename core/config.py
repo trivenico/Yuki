@@ -199,7 +199,7 @@ def load_config(path=None):
         raise RuntimeError("sandbox_execution_worker_id must be non-empty and at most 220 characters.")
     provider = os.environ.get("YUKI_PROVIDER", str(raw.get("provider", "openai"))).strip().lower()
     if provider not in {"offline", "openai", "ollama", "unsloth", "llama_cpp", "gemini", "hybrid"}:
-        raise RuntimeError("provider must be one of: offline, openai, ollama, unsloth, gemini, hybrid.")
+        raise RuntimeError("provider must be one of: offline, openai, ollama, unsloth, llama_cpp, gemini, hybrid.")
     llama_cpp_model = os.environ.get("YUKI_LLAMACPP_MODEL", str(raw.get("llama_cpp_model", ""))).strip()
     if len(llama_cpp_model) > 120:
         raise RuntimeError("llama_cpp_model must be at most 120 characters.")
