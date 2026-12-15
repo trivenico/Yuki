@@ -1,6 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from core.guarded_tool_runtime import GuardedToolRuntime
@@ -34,6 +35,11 @@ class ProviderApplicationRuntimeTests(unittest.TestCase):
         self.assertEqual(runtime.agent_loop.max_model_turns, 8)
         self.assertEqual(runtime.agent_loop.max_tool_calls, 1)
         self.assertEqual(runtime.agent_loop.max_duration_seconds, 120)
+        default_protocol = runtime.agent_loop.tool_protocol
+        self.assertIsInstance(default_protocol, StructuredToolProtocol)
+        self.assertEqual(default_protocol._runtime._tools, {})
+        self.assertIsInstance(default_protocol._runtime._policy, DenyAllTools)
+        self.assertFalse(default_protocol._runtime._policy.authorize_tool("knowledge.search"))
         runtime.close()
         manager.close.assert_called_once_with()
         provider.close.assert_called_once_with()
