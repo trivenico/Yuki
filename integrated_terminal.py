@@ -263,17 +263,18 @@ def main():
                             actor=memory_owner_id,
                             skill_id="skills:" + scan_kind,
                         )
-                    registered = set(agent.registry.names())
+                    registered = agent.registry.names()
                     print(
-                        f"Static skill {scan_kind}: {len(report.candidates)} candidate module(s); "
-                        f"{len(registered)} registered skill(s)."
+                        f"Static skill {scan_kind}: {len(report.candidates)} candidate module(s)."
                     )
                     for candidate in report.candidates:
-                        state = "registered by name" if candidate.module in registered else "not registered by module name"
                         print(
                             f"- {candidate.module}: {', '.join(candidate.class_names)} "
-                            f"({state}; execute={candidate.has_execute_method})"
+                            f"(execute={candidate.has_execute_method})"
                         )
+                    print("Registered skill names (separate from static module candidates):")
+                    for name in registered:
+                        print(f"- {name}")
                     for item in report.skipped:
                         print(f"- skipped {item['module']}: {item['reason']}")
                     for item in report.failed:
