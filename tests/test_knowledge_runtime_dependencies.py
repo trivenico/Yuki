@@ -108,6 +108,19 @@ class KnowledgeRuntimeDependencyFactoryTests(unittest.TestCase):
             self.assertIsNone(callbacks.workspace_resolver("user-a"))
             self.assertIsNone(callbacks.workspace_resolver(SimpleNamespace(user_id="")))
 
+            class BrokenPrincipal:
+                @property
+                def user_id(self):
+                    raise RuntimeError("identity backend unavailable")
+
+            self.assertIsNone(callbacks.workspace_resolver(BrokenPrincipal()))
+            self.assertIsNone(callbacks.workspace_resolver(
+                SimpleNamespace(user_id="x" * 201)
+            ))
+            self.assertIsNone(callbacks.workspace_resolver(
+                SimpleNamespace(user_id="user\x00a")
+            ))
+
             setup.executemany(
                 "INSERT INTO knowledge_workspace_memberships VALUES (?,?,?,?,?,?)",
                 [
