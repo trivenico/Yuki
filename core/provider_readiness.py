@@ -18,7 +18,7 @@ def build_provider_readiness(
         raise TypeError("config must be a mapping")
     env = os.environ if environ is None else environ
     provider = str(config.get("provider", "openai")).strip().lower()
-    if provider not in {"openai", "ollama", "gemini", "hybrid"}:
+    if provider not in {"openai", "ollama", "unsloth", "gemini", "hybrid"}:
         return {
             "provider": provider or "unknown",
             "status": "invalid_configuration",
@@ -43,6 +43,18 @@ def build_provider_readiness(
             "Ollama executable and model name are configured; server availability and inference are not verified."
             if ready else
             "Install Ollama and select an installed model. Server availability is not checked by doctor."
+        )
+    elif provider == "unsloth":
+        model = str(env.get("YUKI_UNSLOTH_MODEL", config.get("unsloth_model", ""))).strip()
+        key_present = bool(str(env.get("YUKI_LOCAL_OPENAI_API_KEY", "")).strip())
+        endpoint = str(env.get("YUKI_UNSLOTH_BASE_URL", config.get(
+            "unsloth_base_url", "http://127.0.0.1:30000/v1"
+        ))).strip()
+        ready = bool(model and key_present and endpoint)
+        detail = (
+            "Local model, loopback endpoint and authentication secret are configured; server availability and inference are not verified."
+            if ready else
+            "Configure a served model and loopback endpoint, and set YUKI_LOCAL_OPENAI_API_KEY in the secret manager."
         )
     elif provider == "gemini":
         executable = executable_finder("gemini")
