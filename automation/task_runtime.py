@@ -536,12 +536,13 @@ class TaskRuntime:
             raise KeyError("task not found.")
         if current.state != "running" or current.lease_owner != worker_id.strip():
             raise WorkflowTransitionError("only the current worker may renew a running task.")
-        _, delegation_fence = self._verify_worker_credential(
+        lease_generation, delegation_fence = self._verify_worker_credential(
             current, worker_id.strip(), workload_credential, "task:lease:renew"
         )
         renewed = self.store.renew_lease(
             task_id, worker_id=worker_id.strip(),
             expected_version=expected_version, lease_seconds=lease_seconds,
+            expected_lease_generation=lease_generation,
             delegation_fence=delegation_fence,
         )
         return self._record(renewed)
