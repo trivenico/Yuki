@@ -65,11 +65,46 @@ class ExperienceStore:
             data = json.loads(raw)
         except (json.JSONDecodeError, RecursionError) as exc:
             raise ExperienceStoreError("experience store contains invalid JSON") from exc
-        if (not isinstance(data, dict) or data.get("schema_version") != _SCHEMA_VERSION
+        if (not isinstance(data, dict) or type(data.get("schema_version")) is not int
+                or data.get("schema_version") != _SCHEMA_VERSION
                 or not isinstance(data.get("records"), list)
                 or len(data["records"]) > _MAX_RECORDS):
             raise ExperienceStoreError("experience store schema is invalid")
+        for record in data["records"]:
+            self._validate_record(record)
         return data
+
+    @classmethod
+    def _validate_record(cls, item: Any) -> None:
+        from datetime import datetime
+
+        expected_fields = {
+            "task_type", "outcome", "strategy_id", "user_rating",
+            "model_training_eligible", "created_at",
+        }
+        if not isinstance(item, dict) or set(item) != expected_fields:
+            raise ExperienceStoreError("experience record is malformed")
+        if not isinstance(item["task_type"], str) or item["task_type"] not in _TASK_TYPES:
+            raise ExperienceStoreError("experience record task type is malformed")
+        if not isinstance(item["outcome"], str) or item["outcome"] not in _OUTCOMES:
+            raise ExperienceStoreError("experience record outcome is malformed")
+        strategy = item["strategy_id"]
+        if not isinstance(strategy, str) or not _STRATEGIES.fullmatch(strategy):
+            raise ExperienceStoreError("experience record strategy is malformed")
+        if type(item["model_training_eligible"]) is not bool:
+            raise ExperienceStoreError("experience record training consent is malformed")
+        rating = item["user_rating"]
+        if rating is not None and (type(rating) is not int or not 1 <= rating <= 5):
+            raise ExperienceStoreError("experience record rating is malformed")
+        created_at = item["created_at"]
+        if not isinstance(created_at, str) or not created_at or len(created_at) > 64:
+            raise ExperienceStoreError("experience record timestamp is malformed")
+        try:
+            timestamp = datetime.fromisoformat(created_at)
+        except ValueError as exc:
+            raise ExperienceStoreError("experience record timestamp is malformed") from exc
+        if timestamp.tzinfo is None or timestamp.utcoffset() is None:
+            raise ExperienceStoreError("experience record timestamp must include a timezone")
 
     @staticmethod
     def _validate_text(value: str, field: str, maximum: int) -> str:
@@ -132,25 +167,8 @@ class ExperienceStore:
         by_outcome = {name: 0 for name in sorted(_OUTCOMES)}
         by_task_type: dict[str, dict[str, int]] = {}
         training_eligible = 0
-        expected_fields = {
-            "task_type", "outcome", "strategy_id", "user_rating",
-            "model_training_eligible", "created_at",
-        }
         for item in records:
-            if (not isinstance(item, dict) or set(item) != expected_fields
-                    or item.get("outcome") not in by_outcome
-                    or item.get("task_type") not in _TASK_TYPES
-                    or not isinstance(item.get("strategy_id"), str)
-                    or not _STRATEGIES.fullmatch(item["strategy_id"])
-                    or type(item.get("model_training_eligible")) is not bool
-                    or not isinstance(item.get("created_at"), str)
-                    or not item["created_at"] or len(item["created_at"]) > 64):
-                raise ExperienceStoreError("experience record is malformed")
-            rating = item.get("user_rating")
-            if rating is not None and (
-                type(rating) is not int or not 1 <= rating <= 5
-            ):
-                raise ExperienceStoreError("experience record rating is malformed")
+            self._validate_record(item)
             by_outcome[item["outcome"]] += 1
             task_counts = by_task_type.setdefault(
                 item["task_type"], {name: 0 for name in sorted(_OUTCOMES)}
