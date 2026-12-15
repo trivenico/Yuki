@@ -78,6 +78,22 @@ class OwnerLearningService:
             allow_model_training=training,
         )
 
+    def record_user_feedback(
+        self, owner: Any, *, task_type: str, outcome: str, rating: int,
+    ) -> bool:
+        """Record an explicit, content-free human rating under owner consent."""
+        owner_id = self._owner_id(owner)
+        local, training = self.consent_for_owner(owner_id)
+        if not local:
+            return False
+        return self.experience_store_for_owner(owner_id).record(
+            task_type=task_type, outcome=outcome,
+            strategy_id="user_feedback_v1",
+            allow_local_learning=True,
+            allow_model_training=training,
+            user_rating=rating,
+        )
+
     def summary(self, owner: Any) -> dict[str, Any]:
         return self.experience_store_for_owner(self._owner_id(owner)).summary()
 
