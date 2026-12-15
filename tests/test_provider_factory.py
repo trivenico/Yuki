@@ -100,6 +100,8 @@ class ProviderFactoryTests(unittest.TestCase):
             environ={},
         )
         self.assertFalse(provider.is_available())
+        with self.assertRaisesRegex(RuntimeError, "YUKI_LOCAL_OPENAI_API_KEY"):
+            provider.generate("health check")
 
 
 if __name__ == "__main__":
