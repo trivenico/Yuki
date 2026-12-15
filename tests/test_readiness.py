@@ -13,7 +13,7 @@ class RuntimeReadinessTests(unittest.TestCase):
         data = report.to_dict()
         self.assertTrue(data["python"])
         self.assertTrue(data["operating_system"])
-        self.assertTrue(data["architecture"])
+        self.assertTrue(data["architecture"])\n        self.assertIn(data["resource_profile"]["name"], {"micro", "lite", "standard", "workstation", "unknown"})
         self.assertEqual(data["capabilities"]["ollama_cli"]["status"], "unavailable")
         self.assertEqual(data["capabilities"]["ollama_model_config"]["status"], "configured")
         self.assertEqual(data["capabilities"]["pytorch"]["status"], "unavailable")
