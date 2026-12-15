@@ -102,3 +102,20 @@ The canonical local Brain runtime and interactive terminal now use the same AES-
 The local Brain composition now explicitly stops an already-created worker supervisor before closing its borrowed provider if later Brain/application-wrapper construction fails. Regression tests assert worker-before-provider cleanup for both planner composition and outer runtime-wrapper failures. The persistent CLI chat builder also preserves the original agent-loop startup exception when provider cleanup itself fails; a regression test covers this double-failure path.
 
 These changes are committed on `integration/approval-bound-sandbox-execution-foundation`. They are lifecycle correctness improvements, not proof of production readiness. The new exact-head quality/security workflows have been triggered; results are pending. A previous full quality-gates matrix was superseded/cancelled by subsequent commits and must not be counted as green. The integration PR remains draft and unmerged.
+
+### Current integration checkpoint — 15 December 2026
+
+The active candidate remains draft PR #1585 at head `3da3dfa2d0dda3e33ab3cad9487011684c49cb3f`, based on `integration/digest-bound-sandbox-evidence`. It is open and mergeable according to GitHub metadata, but it is not approved for merge or release.
+
+The latest exact-head focused workflows completed successfully for:
+- authenticated specialist read-tool integration (Ubuntu, macOS, Windows);
+- supervised worker recovery (Ubuntu, macOS, Windows);
+- owner-scoped memory security (Ubuntu, macOS, Windows);
+- inference payload encryption (Ubuntu, macOS, Windows);
+- hosted specialist control plane, durable event inbox, durable workflow store, approved specialist activation, manifest catalog, unified task runtime, bounded results, authentication/login-abuse regressions, dependency-manifest audit, execution-evidence staging, workflow engine safety, canonical launcher composition, consent-aware learning, and related specialist lifecycle checks.
+
+The exact-head `Yuki quality gates` workflow is still queued/running. At the last inspection, the Ubuntu Qt smoke test and six installed-CLI matrix jobs had passed; the remaining installed-CLI jobs and the full Python 3.10/3.11/3.12 × Ubuntu/Windows/macOS unit-test matrix had not all completed. Do not infer a green release matrix from focused workflows.
+
+The historical PR audit confirms #1376 (Knowledge Core), #1498 (shared application runtime), #1523 (persistent skill authorization), #1577 (canonical launcher), #1580 (desktop shared task runtime), and #1585 (approval-bound sandbox) remain separate open draft PRs on different base branches. Their changes have been selectively represented in the active integration branch, but the original PRs must not be merged wholesale or assumed to be closed. Knowledge Core's secure retrieval components and request-scoped tool adapter are present; default model-facing search remains disabled until a trusted host supplies authoritative workspace roots, live membership/grants, trusted mount topology, and a verified parser registry.
+
+No production-readiness gate is newly marked complete by this checkpoint. The current release decision remains **NOT READY**. In particular, there has been no independent security review, no validated sandbox attestation, no full clean-install acceptance across supported platforms, and no completed encrypted backup/restore and recovery drill. The historical 20 November 40% estimate above is not a current progress measurement and must not be reused as one.
