@@ -183,7 +183,7 @@ class TaskRuntime:
         if self.authorization_gateway is not None:
             try:
                 principal = self.principal_for_actor(actor)
-                if not isinstance(principal, Principal):
+                if not isinstance(principal, Principal) or principal.principal_id != actor:
                     return False
                 request = AuthorizationRequest(
                     principal=principal,
