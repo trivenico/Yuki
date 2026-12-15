@@ -29,11 +29,16 @@ from evaluation.service import EvaluationService
 class ConversationRuntime:
     """Own the authenticated API and shared conversation application lifecycle."""
 
-    def __init__(self, app: Any, application: ConversationApplicationRuntime):
+    def __init__(
+        self, app: Any, application: ConversationApplicationRuntime,
+        *, owned_resources: tuple[Any, ...] = (),
+    ):
         self.app = app
         self.web = YukiWebApplication(app)
         self.application = application
         self.store = application.store
+        self._owned_resources = tuple(owned_resources)
+        self._closed_resources: set[int] = set()
         self._closed = False
 
     async def __call__(self, scope, receive, send):
@@ -55,8 +60,34 @@ class ConversationRuntime:
         """Close backend resources once during graceful application shutdown."""
         if self._closed:
             return
-        self.application.close()
-        self._closed = True
+        errors: list[Exception] = []
+        try:
+            self.application.close()
+        except Exception as exc:
+            errors.append(exc)
+        seen: set[int] = set()
+        for resource in reversed(self._owned_resources):
+            if resource is None or id(resource) in seen or id(resource) in self._closed_resources:
+                continue
+            seen.add(id(resource))
+            close = getattr(resource, "close", None)
+            if not callable(close):
+                self._closed_resources.add(id(resource))
+                continue
+            try:
+                close()
+                self._closed_resources.add(id(resource))
+            except Exception as exc:
+                errors.append(exc)
+        self._closed = not errors and all(
+            resource is None or id(resource) in self._closed_resources
+            or not callable(getattr(resource, "close", None))
+            for resource in self._owned_resources
+        )
+        if errors:
+            raise RuntimeError(
+                f"{len(errors)} API shutdown resource(s) failed; successful cleanup is retained for retry."
+            ) from errors[0]
 
 
 def build_conversation_runtime(
@@ -78,6 +109,7 @@ def build_conversation_runtime(
     prepared_oauth_provider_registry: PreparedOAuthProviderRegistry | None = None,
     mcp_runtime: MCPRuntimeService | None = None,
     evaluation_service: EvaluationService | None = None,
+    owned_resources: tuple[Any, ...] = (),
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
 
@@ -126,6 +158,12 @@ def build_conversation_runtime(
     if oauth_provider_catalog is not None and oauth_authorization_service_for_provider is None:
         raise ValueError("OAuth provider catalog requires authorization service configuration")
 
+    if not isinstance(owned_resources, (tuple, list)):
+        raise TypeError("owned_resources must be a tuple or list of closeable resources")
+    for resource in owned_resources:
+        if resource is None or not callable(getattr(resource, "close", None)):
+            raise TypeError("each owned resource must expose close()")
+
     application = build_conversation_application_runtime(
         config, agent_loop=agent_loop, agent_loop_for_owner=agent_loop_for_owner,
     )
@@ -155,7 +193,17 @@ def build_conversation_runtime(
             app = AuthenticatedMCPManagementAPI(
                 app, auth_service, oauth_connections, mcp_runtime,
             )
-        return ConversationRuntime(app, application)
+        return ConversationRuntime(app, application, owned_resources=tuple(owned_resources))
     except Exception:
-        application.close()
+        try:
+            application.close()
+        except Exception:
+            pass
+        for resource in reversed(tuple(owned_resources)):
+            close = getattr(resource, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception:
+                    pass
         raise

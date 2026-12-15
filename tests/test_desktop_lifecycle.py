@@ -109,7 +109,7 @@ class DesktopServiceLifecycleTests(unittest.TestCase):
         with self.assertRaises(DesktopShutdownError):
             lifecycle.close(before_close=revoke)
 
-        self.assertEqual(events, ["revoke", "resource"])
+        self.assertEqual(events, ["revoke"])
         self.assertFalse(lifecycle.closed)
 
         attempts = 0
@@ -119,7 +119,7 @@ class DesktopServiceLifecycleTests(unittest.TestCase):
             events.append("revoke-retry")
 
         lifecycle.close(before_close=revoke_on_retry)
-        self.assertEqual(events, ["revoke", "resource", "revoke-retry"])
+        self.assertEqual(events, ["revoke", "revoke-retry", "resource"])
         self.assertEqual(attempts, 1)
         self.assertTrue(lifecycle.closed)
 

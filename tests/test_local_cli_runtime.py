@@ -11,6 +11,10 @@ from core.conversation_store import ConversationStore
 class FakeProvider:
     def __init__(self):
         self.calls = []
+        self.close_count = 0
+
+    def close(self):
+        self.close_count += 1
 
     def generate_chat(self, *, messages, tools, tool_choice):
         self.calls.append((messages, tools, tool_choice))
@@ -91,6 +95,7 @@ class LocalCliRuntimeTests(unittest.TestCase):
                 self.assertEqual(provider.calls[0][1], [])
             finally:
                 runtime.close()
+            self.assertEqual(provider.close_count, 1)
 
             reopened = ConversationStore(store_path)
             try:

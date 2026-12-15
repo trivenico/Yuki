@@ -31,6 +31,8 @@ def build_parser() -> argparse.ArgumentParser:
     ask.add_argument("prompt", help="Prompt text")
 
     sub.add_parser("chat", help="Start persistent local conversation chat")
+    sub.add_parser("web", help="Start the authenticated local browser interface")
+    sub.add_parser("desktop", help="Start the native Yuki desktop application")
 
     auth = sub.add_parser("auth", help="Manage the local Yuki owner account")
     auth_commands = auth.add_subparsers(dest="auth_command", required=True)
@@ -181,6 +183,14 @@ def run_cli(
 
     if args.command == "setup":
         return run_provider_setup(input_fn=input_fn, output_fn=output_fn)
+
+    if args.command == "web":
+        from api.launcher import main as run_web
+        return int(run_web())
+
+    if args.command == "desktop":
+        from ui.desktop.launch import run as run_desktop
+        return int(run_desktop())
 
     if args.command == "doctor":
         report = readiness_builder().to_dict()

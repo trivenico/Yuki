@@ -5,7 +5,7 @@ construction, owner scoping and shutdown semantics do not diverge.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from core.agent_execution_loop import AgentExecutionLoop
@@ -20,6 +20,9 @@ class ConversationApplicationRuntime:
     conversations: ConversationService
     store: Any
     owner_id: str | None = None
+    owned_resources: tuple[Any, ...] = ()
+    _closed_resources: set[int] = field(default_factory=set)
+    _store_closed: bool = False
     _closed: bool = False
 
     @property
@@ -28,13 +31,41 @@ class ConversationApplicationRuntime:
         return self._closed
 
     def close(self) -> None:
-        """Close persistence exactly once; safe for repeated shutdown paths."""
+        """Close storage and owned dependencies in reverse order; retry failures."""
         if self._closed:
             return
-        close = getattr(self.store, "close", None)
-        if callable(close):
-            close()
-        self._closed = True
+        errors: list[Exception] = []
+        if not self._store_closed:
+            close_store = getattr(self.store, "close", None)
+            try:
+                if callable(close_store):
+                    close_store()
+                self._store_closed = True
+            except Exception as exc:
+                errors.append(exc)
+        seen: set[int] = set()
+        for resource in reversed(self.owned_resources):
+            if resource is None or id(resource) in seen or id(resource) in self._closed_resources:
+                continue
+            seen.add(id(resource))
+            close_resource = getattr(resource, "close", None)
+            if not callable(close_resource):
+                self._closed_resources.add(id(resource))
+                continue
+            try:
+                close_resource()
+                self._closed_resources.add(id(resource))
+            except Exception as exc:
+                errors.append(exc)
+        self._closed = self._store_closed and all(
+            resource is None or id(resource) in self._closed_resources
+            or not callable(getattr(resource, "close", None))
+            for resource in self.owned_resources
+        )
+        if errors:
+            raise RuntimeError(
+                f"{len(errors)} conversation runtime shutdown resource(s) failed; cleanup can be retried."
+            ) from errors[0]
 
 
 def build_conversation_application_runtime(
@@ -44,6 +75,7 @@ def build_conversation_application_runtime(
     owner_id: str | None = None,
     store_factory: Callable[[dict[str, Any]], Any] = create_conversation_store,
     agent_loop_for_owner: Callable[[str], AgentExecutionLoop] | None = None,
+    owned_resources: tuple[Any, ...] = (),
 ) -> ConversationApplicationRuntime:
     """Compose the common durable conversation core for API, CLI and companion.
 
@@ -61,14 +93,31 @@ def build_conversation_application_runtime(
         not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 128
     ):
         raise ValueError("owner_id must be non-empty text of at most 128 characters.")
-    store = store_factory(config)
+    if not isinstance(owned_resources, (tuple, list)):
+        raise TypeError("owned_resources must be a tuple or list")
+    if any(resource is None or not callable(getattr(resource, "close", None))
+           for resource in owned_resources):
+        raise TypeError("each owned resource must expose close()")
+    store = None
     try:
+        store = store_factory(config)
         conversations = ConversationService(store, agent_loop, agent_loop_for_owner=agent_loop_for_owner)
         return ConversationApplicationRuntime(
             conversations=conversations, store=store, owner_id=owner_id,
+            owned_resources=tuple(owned_resources),
         )
     except Exception:
         close = getattr(store, "close", None)
         if callable(close):
-            close()
+            try:
+                close()
+            except Exception:
+                pass
+        for resource in reversed(tuple(owned_resources)):
+            close_resource = getattr(resource, "close", None)
+            if callable(close_resource):
+                try:
+                    close_resource()
+                except Exception:
+                    pass
         raise

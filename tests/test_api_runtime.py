@@ -207,6 +207,36 @@ class ConversationRuntimeTests(unittest.TestCase):
                     auth_service=object(), agent_loop=_loop(),
                 )
 
+    def test_runtime_closes_owned_resources_in_reverse_order_and_retries_failures(self):
+        class Resource:
+            def __init__(self, name, events, fail_once=False):
+                self.name, self.events, self.fail_once = name, events, fail_once
+            def close(self):
+                self.events.append(self.name)
+                if self.fail_once:
+                    self.fail_once = False
+                    raise RuntimeError("temporary close failure")
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            events = []
+            first = Resource("first", events)
+            second = Resource("second", events, fail_once=True)
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                owned_resources=(first, second),
+            )
+            with self.assertRaisesRegex(RuntimeError, "API shutdown resource"):
+                runtime.close()
+            self.assertEqual(events, ["second", "first"])
+            runtime.close()
+            self.assertEqual(events, ["second", "first", "second"])
+            self.assertTrue(runtime._closed)
+            runtime.close()
+            self.assertEqual(events, ["second", "first", "second"])
+
 
 if __name__ == "__main__":
     unittest.main()

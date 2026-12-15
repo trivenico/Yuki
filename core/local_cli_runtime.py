@@ -54,19 +54,26 @@ def build_local_conversation_runtime(
         raise ValueError("local owner identity is invalid.")
 
     provider = provider_factory(config)
-    model = ProviderAgentAdapter(provider)
-    tool_runtime = GuardedToolRuntime({}, _DenyAllLocalTools())
-    protocol = StructuredToolProtocol(tool_runtime)
-    agent_loop = AgentExecutionLoop(
-        model,
-        protocol,
-        stream_model=(
-            model.stream_model
-            if callable(getattr(provider, "generate_chat_stream", None)) else None
-        ),
-        max_model_turns=max_turns,
-    )
+    try:
+        model = ProviderAgentAdapter(provider)
+        tool_runtime = GuardedToolRuntime({}, _DenyAllLocalTools())
+        protocol = StructuredToolProtocol(tool_runtime)
+        agent_loop = AgentExecutionLoop(
+            model,
+            protocol,
+            stream_model=(
+                model.stream_model
+                if callable(getattr(provider, "generate_chat_stream", None)) else None
+            ),
+            max_model_turns=max_turns,
+        )
+    except Exception:
+        close = getattr(provider, "close", None)
+        if callable(close):
+            close()
+        raise
     return build_conversation_application_runtime(
         config, agent_loop=agent_loop, owner_id=owner_id,
+        owned_resources=(provider,),
         **({"store_factory": store_factory} if store_factory is not None else {}),
     )
