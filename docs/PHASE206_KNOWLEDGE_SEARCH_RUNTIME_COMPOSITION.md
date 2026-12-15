@@ -6,6 +6,14 @@ The Knowledge Search handler is registered in the same `GuardedToolRuntime` / `S
 
 The host must explicitly classify every pre-existing handler as context-required or legacy. `knowledge.search` is always added to the context-required set; it cannot be classified as legacy.
 
+## Shared provider runtime injection seam
+
+`build_provider_application_runtime(..., tool_protocol=...)` accepts an explicitly composed `StructuredToolProtocol` from trusted host code. This is the supported seam for adding reviewed, context-bound tools to the shared provider loop without changing its execution boundary.
+
+When omitted, the provider runtime still constructs an empty `GuardedToolRuntime` with `DenyAllTools`; no model-proposed tool can execute. A supplied protocol must already enforce complete handler classification, trusted execution context for protected handlers, explicit policy authorization and audit behavior. The provider runtime validates the protocol type but does not invent policies, infer identities, or grant capabilities.
+
+The web launcher must not supply a permissive protocol until it has constructed the private Knowledge Core database, live authentication callbacks, membership/source grants, trusted workspace roots, mount attestation, pinned parser verifier, durable audit and per-user tool schema exposure. The new seam is an integration point, not an enablement switch.
+
 ## Composition
 
 The host constructs the Knowledge Core repository with all three required trust callbacks:
