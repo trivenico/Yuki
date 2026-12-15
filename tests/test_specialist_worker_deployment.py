@@ -126,6 +126,43 @@ class SpecialistWorkerDeploymentTests(unittest.TestCase):
         self.assertEqual(len(self.adapter.started), 1)
         self.assertEqual(deployment.stop()["status"], "stopped")
 
+    def test_production_deployment_rejects_legacy_worker_id_only_runtime(self):
+        insecure = TaskRuntime(
+            WorkflowRunStore(str(Path(self.tmp.name) / "insecure.sqlite")),
+            authorize=lambda *_args: True,
+        )
+        with self.assertRaisesRegex(ValueError, "production_worker_requires_central_authorization"):
+            build_specialist_worker_deployment(
+                runtime=insecure, worker_id="research-worker",
+                service_actor_id="worker", handlers={"research": lambda value: value},
+                activation_registry=self.registry, agent_health_store=self.health,
+                process_adapter=self.adapter,
+                workload_credential_provider=self.credential_provider,
+            )
+        self.assertEqual(self.adapter.started, [])
+
+    def test_production_deployment_requires_delegated_workload_identity(self):
+        database = str(Path(self.tmp.name) / "missing-identity.sqlite")
+        gateway = AuthorizationGateway(AllowPolicy(), audit=lambda *_args: None)
+        incomplete = TaskRuntime(
+            WorkflowRunStore(database), authorization_gateway=gateway,
+            principal_for_actor=lambda actor: Principal(
+                actor, "service", tenant_id="tenant-1", agent_id="specialist-worker",
+            ),
+            policy_revision="policy-v1",
+        )
+        with self.assertRaisesRegex(
+            ValueError, "production_worker_requires_authenticated_delegated_workload_identity",
+        ):
+            build_specialist_worker_deployment(
+                runtime=incomplete, worker_id="research-worker",
+                service_actor_id="worker", handlers={"research": lambda value: value},
+                activation_registry=self.registry, agent_health_store=self.health,
+                process_adapter=self.adapter,
+                workload_credential_provider=self.credential_provider,
+            )
+        self.assertEqual(self.adapter.started, [])
+
     def test_composition_rejects_non_callable_host_handlers(self):
         with self.assertRaisesRegex(ValueError, "handlers_invalid"):
             build_specialist_worker_deployment(
