@@ -83,6 +83,12 @@ class ProductionSecurityContextTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "audit integrity verification failed"):
             context.verify_audit_integrity()
 
+    def test_exposes_checkpoint_maintenance_bound_to_context(self):
+        context = self.context()
+        maintenance = context.audit_maintenance()
+        self.assertIs(maintenance.audit_log, context.authorization_gateway.audit_writer)
+        self.assertIs(maintenance.anchor, context.audit_anchor)
+
     def test_resolves_human_and_workload_principals(self):
         context = self.context()
         self.assertEqual(context.require_actor("alice").principal_id, "alice")
