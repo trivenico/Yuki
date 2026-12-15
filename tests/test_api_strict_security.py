@@ -6,7 +6,6 @@ import unittest
 from pathlib import Path
 
 from api.runtime import build_conversation_runtime
-from automation.workflow_store import WorkflowConflict
 from core.agent_execution_loop import AgentExecutionLoop
 from core.auth import BuiltInAuthService
 from core.authorization import AuthorizationDecision, Principal
