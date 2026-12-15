@@ -552,6 +552,9 @@ def run_cli(
     if args.command == "knowledge":
         database_path = desktop_data_root() / "knowledge" / "knowledge.sqlite3"
         if args.knowledge_command == "status":
+            if database_path.parent.is_symlink() or database_path.is_symlink():
+                output_fn("Yuki Knowledge Core status refused an unsafe symlink path.")
+                return 4
             if not database_path.is_file():
                 _write_json({
                     "status": "not_initialized",
@@ -564,7 +567,7 @@ def run_cli(
             connection = None
             try:
                 connection = sqlite3.connect(
-                    f"file:{database_path.as_posix()}?mode=ro", uri=True,
+                    database_path.resolve().as_uri() + "?mode=ro", uri=True,
                     timeout=5.0,
                 )
                 version = connection.execute("PRAGMA user_version").fetchone()[0]
@@ -585,6 +588,9 @@ def run_cli(
                 if connection is not None:
                     connection.close()
         if args.knowledge_command == "verify":
+            if database_path.parent.is_symlink() or database_path.is_symlink():
+                output_fn("Yuki Knowledge Core verification refused an unsafe symlink path.")
+                return 4
             if not database_path.is_file():
                 _write_json({
                     "status": "not_initialized",
