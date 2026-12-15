@@ -12,6 +12,7 @@ from typing import Callable
 from core.authorization import Principal
 from core.authorization_gateway import AuthorizationGateway
 from core.authorization_audit import AuthorizationAuditAnchor, SQLiteAuthorizationAuditLog
+from core.authorization_audit_maintenance import AuthorizationAuditMaintenance
 
 
 @dataclass(frozen=True)
@@ -70,6 +71,13 @@ class ProductionSecurityContext:
             raise RuntimeError("production authorization audit integrity verification failed") from exc
         if verified is not True:
             raise RuntimeError("production authorization audit integrity verification failed")
+
+    def audit_maintenance(self) -> AuthorizationAuditMaintenance:
+        """Return a bounded maintenance job bound to this exact audit writer and anchor."""
+        return AuthorizationAuditMaintenance(
+            self.authorization_gateway.audit_writer,
+            self.audit_anchor,
+        )
 
     def require_actor(self, actor_id: str) -> Principal:
         if (
