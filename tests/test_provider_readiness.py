@@ -85,6 +85,12 @@ class ProviderReadinessTests(unittest.TestCase):
                 self.assertEqual(result["status"], "needs_setup")
                 self.assertFalse(result["verified"])
 
+    def test_offline_provider_is_ready_without_credentials(self):
+        result = build_provider_readiness({"provider": "offline"}, environ={})
+        self.assertEqual(result["status"], "configured")
+        self.assertFalse(result["verified"])
+        self.assertIn("deterministic", result["detail"])
+
     def test_unsloth_reports_missing_local_secret(self):
         result = build_provider_readiness(
             {"provider": "unsloth", "unsloth_model": "served-model"},
