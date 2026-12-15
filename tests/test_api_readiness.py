@@ -6,13 +6,14 @@ import json
 import sqlite3
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
 from api.runtime import ConversationRuntime
 from core.auth import BuiltInAuthService
 from core.authorization import AuthorizationDecision
-from core.authorization_audit import SQLiteAuthorizationAuditLog
+from core.authorization_audit import AuthorizationAuditCheckpoint, SQLiteAuthorizationAuditLog
 from core.authorization_gateway import AuthorizationGateway
 from core.authorization import AuthorizationRequest, Principal
 from core.production_security import ProductionSecurityContext
@@ -92,6 +93,17 @@ class ProductionReadinessTests(unittest.TestCase):
         self.assertEqual(payload, {
             "status": "ready", "checks": {"authorization_audit": "ok"},
         })
+
+    def test_ready_returns_503_for_stale_external_checkpoint(self):
+        current = self.audit.checkpoint()
+        self.anchor.value = AuthorizationAuditCheckpoint(
+            current.event_id, current.event_hash,
+            (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat(),
+        )
+        messages = self.request()
+        self.assertEqual(messages[0]["status"], 503)
+        payload = json.loads(messages[1]["body"])
+        self.assertEqual(payload["checks"]["authorization_audit"], "failed")
 
     def test_ready_returns_503_after_local_audit_tampering(self):
         self.audit(
