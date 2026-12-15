@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+import asyncio
+import sqlite3
 from pathlib import Path
 
 from api.runtime import build_conversation_runtime
 from core.agent_execution_loop import AgentExecutionLoop
-from core.authorization import AuthorizationDecision, Principal
+from core.authorization import AuthorizationDecision, AuthorizationRequest, Principal
 from core.authorization_audit import SQLiteAuthorizationAuditLog
 from core.authorization_gateway import AuthorizationGateway
 from core.auth import BuiltInAuthService
@@ -139,6 +141,58 @@ class StrictConversationRuntimeSecurityTests(unittest.TestCase):
                     runtime.application.conversations.agent_loop_for_owner("alice")
             finally:
                 runtime.close()
+
+    def _readiness_runtime(self, root):
+        gateway, principal, security = make_security(root)
+        runtime = self._base(
+            root,
+            production_security=security,
+            require_central_authorization=True,
+            agent_loop_for_owner=lambda owner: make_loop(gateway, principal)[0],
+        )
+        return runtime, gateway
+
+    def test_production_readiness_returns_200_for_verified_audit_anchor(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            runtime, _gateway = self._readiness_runtime(root)
+            events = []
+            async def receive():
+                return {"type": "http.request", "body": b"", "more_body": False}
+            async def send(message):
+                events.append(message)
+            asyncio.run(runtime(
+                {"type": "http", "method": "GET", "path": "/health/ready", "headers": []},
+                receive, send,
+            ))
+            self.assertEqual(events[0]["status"], 200)
+            headers = dict(events[0]["headers"])
+            self.assertEqual(headers[b"cache-control"], b"no-store")
+            self.assertIn(b'"authorization_audit":"ok"', events[1]["body"])
+            runtime.close()
+
+    def test_production_readiness_returns_503_after_audit_chain_tampering(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            runtime, gateway = self._readiness_runtime(root)
+            request = AuthorizationRequest(Principal("alice", "human"), "task:read", "task:one")
+            gateway.authorize(request)
+            audit_path = gateway.audit_writer.database_path
+            with sqlite3.connect(audit_path) as db:
+                db.execute("UPDATE authorization_audit_events SET reason_code='tampered'")
+            events = []
+            async def receive():
+                return {"type": "http.request", "body": b"", "more_body": False}
+            async def send(message):
+                events.append(message)
+            asyncio.run(runtime(
+                {"type": "http", "method": "GET", "path": "/health/ready", "headers": []},
+                receive, send,
+            ))
+            self.assertEqual(events[0]["status"], 503)
+            self.assertIn(b'"authorization_audit":"failed"', events[1]["body"])
+            self.assertNotIn(b"tampered", events[1]["body"])
+            runtime.close()
 
     def test_matching_owner_loop_uses_shared_gateway_and_durable_audit(self):
         with tempfile.TemporaryDirectory() as directory:
