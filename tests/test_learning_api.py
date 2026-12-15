@@ -91,6 +91,37 @@ class LearningConsentAPITests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(payload, {"local_learning": False, "model_training": False})
 
+    def test_structured_human_feedback_requires_consent_and_is_owner_scoped(self):
+        payload = {"task_type": "writing", "outcome": "user_corrected", "rating": 2}
+        status, body = self.request("POST", "/v1/learning/feedback", self.alice.token, payload)
+        self.assertEqual(status, 409)
+        self.assertEqual(body["error"], "learning_consent_required")
+
+        owner_id = self.auth.resolve_session(self.alice.token).user_id
+        self.learning.set_consent(
+            owner_id, local_learning=True, model_training=False, confirm=True,
+        )
+        status, body = self.request("POST", "/v1/learning/feedback", self.alice.token, payload)
+        self.assertEqual((status, body), (201, {"recorded": True}))
+        summary = self.learning.summary(owner_id)
+        self.assertEqual(summary["by_outcome"]["user_corrected"], 1)
+        self.assertEqual(summary["training_eligible_signals"], 0)
+        self.assertEqual(self.learning.summary(self.auth.resolve_session(self.bob.token).user_id)["total"], 0)
+
+    def test_structured_feedback_rejects_unbounded_text_and_invalid_rating(self):
+        owner_id = self.auth.resolve_session(self.alice.token).user_id
+        self.learning.set_consent(
+            owner_id, local_learning=True, model_training=False, confirm=True,
+        )
+        for payload in (
+            {"task_type": "writing", "outcome": "success", "rating": True},
+            {"task_type": "writing", "outcome": "success", "rating": 6},
+            {"task_type": "writing", "outcome": "success", "rating": 5, "comment": "private"},
+        ):
+            status, body = self.request("POST", "/v1/learning/feedback", self.alice.token, payload)
+            self.assertEqual(status, 400)
+        self.assertEqual(self.learning.summary(owner_id)["total"], 0)
+
     def test_summary_and_delete_are_owner_scoped_and_explicit(self):
         owner_id = self.auth.resolve_session(self.alice.token).user_id
         self.learning.set_consent(
