@@ -236,17 +236,19 @@ class SpecialistWorkerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             handlers["research"]("x" * 2_001)
 
-    def test_hybrid_specialists_use_only_explicit_cloud_task_allowlist(self):
+    def test_hybrid_specialists_never_cloud_route_without_task_level_consent(self):
         from providers.hybrid import HybridProvider
         local = FakeProvider(output="local result")
         cloud = FakeProvider(output="cloud result")
         hybrid = HybridProvider(local, cloud, cloud_tasks=("research",))
         handlers = build_provider_specialist_handlers(hybrid)
 
-        self.assertEqual(handlers["research"]("Research this"), "cloud result")
+        # A legacy task allowlist is not sufficient consent to export specialist
+        # prompts, which may contain owner or confidential information.
+        self.assertEqual(handlers["research"]("Research this"), "local result")
         self.assertEqual(handlers["coding"]("Review this"), "local result")
-        self.assertEqual(len(cloud.prompts), 1)
-        self.assertEqual(len(local.prompts), 1)
+        self.assertEqual(cloud.prompts, [])
+        self.assertEqual(len(local.prompts), 2)
 
     def test_provider_unavailable_fails_closed(self):
         handlers = build_provider_specialist_handlers(FakeProvider(available=False))
