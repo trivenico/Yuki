@@ -31,7 +31,7 @@ from core.conversation_application_runtime import (
     ConversationApplicationRuntime,
     build_conversation_application_runtime,
 )
-from core.resource_lifecycle import ResourceLifecycle, ResourceShutdownError
+from core.resource_lifecycle import ResourceLifecycle, ResourceShutdownError, rollback_resources
 from core.device_pairing import DevicePairingService
 from core.income_opportunities import SQLiteIncomeOpportunityStore
 from core.inference_jobs import InferenceJobService
@@ -295,17 +295,7 @@ def build_conversation_runtime(
             rate_limit_bucket_hasher=auth_service.rate_limit_bucket_hash,
             owned_resources=tuple(owned_resources),
         )
-    except Exception:
-        if application is not None:
-            try:
-                application.close()
-            except Exception:
-                pass
-        for resource in reversed(tuple(owned_resources)):
-            close = getattr(resource, "close", None)
-            if callable(close):
-                try:
-                    close()
-                except Exception:
-                    pass
+    except Exception as startup_error:
+        resources = tuple(owned_resources) + ((application,) if application is not None else ())
+        rollback_resources(startup_error, resources)
         raise
