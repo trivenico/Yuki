@@ -19,6 +19,25 @@ def _hosted_specialists():
     )
 
 class ApiLauncherTests(unittest.TestCase):
+    def test_create_app_creates_missing_workspace_components_as_private(self):
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Path(directory) / "private-parent" / "workspace"
+            with patch.object(
+                launcher, "load_config", return_value={"workspace": str(workspace)}
+            ), patch.object(
+                launcher, "BuiltInAuthService", side_effect=RuntimeError("stop after workspace setup")
+            ):
+                with self.assertRaisesRegex(RuntimeError, "stop after workspace setup"):
+                    launcher.create_app()
+
+            self.assertTrue(workspace.is_dir())
+            if os.name == "posix":
+                self.assertEqual(os.stat(workspace).st_mode & 0o777, 0o700)
+                self.assertEqual(os.stat(workspace.parent).st_mode & 0o777, 0o700)
+
     def test_create_app_closes_auth_if_provider_runtime_construction_fails(self):
         import tempfile
         auth = Mock()
