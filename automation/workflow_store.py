@@ -15,7 +15,7 @@ from pathlib import Path
 from core.sqlite_file_security import prepare_private_sqlite_path
 import secrets
 import sqlite3
-from typing import Any
+from typing import Any, Callable
 
 
 class WorkflowStoreError(RuntimeError):
@@ -371,6 +371,7 @@ class WorkflowRunStore:
     def renew_lease(
         self, run_id: str, *, worker_id: str, expected_version: int,
         lease_seconds: int = 60,
+        delegation_fence: Callable[[Any], None] | None = None,
     ) -> WorkflowRun:
         """Renew only the active worker's unexpired lease using compare-and-swap."""
         if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200:
@@ -385,6 +386,8 @@ class WorkflowRunStore:
         lease_generation = secrets.token_urlsafe(24)
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            if delegation_fence is not None:
+                delegation_fence(db)
             row = db.execute(
                 "SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)
             ).fetchone()
@@ -743,6 +746,7 @@ class WorkflowRunStore:
         error_code: str | None = None,
         expected_lease_owner: str | None = None,
         expected_lease_generation: str | None = None,
+        delegation_fence: Callable[[Any], None] | None = None,
     ) -> WorkflowRun:
         """Commit a state transition and its audit event atomically."""
         if to_state not in _STATES:
@@ -767,6 +771,8 @@ class WorkflowRunStore:
         now = _now()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            if delegation_fence is not None:
+                delegation_fence(db)
             row = db.execute("SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)).fetchone()
             if row is None:
                 raise KeyError("workflow run not found.")
@@ -806,6 +812,7 @@ class WorkflowRunStore:
         payload: dict[str, Any], expected_version: int,
         expected_lease_owner: str | None = None,
         expected_lease_generation: str | None = None,
+        delegation_fence: Callable[[Any], None] | None = None,
     ):
         """Atomically append a bounded task event and increment the task version.
 
@@ -825,6 +832,8 @@ class WorkflowRunStore:
         now = _now()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            if delegation_fence is not None:
+                delegation_fence(db)
             row = db.execute("SELECT * FROM workflow_runs WHERE run_id=?", (task_id,)).fetchone()
             if row is None:
                 raise KeyError("task not found.")
