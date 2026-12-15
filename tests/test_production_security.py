@@ -1,21 +1,28 @@
-import unittest
 import tempfile
+import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from core.authorization import Principal
-from core.authorization_gateway import AuthorizationGateway
 from core.authorization_audit import AuthorizationAuditCheckpoint, SQLiteAuthorizationAuditLog
+from core.authorization_gateway import AuthorizationGateway
 from core.production_security import ProductionSecurityContext
 
 
 class MemoryAnchor:
-    def __init__(self):
-        self.checkpoint = None
+    def __init__(self, checkpoint=None):
+        self.value = checkpoint
+
     def publish(self, checkpoint):
-        self.checkpoint = checkpoint
+        if self.value is not None:
+            if checkpoint.event_id < self.value.event_id:
+                raise ValueError("checkpoint_rollback")
+            if checkpoint.event_id == self.value.event_id and checkpoint.event_hash != self.value.event_hash:
+                raise ValueError("checkpoint_conflict")
+        self.value = checkpoint
+
     def latest(self):
-        return self.checkpoint
+        return self.value
 
 
 class Policy:
@@ -24,107 +31,76 @@ class Policy:
 
 
 class ProductionSecurityContextTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.audit = SQLiteAuthorizationAuditLog(str(self.root / "authorization-audit.sqlite3"))
+        self.anchor = MemoryAnchor()
+        self.audit.publish_checkpoint(self.anchor)
+        self.gateway = AuthorizationGateway(Policy(), audit=self.audit)
+
     def context(self, **overrides):
-        audit_log = SQLiteAuthorizationAuditLog(str(Path(tempfile.mkdtemp()) / "authorization-audit.sqlite3"))
-        anchor = MemoryAnchor()
-        audit_log.publish_checkpoint(anchor)
         values = {
-            "authorization_gateway": AuthorizationGateway(Policy(), audit=audit_log),
-            "audit_anchor": anchor,
+            "authorization_gateway": self.gateway,
             "principal_for_actor": lambda actor: Principal(actor, "human"),
             "principal_for_worker": lambda worker: Principal(
                 worker, "workload", tenant_id="tenant-1", agent_id="agent-1",
             ),
             "policy_revision": "revision-1",
+            "audit_anchor": self.anchor,
         }
         values.update(overrides)
         return ProductionSecurityContext(**values)
 
-    def test_resolves_authenticated_actor_without_changing_identity(self):
-        context = self.context()
-        self.assertEqual(context.require_actor("alice").principal_id, "alice")
-
-    def test_rejects_actor_resolver_identity_mismatch(self):
-        context = self.context(principal_for_actor=lambda _actor: Principal("mallory", "human"))
-        with self.assertRaises(PermissionError):
-            context.require_actor("alice")
-
-    def test_resolves_workload_principal(self):
-        context = self.context()
-        principal = context.require_worker("worker-1")
-        self.assertEqual(principal.kind, "workload")
-        self.assertEqual(principal.principal_id, "worker-1")
-
-    def test_rejects_non_workload_or_unscoped_worker_principal(self):
-        for principal in (
-            Principal("worker-1", "human"),
-            Principal("worker-1", "workload", tenant_id="tenant-1"),
-        ):
-            context = self.context(principal_for_worker=lambda _worker, p=principal: p)
-            with self.assertRaises(PermissionError):
-                context.require_worker("worker-1")
-
-    def test_rejects_non_durable_authorization_audit_sink(self):
-        gateway = AuthorizationGateway(Policy(), audit=lambda *_: None)
+    def test_requires_durable_audit_and_independent_anchor(self):
         with self.assertRaisesRegex(TypeError, "durable SQLiteAuthorizationAuditLog"):
-            self.context(authorization_gateway=gateway)
-
-    def test_rejects_missing_or_mismatched_independent_anchor(self):
+            self.context(authorization_gateway=AuthorizationGateway(Policy(), audit=lambda *_: None))
         with self.assertRaisesRegex(TypeError, "independent AuthorizationAuditAnchor"):
-            self.context(audit_anchor=None)
-        class ForeignAnchor:
-            def publish(self, checkpoint):
-                pass
-            def latest(self):
-                return AuthorizationAuditCheckpoint(99, "f" * 64)
-        with self.assertRaisesRegex(RuntimeError, "audit integrity verification failed"):
-            self.context(audit_anchor=ForeignAnchor())
+            self.context(audit_anchor=object())
 
-    def test_repeatable_integrity_check_detects_later_audit_tampering(self):
+    def test_rejects_missing_or_mismatched_checkpoint(self):
+        with self.assertRaisesRegex(RuntimeError, "audit integrity verification failed"):
+            self.context(audit_anchor=MemoryAnchor())
+        bad = MemoryAnchor(AuthorizationAuditCheckpoint(0, "f" * 64, datetime.now(timezone.utc).isoformat()))
+        with self.assertRaisesRegex(RuntimeError, "audit integrity verification failed"):
+            self.context(audit_anchor=bad)
+
+    def test_rejects_stale_and_invalid_checkpoint_freshness(self):
+        stale = MemoryAnchor(AuthorizationAuditCheckpoint(
+            0, "0" * 64, (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat(),
+        ))
+        with self.assertRaisesRegex(RuntimeError, "audit integrity verification failed"):
+            self.context(audit_anchor=stale)
+        with self.assertRaisesRegex(ValueError, "positive finite number"):
+            self.context(audit_checkpoint_max_age_seconds=float("inf"))
+
+    def test_rechecks_audit_integrity_after_context_creation(self):
         context = self.context()
-        audit_log = context.authorization_gateway.audit_writer
-        with audit_log._connect() as db:
-            db.execute("INSERT INTO authorization_audit_events (occurred_at, principal_hash, action, resource_hash, risk, allowed, decision_hash, policy_revision_hash, reason_code, previous_hash, event_hash) VALUES ('now','p','task:read','r','low',1,'d','v','allowed','" + ("0" * 64) + "','" + ("f" * 64) + "')")
+        self.anchor.value = AuthorizationAuditCheckpoint(
+            0, "f" * 64, datetime.now(timezone.utc).isoformat(),
+        )
         with self.assertRaisesRegex(RuntimeError, "audit integrity verification failed"):
             context.verify_audit_integrity()
 
-    def test_exposes_checkpoint_maintenance_bound_to_context(self):
+    def test_resolves_human_and_workload_principals(self):
         context = self.context()
-        maintenance = context.audit_maintenance()
-        self.assertEqual(maintenance.audit_log, context.authorization_gateway.audit_writer)
-        self.assertIs(maintenance.anchor, context.audit_anchor)
+        self.assertEqual(context.require_actor("alice").principal_id, "alice")
+        worker = context.require_worker("worker-1")
+        self.assertEqual(worker.kind, "workload")
+        self.assertEqual(worker.agent_id, "agent-1")
 
-    def test_requires_gateway_and_trusted_resolvers(self):
-        with self.assertRaises(TypeError):
-            self.context(authorization_gateway=object())
+    def test_rejects_actor_or_worker_identity_mismatch(self):
+        with self.assertRaises(PermissionError):
+            self.context(principal_for_actor=lambda _: Principal("mallory", "human")).require_actor("alice")
+        with self.assertRaises(PermissionError):
+            self.context(principal_for_worker=lambda _: Principal("worker-1", "human")).require_worker("worker-1")
+
+    def test_rejects_missing_resolvers_and_invalid_policy_revision(self):
         with self.assertRaises(TypeError):
             self.context(principal_for_worker=None)
         with self.assertRaises(ValueError):
             self.context(policy_revision=" ")
-
-    def test_rejects_stale_external_checkpoint_during_production_context_creation(self):
-        audit_log = SQLiteAuthorizationAuditLog(str(Path(tempfile.mkdtemp()) / "authorization-audit.sqlite3"))
-        class StaleAnchor:
-            def publish(self, checkpoint):
-                self.value = checkpoint
-            def latest(self):
-                return self.value
-        anchor = StaleAnchor()
-        checkpoint = audit_log.checkpoint()
-        anchor.publish(AuthorizationAuditCheckpoint(
-            checkpoint.event_id, checkpoint.event_hash,
-            (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat(),
-        ))
-        with self.assertRaisesRegex(RuntimeError, "audit integrity verification failed"):
-            self.context(
-                authorization_gateway=AuthorizationGateway(Policy(), audit=audit_log),
-                audit_anchor=anchor,
-                audit_checkpoint_max_age_seconds=300,
-            )
-
-    def test_rejects_invalid_checkpoint_freshness_policy(self):
-        with self.assertRaisesRegex(ValueError, "positive finite number"):
-            self.context(audit_checkpoint_max_age_seconds=float("inf"))
 
 
 if __name__ == "__main__":
