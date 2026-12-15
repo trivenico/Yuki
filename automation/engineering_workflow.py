@@ -20,6 +20,7 @@ from automation.approved_workspace_changes import (
 )
 from automation.authorized_read_tools import (
     AuthorizedReadOnlyTools,
+    ToolAuthorizationError,
     ToolPrincipal,
 )
 from automation.specialist_read_tool_adapter import build_read_tool_specialist_handler
@@ -86,7 +87,7 @@ class EngineeringWorkflow:
         ):
             raise PermissionError("engineering principal does not match trusted authority.")
         if "workspace:read" not in principal.permissions:
-            raise PermissionError("workspace read permission is required for inspection.")
+            raise ToolAuthorizationError("workspace read permission is required for inspection.")
         if not isinstance(task, str) or not task.strip() or len(task) > 2000:
             raise ValueError("task must be bounded non-empty text.")
         if not isinstance(test_module, str) or not test_module:
