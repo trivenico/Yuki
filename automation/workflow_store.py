@@ -685,11 +685,11 @@ class WorkflowRunStore:
             if row["state"] != "queued":
                 raise WorkflowTransitionError("only queued workflows can be approved.")
             updated = db.execute("""
-                UPDATE workflow_runs SET approved_by=?, approved_at=?,
+                UPDATE workflow_runs SET approval_id=?, approved_by=?, approved_at=?,
                     approval_digest=request_digest, approved_session_hash=?,
                     updated_at=?, version=version+1
                 WHERE run_id=? AND version=? AND state='queued'
-            """, (actor_id.strip(), now, session_hash, now, run_id, expected_version))
+            """, (approval_id, actor_id.strip(), now, session_hash, now, run_id, expected_version))
             if updated.rowcount != 1:
                 raise WorkflowConflict("workflow run changed concurrently.")
             self._append_task_event_in_transaction(
