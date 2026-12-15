@@ -80,7 +80,7 @@ class YukiConversationAPI:
         self.memory_service = memory_service
         if learning_service is not None and not all(
             callable(getattr(learning_service, name, None))
-            for name in ("get_consent", "set_consent", "summary", "insights", "delete_all")
+            for name in ("get_consent", "set_consent", "record_user_feedback", "summary", "insights", "delete_all")
         ):
             raise TypeError("learning_service must expose consent, summary and deletion operations.")
         self.learning_service = learning_service
@@ -239,6 +239,28 @@ class YukiConversationAPI:
                 except Exception:
                     return await self._respond(send, 503, {"error": "learning_unavailable"})
                 return await self._respond(send, 200, consent)
+
+            if path == "/v1/learning/feedback" and method == "POST":
+                if self.learning_service is None:
+                    return await self._respond(send, 503, {"error": "learning_unavailable"})
+                payload = await self._body(receive)
+                if (set(payload) != {"task_type", "outcome", "rating"}
+                        or not isinstance(payload.get("task_type"), str)
+                        or not isinstance(payload.get("outcome"), str)
+                        or type(payload.get("rating")) is not int
+                        or not 1 <= payload["rating"] <= 5):
+                    return await self._respond(send, 400, {"error": "invalid_structured_feedback"})
+                try:
+                    recorded = await asyncio.to_thread(
+                        self.learning_service.record_user_feedback, user,
+                        task_type=payload["task_type"],
+                        outcome=payload["outcome"], rating=payload["rating"],
+                    )
+                except Exception:
+                    return await self._respond(send, 400, {"error": "invalid_structured_feedback"})
+                if not recorded:
+                    return await self._respond(send, 409, {"error": "learning_consent_required"})
+                return await self._respond(send, 201, {"recorded": True})
 
             if path == "/v1/learning/summary" and method == "GET":
                 if self.learning_service is None:
