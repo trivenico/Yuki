@@ -23,7 +23,7 @@ class KnowledgeSQLiteAuthorizationCallbacks:
     """Fresh-connection callbacks backed by the Knowledge Core authorization tables."""
 
     membership_check: Callable[[str, str, str, str, str], bool]
-    workspace_resolver: Callable[[str], str | None]
+    workspace_resolver: Callable[[Any], str | None]
     authorization_audit: Callable[[dict[str, Any]], None]
     policy_revision_resolver: Callable[[str, str], str]
 
