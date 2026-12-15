@@ -892,7 +892,7 @@ def run_cli(
                 "availability_scope": availability_scope,
                 "status": status,
             }, output_fn)
-            return 0 if status == "ready" else 3
+            return 0 if status in {"ready", "offline_mode_available"} else 3
 
         if args.command == "ask":
             answer, status = _safe_ask(provider, args.prompt)
