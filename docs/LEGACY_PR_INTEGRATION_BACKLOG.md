@@ -704,3 +704,33 @@ A lifecycle review found that three application factories silently discarded res
 - Added a regression test proving failed startup cleanup remains reachable and can be retried successfully.
 
 This preserves cleanup ownership; it does not claim every third-party close implementation is interruption-safe. Exact-head CI is required before treating the change as validated.
+
+
+## Skill execution and discovery reconciliation — historical PRs #288–#298 — 2026-12-15
+
+Reviewed the open historical skill PRs against the current #1585 integration head. These PRs are not a single mergeable stack: several are drafts based on `main`, and the central guarded invocation work is already represented in the current integration branch through the later approved-skill/runtime work. Do not merge or cherry-pick these old branches wholesale.
+
+### Capabilities already present on the current integration head
+
+- `core/guarded_skill_runtime.py` provides bounded, argument-digest-bound one-shot invocation approvals, registry-only dispatch, exact registered-object checking, bounded JSON-safe results, and metadata-only audit callbacks.
+- `core/approved_skill_runtime.py` composes that boundary with persistent manifest-digest approval for non-built-in skills. Revocation, changed registry identity, missing persistent review, and missing fresh invocation approval fail closed.
+- `core/agent.py` routes direct `run_skill` and task-selected skill execution through the same approval-gated path. The permission prompt includes the argument SHA-256 rather than raw argument contents.
+- `core/yuki_application_runtime.py` constructs the registry, private approval store, audit log and approved-skill facade only when the interactive skill surface explicitly opts in. Missing approvers deny execution.
+- `integrated_terminal.py` exposes `/skill` and bounded `/task`; the model-facing conversation runtime remains separately deny-all for implicit tool execution.
+- Installed skill packs are data-only guidance and are not promoted into the trusted built-in instance set. Python plugin discovery remains disabled in production composition because importing candidate code executes with Yuki's process privileges.
+
+### Historical PR disposition
+
+- #295 (central guarded invocation), #296 (agent adapter), and #297 (CLI tool adapter) describe useful interfaces, but their name-only/process-local approval model is superseded by the current argument-bound, persistent-review-aware runtime. Reconcile concepts and tests; do not port their weaker approval implementation.
+- #298 is a useful execution-path audit, not proof of full coverage. Current API conversation tools are deny-all by default; the interactive `/skill` and `/task` paths use `YukiCoreAgent`. Specialist workers and the hosted control plane have separate task/manifest authorization boundaries and must not be treated as direct skill invocation.
+- #288 and #289 propose AST-only candidate scanning and registry lifecycle status. The current `skills/discovery.py` still contains an import-based discovery helper, and the interactive terminal currently exposes only `/skills` listing. The helper is not called by the normal production registry composition, but a dedicated non-importing scan/status command and tests remain a useful, unintegrated capability. Never implement scan/status by importing unknown modules.
+
+### Remaining engineering gates
+
+1. Build AST-only discovery as a separate bounded read-only operation; test that candidate module top-level code is never executed, source bytes and candidate counts are bounded, and parse failures are reported without importing.
+2. Add a read-only `/skills status` view that compares static candidates with the live explicitly configured registry without changing trust or registration state.
+3. Complete a source-wide execution-call-site inventory across CLI, API, planner, specialist worker, MCP and plugin adapters. Keep each surface's distinct owner/session authorization and audit contract; do not route durable worker tasks through an interactive process-local approval token.
+4. Verify approval-store and audit-log lifecycle ownership, migration/recovery behavior, and cross-platform private SQLite semantics under exact-head CI.
+5. Preserve the explicit limitation: registered Python skill code still runs with Yuki's process permissions. Persistent approval and a guarded function call are not OS isolation. External Python skills must remain disabled until a separately validated isolation boundary exists.
+
+The old #288–#298 branches remain unmerged drafts or historical work items. The present branch contains the stronger runtime foundations but does not claim every historical scan/status feature or every possible execution surface has been completed. Keep `main.py` as the import-safe dispatcher; skill composition belongs in the application runtime and skill-owning modules.
