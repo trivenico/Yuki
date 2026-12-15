@@ -932,3 +932,18 @@ The current integration branch now includes the independent audit checkpoint lay
 The external anchor is still a deployment-owned integration. It must provide durable monotonic compare-and-set semantics and independent administration; in-memory test anchors are not production implementations. The stock launcher does not provision the anchor or scheduler. The readiness endpoint verifies audit integrity only, not overall application health.
 
 This update supersedes the earlier historical audit note that #1203–#1207 were absent from the integration branch. It does not supersede other outstanding gaps in the #1177–#1207 authorization chain, especially host trust bootstrap, policy revision pinning at every boundary, independently operated anchor infrastructure, multi-host coordination, and complete entrypoint enforcement.
+
+### Browser, provider and policy-revision PR reconciliation — historical #1190–#1201 — 2026-12-15
+
+A further selective audit reconciled the browser/provider authorization chain with the active integration branch:
+
+- #1190 browser request authorization was missing from the active automation/browser.py despite the HTTPS host allow-list. It is now restored: initial navigation, redirects, scripts, frames, subresources and final URL are reauthorized through the central gateway. The complete normalized URL is represented in policy/audit by a SHA-256 digest to avoid storing query secrets. Regression tests were restored in tests/test_browser_authorization.py.
+- #1191 descriptor-relative authorized read tools and #1192 central authorization before coding-task sandbox creation have their implementation and test files present in the active branch; these are separate enforcement boundaries and must remain deny-by-default when trusted security context is absent.
+- #1193 durable skill worker, #1194 specialist worker and factory, #1195 paired-device inference worker, and #1199 supervised specialist worker recovery have implementation and regression-test files present. Their existence does not mean every hosted entrypoint is production-enabled; deployment and identity prerequisites remain in force.
+- #1196 authorized direct provider adapter is present; missing regression coverage has been restored in tests/test_authorized_provider_agent_adapter.py.
+- #1197's old core/security_composition.py helper was not transplanted: it duplicates an older SQLite audit implementation, creates storage paths without the current private-path helper, and is superseded by the current ProductionSecurityContext, AuthorizationGateway, private SQLite audit log, independent anchor and freshness gate. The strict production web runtime remains the canonical composition root.
+- #1198 production API/CLI/worker strict composition is only partially recovered. Strict web mode currently permits owner-scoped chat and provider selection and explicitly rejects unsupported surfaces; local CLI tools remain deny-all by default. Do not describe all CLI, worker, MCP, specialist or sandbox surfaces as centrally authorized in production.
+- #1200 paired-device inference completion reauthorization is present in the active branch and documented in the inference security audit.
+- #1201 exact policy-revision matching is enforced in strict API composition for both guarded-tool and direct-provider adapters; the missing policy-revision architecture note is restored as docs/WI_5T_POLICY_REVISION_COMPOSITION.md.
+
+This is a selective recovery and test-coverage update, not a blanket declaration that every historical PR is production-integrated. Keep hosted worker and sandbox deployment disabled until all trust bootstrap, authorization, isolation, operational and acceptance gates pass.
