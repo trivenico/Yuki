@@ -301,7 +301,7 @@ class TaskRuntime:
         )
 
     def record_progress(self, *, actor_id: str, task_id: str, expected_version: int,
-                        message: str, percent: int | None = None) -> TaskRecord:
+                        worker_id: str, message: str, percent: int | None = None) -> TaskRecord:
         actor = self._actor(actor_id)
         if not self._allowed(actor, "task:progress", task_id):
             raise PermissionError("task progress update is not authorized.")
@@ -316,7 +316,8 @@ class TaskRuntime:
             raise WorkflowTransitionError("progress can only be recorded for a running task.")
         self.store.append_task_event(task_id, kind="task.progress", actor_id=actor,
                                      payload={"message": message.strip(), "percent": percent},
-                                     expected_version=expected_version)
+                                     expected_version=expected_version,
+                                     expected_lease_owner=worker_id)
         return self._record(self.store.get_for_owner(task_id, owner_id=actor))
 
     def renew_lease(
@@ -338,7 +339,8 @@ class TaskRuntime:
         return self._record(renewed)
 
     def record_artifact(self, *, actor_id: str, task_id: str, expected_version: int,
-                        artifact_type: str, reference: str, metadata: dict[str, Any] | None = None) -> TaskRecord:
+                        worker_id: str, artifact_type: str, reference: str,
+                        metadata: dict[str, Any] | None = None) -> TaskRecord:
         actor = self._actor(actor_id)
         if not self._allowed(actor, "task:artifact", task_id):
             raise PermissionError("task artifact update is not authorized.")
@@ -358,7 +360,8 @@ class TaskRuntime:
         self.store.append_task_event(task_id, kind="task.artifact", actor_id=actor,
                                      payload={"artifact_type": artifact_type, "reference": reference.strip(),
                                               "metadata": metadata},
-                                     expected_version=expected_version)
+                                     expected_version=expected_version,
+                                     expected_lease_owner=worker_id)
         return self._record(self.store.get_for_owner(task_id, owner_id=actor))
 
     def complete(
