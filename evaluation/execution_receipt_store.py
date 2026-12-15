@@ -1,9 +1,10 @@
-"""Durable single-use nonce and immutable receipt ledger.
+"""Partial durable challenge and immutable execution-receipt ledger.
 
-This is a trusted-control-plane persistence primitive. Its public write path
-accepts raw signed bytes and performs Ed25519 verification with constructor-
-pinned operator keys before atomically consuming the nonce and storing a receipt.
-It does not prove that the signed runner observations are truthful.
+Challenge issuance and stored-receipt lookup are implemented. Signed receipt
+acceptance is intentionally unavailable until the separately reviewed
+execution-receipt verifier is supplied. verify_and_record fails closed when
+that verifier is absent. This ledger does not prove that runner observations
+are truthful or independently attest host isolation.
 """
 from __future__ import annotations
 
@@ -70,7 +71,7 @@ class StoredExecutionReceipt:
 
 
 class ExecutionReceiptStore:
-    """Private SQLite ledger with atomic nonce consumption and immutable receipts."""
+    """Private SQLite challenge/receipt ledger; signed acceptance stays disabled without a verifier."""
 
     def __init__(self, database_path: str | Path, *, trusted_runner_keys: dict[str, bytes]):
         if not isinstance(database_path, (str, Path)) or not str(database_path).strip():
