@@ -31,13 +31,15 @@ class AuthorizedProviderAgentAdapter(ProviderAgentAdapter):
         approval_id: str | None = None,
         policy_revision: str | None = None,
     ):
-        super().__init__(provider)
+        self._provider_adapter_source = provider if isinstance(provider, ProviderAgentAdapter) else None
+        super().__init__(provider.provider if self._provider_adapter_source is not None else provider)
         if not isinstance(authorization_gateway, AuthorizationGateway):
             raise TypeError("authorization_gateway must be an AuthorizationGateway")
         if not isinstance(principal, Principal):
             raise TypeError("principal must be a trusted Principal")
-        provider_name = provider_name or type(provider).__name__.lower()
-        model_id = model_id or getattr(provider, "model", None) or "unspecified"
+        active_provider = self.provider
+        provider_name = provider_name or type(active_provider).__name__.lower()
+        model_id = model_id or getattr(active_provider, "model", None) or "unspecified"
         for value, label in ((provider_name, "provider_name"), (model_id, "model_id")):
             if not isinstance(value, str) or not value.strip() or len(value) > 120:
                 raise ValueError(label + " must be non-empty text of at most 120 characters")
@@ -49,6 +51,16 @@ class AuthorizedProviderAgentAdapter(ProviderAgentAdapter):
         self.delegation_id = delegation_id
         self.approval_id = approval_id
         self.policy_revision = policy_revision
+
+    @property
+    def provider(self):
+        """Resolve the current provider from a shared manager adapter when present."""
+        source = getattr(self, "_provider_adapter_source", None)
+        return source.provider if source is not None else self._provider
+
+    @provider.setter
+    def provider(self, value):
+        self._provider = value
 
     def _authorize_invocation(self, messages, tools, tool_choice):
         current_model = getattr(self.provider, "model", self.model_id)
