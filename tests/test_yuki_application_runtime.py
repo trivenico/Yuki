@@ -84,8 +84,8 @@ class YukiApplicationRuntimeTests(unittest.TestCase):
             self.assertIs(kwargs["memory_for_owner"].__self__, runtime.memory_service)
             self.assertIsInstance(runtime.memory_service, OwnerMemoryService)
             self.assertEqual(
-                runtime.memory_service.legacy_path,
-                Path(directory) / "yuki_memory.json",
+                runtime.memory_service.legacy_path.resolve(),
+                (Path(directory) / "yuki_memory.json").resolve(),
             )
             self.assertIsInstance(runtime.memory_consent_store, MemoryConsentStore)
 
