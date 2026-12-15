@@ -18,3 +18,9 @@ Remaining requirements before production enablement:
 - deployment isolation, quotas, resource limits, operational alerts, key rotation runbooks and security review.
 
 The SQLite state backend is intentionally single-host only. The verifier/issuer modules are primitives; they do not by themselves authenticate the host or make remote execution safe. No production workload issuance should be enabled until all requirements above are met.
+
+## Central authorization implementation status — 2026-12-15
+
+A fail-closed `AuthorizationGateway` now evaluates typed requests and requires an audit callback. The gateway is composed into guarded tool dispatch and optionally into TaskRuntime. TaskRuntime resolves an actor to a host-provided Principal and rejects any mismatch between the actor identifier and principal ID. The gateway records decisions before the guarded handler or task mutation proceeds, and audit failure denies the operation.
+
+The audit writer is an injected dependency; current tests use in-memory callbacks. This does not yet satisfy production durable-audit requirements. Central authorization is not yet mandatory across all API, CLI, worker, MCP, coordinator and approval entrypoints. Exact policy-revision pinning and independently anchored audit remain required. Existing compatibility authorization callbacks remain available for local migration and must not be used as proof of production readiness.
