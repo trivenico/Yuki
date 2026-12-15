@@ -117,6 +117,10 @@ def build_parser() -> argparse.ArgumentParser:
     intelligence_commands = intelligence.add_subparsers(dest="intelligence_command", required=True)
     intelligence_commands.add_parser("status", help="Show read-only intelligence, provider and resource status")
 
+    evaluation = sub.add_parser("evaluation", help="Inspect versioned Yuki capability benchmarks")
+    evaluation_commands = evaluation.add_subparsers(dest="evaluation_command", required=True)
+    evaluation_commands.add_parser("catalog", help="List built-in benchmark cases and immutable suite digest without running a model")
+
     learning = sub.add_parser("learning", help="Manage explicit local learning consent and feedback")
     learning_commands = learning.add_subparsers(dest="learning_command", required=True)
     learning_commands.add_parser("status", help="Show learning consent and aggregate-only status")
@@ -468,6 +472,36 @@ def run_cli(
             return 0
         except Exception as exc:
             output_fn(f"Yuki intelligence status failed ({type(exc).__name__}).")
+            return 4
+
+    if args.command == "evaluation" and args.evaluation_command == "catalog":
+        try:
+            from evaluation.builtin_benchmarks import build_builtin_benchmark
+            benchmark = build_builtin_benchmark()
+            _write_json({
+                "read_only": True,
+                "model_requests_performed": False,
+                "tool_execution_enabled": False,
+                "promotion_enabled": False,
+                "suite": {
+                    "benchmark_id": benchmark.benchmark_id,
+                    "version": benchmark.version,
+                    "name": benchmark.name,
+                    "digest": benchmark.digest,
+                    "case_count": len(benchmark.cases),
+                    "cases": [
+                        {"case_id": case.case_id, "task": case.task}
+                        for case in benchmark.cases
+                    ],
+                    "limitations": (
+                        "Keyword-based smoke checks are coarse contract checks, "
+                        "not semantic-quality, safety, AGI, or ASI evidence."
+                    ),
+                },
+            }, output_fn)
+            return 0
+        except Exception as exc:
+            output_fn(f"Yuki evaluation catalog failed ({type(exc).__name__}).")
             return 4
 
     if args.command == "agents" and args.agent_command == "catalog":
