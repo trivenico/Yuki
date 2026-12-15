@@ -879,3 +879,18 @@ Regression coverage checks generation rotation, stale-generation progress reject
 The isolated typed contract layer from historical PR #1177 has been restored as core/authorization.py with regression tests. It provides immutable Principal, AuthorizationRequest and AuthorizationDecision values, a runtime-checkable policy protocol, exact policy-revision matching, and fail-closed evaluation for policy exceptions or malformed results.
 
 This is a data-contract foundation only. It does not authenticate a Principal, establish workload identity, enforce a policy at an execution boundary, provide durable audit, or authorize any tool by itself. It must be composed with the later historical #1178–#1207 enforcement chain before it can be treated as production authorization. Existing deny-by-default tool behavior remains unchanged.
+
+### Workload credential recovery: #1183–#1186 foundations — 2026-12-15
+
+The active integration branch now contains the compatible Ed25519 workload credential foundation recovered from the historical #1183–#1185 chain:
+
+- bounded immutable workload claims and explicit signer, key-resolver, credential-state and verifier protocols;
+- strict compact credential verification using Ed25519, fixed algorithm/type, canonical base64url, duplicate-JSON-member rejection, exact issuer/key resolution, audience/task/lease-generation binding, bounded validity windows, revocation and one-use replay checks;
+- host-injected issuance using an authenticated workload-handle resolver, authoritative active task lease and non-exporting signer contract; token scopes are attenuated to registered workload permissions and expiry is capped by the lease;
+- optional `workload-security` dependency extra for `cryptography`;
+- private SQLite credential revocation/replay state with atomic one-use consumption, revocation check in the same consumption transaction, bounded expiry cleanup, and deterministic connection closure;
+- TaskRuntime can be configured with a verifier and audience. In that mode progress, artifact, lease renewal, completion and failure require a credential bound to the worker subject, task, current lease generation and exact action scope. AgentTaskJournal can obtain a fresh one-use credential from a trusted host provider for each journal mutation.
+
+The historical #1181 OAuth RFC 7662 introspection design was not combined with this chain: it introduces a different trust and transport contract under the same `core/workload_identity.py` module. The later #1183–#1185 Ed25519 design is selected because it directly binds credentials to task and lease generation and has a host-injected signing boundary. Do not implement both competing contracts in one module.
+
+This is not yet end-to-end production worker authentication. The credential-state implementation is a single-host SQLite backend; it is not a multi-host shared replay/revocation service. Revocation can still race after successful verification and before a task mutation because credential state and workflow state are separate databases. Historical #1187–#1207 central gateway, delegation, same-transaction revocation fencing, policy-revision composition and independent durable audit work remain prerequisites. Production composition must require a verifier and trusted issuer/key custody; local compatibility mode still treats worker_id as an asserted lease label, not cryptographic identity. Keep remote/hosted worker execution disabled until the remaining chain and deployment gates are complete.
