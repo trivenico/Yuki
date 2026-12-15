@@ -92,7 +92,13 @@ class SensitiveEndpointRateLimitMiddlewareTests(unittest.TestCase):
                     self.assertEqual((await request("/v1/integrations/oauth/connect"))[0], 204)
                 status, headers = await request("/v1/integrations/oauth/connect")
                 self.assertEqual(status, 429)
-                self.assertIn((b"retry-after", b"60"), headers)
+                retry_after = next(
+                    int(value) for name, value in headers if name == b"retry-after"
+                )
+                # The sliding window expires from the oldest event; time spent
+                # running the test legitimately reduces this value below 60.
+                self.assertGreaterEqual(retry_after, 1)
+                self.assertLessEqual(retry_after, 60)
                 self.assertEqual((await request("/v1/auth/login"))[0], 204)
                 self.assertEqual(calls.count("/v1/integrations/oauth/connect"), 20)
                 self.assertEqual(calls.count("/v1/auth/login"), 1)
