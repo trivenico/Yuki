@@ -6,7 +6,7 @@ This guide covers the current Python-based local MVP. It does not describe Yuki 
 
 - Python 3.10 or newer.
 - A trusted local machine.
-- One supported provider: OpenAI API, local Ollama, or Gemini CLI.
+- One supported provider: OpenAI API, local Ollama, Unsloth/llama.cpp-compatible local inference, or Gemini CLI.
 - For the core CLI, install the repository's declared dependencies. Voice, desktop UI, and other optional integrations have separate extras and system requirements.
 
 From the repository root:
@@ -41,7 +41,7 @@ Use the same virtual-environment Python interpreter for all subsequent commands.
 3. Configure credentials outside source control:
    - OpenAI: set `OPENAI_API_KEY` in the current user's environment or secret manager.
    - Ollama: start Ollama and install the model selected during setup.
-   - Gemini: install and authenticate the supported Gemini CLI.
+   - Unsloth-compatible local inference: run a local OpenAI-compatible model server, choose `unsloth` in setup, provide its served model name, and set `YUKI_LOCAL_OPENAI_API_KEY` in your OS secret manager. The configured endpoint must use a literal loopback IP address.\n   - Gemini: install and authenticate the supported Gemini CLI.
 - Hybrid: install Ollama and its local model. Cloud routing stays off until you explicitly set `YUKI_CLOUD_TASKS`, `YUKI_CLOUD_MODEL`, and the environment variable named by `YUKI_CLOUD_API_KEY_ENV` (default `OPENAI_API_KEY`).
 
 4. Check provider availability, then explicitly verify a live request:
