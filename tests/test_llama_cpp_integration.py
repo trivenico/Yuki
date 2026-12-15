@@ -1,5 +1,6 @@
 import unittest
 from unittest.mock import patch
+from tempfile import TemporaryDirectory
 
 from providers.factory import create_provider
 from providers.llama_cpp import LlamaCppProvider
