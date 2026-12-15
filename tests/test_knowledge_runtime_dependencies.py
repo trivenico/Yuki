@@ -104,7 +104,9 @@ class KnowledgeRuntimeDependencyFactoryTests(unittest.TestCase):
             callbacks = build_sqlite_knowledge_authorization_callbacks(
                 lambda: sqlite3.connect(path)
             )
-            self.assertIsNone(callbacks.workspace_resolver("user-a"))
+            self.assertIsNone(callbacks.workspace_resolver(SimpleNamespace(user_id="user-a")))
+            self.assertIsNone(callbacks.workspace_resolver(SimpleNamespace(user_id="user-a")))
+            self.assertIsNone(callbacks.workspace_resolver(SimpleNamespace(user_id="")))
 
             setup.executemany(
                 "INSERT INTO knowledge_workspace_memberships VALUES (?,?,?,?,?,?)",
@@ -114,21 +116,21 @@ class KnowledgeRuntimeDependencyFactoryTests(unittest.TestCase):
                 ],
             )
             setup.commit()
-            self.assertIsNone(callbacks.workspace_resolver("user-a"))
+            self.assertIsNone(callbacks.workspace_resolver(SimpleNamespace(user_id="user-a")))
 
             setup.execute(
                 "UPDATE knowledge_workspace_memberships SET status='revoked' "
                 "WHERE workspace_id='workspace-b' AND user_id='user-a'"
             )
             setup.commit()
-            self.assertEqual(callbacks.workspace_resolver("user-a"), "workspace-a")
+            self.assertEqual(callbacks.workspace_resolver(SimpleNamespace(user_id="user-a")), "workspace-a")
 
             setup.execute(
                 "UPDATE knowledge_workspace_memberships SET status='revoked' "
                 "WHERE workspace_id='workspace-a' AND user_id='user-a'"
             )
             setup.commit()
-            self.assertIsNone(callbacks.workspace_resolver("user-a"))
+            self.assertIsNone(callbacks.workspace_resolver(SimpleNamespace(user_id="user-a")))
             setup.close()
 
     def test_sqlite_authorization_callbacks_fail_closed_on_connection_factory_error(self):
