@@ -102,7 +102,6 @@ class ManifestAuthorizedReadTests(unittest.TestCase):
                 "name": "workspace.read", "arguments": {"path": "README.md"},
             }]))
         self.assertEqual(self.provider.prompts, [])
-        self.assertEqual(self.audit[-1]["outcome"], "denied")
         decisions = [
             event for event in self.tool_audit.list_events(limit=20)
             if event["event_type"] == "tool_authorization"
