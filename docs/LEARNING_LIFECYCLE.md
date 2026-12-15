@@ -2,14 +2,14 @@
 
 ## Runtime composition
 
-The local worker runtime composes `LearningService` with the durable task
+The local worker runtime composes `OwnerLearningService` with the durable task
 runtime. Completed and failed specialist tasks report only their outcome and
 owner scope after the durable workflow transition commits. Learning failures
 are isolated from task completion: a ledger error cannot reverse or misreport
 a completed task.
 
-The service joins the existing `LearningConsentStore`, `ExperienceStore`,
-and pairwise `PreferenceStore`. Consent defaults off. It stores no prompt,
+The service joins the existing `LearningConsentStore`, owner-scoped `ExperienceStore`,
+and owner-scoped pairwise `PreferenceStore`. Consent defaults off. It stores no prompt,
 response, conversation transcript, task artifact, or credential.
 
 ## Consent and deletion
@@ -17,10 +17,13 @@ response, conversation transcript, task artifact, or credential.
 - Local-learning consent is explicit and owner-scoped.
 - Model-training consent is a separate opt-in and cannot be enabled without
   local-learning consent.
-- Revoking either consent scope erases both learning ledgers. Consent is
+- Revoking either consent scope erases that owner's experience and preference ledgers. Consent is
   persisted as revoked before deletion, so new writes are denied even if
   deletion subsequently fails and requires operator remediation.
-- `learning status` returns aggregate counts only when local learning is on.
+- `python main.py learning status` returns aggregate counts for the local operator.
+- `python main.py learning enable` enables local task-outcome learning only.
+- `python main.py learning training-enable` is a separate opt-in for future reviewed offline training eligibility.
+- `python main.py learning training-disable` or `disable` revokes consent and erases existing records.
 - `learning delete` is a separate destructive operation requiring confirmation.
 
 ## Training boundary
@@ -35,8 +38,9 @@ cards, and rollback.
 ## Current limitations
 
 The current specialist task outcome integration categorizes outcomes under
-`other` and `specialist_task`; task-family and strategy attribution should be
+`workflow` and `task_runtime_v1`; task-family and strategy attribution should be
 added only when a trusted, bounded task contract supplies those identifiers.
 Hosted API learning integration remains a separate authenticated-owner
 composition task. Local CLI consent currently applies to the local operator
-scope only.
+scope only. Preference comparisons are available through the owner-scoped
+service API but are not yet collected by a chat feedback UI.
