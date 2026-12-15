@@ -67,6 +67,36 @@ class LlamaCppIntegrationTests(unittest.TestCase):
         self.assertEqual(result["status"], "needs_setup")
         self.assertFalse(result["verified"])
 
+    def test_config_loads_llama_cpp_model_and_endpoint(self):
+        from pathlib import Path
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "config.yaml"
+            path.write_text(
+                "provider: llama_cpp\\nllama_cpp_model: served-model\\n"
+                "llama_cpp_base_url: http://127.0.0.1:9090/v1\\n"
+                "workspace: ./workspace\\n",
+                encoding="utf-8",
+            )
+            with patch.dict("os.environ", {}, clear=True):
+                config = load_config(path=path)
+        self.assertEqual(config["provider"], "llama_cpp")
+        self.assertEqual(config["llama_cpp_model"], "served-model")
+        self.assertEqual(config["llama_cpp_base_url"], "http://127.0.0.1:9090/v1")
+
+    def test_config_rejects_remote_llama_cpp_endpoint(self):
+        from pathlib import Path
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "config.yaml"
+            path.write_text(
+                "provider: llama_cpp\\nllama_cpp_model: served-model\\n"
+                "llama_cpp_base_url: http://example.com:8080/v1\\n"
+                "workspace: ./workspace\\n",
+                encoding="utf-8",
+            )
+            with patch.dict("os.environ", {}, clear=True):
+                with self.assertRaisesRegex(RuntimeError, "literal loopback IP"):
+                    load_config(path=path)
+
     def test_config_requires_model_when_selected(self):
         with patch.dict("os.environ", {"YUKI_PROVIDER": "llama_cpp"}, clear=True):
             with self.assertRaisesRegex(RuntimeError, "llama_cpp_model"):
