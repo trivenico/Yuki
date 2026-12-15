@@ -64,6 +64,7 @@ class TaskRecord:
     lease_owner: str | None
     lease_expires_at: str | None
     approval_id: str | None = None
+    lease_generation: str | None = None
 
 
 class TaskRuntime:
@@ -344,7 +345,7 @@ class TaskRuntime:
     def _record(run: WorkflowRun) -> TaskRecord:
         return TaskRecord(run.run_id, run.workflow_name, run.state, run.definition, run.result,
                           run.error_code, run.version, run.attempts, run.created_at, run.updated_at,
-                          run.lease_owner, run.lease_expires_at, run.approval_id)
+                          run.lease_owner, run.lease_expires_at, run.approval_id, run.lease_generation)
 
     def is_authorized(self, *, actor_id: str, action: str, resource_id: str = "") -> bool:
         """Expose a fail-closed permission check for host-controlled runtime actions."""
@@ -492,7 +493,7 @@ class TaskRuntime:
             task_id, after_sequence=after_sequence, limit=limit,
         )
 
-    def record_progress(self, *, actor_id: str, task_id: str, expected_version: int,
+    def record_progress(self, *, actor_id: str, task_id: str, expected_version: int, expected_lease_generation: str | None = None,
                         worker_id: str, message: str, percent: int | None = None,
                         workload_credential: str | None = None) -> TaskRecord:
         actor = self._actor(actor_id)
@@ -507,6 +508,8 @@ class TaskRuntime:
             raise KeyError("task not found.")
         if run.state != "running":
             raise WorkflowTransitionError("progress can only be recorded for a running task.")
+        if not expected_lease_generation or run.lease_generation != expected_lease_generation:
+            raise WorkflowConflict("worker lease generation changed; reload the claimed lease.")
         lease_generation, delegation_fence = self._verify_worker_credential(
             run, worker_id, workload_credential, "task:progress"
         )
@@ -514,14 +517,14 @@ class TaskRuntime:
                                      payload={"message": message.strip(), "percent": percent},
                                      expected_version=expected_version,
                                      expected_lease_owner=worker_id,
-                                     expected_lease_generation=lease_generation,
+                                     expected_lease_generation=expected_lease_generation,
                                      delegation_fence=delegation_fence)
         return self._record(self.store.get_for_owner(task_id, owner_id=actor))
 
     def renew_lease(
         self, *, actor_id: str, task_id: str, worker_id: str,
-        expected_version: int, lease_seconds: int = 60,
-        workload_credential: str | None = None,
+        expected_version: int, expected_lease_generation: str | None = None,
+        lease_seconds: int = 60, workload_credential: str | None = None,
     ) -> TaskRecord:
         """Renew the current worker lease with authorization and compare-and-swap."""
         actor = self._actor(actor_id)
@@ -542,12 +545,12 @@ class TaskRuntime:
         renewed = self.store.renew_lease(
             task_id, worker_id=worker_id.strip(),
             expected_version=expected_version, lease_seconds=lease_seconds,
-            expected_lease_generation=lease_generation,
+            expected_lease_generation=expected_lease_generation,
             delegation_fence=delegation_fence,
         )
         return self._record(renewed)
 
-    def record_artifact(self, *, actor_id: str, task_id: str, expected_version: int,
+    def record_artifact(self, *, actor_id: str, task_id: str, expected_version: int, expected_lease_generation: str | None = None,
                         worker_id: str, artifact_type: str, reference: str,
                         metadata: dict[str, Any] | None = None,
                         workload_credential: str | None = None) -> TaskRecord:
@@ -567,6 +570,8 @@ class TaskRuntime:
             raise KeyError("task not found.")
         if run.state != "running":
             raise WorkflowTransitionError("artifacts can only be attached to a running task.")
+        if not expected_lease_generation or run.lease_generation != expected_lease_generation:
+            raise WorkflowConflict("worker lease generation changed; reload the claimed lease.")
         lease_generation, delegation_fence = self._verify_worker_credential(
             run, worker_id, workload_credential, "task:artifact"
         )
@@ -575,13 +580,14 @@ class TaskRuntime:
                                               "metadata": metadata},
                                      expected_version=expected_version,
                                      expected_lease_owner=worker_id,
-                                     expected_lease_generation=lease_generation,
+                                     expected_lease_generation=expected_lease_generation,
                                      delegation_fence=delegation_fence)
         return self._record(self.store.get_for_owner(task_id, owner_id=actor))
 
     def complete(
         self, *, actor_id: str, task_id: str, expected_version: int,
         worker_id: str, result: dict[str, Any] | list[Any],
+        expected_lease_generation: str | None = None,
         learning_owner_id: str | None = None,
         workload_credential: str | None = None,
     ) -> TaskRecord:
@@ -600,6 +606,8 @@ class TaskRuntime:
             raise WorkflowTransitionError("only the current worker may complete a running task.")
         if not run.lease_expires_at or datetime.fromisoformat(run.lease_expires_at) < datetime.now(timezone.utc):
             raise WorkflowConflict("expired lease cannot complete task.")
+        if not expected_lease_generation or run.lease_generation != expected_lease_generation:
+            raise WorkflowConflict("worker lease generation changed; reload the claimed lease.")
         lease_generation, delegation_fence = self._verify_worker_credential(
             run, worker_id, workload_credential, "task:complete"
         )
@@ -608,7 +616,7 @@ class TaskRuntime:
             result=result, event_kind="task.completed", actor_id=actor,
             event_payload={"state_version": expected_version + 1},
             expected_lease_owner=worker_id,
-            expected_lease_generation=lease_generation,
+            expected_lease_generation=expected_lease_generation,
             delegation_fence=delegation_fence,
         )
         if learning_owner is not None:
@@ -617,7 +625,8 @@ class TaskRuntime:
 
     def fail(
         self, *, actor_id: str, task_id: str, expected_version: int,
-        worker_id: str, error_code: str, learning_owner_id: str | None = None,
+        worker_id: str, error_code: str, expected_lease_generation: str | None = None,
+        learning_owner_id: str | None = None,
         workload_credential: str | None = None,
     ) -> TaskRecord:
         actor = self._actor(actor_id)
@@ -635,6 +644,8 @@ class TaskRuntime:
             raise WorkflowTransitionError("only the current worker may fail a running task.")
         if not run.lease_expires_at or datetime.fromisoformat(run.lease_expires_at) < datetime.now(timezone.utc):
             raise WorkflowConflict("expired lease cannot fail task.")
+        if not expected_lease_generation or run.lease_generation != expected_lease_generation:
+            raise WorkflowConflict("worker lease generation changed; reload the claimed lease.")
         lease_generation, delegation_fence = self._verify_worker_credential(
             run, worker_id, workload_credential, "task:fail"
         )
