@@ -58,7 +58,8 @@ class LearningConsentStore:
             data = json.loads(raw)
         except (json.JSONDecodeError, RecursionError) as exc:
             raise LearningConsentError("learning_consent_invalid") from exc
-        if (not isinstance(data, dict) or data.get("schema_version") != _SCHEMA_VERSION
+        if (not isinstance(data, dict) or type(data.get("schema_version")) is not int
+                or data.get("schema_version") != _SCHEMA_VERSION
                 or not isinstance(data.get("owners"), dict)):
             raise LearningConsentError("learning_consent_invalid")
         if len(data["owners"]) > 100_000:
