@@ -1387,5 +1387,75 @@ class YukiCliTests(unittest.TestCase):
             self.assertEqual(parsed.skill_id, "example.skill")
 
 
+    def test_learning_cli_exposes_consent_lifecycle(self):
+        parser = build_parser()
+        choices = parser._subparsers._group_actions[0].choices
+        learning = choices["learning"]._subparsers._group_actions[0].choices
+        self.assertEqual(set(learning), {
+            "status", "enable", "training-enable", "training-disable", "disable", "delete",
+        })
+
+    def test_learning_status_is_read_only_and_does_not_initialize_provider(self):
+        with tempfile.TemporaryDirectory() as workspace:
+            output = []
+            code = run_cli(
+                ["learning", "status"],
+                config_loader=lambda: {"workspace": workspace},
+                provider_factory=lambda *_args, **_kwargs: (_ for _ in ()).throw(
+                    AssertionError("learning status must not initialize a provider")
+                ),
+                output_fn=output.append,
+            )
+            self.assertEqual(code, 0)
+            payload = json.loads(output[0])
+            self.assertFalse(payload["consent"]["local_learning"])
+            self.assertFalse(payload["trains_models"])
+
+    def test_learning_enable_requires_confirmation_and_training_is_separate(self):
+        with tempfile.TemporaryDirectory() as workspace:
+            output = []
+            code = run_cli(
+                ["learning", "enable"],
+                config_loader=lambda: {"workspace": workspace},
+                input_fn=lambda _prompt: "yes",
+                output_fn=output.append,
+            )
+            self.assertEqual(code, 0)
+            consent = json.loads(output[0])["consent"]
+            self.assertTrue(consent["local_learning"])
+            self.assertFalse(consent["model_training"])
+
+            output.clear()
+            code = run_cli(
+                ["learning", "training-enable"],
+                config_loader=lambda: {"workspace": workspace},
+                input_fn=lambda _prompt: "yes",
+                output_fn=output.append,
+            )
+            self.assertEqual(code, 0)
+            self.assertTrue(json.loads(output[0])["consent"]["model_training"])
+
+    def test_learning_revocation_erases_collected_signals(self):
+        from automation.local_worker_runtime import LOCAL_OPERATOR_ACTOR
+        from learning.service import OwnerLearningService
+
+        with tempfile.TemporaryDirectory() as workspace:
+            service = OwnerLearningService(Path(workspace) / "learning")
+            service.set_consent(
+                LOCAL_OPERATOR_ACTOR, local_learning=True,
+                model_training=False, confirm=True,
+            )
+            service.record_task_outcome(LOCAL_OPERATOR_ACTOR, "success")
+            output = []
+            code = run_cli(
+                ["learning", "disable"],
+                config_loader=lambda: {"workspace": workspace},
+                input_fn=lambda _prompt: "yes",
+                output_fn=output.append,
+            )
+            self.assertEqual(code, 0)
+            self.assertFalse(service.get_consent(LOCAL_OPERATOR_ACTOR)["local_learning"])
+            self.assertEqual(service.summary(LOCAL_OPERATOR_ACTOR)["total"], 0)
+
 if __name__ == "__main__":
     unittest.main()
