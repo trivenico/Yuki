@@ -106,3 +106,19 @@ The canonical CLI documents these explicit lifecycle operations:
 
 These commands do not ingest files or enable model-facing search. Search remains
 disabled until all hosted trust dependencies above are supplied and tested.
+
+
+## Additional historical capability recovery audit — 2026-12-15
+
+The following older PRs were checked against their GitHub metadata and descriptions. A closed PR is not automatically merged; only entries with a merge timestamp are treated as merged foundations. The descriptions are scope evidence, not proof that a capability is wired into the current canonical runtime.
+
+| Capability family | Historical PR evidence | Recovery decision |
+|---|---|---|
+| Desktop voice input/output | #1012 (explicit local microphone capture) merged; #1017 (bounded TTS playback hardening) merged; #1019–#1023 (consent-gated speech output, profile-aware TTS and optional Kokoro adapter) mixed; #1028 (openWakeWord session foundation) merged | Preserve explicit per-session microphone and spoken-reply controls. Do not claim always-listening or a trained wake-word model. Recheck desktop integration, optional dependency packaging and hardware acceptance on the final release commit. #1043 is architecture-only voice cloning, not a cloning backend. |
+| Yuki-Core model research | #792 (artifact registry), #793 (from-scratch training prototype), #795 (Safetensors checkpoint format), and #797 (local inference loader) are closed without merge timestamps | Treat these as research branches, not production inference. Reconcile artifact verification and safe serialization first; do not advertise Yuki-Core as the production conversation model. The PR descriptions explicitly lack production model-quality evidence, signed release manifests and complete inference hardening. |
+| Portable runtime | #820 (portable bundle assembler) and #790 (launcher preflight) are closed without merge timestamps; #1008 native desktop bundles merged with cross-platform CI evidence | Recover portable packaging only after inspecting exact diffs and current packaging contracts. Do not claim zero-install/external-drive portability from the closed draft branches. Use #1008 as evidence for the native desktop bundle path, not as proof of a complete portable Python runtime. |
+| Desktop security dashboard | #1034 reusable passive panel merged; #1038/#1039 integration PRs closed without merge timestamps | Panel foundation exists, but dashboard-to-session integration must be checked against the current desktop runtime before exposing it. Monitoring remains opt-in and read-only; no automated remediation is implied. |
+
+### Required historical PR review protocol
+
+For every closed-but-unmerged candidate, fetch the complete patch and changed-file list, identify its original base and dependency chain, compare the files with current main and the active integration lineage, then port only still-missing behavior with focused tests. In particular, the Yuki-Core and portable-runtime PRs must not be treated as release-ready merely because their code or documentation exists on a branch. The older PR search is a targeted recovery audit, not an exhaustive review of every historical PR in the repository.
