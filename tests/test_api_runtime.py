@@ -75,6 +75,7 @@ class ConversationRuntimeTests(unittest.TestCase):
                         owned_resources=(resource,),
                     )
             self.assertIs(caught.exception, startup_error)
+            self.assertTrue(getattr(startup_error, "yuki_owned_resources_rolled_back", False))
             self.assertEqual(resource.calls, 1)
             lifecycle = getattr(startup_error, "yuki_cleanup_lifecycle", None)
             self.assertIsNotNone(lifecycle)
