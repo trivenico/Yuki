@@ -873,3 +873,9 @@ A focused portion of the historical workload-credential chain has now been recon
 Task progress and artifact appends compare the captured generation inside the existing BEGIN IMMEDIATE transaction. Task completion/failure terminal transitions now also recheck exact worker owner, active expiry, and captured generation in that transaction before clearing the lease and appending the terminal audit event. This prevents an older execution from continuing to mutate a task after renewal, even if the same worker_id is reused.
 
 Regression coverage checks generation rotation, stale-generation progress rejection, and stale-generation completion rejection. This is a lease fencing primitive only: it does not authenticate the worker, issue or verify signed credentials, enforce delegation scopes, or replace the historical #1181–#1187 identity and authorization composition chain. Do not enable remote/hosted workers on the strength of this change alone.
+
+### Typed authorization contracts from historical #1177 — 2026-12-15
+
+The isolated typed contract layer from historical PR #1177 has been restored as core/authorization.py with regression tests. It provides immutable Principal, AuthorizationRequest and AuthorizationDecision values, a runtime-checkable policy protocol, exact policy-revision matching, and fail-closed evaluation for policy exceptions or malformed results.
+
+This is a data-contract foundation only. It does not authenticate a Principal, establish workload identity, enforce a policy at an execution boundary, provide durable audit, or authorize any tool by itself. It must be composed with the later historical #1178–#1207 enforcement chain before it can be treated as production authorization. Existing deny-by-default tool behavior remains unchanged.
