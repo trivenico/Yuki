@@ -53,7 +53,7 @@ class LlamaCppIntegrationTests(unittest.TestCase):
         provider._request = lambda *_args, **_kwargs: {"choices": [{
             "message": {"content": "", "tool_calls": [{
                 "id": "call-1", "type": "function",
-                "function": {"name": "echo", "arguments": "{\\"value\\":\\"hello\\"}"},
+                "function": {"name": "echo", "arguments": '{"value":"hello"}'},
             }]},
             "finish_reason": "tool_calls",
         }]}
