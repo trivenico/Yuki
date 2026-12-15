@@ -312,5 +312,91 @@ class YukiCliTests(unittest.TestCase):
         self.assertNotIn("secret payload", output[0])
 
 
+    def test_doctor_includes_provider_setup_without_live_request(self):
+        output = []
+        code = run_cli(
+            ["doctor"],
+            config_loader=lambda: {"provider": "openai", "openai_model": "gpt-4.1-mini"},
+            readiness_builder=lambda: FakeReport(),
+            provider_readiness_builder=lambda _config: {
+                "provider": "openai", "status": "needs_setup", "verified": False,
+                "detail": "Set OPENAI_API_KEY and select an OpenAI model.",
+            },
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 0)
+        report = json.loads(output[0])
+        self.assertEqual(report["provider"]["provider"], "openai")
+        self.assertEqual(report["provider"]["status"], "needs_setup")
+        self.assertFalse(report["provider"]["verified"])
+        self.assertEqual(report["readiness_gate"]["mode"], "informational")
+
+    def test_doctor_strict_fails_when_provider_needs_setup(self):
+        output = []
+        code = run_cli(
+            ["doctor", "--strict"],
+            config_loader=lambda: {"provider": "openai"},
+            readiness_builder=lambda: FakeReport(),
+            provider_readiness_builder=lambda _config: {
+                "provider": "openai", "status": "needs_setup", "verified": False,
+                "detail": "Provider credentials are missing.",
+            },
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 2)
+        report = json.loads(output[0])
+        self.assertEqual(report["readiness_gate"]["mode"], "strict")
+        self.assertFalse(report["readiness_gate"]["passed"])
+        self.assertEqual(report["readiness_gate"]["blocking_reasons"], ["provider_setup_required"])
+
+    def test_doctor_informational_mode_does_not_fail_for_missing_provider_setup(self):
+        output = []
+        code = run_cli(
+            ["doctor"],
+            config_loader=lambda: {"provider": "openai"},
+            readiness_builder=lambda: FakeReport(),
+            provider_readiness_builder=lambda _config: {
+                "provider": "openai", "status": "needs_setup", "verified": False,
+                "detail": "Provider credentials are missing.",
+            },
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 0)
+        self.assertTrue(json.loads(output[0])["readiness_gate"]["passed"])
+
+    def test_doctor_returns_nonzero_for_invalid_provider_configuration(self):
+        output = []
+        code = run_cli(
+            ["doctor"],
+            config_loader=lambda: {"provider": "unsupported"},
+            readiness_builder=lambda: FakeReport(),
+            provider_readiness_builder=lambda _config: {
+                "provider": "unsupported", "status": "invalid_configuration",
+                "verified": False, "detail": "The selected provider is not supported.",
+            },
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 2)
+        self.assertEqual(json.loads(output[0])["provider"]["status"], "invalid_configuration")
+
+    def test_doctor_reports_configuration_error_without_exposing_details(self):
+        output = []
+        code = run_cli(
+            ["doctor"],
+            config_loader=lambda: (_ for _ in ()).throw(RuntimeError("private config details")),
+            readiness_builder=lambda: FakeReport(),
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 2)
+        report = json.loads(output[0])
+        self.assertEqual(report["provider"]["status"], "configuration_error")
+        self.assertNotIn("private config details", output[0])
+
+    def test_doctor_parser_exposes_strict_flag(self):
+        args = build_parser().parse_args(["doctor", "--strict"])
+        self.assertTrue(args.strict)
+
+
+
 if __name__ == "__main__":
     unittest.main()
