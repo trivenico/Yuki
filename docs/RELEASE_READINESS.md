@@ -96,3 +96,9 @@ Desktop now injects the same owner-learning service into its task runtime and ex
 ### Local memory convergence — 14 December 2026
 
 The canonical local Brain runtime and interactive terminal now use the same AES-GCM owner-memory service as the hosted API. The CLI's former global plaintext yuki_memory.json is migrated on first explicit memory access into a hashed owner namespace; migration preserves the original until encrypted read-back verifies. Memory keyring access is lazy, so a host without Secret Service can still start with memory disabled, but memory actions fail closed rather than falling back to plaintext. The owner-memory CI workflow now includes the local application runtime and terminal composition tests.
+
+### Runtime rollback hardening — 15 December 2026
+
+The local Brain composition now explicitly stops an already-created worker supervisor before closing its borrowed provider if later Brain/application-wrapper construction fails. Regression tests assert worker-before-provider cleanup for both planner composition and outer runtime-wrapper failures. The persistent CLI chat builder also preserves the original agent-loop startup exception when provider cleanup itself fails; a regression test covers this double-failure path.
+
+These changes are committed on `integration/approval-bound-sandbox-execution-foundation`. They are lifecycle correctness improvements, not proof of production readiness. The new exact-head quality/security workflows have been triggered; results are pending. A previous full quality-gates matrix was superseded/cancelled by subsequent commits and must not be counted as green. The integration PR remains draft and unmerged.
