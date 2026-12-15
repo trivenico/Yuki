@@ -812,3 +812,13 @@ asserts that research material still reaches only the local provider. This close
 the specialist-handler path, not every provider path in the repository. A full
 call-site audit, exact-head CI, and DLP/consent architecture review remain
 required before any privacy-hardening claim.
+
+
+The hosted specialist composition adds an important proxy boundary: its selected
+provider proxy now forwards `generate_classified` when available and otherwise
+uses only the provider's default `generate` method. It never exposes or invokes
+legacy `generate_for`. This prevents the proxy from accidentally erasing the
+classified-routing contract and falling back to a cloud-allowlisted `general`
+task. A hosted-runtime regression test configures both `general` and all
+specialist roles as cloud-allowlisted and verifies specialist content remains
+local.
