@@ -113,6 +113,10 @@ def build_parser() -> argparse.ArgumentParser:
     catalog_commands = catalog.add_subparsers(dest="catalog_command", required=True)
     catalog_commands.add_parser("list", help="List all bounded specialist profiles")
 
+    intelligence = sub.add_parser("intelligence", help="Inspect model-independent intelligence foundations")
+    intelligence_commands = intelligence.add_subparsers(dest="intelligence_command", required=True)
+    intelligence_commands.add_parser("status", help="Show read-only intelligence, provider and resource status")
+
     auth = sub.add_parser("auth", help="Manage the local Yuki owner account")
     auth_commands = auth.add_subparsers(dest="auth_command", required=True)
     auth_commands.add_parser("bootstrap-admin", help="Create the first local administrator account")
@@ -377,6 +381,16 @@ def run_cli(
     password_input: Callable[[str], str] | None = None,
 ) -> int:
     args = build_parser().parse_args(argv)
+
+    if args.command == "intelligence" and args.intelligence_command == "status":
+        try:
+            from intelligence.status import build_intelligence_status
+            config = config_loader()
+            _write_json(build_intelligence_status(config), output_fn)
+            return 0
+        except Exception as exc:
+            output_fn(f"Yuki intelligence status failed ({type(exc).__name__}).")
+            return 4
 
     if args.command == "agents" and args.agent_command == "catalog":
         try:
