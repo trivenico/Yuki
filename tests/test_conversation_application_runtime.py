@@ -91,11 +91,7 @@ class ConversationApplicationRuntimeTests(unittest.TestCase):
         dependency = Flaky("dependency")
         startup_error = RuntimeError("conversation construction failed")
         with self.assertRaisesRegex(RuntimeError, "conversation construction failed") as caught:
-            build_conversation_application_runtime(
-                {}, agent_loop=_agent_loop(),
-                store_factory=lambda config: store,
-                owned_resources=(dependency,),
-            ) if False else self._build_with_failure(store, dependency, startup_error)
+            self._build_with_failure(store, dependency, startup_error)
         self.assertIs(caught.exception, startup_error)
         lifecycle = getattr(startup_error, "yuki_cleanup_lifecycle", None)
         self.assertIsNotNone(lifecycle)
