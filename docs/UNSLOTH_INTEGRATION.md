@@ -74,3 +74,19 @@ Knowledge Core and consent-aware learning do not authorize training on all store
 - Hugging Face TRL integration: https://huggingface.co/docs/trl/unsloth_integration
 
 This proposal is not evidence that Unsloth has been installed, integrated, benchmarked or security-reviewed in Yuki.
+
+
+## Implemented provider slice (15 December 2026)
+
+Yuki now has an opt-in `unsloth` provider selection backed by `providers/local_openai_compatible.py`. It reuses the shared OpenAI-compatible chat/tool-call/streaming protocol implementation while applying a separate endpoint validator that accepts only literal loopback IP addresses (HTTP or HTTPS). It rejects hostnames, non-loopback addresses, URL credentials, query strings and fragments. This intentionally avoids weakening the cloud adapter's HTTPS and trusted-host policy.
+
+Configuration:
+
+```yaml
+provider: unsloth
+unsloth_model: your-served-model-id
+# Optional; defaults to http://127.0.0.1:30000/v1
+unsloth_base_url: http://127.0.0.1:30000/v1
+```
+
+Set `YUKI_UNSLOTH_MODEL` / `YUKI_UNSLOTH_BASE_URL` to override those values. If the local server requires bearer authentication, set `YUKI_LOCAL_OPENAI_API_KEY` through the deployment secret manager. No model server or GPU package is installed by Yuki, and this provider does not perform training. It is not enabled by default and does not fall back to cloud. The provider factory tests cover selection, explicit model configuration, missing credentials, and endpoint rejection. These changes are awaiting exact-head CI results; they are not yet release-certified.
