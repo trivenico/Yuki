@@ -61,7 +61,7 @@ Unsloth's public repository and documentation describe a local model workspace w
 
 ## Current Yuki boundary
 
-Yuki already has a shared provider runtime and an Ollama adapter, so the safest first step is provider interoperability rather than adding Unsloth to requirements.txt. The current provider factory selects OpenAI, Ollama, Gemini CLI or hybrid. Its cloud-compatible adapter intentionally requires trusted HTTPS hosts; do not weaken that boundary to permit arbitrary local HTTP. A distinct local adapter should enforce loopback-only HTTP.
+Yuki already has a shared provider runtime and an Ollama adapter, so the safest first step is provider interoperability rather than adding Unsloth to requirements.txt. The current provider factory selects OpenAI, Ollama, a loopback-only llama.cpp adapter, Gemini CLI, Unsloth-compatible local inference, or hybrid. Its cloud-compatible adapter intentionally requires trusted HTTPS hosts; do not weaken that boundary to permit arbitrary local HTTP. A distinct local adapter should enforce loopback-only HTTP.
 
 Knowledge Core and consent-aware learning do not authorize training on all stored data. Retrieval (RAG) and fine-tuning solve different problems: keep changing/private facts in authorized retrieval; use fine-tuning for stable behavior and task-format improvements.
 
