@@ -20,7 +20,7 @@ def build_provider_readiness(
         raise TypeError("config must be a mapping")
     env = os.environ if environ is None else environ
     provider = str(config.get("provider", "openai")).strip().lower()
-    if provider not in {"openai", "ollama", "unsloth", "gemini", "hybrid"}:
+    if provider not in {"offline", "openai", "ollama", "unsloth", "gemini", "hybrid"}:
         return {
             "provider": provider or "unknown",
             "status": "invalid_configuration",
@@ -28,7 +28,10 @@ def build_provider_readiness(
             "detail": "The selected provider is not supported.",
         }
 
-    if provider == "openai":
+    if provider == "offline":
+        ready = True
+        detail = "Deterministic model-free mode is available; it does not provide generative AI reasoning or network inference."
+    elif provider == "openai":
         key_present = bool(str(env.get("OPENAI_API_KEY", "")).strip())
         model = str(env.get("YUKI_OPENAI_MODEL", config.get("openai_model", ""))).strip()
         ready = key_present and bool(model)
