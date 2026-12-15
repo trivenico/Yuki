@@ -69,7 +69,7 @@ class TestWorkloadTaskBinding:
         )
 
     def progress(self, token=None):
-        return runtime.record_progress(
+        return self.runtime.record_progress(
             actor_id="supervisor", task_id=self.task.task_id,
             worker_id="worker-a", expected_version=self.claimed.version, expected_lease_generation=self.claimed.lease_generation,
             message="working", workload_credential=token,
@@ -93,7 +93,7 @@ class TestWorkloadTaskBinding:
 
     def test_lease_renewal_rotates_generation_and_rejects_old_credential(self):
         old_generation = self.claimed.lease_generation
-        renewed = runtime.renew_lease(
+        renewed = self.runtime.renew_lease(
             actor_id="supervisor", task_id=self.task.task_id, worker_id="worker-a",
             expected_version=self.claimed.version, expected_lease_generation=self.claimed.lease_generation,
             workload_credential=self.token("task:lease:renew"),
@@ -101,7 +101,7 @@ class TestWorkloadTaskBinding:
         assert renewed.lease_generation
         assert renewed.lease_generation != old_generation
         with pytest.raises(PermissionError, match="workload credential rejected"):
-            runtime.record_progress(
+            self.runtime.record_progress(
                 actor_id="supervisor", task_id=self.task.task_id, worker_id="worker-a",
                 expected_version=renewed.version, expected_lease_generation=renewed.lease_generation, message="stale token",
                 workload_credential=self.token("task:progress", generation=old_generation),
@@ -111,7 +111,7 @@ class TestWorkloadTaskBinding:
         assert current.worker_id == "worker-a"
 
     def test_completion_uses_lease_generation_fence(self):
-        completed = runtime.complete(
+        completed = self.runtime.complete(
             actor_id="supervisor", task_id=self.task.task_id,
             expected_version=self.claimed.version, expected_lease_generation=self.claimed.lease_generation, worker_id="worker-a",
             result={"ok": True}, workload_credential=self.token("task:complete"),
@@ -158,7 +158,7 @@ class TestWorkloadTaskBinding:
                 (delegation.delegation_id,),
             ).fetchone()[0]
         with pytest.raises(Exception, match="version changed"):
-            runtime.record_progress(
+            self.runtime.record_progress(
                 actor_id="supervisor", task_id=self.task.task_id,
                 worker_id="worker-a", expected_version=self.claimed.version + 1, expected_lease_generation=self.claimed.lease_generation,
                 message="stale write",
@@ -203,6 +203,7 @@ class TestWorkloadTaskBinding:
             strict.record_progress(
                 actor_id="supervisor", task_id=self.task.task_id,
                 worker_id="worker-a", expected_version=self.claimed.version,
+                expected_lease_generation=self.claimed.lease_generation,
                 message="working", workload_credential=self.token(),
             )
 
