@@ -955,3 +955,11 @@ The active branch now restores the independent `AuthorizationAuditAnchor` protoc
 `ProductionSecurityContext` now requires an independent anchor and validates the durable local audit chain and checkpoint freshness during construction. It exposes repeatable `verify_audit_integrity()`. Strict API runtimes expose `GET /health/ready`, returning 200 only when audit integrity is valid and 503 with a generic response when the checkpoint is unavailable, stale or mismatched. The response is no-store.
 
 The protocol cannot prove an injected anchor is truly independent. Production must provide a separately administered durable service with monotonic publication, separate credentials/retention, external scheduling, alerting and operator-controlled initial checkpoint provisioning. In-memory anchors are test fixtures only. Readiness covers audit integrity, not the entire application.
+
+### Claim-time lease-generation fencing for task mutations — 2026-12-15
+
+A cross-platform CI failure exposed that task mutations derived the expected lease generation from the latest database row rather than from the worker's original claim. That made a replaced generation invisible to an old worker that still held the worker ID.
+
+The task API now returns the opaque lease generation on its internal TaskRecord and requires callers to submit the generation captured at claim time for progress, artifact, completion, failure and lease renewal. WorkflowStore rechecks the exact generation in the same SQLite write transaction as each mutation. AgentTaskJournal pins the generation at construction and refreshes it only after a successful lease renewal. SpecialistWorker carries the rotating generation through heartbeat renewal and final completion/failure. Missing or stale generation fails closed. This is a fencing token, not cryptographic worker authentication; trusted workload credentials and host identity remain separate requirements.
+
+Regression coverage now exercises stale generations across progress, artifacts, failure, renewal and completion. The API remains local/single-host SQLite; do not treat this as distributed lease coordination.
