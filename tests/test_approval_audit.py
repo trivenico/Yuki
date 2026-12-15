@@ -12,16 +12,16 @@ class SQLiteApprovalAuditLogTests(unittest.TestCase):
             path = str(Path(tmp) / "audit.sqlite3")
             first = SQLiteApprovalAuditLog(path)
             first.append(
-                event_type="requested",
-                pending_id="pending-1",
+                event_type="discovery",
+                pending_id="scan-1",
                 actor="owner",
                 skill_id="notes.write",
             )
             second = SQLiteApprovalAuditLog(path)
             events = second.list_events()
             self.assertEqual(len(events), 1)
-            self.assertEqual(events[0]["event_type"], "requested")
-            self.assertEqual(events[0]["pending_id_hash"], SQLiteApprovalAuditLog._digest("pending-1"))
+            self.assertEqual(events[0]["event_type"], "discovery")
+            self.assertEqual(events[0]["pending_id_hash"], SQLiteApprovalAuditLog._digest("scan-1"))
             self.assertNotIn("pending_id", events[0])
             self.assertNotIn("arguments", events[0])
             self.assertNotIn("action", events[0])
