@@ -5,10 +5,19 @@ from learning.insight_engine import LearningInsightError, analyze_experience_sum
 
 
 def summary(groups):
+    outcomes = ("success", "partial", "failure", "user_corrected")
+    normalized = {
+        task_type: {name: values.get(name, 0) for name in outcomes}
+        for task_type, values in groups.items()
+    }
+    by_outcome = {
+        name: sum(values[name] for values in normalized.values())
+        for name in outcomes
+    }
     return {
-        "total": sum(sum(values.values()) for values in groups.values()),
-        "by_outcome": {},
-        "by_task_type": groups,
+        "total": sum(by_outcome.values()),
+        "by_outcome": by_outcome,
+        "by_task_type": normalized,
         "training_eligible_signals": 0,
         "contains_conversation_content": False,
     }
@@ -55,6 +64,24 @@ class LearningInsightTests(unittest.TestCase):
             }))
         with self.assertRaises(LearningInsightError):
             analyze_experience_summary(summary({}), failure_threshold=2)
+
+
+    def test_inconsistent_aggregate_totals_fail_closed(self):
+        evidence = summary({"coding": {"success": 3, "failure": 2}})
+        evidence["total"] += 1
+        with self.assertRaises(LearningInsightError):
+            analyze_experience_summary(evidence)
+
+        evidence = summary({"coding": {"success": 3, "failure": 2}})
+        evidence["by_outcome"]["failure"] = 1
+        with self.assertRaises(LearningInsightError):
+            analyze_experience_summary(evidence)
+
+    def test_unknown_outcome_fields_are_rejected(self):
+        evidence = summary({"coding": {"success": 3, "failure": 2}})
+        evidence["by_task_type"]["coding"]["unexpected"] = 4
+        with self.assertRaises(LearningInsightError):
+            analyze_experience_summary(evidence)
 
     def test_output_is_sorted_by_failure_rate_then_task_type(self):
         result = analyze_experience_summary(summary({
