@@ -18,3 +18,7 @@ Strict production security now requires a host-supplied independent Authorizatio
 The host must operate AuthorizationAuditCheckpointPublisher as a separately supervised scheduled job, with an independently administered, durable monotonic compare-and-set anchor. The in-memory anchor used in tests is not a production implementation. The default freshness budget is 300 seconds.
 
 Strict API runtimes expose GET /health/ready. It re-verifies audit integrity and checkpoint freshness on every request, returns 200 only for a valid audit state, and otherwise returns a generic 503 without leaking exception details. This is an audit-integrity readiness signal only; deployment must separately check policy, identity, storage, provider and external anchor health.
+
+## Scheduled audit maintenance
+
+The deployment scheduler should invoke `production_security.audit_maintenance().run_once()` on a monitored interval. The bounded job verifies the local chain and current external checkpoint before publishing, publishes only a newer head, then verifies the result. Exceptions must fail the scheduled job and trigger alerting; do not mark the cycle healthy when the anchor is unavailable. Anchor adapters must durably enforce monotonic event IDs, reject conflicting hashes for an existing event ID, and make identical checkpoint publication idempotent. Initial anchor provisioning remains a separate operator-controlled step.
