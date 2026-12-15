@@ -1,0 +1,159 @@
+"""Opt-in pairwise preference signals for offline evaluation.
+
+Only bounded task/strategy identifiers are stored. Prompts, responses, files,
+conversation text, and credentials are never accepted by this API. This is a
+preference-data ledger, not an RLHF trainer and never updates model weights.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import stat
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from core.json_file_store import atomic_write_json, file_lock
+
+_SCHEMA_VERSION = 1
+_MAX_RECORDS = 5_000
+_TASK_TYPES = frozenset({
+    "coding", "research", "writing", "planning", "file_management",
+    "question_answering", "workflow", "other",
+})
+_CRITERIA = frozenset({
+    "accuracy", "clarity", "completeness", "privacy", "speed", "other",
+})
+_STRATEGY_ID = re.compile(r"^[a-z][a-z0-9_.-]{0,63}$")
+
+
+class PreferenceStoreError(ValueError):
+    """Invalid preference data or store state."""
+
+
+class PreferenceStore:
+    """Cross-process-safe local ledger for explicitly consented comparisons."""
+
+    def __init__(self, path: str | Path):
+        self.path = Path(path).expanduser()
+
+    def _validate_path(self) -> None:
+        if self.path.is_symlink():
+            raise PreferenceStoreError("preference store must not be a symlink")
+        try:
+            info = self.path.lstat()
+        except FileNotFoundError:
+            return
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise PreferenceStoreError("preference store must be a regular single-link file")
+        if os.name == "posix":
+            os.chmod(self.path, 0o600)
+
+    def _load_unlocked(self) -> dict[str, Any]:
+        self._validate_path()
+        try:
+            raw = self.path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return {"schema_version": _SCHEMA_VERSION, "records": []}
+        except OSError as exc:
+            raise PreferenceStoreError("preference store could not be read") from exc
+        if len(raw.encode("utf-8")) > 2_000_000:
+            raise PreferenceStoreError("preference store exceeds its size limit")
+        try:
+            data = json.loads(raw)
+        except (json.JSONDecodeError, RecursionError) as exc:
+            raise PreferenceStoreError("preference store contains invalid JSON") from exc
+        if (not isinstance(data, dict) or data.get("schema_version") != _SCHEMA_VERSION
+                or not isinstance(data.get("records"), list)
+                or len(data["records"]) > _MAX_RECORDS):
+            raise PreferenceStoreError("preference store schema is invalid")
+        return data
+
+    @staticmethod
+    def _strategy(value: str, field: str) -> str:
+        if not isinstance(value, str) or not _STRATEGY_ID.fullmatch(value):
+            raise PreferenceStoreError(f"{field} must be a safe strategy identifier")
+        return value
+
+    def record(
+        self, *, task_type: str, preferred_strategy: str,
+        rejected_strategy: str, allow_local_learning: bool,
+        allow_model_training: bool = False, criterion: str = "other",
+    ) -> bool:
+        """Store one comparison only when local-learning consent is explicit.
+
+        Model-training eligibility requires a second explicit consent. It is
+        metadata for a future reviewed export pipeline, not permission to train.
+        """
+        if type(allow_local_learning) is not bool:
+            raise PreferenceStoreError("allow_local_learning must be boolean")
+        if not allow_local_learning:
+            return False
+        if type(allow_model_training) is not bool:
+            raise PreferenceStoreError("allow_model_training must be boolean")
+        if task_type not in _TASK_TYPES:
+            raise PreferenceStoreError("unsupported task type")
+        if criterion not in _CRITERIA:
+            raise PreferenceStoreError("unsupported comparison criterion")
+        preferred = self._strategy(preferred_strategy, "preferred_strategy")
+        rejected = self._strategy(rejected_strategy, "rejected_strategy")
+        if preferred == rejected:
+            raise PreferenceStoreError("preferred and rejected strategies must differ")
+        record = {
+            "task_type": task_type,
+            "preferred_strategy": preferred,
+            "rejected_strategy": rejected,
+            "criterion": criterion,
+            "model_training_eligible": allow_model_training,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        with file_lock(self.path):
+            self._validate_path()
+            data = self._load_unlocked()
+            if len(data["records"]) >= _MAX_RECORDS:
+                raise PreferenceStoreError("preference record limit reached")
+            data["records"].append(record)
+            atomic_write_json(self.path, data)
+        return True
+
+    def summary(self) -> dict[str, Any]:
+        """Return aggregate counts only; never expose raw comparison records."""
+        with file_lock(self.path):
+            records = self._load_unlocked()["records"]
+        by_task_type: dict[str, int] = {}
+        wins: dict[str, int] = {}
+        eligible = 0
+        expected = {
+            "task_type", "preferred_strategy", "rejected_strategy",
+            "criterion", "model_training_eligible", "created_at",
+        }
+        for item in records:
+            if (not isinstance(item, dict) or set(item) != expected
+                    or item.get("task_type") not in _TASK_TYPES
+                    or item.get("criterion") not in _CRITERIA
+                    or type(item.get("model_training_eligible")) is not bool
+                    or not isinstance(item.get("created_at"), str)
+                    or not item["created_at"] or len(item["created_at"]) > 64):
+                raise PreferenceStoreError("preference record is malformed")
+            preferred = self._strategy(item.get("preferred_strategy"), "preferred_strategy")
+            rejected = self._strategy(item.get("rejected_strategy"), "rejected_strategy")
+            if preferred == rejected:
+                raise PreferenceStoreError("preference record contains identical strategies")
+            by_task_type[item["task_type"]] = by_task_type.get(item["task_type"], 0) + 1
+            wins[preferred] = wins.get(preferred, 0) + 1
+            eligible += item["model_training_eligible"] is True
+        return {
+            "total_comparisons": len(records),
+            "by_task_type": dict(sorted(by_task_type.items())),
+            "preferred_strategy_counts": dict(sorted(wins.items())),
+            "training_eligible_comparisons": eligible,
+            "contains_conversation_content": False,
+            "trains_models": False,
+        }
+
+    def delete_all(self) -> None:
+        """Erase all local preference records; call when consent is revoked."""
+        with file_lock(self.path):
+            self._validate_path()
+            atomic_write_json(self.path, {"schema_version": _SCHEMA_VERSION, "records": []})
