@@ -92,9 +92,9 @@ class PreferenceStore:
             return False
         if type(allow_model_training) is not bool:
             raise PreferenceStoreError("allow_model_training must be boolean")
-        if task_type not in _TASK_TYPES:
+        if not isinstance(task_type, str) or task_type not in _TASK_TYPES:
             raise PreferenceStoreError("unsupported task type")
-        if criterion not in _CRITERIA:
+        if not isinstance(criterion, str) or criterion not in _CRITERIA:
             raise PreferenceStoreError("unsupported comparison criterion")
         preferred = self._strategy(preferred_strategy, "preferred_strategy")
         rejected = self._strategy(rejected_strategy, "rejected_strategy")
