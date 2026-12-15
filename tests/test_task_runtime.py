@@ -15,7 +15,7 @@ class TaskRuntimeTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.store = WorkflowRunStore(str(Path(self.tmp.name) / "tasks.sqlite3"))
         self.grants = {"task:create", "task:read", "task:progress", "task:artifact",
-                       "task:complete", "task:fail", "task:cancel", "task:retry", "task:list", "task:approve"}
+                       "task:complete", "task:fail", "task:cancel", "task:retry", "task:list", "task:approve", "task:lease:renew"}
         self.runtime = TaskRuntime(
             self.store,
             authorize=lambda actor, action, task: (actor == "alice" and action in self.grants) or (actor == "supervisor" and action == "task:recover"),
@@ -293,6 +293,27 @@ class TaskRuntimeTests(unittest.TestCase):
                 message="stale generation",
             )
         self.assertEqual(self.store.get(progress_task.task_id).version, progress_claim.version)
+        with self.assertRaises(WorkflowConflict):
+            self.runtime.record_artifact(
+                actor_id="alice", task_id=progress_task.task_id,
+                expected_version=progress_claim.version,
+                expected_lease_generation=progress_claim.lease_generation,
+                worker_id="worker-a", artifact_type="report", reference="artifact://stale",
+            )
+        with self.assertRaises(WorkflowConflict):
+            self.runtime.fail(
+                actor_id="alice", task_id=progress_task.task_id,
+                expected_version=progress_claim.version,
+                expected_lease_generation=progress_claim.lease_generation,
+                worker_id="worker-a", error_code="stale_worker",
+            )
+        with self.assertRaises(WorkflowConflict):
+            self.runtime.renew_lease(
+                actor_id="alice", task_id=progress_task.task_id,
+                expected_version=progress_claim.version,
+                expected_lease_generation=progress_claim.lease_generation,
+                worker_id="worker-a",
+            )
 
         complete_task = self.create("stale-generation-completion")
         complete_claim = self.claim(complete_task)
