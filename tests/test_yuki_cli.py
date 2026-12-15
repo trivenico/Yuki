@@ -1457,5 +1457,41 @@ class YukiCliTests(unittest.TestCase):
             self.assertFalse(service.get_consent(LOCAL_OPERATOR_ACTOR)["local_learning"])
             self.assertEqual(service.summary(LOCAL_OPERATOR_ACTOR)["total"], 0)
 
+    def test_evaluation_catalog_is_exposed_and_read_only(self):
+        parser = build_parser()
+        choices = parser._subparsers._group_actions[0].choices
+        evaluation_choices = choices["evaluation"]._subparsers._group_actions[0].choices
+        self.assertIn("catalog", evaluation_choices)
+
+        output = []
+        code = run_cli(["evaluation", "catalog"], output_fn=output.append)
+        self.assertEqual(code, 0)
+        report = json.loads(output[0])
+        self.assertTrue(report["read_only"])
+        self.assertFalse(report["model_requests_performed"])
+        self.assertFalse(report["tool_execution_enabled"])
+        self.assertFalse(report["promotion_enabled"])
+        self.assertEqual(report["suite"]["benchmark_id"], "yuki-core-smoke")
+        self.assertEqual(report["suite"]["case_count"], 8)
+        self.assertEqual(len(report["suite"]["digest"]), 64)
+        self.assertIn("not semantic-quality", report["suite"]["limitations"])
+
+    def test_evaluation_catalog_does_not_load_provider_configuration(self):
+        output = []
+        code = run_cli(
+            ["evaluation", "catalog"],
+            config_loader=lambda: (_ for _ in ()).throw(
+                AssertionError("catalog must not load provider configuration")
+            ),
+            provider_factory=lambda *_args, **_kwargs: (_ for _ in ()).throw(
+                AssertionError("catalog must not initialize a provider")
+            ),
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 0)
+        self.assertTrue(json.loads(output[0])["read_only"])
+
+
+
 if __name__ == "__main__":
     unittest.main()
