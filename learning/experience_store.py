@@ -132,6 +132,8 @@ class ExperienceStore:
         by_outcome = {name: 0 for name in sorted(_OUTCOMES)}
         by_task_type: dict[str, dict[str, int]] = {}
         training_eligible = 0
+        rating_distribution = {str(value): 0 for value in range(1, 6)}
+        rating_sum = 0
         expected_fields = {
             "task_type", "outcome", "strategy_id", "user_rating",
             "model_training_eligible", "created_at",
@@ -151,6 +153,9 @@ class ExperienceStore:
                 type(rating) is not int or not 1 <= rating <= 5
             ):
                 raise ExperienceStoreError("experience record rating is malformed")
+            if rating is not None:
+                rating_distribution[str(rating)] += 1
+                rating_sum += rating
             by_outcome[item["outcome"]] += 1
             task_counts = by_task_type.setdefault(
                 item["task_type"], {name: 0 for name in sorted(_OUTCOMES)}
@@ -162,6 +167,14 @@ class ExperienceStore:
             "by_outcome": by_outcome,
             "by_task_type": by_task_type,
             "training_eligible_signals": training_eligible,
+            "human_feedback": {
+                "rating_count": sum(rating_distribution.values()),
+                "average_rating": (
+                    round(rating_sum / sum(rating_distribution.values()), 2)
+                    if rating_sum else None
+                ),
+                "rating_distribution": rating_distribution,
+            },
             "contains_conversation_content": False,
         }
 
