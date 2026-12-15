@@ -651,3 +651,16 @@ PR #1364's resource-aware provider profiles and llama.cpp/offline provider addit
 
 
 Local memory convergence follow-up: `core/yuki_application_runtime.py` now composes the same encrypted `OwnerMemoryService` for the canonical local Brain/conversation runtime. `integrated_terminal.py` no longer opens the legacy global plaintext `yuki_memory.json`; its vector-memory commands use a lazy owner-bound encrypted store facade. On first memory access, the service migrates the legacy single-owner CLI file into the owner-hash namespace, verifies authenticated read-back, then removes plaintext. Keyring access is lazy, so Yuki can start with memory disabled on hosts without Secret Service; the first explicit memory action fails closed rather than falling back to plaintext. Tests cover local runtime composition and legacy migration.
+
+
+## Resource-aware startup and deterministic offline recovery — historical PR #1364 — 2026-12-15
+
+Selectively recovered the resource-profile and deterministic offline-provider foundation from PR #1364. The PR remains open and was not merged wholesale.
+
+- Added `core/resource_profile.py` with conservative Micro/Lite/Standard/Workstation/Unknown profiles, physical RAM detection, and finite Linux cgroup v1/v2 limits.
+- Added `providers/offline.py`, an explicitly selected deterministic provider that makes no network requests, loads no model and never proposes tools. It is intentionally limited and is not represented as generative AI.
+- Wired `provider: offline` through config validation, provider factory, first-run setup, provider readiness and CLI help.
+- Added a central provider-factory guard that blocks host-local Ollama, Unsloth and hybrid model construction when memory detection is unknown or the Micro profile disallows model loading. Explicit remote Ollama endpoints are not incorrectly constrained by the local host's RAM profile.
+- Exposed the resource profile in `yuki doctor` readiness output and added unit coverage for profiles, cgroup limits, offline provider behavior and provider-factory gates.
+
+The profile is a conservative admission hint, not an OS-enforced memory limit. It does not yet bound all process memory, detect every nested cgroup layout, or measure current available memory. It does not replace runtime-level resource limits or measured model-fit benchmarks. The separate llama.cpp adapter from PR #1364 was not imported because Yuki now has a separately validated loopback-only OpenAI-compatible local adapter; Bonsai-specific model-format compatibility and resource-budget features remain unintegrated.
