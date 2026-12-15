@@ -26,6 +26,15 @@ class ProviderFactoryTests(unittest.TestCase):
                 tools=[{"type": "function", "function": {"name": "shell"}}],
             )
 
+    def test_offline_provider_bounds_prompts_and_validates_transcripts(self):
+        provider = create_provider({"provider": "offline"}, environ={})
+        with self.assertRaisesRegex(ValueError, "offline limit"):
+            provider.generate("x" * 20_001)
+        with self.assertRaisesRegex(ValueError, "role or content"):
+            provider.generate_chat(
+                messages=[{"role": [], "content": "hello"}], tools=[],
+            )
+
     def test_low_resource_profile_blocks_local_model_providers(self):
         micro = lambda: build_resource_profile(512 * 1024 ** 2)
         unknown = lambda: ResourceProfile("unknown", None, False, 0, 512, 1, False, "test")
