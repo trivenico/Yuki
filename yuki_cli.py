@@ -32,7 +32,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     doctor = sub.add_parser("doctor", help="Report local runtime and selected-provider setup readiness")
     doctor.add_argument("--strict", action="store_true", help="Return non-zero when the selected provider is not configured")
-    sub.add_parser("setup", help="Choose deterministic offline mode, OpenAI, Ollama, Unsloth-compatible local inference, Gemini CLI, or explicit Hybrid routing")
+    sub.add_parser("setup", help="Choose deterministic offline mode, OpenAI, Ollama, Unsloth-compatible local inference, loopback llama.cpp, Gemini CLI, or explicit Hybrid routing")
     sub.add_parser("provider-status", help="Check the configured provider")
     sub.add_parser("provider-test", help="Verify a live provider request or report deterministic offline availability")
 
