@@ -311,6 +311,7 @@ class SpecialistTaskWorker:
         owner_id_provider: Callable[[], str | None] | None = None,
         lease_seconds: int = 60,
         heartbeat_interval_seconds: float | None = None,
+        workload_credential_provider: Callable[[str, str, str], str] | None = None,
     ):
         if not isinstance(runtime, TaskRuntime):
             raise TypeError("runtime must be a TaskRuntime.")
@@ -324,6 +325,12 @@ class SpecialistTaskWorker:
             raise TypeError("activation_registry must be an AgentActivationRegistry")
         if owner_id_provider is not None and not callable(owner_id_provider):
             raise TypeError("owner_id_provider must be callable.")
+        if workload_credential_provider is not None and not callable(workload_credential_provider):
+            raise TypeError("workload_credential_provider must be callable.")
+        if runtime.workload_credential_verifier is not None and workload_credential_provider is None:
+            raise ValueError("authenticated_worker_requires_credential_provider")
+        if workload_credential_provider is not None and runtime.workload_credential_verifier is None:
+            raise ValueError("credential_provider_requires_workload_verifier")
         if type(lease_seconds) is not int or not 5 <= lease_seconds <= 3600:
             raise ValueError("lease_seconds must be an integer from 5 to 3600.")
         if heartbeat_interval_seconds is None:
@@ -346,6 +353,7 @@ class SpecialistTaskWorker:
         self.handlers = validated
         self.activation_registry = activation_registry
         self.owner_id_provider = owner_id_provider
+        self.workload_credential_provider = workload_credential_provider
         self.lease_seconds = lease_seconds
         self.heartbeat_interval_seconds = float(heartbeat_interval_seconds)
 
@@ -396,6 +404,17 @@ class SpecialistTaskWorker:
                 future.result()
         return tuple(results)
 
+    def _workload_credential(self, action: str, task_id: str) -> str | None:
+        if self.workload_credential_provider is None:
+            return None
+        try:
+            credential = self.workload_credential_provider(action, task_id, self.worker_id)
+        except Exception:
+            raise PermissionError("workload credential could not be issued.") from None
+        if not isinstance(credential, str) or not credential:
+            raise PermissionError("workload credential provider returned no credential.")
+        return credential
+
     def run_once(self, *, task_ids: tuple[str, ...] | None = None) -> TaskRecord | None:
         """Claim one eligible task, optionally restricted to a supervisor-owned task set."""
         owner_id = None
@@ -423,6 +442,7 @@ class SpecialistTaskWorker:
                 actor_id=self.service_actor_id, task_id=claimed.run_id,
                 expected_version=claimed.version, worker_id=self.worker_id,
                 expected_lease_generation=claimed.lease_generation,
+                workload_credential=self._workload_credential("task:fail", claimed.run_id),
                 error_code=("agent_activation_required" if self.activation_registry is not None else "unknown_specialist"),
                 learning_owner_id=owner_id,
             )
@@ -441,6 +461,7 @@ class SpecialistTaskWorker:
                             actor_id=self.service_actor_id, task_id=claimed.run_id,
                             worker_id=self.worker_id, expected_version=heartbeat_version[0],
                             expected_lease_generation=heartbeat_generation[0],
+                            workload_credential=self._workload_credential("task:lease:renew", claimed.run_id),
                             lease_seconds=self.lease_seconds,
                         )
                         heartbeat_version[0] = renewed.version
@@ -482,6 +503,7 @@ class SpecialistTaskWorker:
                 actor_id=self.service_actor_id, task_id=claimed.run_id,
                 expected_version=current.version, worker_id=self.worker_id,
                 expected_lease_generation=heartbeat_generation[0],
+                workload_credential=self._workload_credential("task:complete", claimed.run_id),
                 result=envelope, learning_owner_id=owner_id,
             )
         except Exception:
@@ -496,6 +518,7 @@ class SpecialistTaskWorker:
                 actor_id=self.service_actor_id, task_id=claimed.run_id,
                 expected_version=current.version, worker_id=self.worker_id,
                 expected_lease_generation=heartbeat_generation[0],
+                workload_credential=self._workload_credential("task:fail", claimed.run_id),
                 error_code="specialist_handler_failed",
                 learning_owner_id=owner_id,
             )
