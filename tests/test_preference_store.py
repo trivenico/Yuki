@@ -1,0 +1,85 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from learning.preference_store import PreferenceStore, PreferenceStoreError
+
+
+class PreferenceStoreTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.path = Path(self.temp.name) / "preferences.json"
+        self.store = PreferenceStore(self.path)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_records_minimal_pairwise_signal_only_with_consent(self):
+        self.assertFalse(self.store.record(
+            task_type="coding", preferred_strategy="plan_then_code",
+            rejected_strategy="direct_code", allow_local_learning=False,
+        ))
+        self.assertEqual(self.store.summary()["total_comparisons"], 0)
+        self.assertTrue(self.store.record(
+            task_type="coding", preferred_strategy="plan_then_code",
+            rejected_strategy="direct_code", allow_local_learning=True,
+            allow_model_training=True, criterion="accuracy",
+        ))
+        summary = self.store.summary()
+        self.assertEqual(summary["total_comparisons"], 1)
+        self.assertEqual(summary["preferred_strategy_counts"], {"plan_then_code": 1})
+        self.assertEqual(summary["training_eligible_comparisons"], 1)
+        self.assertFalse(summary["trains_models"])
+        raw = json.loads(self.path.read_text(encoding="utf-8"))
+        self.assertNotIn("prompt", raw["records"][0])
+        self.assertNotIn("response", raw["records"][0])
+
+    def test_model_training_consent_is_separate_and_defaults_off(self):
+        self.store.record(
+            task_type="writing", preferred_strategy="outline_first",
+            rejected_strategy="freeform", allow_local_learning=True,
+        )
+        self.assertEqual(self.store.summary()["training_eligible_comparisons"], 0)
+
+    def test_rejects_invalid_or_identical_strategy_ids(self):
+        base = {
+            "task_type": "coding", "preferred_strategy": "same",
+            "rejected_strategy": "same", "allow_local_learning": True,
+        }
+        with self.assertRaises(PreferenceStoreError):
+            self.store.record(**base)
+        base["preferred_strategy"] = "../unsafe"
+        with self.assertRaises(PreferenceStoreError):
+            self.store.record(**base)
+
+    def test_rejects_invalid_consent_and_categories(self):
+        args = {
+            "task_type": "coding", "preferred_strategy": "a",
+            "rejected_strategy": "b", "allow_local_learning": 1,
+        }
+        with self.assertRaises(PreferenceStoreError):
+            self.store.record(**args)
+        args["allow_local_learning"] = True
+        args["criterion"] = "arbitrary"
+        with self.assertRaises(PreferenceStoreError):
+            self.store.record(**args)
+
+    def test_delete_all_erases_comparisons(self):
+        self.store.record(
+            task_type="research", preferred_strategy="cite_sources",
+            rejected_strategy="uncited", allow_local_learning=True,
+        )
+        self.store.delete_all()
+        self.assertEqual(self.store.summary()["total_comparisons"], 0)
+
+    def test_rejects_symlink_store(self):
+        target = Path(self.temp.name) / "target.json"
+        target.write_text('{"schema_version":1,"records":[]}', encoding="utf-8")
+        self.path.symlink_to(target)
+        with self.assertRaises(PreferenceStoreError):
+            self.store.summary()
+
+
+if __name__ == "__main__":
+    unittest.main()
