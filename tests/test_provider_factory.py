@@ -67,6 +67,40 @@ class ProviderFactoryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "provider must be one of"):
             create_provider({"provider": "automatic-cloud-fallback"})
 
+    def test_unsloth_provider_uses_loopback_only_openai_compatible_adapter(self):
+        from providers.local_openai_compatible import LocalOpenAICompatibleProvider
+        provider = create_provider(
+            {"provider": "unsloth", "unsloth_model": "local-model"},
+            environ={"YUKI_LOCAL_OPENAI_API_KEY": "local-secret"},
+        )
+        self.assertIsInstance(provider, LocalOpenAICompatibleProvider)
+        self.assertEqual(provider.model, "local-model")
+        self.assertEqual(provider.base_url, "http://127.0.0.1:30000/v1")
+        self.assertTrue(provider.is_available())
+
+    def test_unsloth_provider_rejects_non_loopback_endpoints(self):
+        from providers.local_openai_compatible import LocalOpenAICompatibleProvider
+        for endpoint in (
+            "http://192.168.1.10:30000/v1",
+            "http://localhost:30000/v1",
+            "https://example.com/v1",
+            "http://127.0.0.1:30000/v1?token=secret",
+            "http://user:pass@127.0.0.1:30000/v1",
+        ):
+            with self.subTest(endpoint=endpoint):
+                with self.assertRaises(ValueError):
+                    LocalOpenAICompatibleProvider("local-model", base_url=endpoint, environ={})
+
+    def test_unsloth_provider_requires_explicit_model_and_optional_auth_is_not_assumed(self):
+        from providers.local_openai_compatible import LocalOpenAICompatibleProvider
+        with self.assertRaises(ValueError):
+            create_provider({"provider": "unsloth"}, environ={})
+        provider = create_provider(
+            {"provider": "unsloth", "unsloth_model": "local-model"},
+            environ={},
+        )
+        self.assertFalse(provider.is_available())
+
 
 if __name__ == "__main__":
     unittest.main()
