@@ -268,10 +268,7 @@ def main():
                         f"Static skill {scan_kind}: {len(report.candidates)} candidate module(s)."
                     )
                     for candidate in report.candidates:
-                        print(
-                            f"- {candidate.module}: {', '.join(candidate.class_names)} "
-                            f"(execute={candidate.has_execute_method})"
-                        )
+                        print(f"- {candidate.module}: {', '.join(candidate.class_names)}")
                     print("Registered skill names (separate from static module candidates):")
                     for name in registered:
                         print(f"- {name}")
