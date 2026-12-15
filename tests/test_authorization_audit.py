@@ -1,10 +1,11 @@
 import sqlite3
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from core.authorization import AuthorizationDecision, AuthorizationRequest, Principal
-from core.authorization_audit import SQLiteAuthorizationAuditLog
+from core.authorization_audit import AuthorizationAuditCheckpointPublisher, SQLiteAuthorizationAuditLog
 
 
 class SQLiteAuthorizationAuditLogTests(unittest.TestCase):
@@ -49,6 +50,54 @@ class SQLiteAuthorizationAuditLogTests(unittest.TestCase):
                 db.execute("UPDATE authorization_audit_events SET reason_code='tampered'")
             self.assertFalse(audit.verify_chain())
 
+
+    def test_independent_checkpoint_detects_truncation_and_rewritten_history(self):
+        class MemoryAnchor:
+            def __init__(self):
+                self.value = None
+            def publish(self, checkpoint):
+                if self.value is not None and checkpoint.event_id < self.value.event_id:
+                    raise ValueError("checkpoint_rollback")
+                self.value = checkpoint
+            def latest(self):
+                return self.value
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / "authorization.sqlite3")
+            audit = SQLiteAuthorizationAuditLog(path)
+            request = AuthorizationRequest(Principal("worker", "workload"), "task:read", "task:one")
+            decision = AuthorizationDecision(True, "decision-1", "revision-1", "allowed")
+            audit(request, decision)
+            anchor = MemoryAnchor()
+            checkpoint = audit.publish_checkpoint(anchor)
+            self.assertEqual(checkpoint.event_id, 1)
+            self.assertTrue(audit.verify_anchor(anchor))
+            audit(request, AuthorizationDecision(False, "decision-2", "revision-1", "denied"))
+            self.assertTrue(audit.verify_anchor(anchor))
+            with sqlite3.connect(path) as db:
+                db.execute("DELETE FROM authorization_audit_events WHERE event_id=1")
+            self.assertFalse(audit.verify_anchor(anchor))
+
+    def test_checkpoint_rejects_untrusted_anchor_shape(self):
+        with tempfile.TemporaryDirectory() as directory:
+            audit = SQLiteAuthorizationAuditLog(str(Path(directory) / "authorization.sqlite3"))
+            class InvalidAnchor:
+                def publish(self, checkpoint):
+                    pass
+                def latest(self):
+                    return {"event_id": 0, "event_hash": "0" * 64}
+            self.assertFalse(audit.verify_anchor(InvalidAnchor()))
+
+    def test_anchor_backend_failure_fails_closed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            audit = SQLiteAuthorizationAuditLog(str(Path(directory) / "authorization.sqlite3"))
+            class UnavailableAnchor:
+                def publish(self, checkpoint):
+                    raise OSError("unavailable")
+                def latest(self):
+                    raise OSError("unavailable")
+            self.assertFalse(audit.verify_anchor(UnavailableAnchor()))
+
     def test_concurrent_instances_append_a_single_valid_chain(self):
         import concurrent.futures
         with tempfile.TemporaryDirectory() as directory:
@@ -67,6 +116,67 @@ class SQLiteAuthorizationAuditLogTests(unittest.TestCase):
             self.assertEqual(len(set(ids)), 40)
             self.assertTrue(writers[0].verify_chain())
             self.assertEqual(writers[0].head_hash(), writers[-1].head_hash())
+
+    def test_anchor_freshness_rejects_stale_and_future_checkpoints(self):
+        class MemoryAnchor:
+            def __init__(self, checkpoint):
+                self.value = checkpoint
+            def publish(self, checkpoint):
+                self.value = checkpoint
+            def latest(self):
+                return self.value
+
+        with tempfile.TemporaryDirectory() as directory:
+            audit = SQLiteAuthorizationAuditLog(str(Path(directory) / "audit.sqlite3"))
+            old = datetime.now(timezone.utc) - timedelta(minutes=10)
+            anchor = MemoryAnchor(audit.checkpoint().__class__(0, "0" * 64, old.isoformat()))
+            self.assertTrue(audit.verify_anchor(anchor))
+            self.assertFalse(audit.verify_anchor(anchor, max_age_seconds=300))
+            future = datetime.now(timezone.utc) + timedelta(minutes=2)
+            anchor.value = audit.checkpoint().__class__(0, "0" * 64, future.isoformat())
+            self.assertFalse(audit.verify_anchor(anchor, max_age_seconds=300))
+
+    def test_checkpoint_publisher_refreshes_and_advances_without_bootstrap(self):
+        class MemoryAnchor:
+            def __init__(self):
+                self.value = None
+            def publish(self, checkpoint):
+                if self.value is not None and checkpoint.event_id < self.value.event_id:
+                    raise ValueError("checkpoint_rollback")
+                self.value = checkpoint
+            def latest(self):
+                return self.value
+
+        with tempfile.TemporaryDirectory() as directory:
+            audit = SQLiteAuthorizationAuditLog(str(Path(directory) / "audit.sqlite3"))
+            anchor = MemoryAnchor()
+            with self.assertRaisesRegex(RuntimeError, "requires_operator_bootstrap"):
+                AuthorizationAuditCheckpointPublisher(audit, anchor).run_once()
+            anchor.publish(audit.checkpoint())  # Explicit operator bootstrap.
+            publisher = AuthorizationAuditCheckpointPublisher(audit, anchor)
+            refreshed = publisher.run_once()
+            self.assertEqual(refreshed.event_id, 0)
+            self.assertTrue(audit.verify_anchor(anchor, max_age_seconds=30))
+            request = AuthorizationRequest(Principal("worker", "workload"), "task:read", "task:1")
+            audit(request, AuthorizationDecision(True, "decision-1", "revision-1", "allowed"))
+            advanced = publisher.run_once()
+            self.assertEqual(advanced.event_id, 1)
+            self.assertTrue(audit.verify_anchor(anchor, max_age_seconds=30))
+
+    def test_checkpoint_publisher_rejects_local_history_behind_anchor(self):
+        class MemoryAnchor:
+            def __init__(self, checkpoint):
+                self.value = checkpoint
+            def publish(self, checkpoint):
+                self.value = checkpoint
+            def latest(self):
+                return self.value
+
+        with tempfile.TemporaryDirectory() as directory:
+            audit = SQLiteAuthorizationAuditLog(str(Path(directory) / "audit.sqlite3"))
+            anchor = MemoryAnchor(audit.checkpoint().__class__(3, "a" * 64, datetime.now(timezone.utc).isoformat()))
+            with self.assertRaisesRegex(RuntimeError, "integrity_mismatch"):
+                AuthorizationAuditCheckpointPublisher(audit, anchor).run_once()
 
 
 if __name__ == "__main__":
