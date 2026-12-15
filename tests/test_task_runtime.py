@@ -222,7 +222,7 @@ class TaskRuntimeTests(unittest.TestCase):
             """)
         with self.assertRaises(sqlite3.IntegrityError):
             self.runtime.complete(actor_id="alice", task_id=task.task_id,
-                                  expected_version=claimed.version, worker_id="worker-a",
+                                  expected_version=claimed.version, expected_lease_generation=claimed.lease_generation, worker_id="worker-a",
                                   result={"ok": True})
         unchanged = self.store.get(task.task_id)
         self.assertEqual(unchanged.state, "running")
@@ -256,7 +256,7 @@ class TaskRuntimeTests(unittest.TestCase):
 
         completed = self.runtime.complete(
             actor_id="alice", task_id=task.task_id,
-            expected_version=claimed.version, worker_id="worker-a",
+            expected_version=claimed.version, expected_lease_generation=claimed.lease_generation, worker_id="worker-a",
             result={"ok": True},
         )
         self.assertEqual(completed.state, "succeeded")
@@ -319,7 +319,7 @@ class TaskRuntimeTests(unittest.TestCase):
         self.assertEqual(updated.version, claimed.version + 1)
         with self.assertRaises(WorkflowConflict):
             self.runtime.record_progress(actor_id="alice", task_id=task.task_id,
-                expected_version=claimed.version, worker_id="worker-a", message="stale")
+                expected_version=claimed.version, expected_lease_generation=claimed.lease_generation, worker_id="worker-a", message="stale")
         self.assertEqual([e.kind for e in self.runtime.events(actor_id="alice", task_id=task.task_id)],
                          ["task.created", "task.progress"])
 
@@ -353,7 +353,7 @@ class TaskRuntimeTests(unittest.TestCase):
                        (task.task_id,))
         with self.assertRaises(WorkflowConflict):
             self.runtime.complete(actor_id="alice", task_id=task.task_id,
-                expected_version=claimed.version, worker_id="worker-a", result={})
+                expected_version=claimed.version, expected_lease_generation=claimed.lease_generation, worker_id="worker-a", result={})
 
 
     def test_expired_lease_cannot_append_progress_or_artifact(self):
@@ -366,12 +366,12 @@ class TaskRuntimeTests(unittest.TestCase):
             )
         with self.assertRaises(WorkflowConflict):
             self.runtime.record_progress(
-                actor_id="alice", task_id=task.task_id, expected_version=claimed.version,
+                actor_id="alice", task_id=task.task_id, expected_version=claimed.version, expected_lease_generation=claimed.lease_generation,
                 worker_id="worker-a", message="stale worker",
             )
         with self.assertRaises(WorkflowConflict):
             self.runtime.record_artifact(
-                actor_id="alice", task_id=task.task_id, expected_version=claimed.version,
+                actor_id="alice", task_id=task.task_id, expected_version=claimed.version, expected_lease_generation=claimed.lease_generation,
                 worker_id="worker-a", artifact_type="report", reference="artifact://stale",
             )
         unchanged = self.store.get(task.task_id)
@@ -384,12 +384,12 @@ class TaskRuntimeTests(unittest.TestCase):
         claimed = self.claim(task)
         with self.assertRaises(WorkflowConflict):
             self.runtime.record_progress(
-                actor_id="alice", task_id=task.task_id, expected_version=claimed.version,
+                actor_id="alice", task_id=task.task_id, expected_version=claimed.version, expected_lease_generation=claimed.lease_generation,
                 worker_id="worker-b", message="not my lease",
             )
         with self.assertRaises(WorkflowConflict):
             self.runtime.record_artifact(
-                actor_id="alice", task_id=task.task_id, expected_version=claimed.version,
+                actor_id="alice", task_id=task.task_id, expected_version=claimed.version, expected_lease_generation=claimed.lease_generation,
                 worker_id="worker-b", artifact_type="report", reference="artifact://wrong",
             )
         self.assertEqual(self.store.get(task.task_id).version, claimed.version)
@@ -458,7 +458,7 @@ class TaskRuntimeTests(unittest.TestCase):
         task = self.create("retry-source")
         claimed = self.claim(task)
         failed = self.runtime.fail(actor_id="alice", task_id=task.task_id,
-                                   expected_version=claimed.version, worker_id="worker-a",
+                                   expected_version=claimed.version, expected_lease_generation=claimed.lease_generation, worker_id="worker-a",
                                    error_code="provider_error")
         retried = self.runtime.retry_failed(actor_id="alice", task_id=task.task_id,
                                              expected_version=failed.version)
@@ -482,7 +482,7 @@ class TaskRuntimeTests(unittest.TestCase):
         claimed = self.store.claim_next(worker_id="worker-a")
         self.assertIsNotNone(claimed)
         failed = self.runtime.fail(actor_id="alice", task_id=task.task_id,
-                                   expected_version=claimed.version, worker_id="worker-a",
+                                   expected_version=claimed.version, expected_lease_generation=claimed.lease_generation, worker_id="worker-a",
                                    error_code="provider_error")
         retried = self.runtime.retry_failed(actor_id="alice", task_id=task.task_id,
                                             expected_version=failed.version)
