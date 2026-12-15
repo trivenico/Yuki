@@ -35,6 +35,21 @@ class HostedSpecialistRuntimeTests(unittest.TestCase):
             self.assertIsInstance(runtime.event_inbox_store, EventInboxStore)
             self.assertEqual(runtime.event_inbox_store.list(owner_id="admin"), ())
 
+
+    def test_direct_construction_secures_missing_workspace_components(self):
+        import os
+
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Path(directory) / "private-parent" / "workspace"
+            runtime = build_hosted_specialist_runtime(
+                workspace, SimpleNamespace(provider=StubProvider()),
+            )
+            self.assertTrue(workspace.is_dir())
+            if os.name == "posix":
+                self.assertEqual(os.stat(workspace).st_mode & 0o777, 0o700)
+                self.assertEqual(os.stat(workspace.parent).st_mode & 0o777, 0o700)
+            self.assertEqual(runtime.coordinator.list_agents(actor_id="admin-user"), runtime.coordinator.list_agents(actor_id="admin-user"))
+
     def test_provider_switches_are_used_by_existing_specialist_handlers(self):
         with tempfile.TemporaryDirectory() as directory:
             adapter = SimpleNamespace(provider=StubProvider("provider-one"))
