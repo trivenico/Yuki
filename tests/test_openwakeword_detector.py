@@ -125,6 +125,42 @@ class OpenWakeWordDetectorTests(unittest.TestCase):
             )
         self.assertEqual(calls, [])
 
+    def test_rejects_symlinked_model_and_oversized_model_before_loading(self):
+        calls = []
+        factory = lambda **kwargs: calls.append(kwargs)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            target = root / "target.onnx"
+            target.write_bytes(b"valid-model")
+            link = root / "linked.onnx"
+            try:
+                link.symlink_to(target)
+            except (OSError, NotImplementedError):
+                self.skipTest("Symlinks are unavailable on this platform")
+            with self.assertRaises(ValueError):
+                OpenWakeWordDetector(model_path=link, model_factory=factory)
+
+            oversized = root / "oversized.onnx"
+            with oversized.open("wb") as stream:
+                stream.truncate(OpenWakeWordDetector.MAX_MODEL_BYTES + 1)
+            with self.assertRaises(ValueError):
+                OpenWakeWordDetector(model_path=oversized, model_factory=factory)
+        self.assertEqual(calls, [])
+
+    def test_missing_prediction_key_is_rejected(self):
+        class WrongKeyModel(FakeModel):
+            def predict(self, audio):
+                return {"different_model": 0.9}
+
+        fake = WrongKeyModel([])
+        detector = OpenWakeWordDetector(
+            model_path=self.model_path,
+            model_factory=lambda **kwargs: fake,
+        )
+        with self.assertRaises(OpenWakeWordDetectorError):
+            detector.process(bytes(OpenWakeWordDetector.FRAME_LENGTH * 2))
+        detector.close()
+
     def test_close_is_idempotent_and_process_after_close_fails(self):
         fake = FakeModel([0.0])
         detector = OpenWakeWordDetector(
