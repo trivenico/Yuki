@@ -2,8 +2,9 @@ import tempfile
 import unittest
 from pathlib import Path
 from core.planner import Planner
-from core.config import load_config
-from core.yuki_application_runtime import build_yuki_application_runtime
+from core.agent import YukiCoreAgent
+from core.permissions import PermissionGate
+from skills.registry import SkillRegistry
 from core.vector_memory import VectorMemory
 from defense.firewall import FirewallManager, FirewallError
 from defense.ids import PortScanDetector
@@ -52,26 +53,30 @@ class FeatureModuleTests(unittest.TestCase):
         self.assertEqual(alert["type"], "possible_port_scan")
 
 
-    def test_application_runtime_registers_approval_gated_skills(self):
+    def test_skill_registry_bootstrap_registers_approval_gated_skills(self):
         with tempfile.TemporaryDirectory() as directory:
-            config = load_config()
-            config["workspace"] = directory
-            runtime = build_yuki_application_runtime(
-                config,
-                include_skills=True,
-                skill_approver=lambda _request: True,
+            workspace = Path(directory)
+            registry = SkillRegistry.defaults(
+                workspace,
+                gmail_enabled=False,
+                gmail_credentials=workspace / "google_oauth_client.json",
+                gmail_token=workspace / "google_token.json",
+                web_allowed_hosts=(),
+                plugin_discovery_enabled=False,
+                trusted_plugin_modules=None,
+                github_allowed_roots=(),
+                mcp_servers=(),
             )
-            try:
-                agent = runtime.agent
-                self.assertIsNotNone(agent)
-                self.assertIn("interview", agent.registry.names())
-                self.assertIn("web_fetch", agent.registry.names())
-                self.assertIn("gmail_search", agent.registry.names())
-                result = agent.run_skill("interview", "technical")
-                self.assertTrue(result.ok)
-                self.assertIn("technical decision", result.data["prompt"])
-            finally:
-                runtime.close()
+            agent = YukiCoreAgent(
+                registry=registry,
+                permission_gate=PermissionGate(lambda _request: True),
+            )
+            self.assertIn("interview", agent.registry.names())
+            self.assertIn("web_fetch", agent.registry.names())
+            self.assertIn("gmail_search", agent.registry.names())
+            result = agent.run_skill("interview", "technical")
+            self.assertTrue(result.ok)
+            self.assertIn("technical decision", result.data["prompt"])
 
     def test_live_firewall_mutation_fails_closed(self):
         manager = FirewallManager(enabled=True, dry_run=False, approver=lambda _: True)
