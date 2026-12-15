@@ -69,9 +69,9 @@ class TestWorkloadTaskBinding:
         )
 
     def progress(self, token=None):
-        return self.runtime.record_progress(
+        return runtime.record_progress(
             actor_id="supervisor", task_id=self.task.task_id,
-            worker_id="worker-a", expected_version=self.claimed.version,
+            worker_id="worker-a", expected_version=self.claimed.version, expected_lease_generation=self.claimed.lease_generation,
             message="working", workload_credential=token,
         )
 
@@ -93,17 +93,17 @@ class TestWorkloadTaskBinding:
 
     def test_lease_renewal_rotates_generation_and_rejects_old_credential(self):
         old_generation = self.claimed.lease_generation
-        renewed = self.runtime.renew_lease(
+        renewed = runtime.renew_lease(
             actor_id="supervisor", task_id=self.task.task_id, worker_id="worker-a",
-            expected_version=self.claimed.version,
+            expected_version=self.claimed.version, expected_lease_generation=self.claimed.lease_generation,
             workload_credential=self.token("task:lease:renew"),
         )
         assert renewed.lease_generation
         assert renewed.lease_generation != old_generation
         with pytest.raises(PermissionError, match="workload credential rejected"):
-            self.runtime.record_progress(
+            runtime.record_progress(
                 actor_id="supervisor", task_id=self.task.task_id, worker_id="worker-a",
-                expected_version=renewed.version, message="stale token",
+                expected_version=renewed.version, expected_lease_generation=renewed.lease_generation, message="stale token",
                 workload_credential=self.token("task:progress", generation=old_generation),
             )
         current = self.runtime.active_lease(self.task.task_id)
@@ -111,9 +111,9 @@ class TestWorkloadTaskBinding:
         assert current.worker_id == "worker-a"
 
     def test_completion_uses_lease_generation_fence(self):
-        completed = self.runtime.complete(
+        completed = runtime.complete(
             actor_id="supervisor", task_id=self.task.task_id,
-            expected_version=self.claimed.version, worker_id="worker-a",
+            expected_version=self.claimed.version, expected_lease_generation=self.claimed.lease_generation, worker_id="worker-a",
             result={"ok": True}, workload_credential=self.token("task:complete"),
         )
         assert completed.state == "succeeded"
@@ -133,7 +133,7 @@ class TestWorkloadTaskBinding:
         with pytest.raises(PermissionError, match="workload delegation is required"):
             runtime.record_progress(
                 actor_id="supervisor", task_id=self.task.task_id,
-                worker_id="worker-a", expected_version=self.claimed.version,
+                worker_id="worker-a", expected_version=self.claimed.version, expected_lease_generation=self.claimed.lease_generation,
                 message="must carry delegation",
                 workload_credential=self.token(),
             )
@@ -158,9 +158,9 @@ class TestWorkloadTaskBinding:
                 (delegation.delegation_id,),
             ).fetchone()[0]
         with pytest.raises(Exception, match="version changed"):
-            self.runtime.record_progress(
+            runtime.record_progress(
                 actor_id="supervisor", task_id=self.task.task_id,
-                worker_id="worker-a", expected_version=self.claimed.version + 1,
+                worker_id="worker-a", expected_version=self.claimed.version + 1, expected_lease_generation=self.claimed.lease_generation,
                 message="stale write",
                 workload_credential=self.token(delegation=delegation.delegation_id),
             )
@@ -224,7 +224,7 @@ class TestWorkloadTaskBinding:
         with pytest.raises(PermissionError, match="delegation authority is unavailable"):
             runtime.record_progress(
                 actor_id="supervisor", task_id=self.task.task_id,
-                worker_id="worker-a", expected_version=self.claimed.version,
+                worker_id="worker-a", expected_version=self.claimed.version, expected_lease_generation=self.claimed.lease_generation,
                 message="must fail closed",
                 workload_credential=self.token(delegation=delegation.delegation_id),
             )
@@ -255,7 +255,7 @@ class TestWorkloadTaskBinding:
         )
         runtime.record_progress(
             actor_id="supervisor", task_id=self.task.task_id, worker_id="worker-a",
-            expected_version=self.claimed.version, message="delegated progress",
+            expected_version=self.claimed.version, expected_lease_generation=self.claimed.lease_generation, message="delegated progress",
             workload_credential=self.token(delegation=delegation.delegation_id),
         )
         workload_request = next(item for item in requests if item.principal.kind == "workload")
@@ -305,7 +305,7 @@ class TestWorkloadTaskBinding:
         delegation = self.delegation(scopes={"task:progress"}, task_id=approved.task_id)
         runtime.record_progress(
             actor_id="supervisor", task_id=approved.task_id, worker_id="worker-a",
-            expected_version=claimed.version, message="approved delegated work",
+            expected_version=claimed.version, expected_lease_generation=claimed.lease_generation, message="approved delegated work",
             workload_credential=self.token(
                 generation=claimed.lease_generation, delegation=delegation.delegation_id,
             ),
@@ -340,7 +340,7 @@ class TestWorkloadTaskBinding:
         with pytest.raises(PermissionError, match="workload principal is not authorized"):
             runtime.record_progress(
                 actor_id="supervisor", task_id=self.task.task_id, worker_id="worker-a",
-                expected_version=self.claimed.version, message="must be denied",
+                expected_version=self.claimed.version, expected_lease_generation=self.claimed.lease_generation, message="must be denied",
                 workload_credential=self.token(delegation=delegation.delegation_id),
             )
         assert self.store.get(self.task.task_id).version == self.claimed.version
