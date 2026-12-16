@@ -91,7 +91,7 @@ class AccountErasureAPITests(unittest.TestCase):
         self.assertNotIn("recovery_token_hash", str(recovered))
         self.assertEqual(self._call(
             "/v1/account/erasure/status",
-            extra_headers=[(b"x-yuki-erasure-recovery", b"wrong-recovery-token-0123456789")],
+            extra_headers=[(b"x-yuki-erasure-recovery", b"wrong-recovery-token-012345678901234567890")],
         )[0], 401)
         with self.assertRaises(Exception):
             self.auth.authenticate("owner-a", "CorrectHorseBatteryStaple!2026")
