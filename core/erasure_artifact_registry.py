@@ -79,6 +79,15 @@ class ErasureArtifactRegistry:
                 );
                 CREATE INDEX IF NOT EXISTS idx_erasure_artifacts_request
                     ON erasure_artifacts(owner_id, request_id, category, state);
+                CREATE TABLE IF NOT EXISTS erasure_artifact_expected_destinations (
+                    owner_id TEXT NOT NULL,
+                    request_id TEXT NOT NULL,
+                    destination_id TEXT NOT NULL,
+                    category TEXT NOT NULL CHECK(category IN
+                        ('export','log','backup','snapshot','replica','wal','journal')),
+                    required INTEGER NOT NULL CHECK(required IN (0,1)),
+                    PRIMARY KEY(owner_id, request_id, destination_id)
+                );
                 CREATE TABLE IF NOT EXISTS erasure_artifact_destinations (
                     owner_id TEXT NOT NULL,
                     request_id TEXT NOT NULL,
@@ -108,6 +117,37 @@ class ErasureArtifactRegistry:
             owner_id=owner, request_id=request
         ) is not True:
             raise PermissionError("matching_owner_work_fence_required")
+
+    def expect_destination(
+        self, *, owner_id: str, request_id: str, destination_id: str,
+        category: str, required: bool = True,
+    ) -> dict:
+        """Declare a destination from trusted deployment configuration before scanning."""
+        owner = _identifier(owner_id, "owner_id")
+        request = _identifier(request_id, "request_id")
+        destination = _identifier(destination_id, "destination_id")
+        self._fenced(owner, request)
+        if category not in CATEGORIES or type(required) is not bool:
+            raise ErasureArtifactValidationError("expected_destination_invalid")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                row = db.execute(
+                    "SELECT category,required FROM erasure_artifact_expected_destinations "
+                    "WHERE owner_id=? AND request_id=? AND destination_id=?",
+                    (owner, request, destination),
+                ).fetchone()
+                if row and (row["category"] != category or bool(row["required"]) != required):
+                    raise ErasureArtifactError("expected_destination_conflict")
+                db.execute(
+                    "INSERT OR IGNORE INTO erasure_artifact_expected_destinations VALUES(?,?,?,?,?)",
+                    (owner, request, destination, category, int(required)),
+                )
+                db.commit()
+            except Exception:
+                db.rollback()
+                raise
+        return {"destination_id": destination, "required": required}
 
     def register_destination(
         self, *, owner_id: str, request_id: str, destination_id: str,
@@ -190,7 +230,7 @@ class ErasureArtifactRegistry:
                 else:
                     state = "retained" if legal_hold_ref else "pending"
                     db.execute(
-                        "INSERT INTO erasure_artifacts VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                        "INSERT INTO erasure_artifacts VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                         (owner, request, destination, artifact, category, int(required),
                          state, retention_until, legal_hold_ref, None, now),
                     )
@@ -224,7 +264,13 @@ class ErasureArtifactRegistry:
                 if row is None:
                     raise ErasureArtifactError("artifact_not_in_owner_inventory")
                 if row["legal_hold_ref"]:
-                    raise ErasureArtifactError("legal_hold_prevents_deletion_acknowledgement")
+                    hold = db.execute(
+                        "SELECT retention_until FROM erasure_artifacts WHERE owner_id=? AND request_id=? "
+                        "AND destination_id=? AND artifact_digest=?",
+                        (owner, request, destination, artifact_digest),
+                    ).fetchone()
+                    if hold["retention_until"] is None or hold["retention_until"] > now:
+                        raise ErasureArtifactError("legal_hold_prevents_deletion_acknowledgement")
                 if row["state"] == "deleted":
                     db.commit()
                     return {"state": "deleted", "idempotent_replay": True}
@@ -251,8 +297,10 @@ class ErasureArtifactRegistry:
         marks = ",".join("?" for _ in selected)
         with self._connect() as db:
             destinations = db.execute(
-                f"SELECT COUNT(*) total, SUM(inventory_complete) complete FROM erasure_artifact_destinations "
-                f"WHERE owner_id=? AND request_id=? AND category IN ({marks})",
+                f"SELECT COUNT(*) total, SUM(CASE WHEN d.inventory_complete=1 THEN 1 ELSE 0 END) complete "
+                f"FROM erasure_artifact_expected_destinations e LEFT JOIN erasure_artifact_destinations d "
+                f"ON d.owner_id=e.owner_id AND d.request_id=e.request_id AND d.destination_id=e.destination_id "
+                f"WHERE e.owner_id=? AND e.request_id=? AND e.category IN ({marks}) AND e.required=1",
                 (owner, request, *selected),
             ).fetchone()
             counts = {state: 0 for state in _STATES}
