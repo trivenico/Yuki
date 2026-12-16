@@ -1,7 +1,8 @@
 # Local inference artifact attestation
 
-Status: deployment contract; no local inference server attestation protocol is
-implemented by Yuki yet.
+Status: cryptographic verifier and durable one-time challenge primitives are
+implemented; trusted supervisor, loader measurement and runtime enforcement
+remain deployment blockers.
 
 ## Why this boundary exists
 
@@ -70,23 +71,41 @@ unknown keys, altered payloads, mismatches, expired/future attestations and
 unsupported fields. The verifier is intentionally stateless: the caller must
 issue cryptographically unpredictable single-use nonces, persist and consume
 them exactly once, and independently bind `process_generation` to the live
-supervisor process. It does not launch or supervise a server, issue challenges,
-prevent replay on its own, or prove that a compromised supervisor is honest.
+supervisor process. It does not launch or supervise a server, issue challenges, persist nonce
+state, or prove that a compromised supervisor is honest.
 
 ## Current implementation boundary
 
-Yuki currently provides owner-scoped immutable candidate metadata,
-RegisteredCandidateAdapterResolver, canonical multi-file manifest validation,
-pinned-key Ed25519 manifest signature verification, and bounded streaming
-verification of listed artifact files beneath a trusted local root. POSIX
-verification uses directory-descriptor-relative no-follow opens; non-POSIX
-fallback has weaker race resistance. The artifact verifier report explicitly
-sets `loaded_model_attested=false`.
+Yuki provides:
+- owner-scoped immutable evaluation candidate metadata and a registry-bound
+  adapter resolver;
+- canonical multi-file model manifest validation, pinned-key Ed25519 manifest
+  signature verification, and bounded artifact-file verification;
+- Ed25519 inference-attestation verification against expected process,
+  candidate, manifest, loaded-artifact and nonce identities;
+- `InferenceChallengeStore`, which issues random short-lived nonces, stores
+  only nonce hashes in a private SQLite database, binds each challenge to the
+  exact server/process/candidate identity, and atomically consumes it once;
+- `verify_and_consume_inference_attestation`, which verifies the signed
+  response before consuming the persisted challenge. Failed signatures and
+  identity mismatches do not consume a valid challenge.
 
-Yuki does not yet implement publisher/supervisor key provisioning,
+The challenge store uses Yuki's existing private SQLite path preparation,
+WAL mode, full synchronous commits, a bounded pending-challenge count and
+SQLite write transactions. Concurrent consumers are serialized by
+`BEGIN IMMEDIATE`; only one can consume a nonce. POSIX storage permissions
+are owner-only. Windows ACL hardening remains a deployment responsibility.
+
+These are cryptographic and persistence primitives, not a complete inference
+attestation system. Yuki still lacks publisher/supervisor key provisioning,
 rotation/revocation, a trusted inference-server supervisor, server-side
-loaded-object measurement, single-use nonce issuance/consumption, lifecycle
-invalidation, or runtime composition that enforces those checks. The new
-attestation verifier validates a supervisor-signed claim; no trusted supervisor
-or production loaded-object attestation source is included yet. Local inference evaluation must remain disabled in
-deployments that cannot independently establish loaded-artifact identity.
+measurement of the exact loaded objects, independent process-generation
+observation, restart/unload/reload invalidation, and adapter binding that
+prevents a model swap between attestation and inference. The artifact verifier
+report continues to set `loaded_model_attested=false`.
+
+Local inference evaluation must remain disabled where deployments cannot
+independently establish loaded-artifact identity and bind the measured object
+to the actual inference request. New challenge lifecycle tests are committed
+but require exact-head CI and review; local execution is not available in this
+GitHub-only session.
