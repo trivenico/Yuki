@@ -65,7 +65,7 @@ Account-owned backup creation and restore must go through
 same durable `AccountErasureLedger` used by account deletion. The service
 takes the authenticated account owner ID from trusted session composition,
 embeds it in encrypted manifest schema version 3, rejects cross-owner restore,
-and checks the durable erasure tombstone before publishing restored files.
+and checks the durable erasure tombstone before publishing restored files. The ledger holds an immediate write transaction throughout account backup/restore so a concurrent erasure request cannot race between the tombstone check and filesystem publication.
 Any erasure request permanently blocks new account backups and restore,
 including when the request is failed or partially blocked and needs operator
 recovery.
@@ -76,5 +76,7 @@ account ownership or prove that legacy archives are not copies of account
 data. The existing native Backup & Restore UI has not yet been migrated to
 `AccountBackupService`; until that integration is complete, do not describe
 its exports as account-erasure-aware or use it as the production account
-backup path. Legacy unscoped archives require an explicit migration/ownership
+backup path. The service and low-level schema-v3 gate are implemented, but
+application composition and the native UI still need to inject the canonical
+ledger and authenticated session owner. Legacy unscoped archives require an explicit migration/ownership
 policy before they can be restored into an account-bound environment.
