@@ -57,7 +57,7 @@ The existing account-erasure branch now includes `core.account_erasure_ledger.Ac
 Implemented ledger behavior:
 
 - Creates owner-bound requests with a unique per-owner idempotency key and freezes the actor and policy-version snapshot.
-- Adds `BuiltInAuthService.revoke_all_sessions(owner_id)` as the first narrow local-store primitive: it revokes every unrevoked local session for that account, verifies zero unrevoked session rows remain, is idempotent, and leaves other owners' sessions untouched. It does not revoke external identity-provider sessions, device credentials or OAuth grants.
+- Adds `BuiltInAuthService.disable_and_revoke_sessions_for_erasure(owner_id, request_id)` as the first narrow local-store primitive: it disables local sign-in and revokes every unrevoked local session in one transaction, verifies zero unrevoked session rows remain, records a stable non-secret audit evidence reference per erasure request, is idempotent, and leaves other owners' sessions untouched. It does not revoke external identity-provider sessions, device credentials or OAuth grants.
 - Persists the ordered mandatory stages from session revocation through final verification.
 - Allows a worker to claim only the next stage after all prior stages are completed.
 - Requires the current worker identity, lease token, adapter version and a non-secret evidence reference to complete a stage.
