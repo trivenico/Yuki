@@ -330,6 +330,45 @@ class BuiltInAuthService:
             return False
         return hmac.compare_digest(row["token_hash"], token_hash)
 
+    def revoke_all_sessions(self, user_id):
+        """Revoke every local session for one owner and verify no live row remains.
+
+        This is a local authentication-store primitive only. It does not revoke
+        device credentials, external OAuth grants, or sessions held by other
+        identity providers.
+        """
+        if not isinstance(user_id, str) or not user_id.strip() or len(user_id) > 200:
+            raise ValueError("user_id must be non-empty text of at most 200 characters.")
+        now = _timestamp(_utcnow())
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            user = db.execute(
+                "SELECT 1 FROM auth_users WHERE user_id=?", (user_id.strip(),)
+            ).fetchone()
+            if user is None:
+                return {
+                    "owner_found": False,
+                    "revoked_sessions": 0,
+                    "remaining_unrevoked_sessions": None,
+                    "verified": False,
+                }
+            updated = db.execute(
+                """UPDATE auth_sessions SET revoked_at=?
+                   WHERE user_id=? AND revoked_at IS NULL""",
+                (now, user_id.strip()),
+            )
+            remaining = db.execute(
+                """SELECT COUNT(*) AS count FROM auth_sessions
+                   WHERE user_id=? AND revoked_at IS NULL""",
+                (user_id.strip(),),
+            ).fetchone()["count"]
+            return {
+                "owner_found": True,
+                "revoked_sessions": updated.rowcount,
+                "remaining_unrevoked_sessions": remaining,
+                "verified": remaining == 0,
+            }
+
     def revoke_session(self, token):
         if not isinstance(token, str) or not 20 <= len(token) <= 256:
             return False
