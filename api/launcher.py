@@ -13,6 +13,7 @@ from core.auth import BuiltInAuthService
 from core.config import load_config
 from core.device_pairing import DevicePairingService
 from core.device_agent import DeviceAgentService
+from core.device_task_queue import DeviceTaskQueue
 from core.income_opportunities import SQLiteIncomeOpportunityStore
 from core.inference_jobs import InferenceJobService
 from core.provider_application_runtime import build_provider_application_runtime
@@ -57,6 +58,10 @@ def create_app():
         device_pairing = DevicePairingService(inference_database)
         inference_jobs = InferenceJobService(inference_database, device_pairing)
         device_agent = DeviceAgentService(workspace / "device-agent.sqlite3", device_pairing)
+        # No capability grant store is composed yet, so the queue deliberately
+        # retains its deny-by-default authorizer. Owners can stage/list/cancel
+        # tasks, but paired devices cannot claim work until grants are integrated.
+        device_task_queue = DeviceTaskQueue(inference_database, device_pairing)
         income_opportunities = SQLiteIncomeOpportunityStore(
             str(workspace / "income-opportunities.sqlite3")
         )
@@ -69,6 +74,7 @@ def create_app():
             device_pairing=device_pairing,
             inference_jobs=inference_jobs,
             device_agent=device_agent,
+            device_task_queue=device_task_queue,
             income_opportunities=income_opportunities,
             memory_for_owner=memory_for_owner,
             memory_consent_store=memory_consent_store,
