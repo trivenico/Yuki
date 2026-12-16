@@ -368,16 +368,19 @@ class YukiConversationAPI:
                         key[0] == user.user_id and key[1] == conversation_id
                         for key in self._active_generations
                     )
-                    if active:
-                        return await self._respond(send, 409, {"error": "generation_active"})
-                    try:
-                        await asyncio.to_thread(
-                            self.conversations.store.delete_conversation,
-                            owner_id=user.user_id,
-                            conversation_id=conversation_id,
-                        )
-                    except ConversationConflict:
-                        return await self._respond(send, 409, {"error": "generation_active"})
+                if active:
+                    return await self._respond(send, 409, {"error": "generation_active"})
+                # Do not hold a threading lock across an await: another ASGI
+                # request could block the event loop while this task is suspended.
+                # The database lease check serializes cross-process execution.
+                try:
+                    await asyncio.to_thread(
+                        self.conversations.store.delete_conversation,
+                        owner_id=user.user_id,
+                        conversation_id=conversation_id,
+                    )
+                except ConversationConflict:
+                    return await self._respond(send, 409, {"error": "generation_active"})
                 return await self._respond(send, 200, {"deleted": True})
 
             if method == "GET" and path == "/v1/conversations":
