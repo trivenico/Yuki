@@ -1,7 +1,7 @@
 # Account-wide erasure lifecycle
 
-**Status:** design contract; not an executable deletion workflow.  
-**Release impact:** account deletion remains unavailable until every required adapter and acceptance test is implemented.
+**Status:** design contract plus an initial durable stage-ledger primitive; not an executable deletion workflow.  
+**Release impact:** account deletion remains unavailable until every required adapter, authenticated API, recovery supervisor, backup lifecycle and acceptance test is implemented.
 
 ## Why this is separate from conversation deletion
 
@@ -49,6 +49,30 @@ An account-erasure request must be authenticated, re-authorized against the live
 5. Add integration tests that inject failures after every stage, restart the coordinator, and prove retries converge without crossing owner boundaries.
 6. Add backup/restore tests proving deletion tombstones are replayed before restored data is served.
 7. Obtain independent privacy/security review before enabling the endpoint in any deployment.
+
+## Initial implementation milestone — durable stage ledger
+
+The existing account-erasure branch now includes `core.account_erasure_ledger.AccountErasureLedger` and focused tests. This is a control-plane primitive only; it performs no deletion side effects and is not composed into the application runtime.
+
+Implemented ledger behavior:
+
+- Creates owner-bound requests with a unique per-owner idempotency key and freezes the actor and policy-version snapshot.
+- Persists the ordered mandatory stages from session revocation through final verification.
+- Allows a worker to claim only the next stage after all prior stages are completed.
+- Requires the current worker identity, lease token, adapter version and a non-secret evidence reference to complete a stage.
+- Records bounded failure/blocked reason codes; prior completed stages are never rolled back.
+- Does not steal an expired running lease. Reclaim requires an injected trusted supervisor callback that proves the previous worker stopped; the row and old lease token are rechecked transactionally after that proof.
+- Marks the request completed only when every mandatory stage is completed with evidence.
+
+Not implemented by this milestone:
+
+- Authenticated request/status API or live-account reauthorization.
+- Trusted process supervisor / worker-fence adapter; the callback is an explicit trust boundary and is not yet composed.
+- Session, active-work, conversation, memory, learning, Knowledge Core, credential, key, export, log, backup or replica deletion adapters.
+- Account-wide deletion tombstones, backup expiry, restore-time replay, signed completion receipts or privacy/security review.
+- Production activation. The ledger must remain unreachable from user-facing account deletion until these controls exist.
+
+The ledger's evidence references and reason codes are metadata only. Adapters must never place tokens, prompts, file contents or other user data in the stage ledger.
 
 ## Current known implementation boundaries
 
