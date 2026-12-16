@@ -218,8 +218,8 @@ class DeviceTaskQueue:
             db.execute("""
                 UPDATE device_tasks SET status='failed',error_code='lease_outcome_unknown',
                     leased_device_id=NULL,lease_expires_at=NULL,lease_token_hash=NULL,updated_at=?
-                WHERE status='running' AND lease_expires_at<=? AND leased_device_id=?
-            """, (stamp, stamp, device.device_id))
+                WHERE status='running' AND lease_expires_at<=?
+            """, (stamp, stamp))
             rows = db.execute("""
                 SELECT * FROM device_tasks
                 WHERE owner_id=? AND status='queued' AND
