@@ -215,13 +215,23 @@ class ExperienceStore:
             strategy = item["strategy_id"]
             counts = totals.setdefault(strategy, {name: 0 for name in sorted(_OUTCOMES)})
             counts[item["outcome"]] += 1
-        return [
-            {"strategy_id": strategy, "outcomes": counts,
-             "sample_count": sum(counts.values()),
-             "score": round((counts["success"] + 0.5 * counts["partial"])
-                            / max(1, sum(counts.values())), 4)}
-            for strategy, counts in sorted(totals.items())
-        ]
+        results = []
+        for strategy, counts in sorted(totals.items()):
+            sample_count = sum(counts.values())
+            score = (counts["success"] + 0.5 * counts["partial"]) / max(1, sample_count)
+            # A conservative uncertainty penalty prevents a small, lucky sample
+            # from dominating a strategy with a stronger evidence base. Partial
+            # outcomes contribute half credit; this is a ranking heuristic, not
+            # a calibrated statistical confidence interval.
+            uncertainty = 1.96 * (score * (1.0 - score) / max(1, sample_count)) ** 0.5
+            results.append({
+                "strategy_id": strategy,
+                "outcomes": counts,
+                "sample_count": sample_count,
+                "score": round(score, 4),
+                "conservative_score": round(max(0.0, score - uncertainty), 4),
+            })
+        return results
 
     def delete_all(self) -> None:
         """Delete the local ledger under the same cross-process lock."""
