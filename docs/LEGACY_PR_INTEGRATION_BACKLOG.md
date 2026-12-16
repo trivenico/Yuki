@@ -1218,3 +1218,14 @@ capability/dependency rather than merged wholesale.
 
 No PR in this sweep is approved for merge based on these partial results.
 Recheck exact-head Actions and review dependency ancestry before promotion.
+
+
+### Follow-up exact-head regression fixes — 2026-12-16
+
+A second Actions-log inspection identified and corrected three test/integration issues without weakening runtime authorization or privacy controls:
+
+- **PR #1592 — trusted skill approval:** five hosted API launcher tests used object() as the auth dependency even though AuthorizedSkillProposalService correctly type-checks for a trusted BuiltInAuthService. The test doubles now declare the correct auth-service spec; unrelated device/inference/income test doubles remain their own types. A proposal rollback test also attempted to submit two artifacts under the same owner/skill/version despite the deliberate uniqueness constraint; the second proposal now uses a new version. Commits: 2602a1c6d7ea691ffcd24b1ae33d0260b129aecc, 9388f016816fd0160942ab486b7fc92c75cb6a47, bf7c2c53060b576919bfd3269201e74678d92ad5. Latest observed head is bf7c2c53060b576919bfd3269201e74678d92ad5; the connector had not yet returned exact-head Actions runs at inspection.
+- **PR #1600 — local OAuth erasure:** the malformed-token test helper previously used token or self.token(), replacing an intentionally empty token with a valid credential. It now uses a generated credential only when the argument is None. This is consistent with the same correction on #1594 and does not relax token validation. Commit: 2f18d7b90aa2c3f9795af0501a0988fd934c9a47. At the latest check all 18 Actions runs for this head were queued; no result yet.
+- **PR #1598 — account erasure:** destination inventory now requires both initial writer-freeze evidence and a live status-verifier check whenever the registry computes its summary. Provider outage, fence invalidation or a verifier exception keeps the destination incomplete. Tests cover fence invalidation, verifier outage and migration of the writer-fence digest column. Latest observed head: f0bebd5cfaf529984bb8864449b97ed633cf74a5; 27 Actions runs were queued/pending. Concrete cloud/backup deletion adapters and launcher composition remain blockers.
+
+These changes are committed to their existing PR branches; no new PRs were created and no branch was merged. CI status must be checked again at the exact current head before any promotion. The project is not production-ready.
