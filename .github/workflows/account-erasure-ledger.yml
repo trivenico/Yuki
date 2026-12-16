@@ -3,6 +3,8 @@ name: Account erasure ledger safety
 on:
   push:
     paths:
+      - "ui/desktop/backup.py"
+      - "tests/test_desktop_backup.py"
       - "core/account_erasure_ledger.py"
       - "core/account_erasure_coordinator.py"
       - "core/device_pairing.py"
@@ -39,6 +41,8 @@ on:
       - ".github/workflows/account-erasure-ledger.yml"
   pull_request:
     paths:
+      - "ui/desktop/backup.py"
+      - "tests/test_desktop_backup.py"
       - "core/account_erasure_ledger.py"
       - "core/account_erasure_coordinator.py"
       - "core/device_pairing.py"
@@ -97,6 +101,7 @@ jobs:
       - name: Test owner erasure ledger, device, key and derived-storage lifecycle adapters
         run: |
           python -m unittest discover -s tests -p "test_account_erasure_ledger.py" -v
+          python -m unittest discover -s tests -p "test_desktop_backup.py" -v
           python -m unittest discover -s tests -p "test_account_erasure_coordinator.py" -v
           python -m unittest discover -s tests -p "test_device_pairing_erasure.py" -v
           python -m unittest discover -s tests -p "test_erasure_artifact_registry.py" -v
