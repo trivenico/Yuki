@@ -42,6 +42,21 @@ artifacts are never copied into the learning ledger. Reusing an idempotency key
 with conflicting learning labels is rejected. Existing tasks without explicit
 labels continue to record only the generic `task_runtime_v1` signal.
 
+## Explicit task feedback
+
+Owners may submit one 1–5 rating and an explicit correction flag for a task
+that is already succeeded or failed. The authenticated actor must own the task;
+feedback is stored as a content-free, versioned `task.feedback` event with
+only the rating and correction flag. The workflow database serializes this
+write, checks the owner and terminal state, and rejects duplicate feedback.
+When local-learning consent is active, the owner learning ledger receives the
+rating and a coarse outcome label. A corrected response is labeled
+`user_corrected`; otherwise ratings map to success/partial/failure bands.
+This is subjective owner feedback, not a verified execution metric. If the
+separate learning ledger is unavailable, the durable task event remains but
+aggregate learning is not updated; a reconciliation worker is still required.
+No free-text explanation, prompt, result, or artifact is collected.
+
 ## Training boundary
 
 This runtime does not train models, export datasets, fit reward models, or
@@ -53,9 +68,11 @@ cards, and rollback.
 
 ## Current limitations
 
-The current specialist task outcome integration categorizes outcomes under
-`workflow` and `task_runtime_v1`; task-family and strategy attribution should be
-added only when a trusted, bounded task contract supplies those identifiers.
+Legacy specialist tasks without explicit task-family and strategy labels still
+use the generic `workflow` / `task_runtime_v1` signal. Explicit ratings are
+available through the TaskRuntime service method, but an authenticated HTTP
+feedback route and durable learning-ledger reconciliation worker are not yet
+composed.
 Hosted API learning integration remains a separate authenticated-owner
 composition task. Local CLI consent currently applies to the local operator
 scope only. Preference comparisons are available through the owner-scoped
