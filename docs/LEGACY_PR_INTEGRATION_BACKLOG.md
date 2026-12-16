@@ -1117,3 +1117,17 @@ permissions or autonomy based on model-generated claims or benchmark scores.
   WAL/checkpoints and backups require separately tracked lifecycle stages.
 - Exact-head CI is required; no local test execution or production readiness is
   claimed.
+
+
+## Intelligence measurement foundation — 2026-12-16
+
+Added `intelligence/benchmark_catalog.py` and the read-only command
+`python main.py intelligence benchmarks`. The catalog defines nine capability
+dimensions with candidate metrics, evidence requirements, and explicit known
+measurement gaps. All dimensions remain unassessed with null scores; no AGI/ASI
+claim is made. CLI and catalog regression tests were added.
+
+This does not run a benchmark or call a provider. The existing evaluator still
+uses coarse keyword assertions and requires stronger semantic, generalization,
+memory, safety, performance, and human-review datasets before capability
+claims or model promotion can be considered.
