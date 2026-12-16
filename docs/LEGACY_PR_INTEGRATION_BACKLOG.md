@@ -990,3 +990,46 @@ Remaining limitations: issuer identity authentication, signing-key custody/rotat
 ### Guarded evolution lifecycle recovery — PR #1381 — 2026-12-15
 
 Restored automation/evolution_manager.py, tests/test_evolution_manager.py and docs/AUTONOMOUS_EVOLUTION_ARCHITECTURE.md from the historical draft after reviewing the implementation. This is an immutable-value state machine requiring test and evaluation digests, a human approver, distinct staged and rollback references, and explicit activation/rollback operator identities. It cannot execute generated code, install skills, modify model weights, run training, merge code or deploy. It is a governance primitive only; durable candidate storage, isolated validation/training jobs, evaluation orchestration, model/skill/code artifact registries and dashboard integration remain separate work.
+
+
+## Current integration audit — 2026-12-16
+
+This update records the clean-base recovery work created on 16 December. These are draft review branches, not merged features. Their exact-head CI was queued at the time of this audit; no green result or release acceptance is implied.
+
+### Clean-base recovery PRs
+
+| PR | Capability recovered | Current boundary / dependency |
+|---|---|---|
+| [#1590](https://github.com/trivenico/Yuki/pull/1590) | Knowledge Core workspace resolution from authenticated membership | Resolves exactly one active workspace membership using a fresh SQLite connection. Workspace selection does not grant source access. Per-request source authorization, private DB lifecycle, trusted workspace roots/mount attestation and parser pinning remain required. Supersedes stale #1588 for this slice. |
+| [#1591](https://github.com/trivenico/Yuki/pull/1591) | Twelve-area production release evidence gate and lazy CLI | All evidence remains `not_verified`; `production_ready=false`. The command is read-only and does not initialize providers or workers. |
+| [#1592](https://github.com/trivenico/Yuki/pull/1592) | Trusted built-in skill approval dispatch correction | Low-risk trusted built-ins can follow their declared no-approval policy; high/critical or explicitly approval-required built-ins consume a fresh one-shot approval exactly once. External/non-built-in skills remain blocked pending persistent review and isolation. Supersedes stale #1588 for this slice. |
+| [#1593](https://github.com/trivenico/Yuki/pull/1593) | Model-independent intelligence status, capability benchmark catalog and ASI research roadmap | Assessment/catalog only; no AGI/ASI claim, no model training, no automatic promotion or expanded authority. Supersedes stale #1589 for this slice. |
+| [#1594](https://github.com/trivenico/Yuki/pull/1594) | Classified, consent-gated hybrid provider routing | Only explicitly consented, allowlisted public tasks with verified capability coverage may route to cloud. Compatibility generation remains local-only. Classification is caller-supplied, not automatic DLP; all other application call sites still need trusted classification/consent composition. Supersedes stale #1589 for this slice. |
+| [#1595](https://github.com/trivenico/Yuki/pull/1595) | Consent-gated owner preference learning, API, CLI and runtime wiring | Stores bounded strategy preferences, not prompts or transcripts. Local-learning and model-training consent are separate. No training or weight update occurs. Owner learning deletion is not account-wide deletion. Supersedes stale #1589/#1389 for the recovered slices. |
+
+### Exact-head CI snapshot
+
+- #1594 head `106683e672b2627136bf036124c30eff49ab4735`: workflow jobs were queued or pending when checked.
+- #1595 head `6c5a103cad4866db5cea0f70a972b28829f16484`: quality, cross-platform, launcher, security and consent-aware learning jobs were queued when checked.
+- Earlier #1590–#1593 workflow evidence is incomplete or pending. Re-fetch current PR heads and exact-head workflow jobs before review or merge.
+- Do not merge stacked PRs out of order. Keep #1590–#1595 as clean-base draft review surfaces until dependency order, exact-head CI and independent review are established.
+
+### Historical PR recovery status and next engineering batches
+
+The repository contains overlapping historical branches for the same capability families. Treat the PR backlog as a set of candidate changes, not as 1000+ independently shippable features. In particular:
+
+1. **Specialist workforce:** reconcile the #1534–#1555 governance/control-plane chain with #1578, #1580–#1583 and #1551–#1554. Keep the 100 specialist profiles distinct from activated manifests and running processes. Preserve least-privilege grants, exact manifest digests, durable audit, explicit supervisor lifecycle, workload identity and lease fencing. No implicit worker startup.
+2. **Knowledge Core:** build on #1590 only after workspace selection is composed into the authenticated runtime and every retrieval call performs fresh source-grant checks. Keep retrieval disabled until private storage lifecycle, trusted mount/root attestation and pinned parser verification are present.
+3. **Account-wide deletion:** compose the existing conversation, OAuth credential, memory and learning erasure primitives behind one durable, idempotent deletion coordinator. Required stages include authentication/session revocation, all owner stores, key lifecycle, remote OAuth grant revocation, exports/snapshots, SQLite WAL/checkpoints, backup retention/deletion evidence, retries and operator-visible completion state. Do not expose a success response until every required stage has a durable outcome; do not call subsystem deletion primitives account deletion.
+4. **Learning and evaluation:** connect consented task outcomes to reviewed offline datasets only through explicit export, minimization, provenance, retention, evaluation, candidate registry, rollback and human promotion. Preference feedback is not itself RLHF. Never perform online production weight updates.
+5. **Provider routing:** migrate every provider/inference call site to trusted task classification and explicit consent; do not rely on the interactive `/ask-cloud` path as proof of repository-wide enforcement. No implicit cloud fallback.
+6. **Sandbox and skills:** preserve digest-bound task approval and host evidence. Keep sandbox and external Python skill execution disabled until independent OS isolation, resource/network/filesystem policy, secret exclusion, cleanup, escape testing and deployment evidence are complete.
+7. **Release acceptance:** exact-head cross-platform CI, security review, backup/restore and migration drills, fresh-install/upgrade/rollback acceptance, supply-chain artifacts and incident operations remain release blockers.
+
+### ASI research and production boundary
+
+ASI remains the long-term research ambition, not a shipped or certifiable feature. The measurable near-term program is improved reasoning, learning quality, owner-safe memory, processing efficiency, decision calibration, problem solving, creativity, robustness and demonstrated human benefit. Benchmarks are diagnostic evidence only; they cannot grant permissions or authorize deployment. Research must remain isolated from production authority. Prohibit unrestricted self-modification, autonomous deployment, permission escalation from benchmark scores, silent data collection and online production weight updates.
+
+### Launcher contract
+
+Keep `main.py` as the thin canonical dispatcher on the integration lineage. Add user-facing commands through `yuki_cli.py` and compose capabilities in application/runtime modules. Do not import every subsystem or place business logic in `main.py`. The repository default branch may lag the integration lineage; verify the target branch and its dependency ancestry before changing launcher code.
