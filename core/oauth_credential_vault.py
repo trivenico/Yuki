@@ -80,6 +80,7 @@ class SQLiteOAuthCredentialVault:
         self._cipher = cipher
         self._hmac_key = bytes(hmac_key)
         self._clock = clock
+        self._work_fence_store = None
         with self._connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("""CREATE TABLE IF NOT EXISTS oauth_credentials (
@@ -168,6 +169,24 @@ class SQLiteOAuthCredentialVault:
             return None
         return hmac.new(self._hmac_key, b"oauth-refresh\\0" + token.encode("ascii"), hashlib.sha256).hexdigest()
 
+    def bind_owner_work_fence_store(self, store) -> None:
+        """Bind the durable account work fence before enabling OAuth erasure."""
+        if not callable(getattr(store, "is_owner_work_fenced", None)):
+            raise ValueError("owner_work_fence_store_required")
+        if self._work_fence_store is not None and self._work_fence_store is not store:
+            raise ValueError("owner_work_fence_store_already_bound")
+        self._work_fence_store = store
+
+    def _assert_owner_not_work_fenced(self, owner_id: str) -> None:
+        if self._work_fence_store is None:
+            return
+        try:
+            fenced = self._work_fence_store.is_owner_work_fenced(owner_id=owner_id)
+        except Exception as exc:
+            raise PermissionError("oauth_owner_work_fence_unavailable") from exc
+        if fenced is not False:
+            raise PermissionError("oauth_owner_work_fenced")
+
     def store(
         self, *, owner_id: str, provider_id: str, account_id: str,
         access_token: str, refresh_token: str | None, expires_at: int,
@@ -189,6 +208,7 @@ class SQLiteOAuthCredentialVault:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
+                self._assert_owner_not_work_fenced(owner)
                 assert_owner_not_erasing(db, owner)
                 row = db.execute(
                     "SELECT version FROM oauth_credentials WHERE owner_id=? AND provider_id=? AND account_id=?",
