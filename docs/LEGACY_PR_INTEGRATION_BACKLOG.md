@@ -1035,3 +1035,47 @@ ASI remains the long-term research ambition, not a shipped or certifiable featur
 ### Launcher contract
 
 Keep `main.py` as the thin canonical dispatcher on the integration lineage. Add user-facing commands through `yuki_cli.py` and compose capabilities in application/runtime modules. Do not import every subsystem or place business logic in `main.py`. The repository default branch may lag the integration lineage; verify the target branch and its dependency ancestry before changing launcher code.
+
+
+### Consolidation-first execution update — 2026-12-16
+
+The operating rule for the next engineering cycle is to repair and integrate existing work rather than create additional parallel PRs or tracking issues. Existing draft PRs are the implementation backlog. New changes should land on the narrowest relevant existing branch, with its current head and tests rechecked first. Close or supersede duplicate stale branches only after their unique changes have been recovered and their dependencies are understood.
+
+#### Privacy adapter follow-up
+
+| PR | Current contribution | Required integration still outstanding |
+|---|---|---|
+| [#1599](https://github.com/trivenico/Yuki/pull/1599) | Fenced owner-scoped local memory erasure, including removal of the owner's consent record and per-owner OS keyring entry | Durable active-work fencing, race-safe store coordination, API orchestration, and account-wide lifecycle remain unimplemented. |
+| [#1600](https://github.com/trivenico/Yuki/pull/1600) | Transactional owner-scoped local OAuth credential and connection-metadata deletion | Provider-specific remote grant revocation, token-refresh fencing, redacted outcome ledger, and coordinator integration remain unimplemented. |
+
+These adapters are not a deletion workflow. Local credential removal must never be represented as remote OAuth revocation. Memory erasure requires a supervisor-enforced owner-work fence; the boolean argument alone is not an attestation.
+
+#### CI failure repaired in an existing PR
+
+PR #1591's Phase 83 unified task runtime workflow exposed a test-harness defect in tests/test_workload_credential_verifier.py: its helper used token-or-default fallback, replacing the explicitly supplied empty string with a valid token. The verifier already rejected empty input. The helper now uses an explicit None check in commit 1452aef3d3c25a1fdc3212b4322e449124bebfbe. This corrects the test and preserves the intended empty-token regression case. Recheck the new exact-head workflow before treating the failure as resolved.
+
+#### CI evidence snapshot
+
+- #1590: 12 sampled workflow runs completed successfully; 6 were still queued. This is partial evidence, not a complete PR pass.
+- #1591: one Phase 83 matrix workflow failed because of the test-helper defect described above; the fix is now pushed, and new exact-head checks must complete.
+- #1592: 18 workflow runs were queued at the latest check.
+- #1593: 19 workflow runs were queued at the latest check.
+- #1594: 20 queued and 2 pending at the latest check.
+- #1595: re-fetch its exact current head and workflow runs; a previous lookup returned no runs and is not evidence of success.
+- #1597: 19 queued and 1 pending at the latest check.
+- #1598: 18 queued at the latest check.
+- #1599: 18 queued and 1 pending at the latest check after its consent-erasure additions.
+- #1600: 18 queued at the latest check.
+
+No test suite is reported green based on queued or partial runs. No local test execution was performed in this environment.
+
+#### Integration priority
+
+1. Stabilize the clean-base PRs #1590–#1595 and #1597–#1600: resolve exact-head CI failures, complete queued workflows, review security boundaries, and consolidate duplicate historical work.
+2. Reconcile the workforce/specialist dependency chain as one ordered lineage instead of creating additional forks.
+3. Compose the Knowledge Core workspace resolver with authenticated request-scoped source authorization before enabling retrieval.
+4. Build account-wide deletion only after every store adapter and the owner-work/session fencing contract are verified.
+5. Wire preference learning, feedback and task outcomes into one consent-aware lifecycle; keep training offline and separately approved.
+6. Complete production release evidence and exact-head acceptance before any production-ready claim.
+
+Do not expand main.py. The canonical launcher remains a lazy dispatcher; feature integration belongs in yuki_cli.py, application composition and subsystem modules.
