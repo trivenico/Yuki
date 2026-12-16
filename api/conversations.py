@@ -412,6 +412,26 @@ class YukiConversationAPI:
                 return await self._respond(send, 201, conversation)
 
 
+            delete_match = re.fullmatch(r"/v1/conversations/([^/]+)", path)
+            if delete_match and method == "DELETE":
+                conversation_id = delete_match.group(1)
+                if not _CONVERSATION_ID.fullmatch(conversation_id):
+                    return await self._respond(send, 404, {"error": "not_found"})
+                payload = await self._body(receive)
+                if set(payload) != {"confirm"} or payload.get("confirm") is not True:
+                    return await self._respond(send, 400, {"error": "explicit_confirmation_required"})
+                try:
+                    deleted = await asyncio.to_thread(
+                        self.conversations.delete,
+                        owner_id=user.user_id,
+                        conversation_id=conversation_id,
+                    )
+                except ConversationConflict:
+                    return await self._respond(send, 409, {"error": "conversation_generation_active"})
+                except ConversationNotFound:
+                    return await self._respond(send, 404, {"error": "not_found"})
+                return await self._respond(send, 200, {"deleted": bool(deleted)})
+
             cancel_match = re.fullmatch(r"/v1/conversations/([^/]+)/messages/cancel", path)
             if cancel_match and method == "POST":
                 conversation_id = cancel_match.group(1)
