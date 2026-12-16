@@ -1076,3 +1076,25 @@ permissions or autonomy based on model-generated claims or benchmark scores.
 - GitHub Actions was triggered for commit
   `bdced482bb15d0bd74503bf6c42748434b72b4b2`; all seven tracked workflows
   were pending or queued at the first status check. No test pass is claimed.
+
+
+## Owner-wide storage erasure primitives — 2026-12-16
+
+- `ConversationStore.delete_owner_conversations(owner_id=...)` deletes all
+  conversations for one owner in a single SQLite transaction. It refuses the
+  operation before deleting anything if any unexpired generation lease exists.
+  Foreign-key cascades remove messages, generation runs and leases.
+- `SQLiteOAuthCredentialVault.delete_owner_credentials(owner_id=...)` removes
+  all OAuth credential rows for one owner in one SQLite transaction. It does
+  not revoke remote provider grants; remote revocation must use each provider's
+  supported disconnect flow before local credential deletion.
+- Tests were added for owner isolation, all-or-nothing active-generation
+  blocking, and owner-scoped OAuth deletion.
+- These are storage primitives, not an account-deletion workflow. No endpoint
+  composes them yet. Learning consent and ledgers, encrypted memory files and
+  OS keyring entries, account credentials, exports, WAL/checkpoints, snapshots
+  and backups remain separate lifecycle domains.
+- Do not call an account deleted until an authenticated, durable, retryable
+  lifecycle coordinator has completed or explicitly recorded every required
+  deletion/retention stage. Remote provider revocation and backup expiry must
+  be reported distinctly from local row deletion.
