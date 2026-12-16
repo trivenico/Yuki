@@ -954,6 +954,32 @@ class WorkflowRunStore:
             return TaskEvent(cursor.lastrowid, task_id, sequence, "task.feedback",
                              actor_id.strip(), json.loads(payload_json), now)
 
+    def list_owner_task_events(
+        self, owner_id: str, *, after_event_id: int = 0, limit: int = 100,
+    ):
+        """Read a bounded, globally ordered event page for one authenticated owner."""
+        from automation.task_runtime import TaskEvent
+        if type(after_event_id) is not int or after_event_id < 0:
+            raise ValueError("after_event_id must be a non-negative integer.")
+        if type(limit) is not int or not 1 <= limit <= 500:
+            raise ValueError("limit must be an integer from 1 to 500.")
+        owner_hash = self.owner_digest(owner_id)
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT e.* FROM task_events AS e "
+                "JOIN workflow_runs AS r ON r.run_id=e.task_id "
+                "WHERE r.owner_hash=? AND e.event_id>? "
+                "ORDER BY e.event_id LIMIT ?",
+                (owner_hash, after_event_id, limit),
+            ).fetchall()
+            return [
+                TaskEvent(
+                    row["event_id"], row["task_id"], row["sequence"], row["kind"],
+                    row["actor_id"], json.loads(row["payload_json"]), row["created_at"],
+                )
+                for row in rows
+            ]
+
     def list_task_events(self, task_id: str, *, after_sequence: int = 0, limit: int = 100):
         from automation.task_runtime import TaskEvent
         if not isinstance(task_id, str) or not task_id:
