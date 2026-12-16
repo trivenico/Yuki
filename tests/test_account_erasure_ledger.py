@@ -67,6 +67,31 @@ class AccountErasureLedgerTests(unittest.TestCase):
                 actor_id="different-actor", policy_version="privacy-v1",
             )
 
+    def test_recovery_token_digest_resolves_only_its_erasure_request(self):
+        digest = "a" * 64
+        request = self.ledger.create_request(
+            owner_id=self.owner, idempotency_key="delete-with-recovery",
+            actor_id=self.owner, policy_version="privacy-v1",
+            recovery_token_hash=digest,
+        )
+        found = self.ledger.list_recovery_requests(recovery_token_hash=digest)
+        self.assertEqual([item["request_id"] for item in found], [request["request_id"]])
+        self.assertNotIn("recovery_token_hash", str(found))
+        self.assertEqual(
+            self.ledger.list_recovery_requests(recovery_token_hash="b" * 64),
+            [],
+        )
+        with self.assertRaises(ErasureConflict):
+            self.ledger.create_request(
+                owner_id=self.owner, idempotency_key="delete-with-recovery",
+                actor_id=self.owner, policy_version="privacy-v1",
+                recovery_token_hash="b" * 64,
+            )
+
+    def test_recovery_token_digest_is_strictly_validated(self):
+        with self.assertRaises(ValueError):
+            self.ledger.list_recovery_requests(recovery_token_hash="not-a-digest")
+
     def test_requests_are_owner_scoped(self):
         with self.assertRaises(ErasureNotFound):
             self.ledger.get_request(
