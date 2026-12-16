@@ -25,10 +25,16 @@ class SkillProposalPromotionGate:
         store: SkillImprovementProposalStore,
         verifier: SkillProposalEvidenceVerifier,
         artifact_store: ImmutableSkillArtifactStore | None = None,
+        require_immutable_artifacts: bool = True,
     ):
+        if not isinstance(require_immutable_artifacts, bool):
+            raise TypeError("require_immutable_artifacts must be a bool")
+        if require_immutable_artifacts and not isinstance(artifact_store, ImmutableSkillArtifactStore):
+            raise ValueError("immutable_artifact_store_required")
         self.store = store
         self.verifier = verifier
         self.artifact_store = artifact_store
+        self.require_immutable_artifacts = require_immutable_artifacts
 
     def verify(
         self, *, owner_id: str, proposal_id: str,
@@ -52,9 +58,9 @@ class SkillProposalPromotionGate:
                     raise SkillProposalPromotionError("immutable_artifact_store_not_configured")
                 artifact_bytes = self.artifact_store.read(artifact_id)
                 artifact_digest = hashlib.sha256(artifact_bytes).hexdigest()
-            elif artifact_relative_path is not None:
-                # Compatibility-only path: production promotion must use an
-                # immutable artifact_id rather than mutable filesystem paths.
+            elif artifact_relative_path is not None and not self.require_immutable_artifacts:
+                # Explicit development/test compatibility only. The default
+                # production gate rejects mutable paths.
                 artifact_digest = self.verifier.verify_artifact(artifact_relative_path)
             else:
                 raise SkillProposalPromotionError("immutable_artifact_id_required")
