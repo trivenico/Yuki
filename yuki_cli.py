@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sqlite3
 from dataclasses import asdict
 import uuid
@@ -42,6 +43,18 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("chat", help="Start persistent local conversation chat")
     sub.add_parser("web", help="Start the authenticated local browser interface")
     sub.add_parser("desktop", help="Start the native Yuki desktop application")
+
+    device_agent = sub.add_parser(
+        "device-agent", help="Run the paired-device heartbeat companion (no remote task execution)",
+    )
+    device_agent.add_argument("--endpoint", default=os.environ.get("YUKI_DEVICE_ENDPOINT"))
+    device_agent.add_argument("--interval", type=int, default=30)
+    device_agent.add_argument("--once", action="store_true")
+    device_agent.add_argument(
+        "--sequence-file", default=os.environ.get(
+            "YUKI_DEVICE_SEQUENCE_FILE", str(Path.home() / ".yuki" / "device-sequence")
+        ),
+    )
 
     brain = sub.add_parser("brain", help="Plan and inspect durable Yuki Brain tasks")
     brain_commands = brain.add_subparsers(dest="brain_command", required=True)
@@ -377,6 +390,24 @@ def run_cli(
     password_input: Callable[[str], str] | None = None,
 ) -> int:
     args = build_parser().parse_args(argv)
+
+    if args.command == "device-agent":
+        token = os.environ.get("YUKI_DEVICE_TOKEN")
+        if not args.endpoint or not token:
+            output_fn("Yuki device agent: set YUKI_DEVICE_ENDPOINT and YUKI_DEVICE_TOKEN.")
+            return 2
+        try:
+            from core.device_agent_client import DeviceAgentClient
+            client = DeviceAgentClient(
+                args.endpoint, token, sequence_path=args.sequence_file,
+            )
+            client.run(interval_seconds=args.interval, once=args.once)
+            return 0
+        except KeyboardInterrupt:
+            return 0
+        except (ValueError, RuntimeError) as exc:
+            output_fn(f"Yuki device agent failed ({type(exc).__name__}).")
+            return 4
 
     if args.command == "agents" and args.agent_command == "catalog":
         try:
