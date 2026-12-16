@@ -220,6 +220,20 @@ class AccountErasureLedger:
         result["stages"] = [dict(stage) for stage in stages]
         return result
 
+    def is_owner_erasure_tombstoned(self, *, owner_id: str) -> bool:
+        """Return true permanently once an owner has an erasure request.
+
+        Failed or partially blocked requests remain tombstones: a restore must
+        never resurrect data while an operator retries or investigates erasure.
+        """
+        owner = self._owner(owner_id)
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT 1 FROM account_erasure_requests WHERE owner_id=? LIMIT 1",
+                (owner,),
+            ).fetchone()
+        return row is not None
+
     def claim_stage(
         self, *, owner_id: str, request_id: str, stage_name: str,
         worker_id: str, lease_seconds: int = 120,
