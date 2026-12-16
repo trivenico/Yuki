@@ -100,6 +100,15 @@ class SQLiteOAuthCredentialVault:
                 PRIMARY KEY(owner_id, provider_id, account_id)
             )""")
             db.execute("CREATE INDEX IF NOT EXISTS idx_oauth_credentials_owner ON oauth_credentials(owner_id, provider_id)")
+            db.execute("""CREATE TABLE IF NOT EXISTS oauth_owner_key_inventory (
+                owner_id TEXT NOT NULL,
+                request_digest TEXT NOT NULL,
+                key_id TEXT NOT NULL,
+                status TEXT NOT NULL CHECK(status IN ('pending','destroyed')),
+                evidence_ref TEXT,
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY(owner_id, request_digest, key_id)
+            )""")
             ensure_owner_erasure_schema(db)
 
     @contextmanager
@@ -373,6 +382,105 @@ class SQLiteOAuthCredentialVault:
                            "scopes": scopes, "version": version, "connected_at": connected})
         return result
 
+
+
+    def capture_owner_key_references(self, *, owner_id: str, request_id: str) -> int:
+        """Persist non-secret key IDs before credential rows are erased."""
+        owner = self._identifier(owner_id, "owner_id")
+        digest = request_key(request_id)
+        if self._work_fence_store is None or self._work_fence_store.is_owner_work_fenced(
+            owner_id=owner, request_id=request_id
+        ) is not True:
+            raise PermissionError("matching_owner_work_fence_required")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                state = owner_erasure_state(db, owner)
+                if state is None or state[0] != digest or state[1] not in {"in_progress", "completed"}:
+                    raise OAuthCredentialError("oauth_erasure_request_not_active")
+                rows = db.execute(
+                    "SELECT access_key_id, refresh_key_id FROM oauth_credentials WHERE owner_id=?",
+                    (owner,),
+                ).fetchall()
+                key_ids = sorted({value for row in rows for value in row if value})
+                for key_id in key_ids:
+                    db.execute(
+                        "INSERT OR IGNORE INTO oauth_owner_key_inventory "
+                        "(owner_id,request_digest,key_id,status,evidence_ref,updated_at) "
+                        "VALUES(?,?,?,'pending',NULL,?)",
+                        (owner, digest, key_id, int(self._clock())),
+                    )
+                db.execute("COMMIT")
+                return len(key_ids)
+            except Exception:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
+
+    def destroy_owner_key_references(self, *, owner_id: str, request_id: str) -> dict:
+        """Destroy only keys the host provider explicitly proves are owner-scoped.
+
+        A shared/global key or provider without this exact contract is never
+        destroyed. Key identifiers are captured before OAuth credential deletion.
+        """
+        owner = self._identifier(owner_id, "owner_id")
+        digest = request_key(request_id)
+        if self._work_fence_store is None or self._work_fence_store.is_owner_work_fenced(
+            owner_id=owner, request_id=request_id
+        ) is not True:
+            raise PermissionError("matching_owner_work_fence_required")
+        state = self.owner_erasure_state(owner_id=owner)
+        if state is None or state[0] != digest or state[1] != "completed":
+            raise OAuthCredentialError("oauth_credentials_stage_not_completed")
+        destroy = getattr(self._cipher, "destroy_owner_key", None)
+        verify = getattr(self._cipher, "is_owner_key_destroyed", None)
+        if not callable(destroy) or not callable(verify):
+            raise OAuthCredentialError("owner_scoped_key_destruction_unavailable")
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT key_id,status FROM oauth_owner_key_inventory "
+                "WHERE owner_id=? AND request_digest=? ORDER BY key_id",
+                (owner, digest),
+            ).fetchall()
+        destroyed = 0
+        for key_id, status in rows:
+            if status == "destroyed":
+                if verify(owner, key_id, request_id) is not True:
+                    raise OAuthCredentialError("owner_key_destruction_verification_failed")
+                continue
+            try:
+                result = destroy(owner, key_id, request_id)
+                verified = result is True and verify(owner, key_id, request_id) is True
+            except Exception:
+                verified = False
+            if verified is not True:
+                raise OAuthCredentialError("owner_key_destruction_unverified")
+            evidence = "owner-key-destroyed:" + hashlib.sha256(
+                (owner + ":" + digest + ":" + key_id).encode("utf-8")
+            ).hexdigest()
+            with self._connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                try:
+                    db.execute(
+                        "UPDATE oauth_owner_key_inventory SET status='destroyed',evidence_ref=?,updated_at=? "
+                        "WHERE owner_id=? AND request_digest=? AND key_id=? AND status='pending'",
+                        (evidence, int(self._clock()), owner, digest, key_id),
+                    )
+                    db.execute("COMMIT")
+                except Exception:
+                    if db.in_transaction:
+                        db.execute("ROLLBACK")
+                    raise
+            destroyed += 1
+        with self._connect() as db:
+            remaining = db.execute(
+                "SELECT COUNT(*) FROM oauth_owner_key_inventory "
+                "WHERE owner_id=? AND request_digest=? AND status!='destroyed'",
+                (owner, digest),
+            ).fetchone()[0]
+        if remaining:
+            raise OAuthCredentialError("owner_key_destruction_incomplete")
+        return {"verified": True, "keys_destroyed": destroyed, "keys_remaining": remaining}
 
     def delete_owner(self, *, owner_id: str, request_id: str) -> int:
         """Delete local tokens only inside the exact in-progress erasure request.
