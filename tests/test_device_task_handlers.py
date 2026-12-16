@@ -68,7 +68,6 @@ class DeviceTaskHandlerRegistryTests(unittest.TestCase):
             self.registry.register(self._manifest(version="2"))
         limited = DeviceTaskHandlerRegistry(max_handlers=1)
         limited.register(self._manifest())
-        limited.register if False else None
         with self.assertRaisesRegex(ValueError, "handler_registry_limit_reached"):
             limited.register(self._manifest(task_kind="workspace.search"))
 
