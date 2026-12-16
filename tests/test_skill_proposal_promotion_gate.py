@@ -7,6 +7,7 @@ import tempfile
 import unittest
 
 from core.skill_improvement_proposals import SkillImprovementProposalStore
+from core.skill_artifact_store import ImmutableSkillArtifactStore
 from core.skill_proposal_evidence import SkillProposalEvidenceVerifier
 from core.skill_proposal_promotion_gate import (
     SkillProposalPromotionError,
@@ -37,7 +38,11 @@ class SkillProposalPromotionGateTests(unittest.TestCase):
             rationale="reliability",
             evidence=[{"kind": "test", "sha256": self.evidence_digest}],
         )
-        self.gate = SkillProposalPromotionGate(self.store, self.verifier)
+        self.artifact_store = ImmutableSkillArtifactStore(self.root / "immutable-artifacts")
+        self.staged = self.artifact_store.stage(self.artifact)
+        self.gate = SkillProposalPromotionGate(
+            self.store, self.verifier, artifact_store=self.artifact_store,
+        )
 
     def approve(self):
         return self.store.review(
@@ -67,6 +72,17 @@ class SkillProposalPromotionGateTests(unittest.TestCase):
         self.assertEqual(result["artifact_sha256"], self.artifact_digest)
         self.assertEqual(result["evidence"][0]["sha256"], self.evidence_digest)
         self.assertEqual(len(result["verification_sha256"]), 64)
+
+    def test_immutable_artifact_id_passes_without_mutable_path(self):
+        self.approve()
+        result = self.verify(artifact_relative_path=None, artifact_id=self.staged["artifact_id"])
+        self.assertEqual(result["artifact_sha256"], self.artifact_digest)
+        self.assertFalse(result["execution_permitted"])
+
+    def test_unknown_or_tampered_immutable_artifact_blocks_handoff(self):
+        self.approve()
+        with self.assertRaisesRegex(SkillProposalPromotionError, "artifact_or_evidence"):
+            self.verify(artifact_relative_path=None, artifact_id="0" * 64)
 
     def test_pending_or_rejected_proposal_cannot_pass_gate(self):
         with self.assertRaisesRegex(SkillProposalPromotionError, "not_approved"):
