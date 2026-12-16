@@ -1,8 +1,10 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
 
 from learning.service import OwnerLearningService
+from learning.experience_store import ExperienceStore, ExperienceStoreError
 
 
 class StrategyAdvisorTests(unittest.TestCase):
@@ -53,11 +55,35 @@ class StrategyAdvisorTests(unittest.TestCase):
                 outcome="success", source_event_id="task-123:completed:4",
             )
         self.assertEqual(self.service.summary("owner-a")["total"], 1)
-        with self.assertRaises(Exception):
+        with self.assertRaises(ExperienceStoreError):
             self.service.record_strategy_outcome(
                 "owner-a", task_type="coding", strategy_id="plan_first",
                 outcome="failure", source_event_id="task-123:completed:4",
             )
+
+    def test_schema_v1_migrates_on_next_write(self):
+        path = Path(self.temp.name) / "legacy-experiences.json"
+        legacy_record = {
+            "task_type": "coding", "outcome": "success",
+            "strategy_id": "plan_first", "user_rating": None,
+            "model_training_eligible": False,
+            "created_at": "2026-12-16T10:00:00+00:00",
+        }
+        path.write_text(json.dumps({
+            "schema_version": 1, "records": [legacy_record],
+        }), encoding="utf-8")
+        store = ExperienceStore(path)
+        self.assertEqual(store.summary()["total"], 1)
+        store.record(
+            task_type="coding", outcome="partial", strategy_id="plan_first",
+            allow_local_learning=True, source_event_id="task-legacy:completed:7",
+        )
+        upgraded = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(upgraded["schema_version"], 2)
+        self.assertIsNone(upgraded["records"][0]["source_event_id"])
+        self.assertEqual(
+            upgraded["records"][1]["source_event_id"], "task-legacy:completed:7",
+        )
 
     def test_consent_off_returns_no_recommendation(self):
         self.service.set_consent(
