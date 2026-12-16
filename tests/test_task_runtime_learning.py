@@ -84,6 +84,22 @@ class TaskRuntimeLearningTests(unittest.TestCase):
         self.assertEqual(failed.state, "failed")
         self.assertEqual(self.learning.summary("alice")["total"], 0)
 
+    def test_completion_learning_replay_uses_durable_event_identity(self):
+        self.learning.set_consent(
+            "alice", local_learning=True, model_training=False, confirm=True,
+        )
+        task, claimed = self._enqueue_and_claim("learning-idempotent-event")
+        completed = self.runtime.complete(
+            actor_id="alice", task_id=task.task_id,
+            expected_version=claimed.version,
+            expected_lease_generation=claimed.lease_generation,
+            worker_id="worker-a", result={"ok": True}, learning_owner_id="alice",
+        )
+        event_id = f"{task.task_id}:completed:{completed.version}"
+        self.learning.record_task_outcome("alice", "success", source_event_id=event_id)
+        self.learning.record_task_outcome("alice", "success", source_event_id=event_id)
+        self.assertEqual(self.learning.summary("alice")["total"], 1)
+
     def test_learning_failure_does_not_reverse_committed_task_transition(self):
         class BrokenLearning:
             def record_task_outcome(self, owner_id, outcome):
