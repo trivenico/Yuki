@@ -22,6 +22,23 @@ including owner-only POSIX file and parent-directory permissions and
 single-link/symlink checks. This is defense in depth, not encryption; Windows
 ACL hardening remains a deployment responsibility.
 
+## Explicit invalidation
+
+The store exposes atomic pending-challenge invalidation operations:
+
+- `invalidate_process(server_id, process_generation)` removes challenges for
+  one exact process generation.
+- `invalidate_server(server_id)` removes all pending challenges for a server
+  during shutdown, restart or replacement.
+- `invalidate_candidate(candidate_id)` removes pending challenges after a
+  candidate is revoked or replaced.
+
+These operations use an immediate SQLite transaction and return the number of
+pending challenges removed. They are idempotent; consumed challenges are not
+changed. The trusted supervisor or candidate-revocation coordinator must call
+the appropriate operation as part of its lifecycle transition. The store does
+not observe process exits or candidate state by itself.
+
 ## Required composition
 
 A future trusted supervisor integration must:
