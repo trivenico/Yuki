@@ -3,6 +3,8 @@ name: Consent-aware learning regressions
 on:
   pull_request:
     paths:
+      - "automation/learning_reconciliation_supervisor.py"
+      - "tests/test_learning_reconciliation_supervisor.py"
       - "learning/**"
       - "automation/task_runtime.py"
       - "automation/workflow_store.py"
@@ -27,6 +29,8 @@ on:
       - ".github/workflows/learning-regressions.yml"
   push:
     paths:
+      - "automation/learning_reconciliation_supervisor.py"
+      - "tests/test_learning_reconciliation_supervisor.py"
       - "learning/**"
       - "automation/task_runtime.py"
       - "automation/workflow_store.py"
@@ -75,11 +79,13 @@ jobs:
       - name: Validate dependency consistency
         run: python -m pip check
       - name: Compile learning and task runtime
-        run: python -m compileall -q learning automation/task_runtime.py automation/workflow_store.py automation/learning_reconciliation.py automation/specialist_worker.py api/conversations.py api/runtime.py ui/desktop/launch.py
+        run: python -m compileall -q learning automation/task_runtime.py automation/workflow_store.py automation/learning_reconciliation.py automation/learning_reconciliation_supervisor.py automation/specialist_worker.py api/conversations.py api/runtime.py ui/desktop/launch.py
       - name: Test consent store, owner isolation and ledger
         run: python -m unittest discover -s tests -p "test_learning_*.py" -v
       - name: Test bounded learning reconciliation worker
         run: python -m unittest discover -s tests -p "test_learning_reconciliation_worker.py" -v
+      - name: Test opt-in learning supervisor lifecycle
+        run: python -m unittest discover -s tests -p "test_learning_reconciliation_supervisor.py" -v
       - name: Test task outcome integration
         run: python -m unittest discover -s tests -p "test_task_runtime_learning.py" -v
       - name: Test task runtime regressions
