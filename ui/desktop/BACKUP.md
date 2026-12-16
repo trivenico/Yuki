@@ -80,3 +80,24 @@ backup path. The service and low-level schema-v3 gate are implemented, but
 application composition and the native UI still need to inject the canonical
 ledger and authenticated session owner. Legacy unscoped archives require an explicit migration/ownership
 policy before they can be restored into an account-bound environment.
+
+
+## Native controller account-erasure enforcement
+
+The native desktop controller now routes account backup creation and restore
+through an injected `AccountBackupService`. It derives the owner from the
+live authenticated desktop session and cannot accept an owner ID from the UI.
+If the trusted service is not composed, both backup and restore fail closed;
+the controller no longer falls back to the lower-level unscoped archive
+functions.
+
+The current desktop launcher has not yet been given a canonical account
+erasure service backed by the OCI account control plane. Therefore backup and
+restore are intentionally unavailable in that launcher build until the
+authenticated cloud erasure authority can be injected and its offline/failure
+semantics are defined. Do not substitute a second local ledger and describe it
+as the cloud account-erasure authority: doing so would allow a cloud-side
+deletion to be invisible to an offline desktop restore.
+
+The lower-level schema 1/2 archive helpers remain for explicit local-only
+migration tooling and tests. They are not a supported account backup path.
