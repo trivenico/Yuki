@@ -79,6 +79,17 @@ The account-erasure branch includes:
 
 - core.account_erasure_ledger.AccountErasureLedger: owner-bound idempotent requests, immutable actor/policy snapshots, ordered stages, leases, explicit worker-fence proof for expired-lease reclaim, bounded reason codes and evidence-backed completion.
 - BuiltInAuthService.disable_and_revoke_sessions_for_erasure(owner_id, request_id): disables local sign-in and revokes every unrevoked local session in one transaction, verifies zero unrevoked session rows remain, and emits a stable non-secret audit reference. It does not revoke external identity-provider sessions, device credentials or OAuth grants.
+- core.erasure_artifact_registry.ErasureArtifactRegistry: every expected
+  destination must be declared from trusted deployment configuration before
+  inventory is accepted; all expected destinations and discovered artifacts
+  are mandatory, and unconfigured destinations or optional artifacts fail
+  closed. Inventory scans and deletion receipts require injected trusted
+  verifiers. Only digests—not raw paths, object names, URLs or receipt bodies—
+  are persisted. Already-verified deletion receipts replay idempotently even
+  when the remote provider is temporarily unavailable. This is an evidence
+  registry, not a cloud deletion adapter: OCI object storage, off-site backup,
+  export and log providers still need concrete authenticated inventory/delete
+  integrations and verified deployment configuration.
 - core.account_erasure_coordinator.AccountErasureCoordinator: trusted worker composition for the first seven stages only. The session-revocation adapter verifies local sign-in disablement, zero remaining local sessions and a stable audit evidence reference. The active-work adapter writes a durable owner fence into the conversation store, rejects new conversation creation and generation leases, rejects further message/checkpoint/archive writes, prevents existing lease renewal, and waits until all existing generation leases and running-generation records are drained before completing the stage. Existing lease expiry is not treated as proof that a worker stopped. A fenced worker finalizes its generation as cancelled after releasing its lease.
 - core.owner_memory_service.OwnerMemoryService: serializes every service-mediated owner memory read/write and erasure under a cross-process owner lock. The deletion method does not accept a caller-provided Boolean; it verifies the exact request ID against the injected trusted ConversationStore fence, preflights known files on every attempt, persists an owner erasure tombstone, revokes consent, deletes/verifies the OS keyring key, unlinks the known namespace files and verifies the namespace is absent. The tombstone blocks later service-mediated reads/writes and makes retries idempotent. This is logical namespace/key deletion, not guaranteed forensic overwriting of filesystem blocks; plaintext legacy-file remnants, filesystem snapshots and backups require separate retention and secure-storage controls.
 - learning.service.OwnerLearningService: the learning stage requires the exact same durable owner work fence, serializes service-mediated consent/writes/aggregate reads, persists an owner tombstone before clearing both experience and preference ledgers, removes that owner's learning consent, verifies both ledgers empty, and blocks stale service instances from re-consenting or writing. It is a logical local-store deletion, not proof of backup, snapshot, WAL or remote dataset deletion.
