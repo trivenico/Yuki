@@ -40,16 +40,18 @@ class PythonSimilarityBackend:
             return []
         if len(query_values) > _MAX_DIMENSIONS:
             raise ValueError("vector_dimension_exceeded")
-        query_norm = math.sqrt(math.fsum(value * value for value in query_values))
+        query_norm = math.hypot(*query_values)
         scored: list[SimilarityResult] = []
         for index, candidate in enumerate(candidates):
             values = self._vector(candidate, expected_dimension=len(query_values), field="candidate")
-            norm = math.sqrt(math.fsum(value * value for value in values))
+            norm = math.hypot(*values)
             if query_norm == 0.0 or norm == 0.0:
                 score = 0.0
             else:
-                dot = math.fsum(left * right for left, right in zip(query_values, values))
-                score = dot / (query_norm * norm)
+                score = math.fsum(
+                    (left / query_norm) * (right / norm)
+                    for left, right in zip(query_values, values)
+                )
                 # Floating-point roundoff can put a cosine a few ulps outside [-1, 1].
                 score = min(1.0, max(-1.0, score))
             scored.append(SimilarityResult(index=index, score=score))
