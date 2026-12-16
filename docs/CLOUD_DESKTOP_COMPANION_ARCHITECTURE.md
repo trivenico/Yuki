@@ -112,7 +112,7 @@ The historical backlog contains important implementations that must be reviewed 
 - **PR #538 — paired remote inference transport:** fixed HTTPS claim/completion transport for the inference worker, not a general desktop command channel. Its dependency branch is divergent and must be reconciled with the newer lease and reservation work.
 - **PR #1058 and related desktop onboarding/provider PRs:** reusable onboarding and provider-selection foundations; their UI and end-to-end integration remain separate work.
 
-The new `DeviceTaskQueue` in this branch is an additive service-layer experiment for bounded desktop tasks. It does not replace the metadata registry, capacity reservation authority, inference-specific worker protocol, or local desktop application. Its leases deliberately become unknown-outcome failures rather than automatically replaying side-effecting tasks. The old inference and device PRs above still need exact-head CI, review and bottom-up integration before enabling a production worker fleet.
+The no-replay inference lifecycle from PR #1091 is now present on this branch, but its remote worker transport and capacity-reservation dependencies still require reconciliation. The new `DeviceTaskQueue` in this branch is an additive service-layer experiment for bounded desktop tasks. It does not replace the metadata registry, capacity reservation authority, inference-specific worker protocol, or local desktop application. Its leases deliberately become unknown-outcome failures rather than automatically replaying side-effecting tasks. The old inference and device PRs above still need exact-head CI, review and bottom-up integration before enabling a production worker fleet.
 
 ## Delivery phases and acceptance
 
