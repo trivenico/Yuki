@@ -1,6 +1,10 @@
 """Narrow, fail-closed coordinator for explicitly implemented account-erasure stages.
 
-Only local sign-in/session revocation, conversation fencing/deletion, local owner-memory erasure, consented local-learning erasure, local Knowledge Core erasure, and guarded OAuth credential erasure are registered here.
+Registered adapters cover local sign-in/session revocation, conversation
+fencing/deletion, owner memory and learning, local Knowledge Core, guarded
+OAuth credentials, paired-device credentials, and provider-confirmed
+owner-scoped OAuth encryption-key destruction. Unavailable key-provider
+capabilities block the encryption_keys stage; shared keys are never destroyed.
 No user-facing API or automatic multi-stage runner is provided.
 """
 from __future__ import annotations
