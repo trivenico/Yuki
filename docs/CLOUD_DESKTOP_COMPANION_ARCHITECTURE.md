@@ -79,6 +79,9 @@ registered, and the launcher capability allowlist remains empty. A restricted
 Windows executor, execution-time permission checks, filesystem/network
 boundaries, OS isolation and end-to-end lease/revocation tests remain mandatory
 before device task execution can be enabled.
+The selected-workspace path preflight in `core/device_workspace_policy.py` is
+only preliminary: it does not close filesystem TOCTOU races or replace Windows
+handle-relative traversal and ACL enforcement. See `docs/DEVICE_TASK_HANDLER_REGISTRY.md`.
 
 ## Task routing and consistency
 
