@@ -269,12 +269,46 @@ class OAuthCredentialVaultTests(unittest.TestCase):
             self.vault.destroy_owner_key_references(owner_id="owner-a", request_id="erase-a")
         self.assertEqual(len(self.vault.list_accounts(owner_id="owner-b")), 1)
 
+    def test_shared_or_unverified_key_is_never_destroyed(self):
+        class SharedCipher(TestOnlyCipher):
+            def __init__(self):
+                super().__init__()
+                self.destroy_calls = 0
+
+            def is_owner_scoped_key(self, owner_id, key_id):
+                return False
+
+            def destroy_owner_key(self, owner_id, key_id, request_id):
+                self.destroy_calls += 1
+                return True
+
+            def is_owner_key_destroyed(self, owner_id, key_id, request_id):
+                return True
+
+        self.store()
+        cipher = SharedCipher()
+        vault = SQLiteOAuthCredentialVault(
+            self.path, cipher=cipher, hmac_key=b"h" * 32, clock=lambda: 1000,
+        )
+        vault.bind_owner_work_fence_store(self.fence)
+        self.fence.fence_owner_work(owner_id="owner-a", request_id="erase-a")
+        vault.begin_owner_erasure(owner_id="owner-a", request_id="erase-a")
+        vault.capture_owner_key_references(owner_id="owner-a", request_id="erase-a")
+        vault.delete_owner(owner_id="owner-a", request_id="erase-a")
+        vault.complete_owner_erasure(owner_id="owner-a", request_id="erase-a")
+        with self.assertRaisesRegex(OAuthCredentialError, "encryption_key_is_shared_or_scope_unverified"):
+            vault.destroy_owner_key_references(owner_id="owner-a", request_id="erase-a")
+        self.assertEqual(cipher.destroy_calls, 0)
+
     def test_owner_key_destruction_requires_provider_confirmation(self):
         class ScopedCipher(TestOnlyCipher):
             def __init__(self):
                 super().__init__()
                 self.destroyed = set()
                 self.calls = []
+
+            def is_owner_scoped_key(self, owner_id, key_id):
+                return owner_id == "owner-a" and key_id == "test-key-v1"
 
             def destroy_owner_key(self, owner_id, key_id, request_id):
                 self.calls.append((owner_id, key_id, request_id))
