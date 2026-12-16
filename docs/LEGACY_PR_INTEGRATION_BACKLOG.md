@@ -1022,3 +1022,20 @@ This is a targeted test-contract repair, not a claim that the new run passed.
 The review remains targeted rather than exhaustive. PR #1589 remains draft and
 must not merge until its dependency chain is resolved, the latest exact-head
 CI completes successfully, and the full security/release review is accepted.
+
+
+## Owner memory erasure API — 2026-12-16
+
+- Added authenticated `DELETE /v1/memory` with an exact
+  `{"confirm": true}` request contract. The owner is always derived from the
+  authenticated session; no request-supplied owner identifier is accepted.
+- Added `OwnerMemoryService.clear(user)`, which delegates to the existing
+  encrypted owner-scoped store and returns the number of erased entries.
+- Added API regression coverage for unauthenticated requests, missing explicit
+  confirmation, and owner identity binding.
+- This operation erases entries from the active owner memory store. It does
+  **not** delete the user's account, remove encryption keys from OS keyrings,
+  erase conversation history, or propagate deletion to backups, snapshots,
+  exports, or other stores. Do not describe it as account-wide erasure.
+- Exact-head CI and review are required before relying on this endpoint in a
+  production deployment.
