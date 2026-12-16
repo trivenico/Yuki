@@ -5,6 +5,7 @@ from pathlib import Path
 from api.runtime import build_conversation_runtime
 from api.agents import AuthenticatedAgentRegistryAPI
 from automation.agent_catalog import AgentManifestStore
+from automation.agent_activation import AgentActivationRegistry, TrustedHandlerBinding
 from automation.agent_coordinator import SpecialistAgentCoordinator
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
@@ -302,6 +303,61 @@ class ConversationRuntimeTests(unittest.TestCase):
             self.assertIs(runtime.app.agent_manifest_store, catalog)
             self.assertIs(runtime.app.coordinator, coordinator)
             runtime.close()
+
+    def test_runtime_composes_activation_registry_with_same_manifest_catalog(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            task_runtime = TaskRuntime(
+                WorkflowRunStore(str(root / "tasks.sqlite")),
+                authorize=lambda *_args: True,
+            )
+            coordinator = SpecialistAgentCoordinator(
+                task_runtime, str(root / "agents.sqlite"), (),
+                authorize=lambda *_args: True,
+            )
+            catalog = AgentManifestStore(str(root / "catalog.sqlite"))
+            activations = AgentActivationRegistry(
+                str(root / "activation.sqlite"), catalog,
+                {"research": TrustedHandlerBinding(
+                    lambda value: value, frozenset({"research"}), frozenset(),
+                )},
+            )
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                agent_coordinator=coordinator,
+                agent_manifest_store=catalog,
+                agent_activation_registry=activations,
+            )
+            self.assertIsInstance(runtime.app, AuthenticatedAgentRegistryAPI)
+            self.assertIs(runtime.app.agent_activation_registry, activations)
+            self.assertIs(runtime.app.agent_manifest_store, catalog)
+            runtime.close()
+
+    def test_runtime_rejects_activation_registry_for_different_catalog(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            first = AgentManifestStore(str(root / "first.sqlite"))
+            second = AgentManifestStore(str(root / "second.sqlite"))
+            activations = AgentActivationRegistry(
+                str(root / "activation.sqlite"), first,
+                {"research": TrustedHandlerBinding(
+                    lambda value: value, frozenset({"research"}), frozenset(),
+                )},
+            )
+            with self.assertRaisesRegex(ValueError, "same|configured"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(),
+                    agent_coordinator=SpecialistAgentCoordinator(
+                        TaskRuntime(WorkflowRunStore(str(root / "tasks.sqlite")), authorize=lambda *_args: True),
+                        str(root / "agents.sqlite"), (), authorize=lambda *_args: True,
+                    ),
+                    agent_manifest_store=second,
+                    agent_activation_registry=activations,
+                )
 
 if __name__ == "__main__":
     unittest.main()

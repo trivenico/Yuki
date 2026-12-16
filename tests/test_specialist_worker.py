@@ -6,6 +6,8 @@ from pathlib import Path
 from automation.agent_coordinator import (
     SpecialistAgent, SpecialistAgentCoordinator, SubtaskSpec,
 )
+from automation.agent_catalog import AgentManifestStore
+from automation.agent_activation import AgentActivationRegistry, TrustedHandlerBinding
 from automation.specialist_worker import (
     SpecialistTaskWorker, build_provider_specialist_handlers, build_handlers_from_provider_manager,
     observe_provider_handler,
@@ -58,10 +60,10 @@ class SpecialistWorkerTests(unittest.TestCase):
         plan = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
         return plan.subtasks[0].task_id
 
-    def worker(self, handlers):
+    def worker(self, handlers, **kwargs):
         return SpecialistTaskWorker(
             self.runtime, worker_id="worker-a", service_actor_id="worker-service",
-            handlers=handlers,
+            handlers=handlers, **kwargs,
         )
 
     def test_registered_handler_executes_and_persists_bounded_result(self):
@@ -74,6 +76,48 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(result.result["execution"], "text-only")
         self.assertEqual(self.runtime.events(actor_id="worker-service", task_id=task_id)[-1].kind,
                          "task.completed")
+
+    def test_activation_registry_gates_execution_and_selects_trusted_handler(self):
+        task_id = self.create_task()
+        catalog = AgentManifestStore(str(Path(self.tmp.name) / "catalog.sqlite"))
+        submitted = catalog.submit(owner_id="owner", manifest={
+            "agent_id": "code-review", "name": "Code review", "version": "1.0.0",
+            "capabilities": ["coding"], "action": "emit", "permissions": [],
+        })
+        approved = catalog.review(
+            reviewer_id="admin", agent_id="code-review", version="1.0.0",
+            expected_digest=submitted["digest"], approve=True,
+        )
+        activations = AgentActivationRegistry(
+            str(Path(self.tmp.name) / "activations.sqlite"), catalog,
+            {"code-review": TrustedHandlerBinding(
+                lambda _: "host-approved-handler", frozenset({"coding"}), frozenset(),
+            )},
+        )
+        inactive = self.worker(
+            {"code-review": lambda _: "must-not-run"}, activation_registry=activations,
+        ).run_once()
+        self.assertEqual(inactive.state, "failed")
+        self.assertEqual(inactive.error_code, "agent_activation_required")
+        self.assertEqual(self.store.get(task_id).state, "failed")
+
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="worker-task-activation-enabled",
+            subtasks=[SubtaskSpec("implement", "Propose an approved patch", ("coding",), requires_approval=False)],
+        )
+        plan = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        task_id = plan.subtasks[0].task_id
+        activations.activate(
+            actor_id="admin", agent_id="code-review", version="1.0.0",
+            expected_digest=approved["digest"],
+        )
+        active = self.worker(
+            {"code-review": lambda _: "untrusted-worker-override"},
+            activation_registry=activations,
+        ).run_once()
+        self.assertEqual(active.task_id, task_id)
+        self.assertEqual(active.state, "succeeded")
+        self.assertEqual(active.result["output"], "host-approved-handler")
 
     def test_unapproved_task_is_not_claimed(self):
         task_id = self.create_task(approval=True)
@@ -255,7 +299,29 @@ class SpecialistWorkerTests(unittest.TestCase):
                 with active_lock:
                     active -= 1
 
-        results = self.worker({"code-review": handler}).run_concurrently(max_workers=2, max_tasks=2)
+        catalog = AgentManifestStore(str(Path(self.tmp.name) / "parallel-catalog.sqlite"))
+        submitted = catalog.submit(owner_id="owner", manifest={
+            "agent_id": "code-review", "name": "Code review", "version": "1.0.0",
+            "capabilities": ["coding"], "action": "emit", "permissions": [],
+        })
+        approved = catalog.review(
+            reviewer_id="admin", agent_id="code-review", version="1.0.0",
+            expected_digest=submitted["digest"], approve=True,
+        )
+        activations = AgentActivationRegistry(
+            str(Path(self.tmp.name) / "parallel-activations.sqlite"), catalog,
+            {"code-review": TrustedHandlerBinding(
+                handler, frozenset({"coding"}), frozenset(),
+            )},
+        )
+        activations.activate(
+            actor_id="admin", agent_id="code-review", version="1.0.0",
+            expected_digest=approved["digest"],
+        )
+        results = self.worker(
+            {"code-review": lambda _: "untrusted fallback"},
+            activation_registry=activations,
+        ).run_concurrently(max_workers=2, max_tasks=2)
         self.assertEqual(len(results), 2)
         self.assertTrue(all(result.state == "succeeded" for result in results))
         self.assertEqual(peak_active, 2)

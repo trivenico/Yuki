@@ -16,6 +16,7 @@ from core.agent_execution_loop import AgentExecutionLoop
 from core.auth import BuiltInAuthService
 from automation.agent_coordinator import SpecialistAgentCoordinator
 from automation.agent_catalog import AgentManifestStore
+from automation.agent_activation import AgentActivationRegistry
 from core.conversation_application_runtime import (
     ConversationApplicationRuntime,
     build_conversation_application_runtime,
@@ -99,6 +100,7 @@ def build_conversation_runtime(
     agent_coordinator: SpecialistAgentCoordinator | None = None,
     agent_manifest_store: AgentManifestStore | None = None,
     agent_health_store: Any | None = None,
+    agent_activation_registry: AgentActivationRegistry | None = None,
     owned_resources: tuple[Any, ...] = (),
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
@@ -143,8 +145,17 @@ def build_conversation_runtime(
         raise TypeError("agent_manifest_store must be an AgentManifestStore")
     if agent_health_store is not None and not callable(getattr(agent_health_store, "snapshot", None)):
         raise TypeError("agent_health_store must provide snapshot()")
+    if agent_activation_registry is not None and not isinstance(agent_activation_registry, AgentActivationRegistry):
+        raise TypeError("agent_activation_registry must be an AgentActivationRegistry")
+    if agent_activation_registry is not None and agent_manifest_store is None:
+        raise ValueError("agent activation requires an explicit manifest catalog")
+    if (agent_activation_registry is not None
+            and agent_activation_registry.catalog is not agent_manifest_store):
+        raise ValueError("agent activation registry must use the configured manifest catalog")
     if agent_manifest_store is not None and agent_coordinator is None:
         raise ValueError("agent manifest API requires the specialist agent coordinator")
+    if agent_activation_registry is not None and agent_coordinator is None:
+        raise ValueError("agent activation API requires the specialist agent coordinator")
     if agent_health_store is not None and agent_coordinator is None:
         raise ValueError("agent health API requires the specialist agent coordinator")
     if mcp_runtime is not None and oauth_connections is None:
@@ -202,6 +213,7 @@ def build_conversation_runtime(
                 app, auth_service, agent_coordinator,
                 health_store=agent_health_store,
                 agent_manifest_store=agent_manifest_store,
+                agent_activation_registry=agent_activation_registry,
             )
         return ConversationRuntime(app, application, owned_resources=tuple(owned_resources))
     except Exception:
