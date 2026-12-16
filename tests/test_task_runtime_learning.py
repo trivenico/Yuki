@@ -13,10 +13,10 @@ class TaskRuntimeLearningTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.store = WorkflowRunStore(str(self.root / "tasks.sqlite3"))
         self.learning = OwnerLearningService(self.root / "learning")
-        self.grants = {"task:create", "task:complete", "task:fail", "task:feedback"}
+        self.grants = {"task:create", "task:complete", "task:fail", "task:feedback", "learning:reconcile"}
         self.runtime = TaskRuntime(
             self.store,
-            authorize=lambda actor, action, task: actor == "alice" and action in self.grants,
+            authorize=lambda actor, action, task: actor in {"alice", "bob"} and action in self.grants,
             learning_service=self.learning,
         )
         self.steps = [{"name": "review", "action": "emit", "argument": "private payload",
@@ -99,6 +99,16 @@ class TaskRuntimeLearningTests(unittest.TestCase):
         self.learning.record_task_outcome("alice", "success", source_event_id=event_id)
         self.learning.record_task_outcome("alice", "success", source_event_id=event_id)
         self.assertEqual(self.learning.summary("alice")["total"], 1)
+
+
+    def test_reconciler_requires_explicit_learning_reconcile_permission(self):
+        denied = TaskRuntime(
+            self.store,
+            authorize=lambda actor, action, task: False,
+            learning_service=self.learning,
+        )
+        with self.assertRaises(PermissionError):
+            denied.reconcile_learning_events(actor_id="alice")
 
     def test_reconciler_recovers_missing_completion_and_is_idempotent(self):
         self.learning.set_consent(
