@@ -104,6 +104,13 @@ class OAuthErasureService:
                 or registry_state[0] != request_digest or vault_state[0] != request_digest):
             raise OAuthErasureError("oauth_erasure_fence_persistence_failed")
 
+        # Preserve non-secret key IDs before local credential rows are deleted.
+        # This inventory is consumed by the later encryption_keys stage.
+        try:
+            self.vault.capture_owner_key_references(owner_id=owner, request_id=request_id)
+        except Exception as exc:
+            raise OAuthErasureError("oauth_key_inventory_capture_failed") from exc
+
         connections = self.registry.list_for_owner(owner_id=owner, limit=self.MAX_ACCOUNTS + 1)
         credentials = self.vault.list_accounts(owner_id=owner, limit=self.MAX_ACCOUNTS + 1)
         if len(connections) > self.MAX_ACCOUNTS or len(credentials) > self.MAX_ACCOUNTS:
