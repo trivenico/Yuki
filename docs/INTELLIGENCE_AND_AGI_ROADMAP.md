@@ -320,52 +320,50 @@ dispatcher thin; compose services in runtime modules and expose supported
 operator workflows through `yuki_cli.py` and authenticated application APIs.
 
 
-## Evaluation engine integration update — 2026-12-15
+## Evaluation engine and candidate registry integration — 2026-12-16
 
-The repository already contains a substantive `evaluation/` subsystem:
-immutable content-addressed benchmark definitions, a bounded model evaluator,
-a built-in core smoke suite, owner-scoped idempotent evaluation-run storage,
-trusted server-side adapters with transport-enforced deadlines, and deterministic
-comparison of recorded candidate reports. These components are not equivalent
-to a complete intelligence measurement program: the built-in suite uses coarse
-keyword assertions, reports are not independently verified, and evaluation
-results do not authorize model promotion.
+The repository contains immutable content-addressed benchmark definitions,
+bounded model evaluation, a built-in core smoke suite, owner-scoped idempotent
+run storage, trusted server-side adapters with transport-enforced deadlines,
+and deterministic comparison of recorded candidate reports.
 
-The canonical CLI now exposes a read-only inventory:
+The canonical CLI exposes a read-only inventory:
 
 ```bash
 python main.py evaluation catalog
 ```
 
-This command lists the built-in suite ID, version, digest, case identifiers, and
-task families. It performs no provider/model requests, tool execution, or model
-promotion. It deliberately does not run benchmarks until a trusted candidate
-adapter registry, authenticated owner authorization, explicit operator
-confirmation, and production lifecycle controls are composed.
+It lists benchmark identity and case metadata without loading providers,
+calling a model, executing tools, or promoting candidates.
 
-The hosted runtime now optionally composes `AuthenticatedEvaluationAPI` when
-an `EvaluationService` is injected. Its POST/GET routes derive owner identity
-from the bearer session and prevent clients from submitting provider identity,
-model identity, or reports. This is authenticated execution, but it is not yet
-a complete candidate-governance system: `adapter_for_candidate` remains a
-server-supplied resolver callback rather than a concrete durable candidate
-registry. See `docs/EVALUATION_API_BOUNDARIES.md` for exact route behavior,
-trust boundaries, deployment gates, and current limitations.
+The hosted runtime optionally composes `AuthenticatedEvaluationAPI` when an
+`EvaluationService` is injected. Its routes derive owner identity from the
+bearer session and prevent callers from submitting provider/model identity or
+reports.
 
-The server-owned candidate registry foundation is now implemented in
-`evaluation/candidate_registry.py`: candidate IDs are owner-scoped and immutable,
-provider/model identity and artifact digests are persisted in private SQLite,
-and revocation blocks future adapter resolution. `RegisteredCandidateAdapterResolver`
-binds the registry record to a trusted server adapter and rejects identity
-mismatches. Candidate registration remains a trusted operator/server action;
-the adapter factory must verify the actual artifact bytes against the recorded
-digest. See `docs/EVALUATION_API_BOUNDARIES.md` for deployment requirements.
+A durable `EvaluationCandidateRegistry` now stores owner-scoped immutable
+candidate IDs, provider/model identity, artifact SHA-256 digests, and
+irreversible revocation in private SQLite. The
+`RegisteredCandidateAdapterResolver` resolves only active candidates for the
+authenticated owner, requires an explicit trusted `artifact_verifier` to
+return literal `True` before adapter construction, and rejects adapter
+provider/model identity mismatches. The verifier must hash the actual loaded
+artifact bytes against the registered digest. Registration remains a trusted
+server/operator action; revocation blocks future resolutions but does not
+cancel in-flight runs.
 
-The next work is to compose this registry into the production evaluation
-service configuration and add independently reviewed semantic, generalization,
-safety, memory, latency/resource, and human-benefit benchmarks. Do not treat
-the smoke suite as proof of reasoning quality or AGI/ASI.
+The run store records candidate IDs and provider/model identity. Retain the
+candidate registry as the authoritative immutable mapping to artifact digests;
+never reuse candidate IDs for different artifacts. See
+`docs/EVALUATION_API_BOUNDARIES.md` for the complete trust boundary.
 
+The built-in evaluator still uses coarse keyword assertions, response bounds,
+runtime errors, and latency. It is not a semantic-quality, safety,
+generalization, AGI, or ASI benchmark. Next work is deployment-level candidate
+registry composition, artifact-verifier implementations for actual providers,
+and independently reviewed semantic, generalization, safety, memory,
+latency/resource, and human-benefit benchmarks. Evaluation must remain separate
+from promotion; no score may expand production permissions or autonomy.
 
 ## Capability benchmark catalog implementation — 2026-12-16
 
