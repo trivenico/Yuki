@@ -20,6 +20,16 @@ class DeviceTaskHandlerRegistryTests(unittest.TestCase):
         self.registry = DeviceTaskHandlerRegistry()
 
     @staticmethod
+    def _validate_workspace_payload(payload):
+        workspace_id = payload.get("workspace_id")
+        if (
+            set(payload) != {"workspace_id"}
+            or not isinstance(workspace_id, str)
+            or not 1 <= len(workspace_id) <= 64
+        ):
+            raise ValueError("invalid_workspace_payload")
+
+    @staticmethod
     def _manifest(**overrides):
         values = {
             "task_kind": "workspace.inspect",
@@ -27,12 +37,7 @@ class DeviceTaskHandlerRegistryTests(unittest.TestCase):
             "version": "1",
             "max_payload_bytes": 256,
             "max_result_bytes": 512,
-            "validate_payload": lambda payload: (
-                None if set(payload) == {"workspace_id"} and
-                isinstance(payload["workspace_id"], str) and
-                1 <= len(payload["workspace_id"]) <= 64
-                else (_ for _ in ()).throw(ValueError("invalid_workspace_payload"))
-            ),
+            "validate_payload": DeviceTaskHandlerRegistryTests._validate_workspace_payload,
             "handler": lambda payload: {"workspace_id": payload["workspace_id"], "files": []},
         }
         values.update(overrides)
