@@ -27,7 +27,7 @@ class AccountBackupService:
     def _owner(owner_id: str) -> str:
         if (
             not isinstance(owner_id, str) or not owner_id.strip()
-            or len(owner_id) > 256
+            or len(owner_id) > 200
             or any(ord(char) < 32 for char in owner_id)
         ):
             raise ValueError("authenticated_owner_id_required")
