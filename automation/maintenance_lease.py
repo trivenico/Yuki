@@ -96,7 +96,9 @@ class SQLiteMaintenanceLeaseStore:
                     )
                 else:
                     generation = int(row["generation"])
-                    if row["holder_hash"] != holder_hash:
+                    # Every takeover after expiry advances the fencing token,
+                    # including reacquisition by the same process identity.
+                    if row["expires_at"] <= current or row["holder_hash"] != holder_hash:
                         generation += 1
                     db.execute(
                         "UPDATE maintenance_leases SET holder_hash=?,generation=?,expires_at=? WHERE lease_name=?",
