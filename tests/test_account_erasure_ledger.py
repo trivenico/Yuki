@@ -34,6 +34,14 @@ class AccountErasureLedgerTests(unittest.TestCase):
             stage_name=ERASURE_STAGES[0], worker_id="worker-a",
         )
 
+    def test_owner_data_access_guard_rejects_existing_erasure_tombstone(self):
+        from core.account_erasure_ledger import ErasureConflict
+        with self.assertRaisesRegex(ErasureConflict, "owner_erasure_tombstone"):
+            with self.ledger.owner_data_access_guard(owner_id=self.owner):
+                self.fail("tombstoned owner must not enter backup/restore guard")
+        with self.ledger.owner_data_access_guard(owner_id=self.other):
+            self.assertFalse(self.ledger.is_owner_erasure_tombstoned(owner_id=self.other))
+
     def test_owner_erasure_request_is_a_permanent_restore_tombstone(self):
         self.assertTrue(self.ledger.is_owner_erasure_tombstoned(owner_id=self.owner))
         self.assertFalse(self.ledger.is_owner_erasure_tombstoned(owner_id=self.other))
