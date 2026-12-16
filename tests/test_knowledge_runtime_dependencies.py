@@ -203,6 +203,24 @@ class KnowledgeRuntimeDependencyFactoryTests(unittest.TestCase):
         self.assertIsInstance(dependencies.authorizer, FreshWorkspaceAuthorizer)
         self.assertIsInstance(dependencies.source_verifier, PosixKnowledgeSourceVerifier)
 
+    def test_factory_requires_schema_v4(self):
+        self.db.execute("PRAGMA user_version=3")
+        with self.assertRaisesRegex(RuntimeError, "schema_v4"):
+            build_knowledge_core_read_dependencies(
+                self.db,
+                **self.callbacks(),
+                trusted_mount_topology=True,
+            )
+
+    def test_factory_requires_sqlite_foreign_keys(self):
+        self.db.execute("PRAGMA foreign_keys=OFF")
+        with self.assertRaisesRegex(RuntimeError, "foreign_keys"):
+            build_knowledge_core_read_dependencies(
+                self.db,
+                **self.callbacks(),
+                trusted_mount_topology=True,
+            )
+
     def test_factory_refuses_unattested_mount_topology(self):
         with self.assertRaisesRegex(ValueError, "mount topology"):
             build_knowledge_core_read_dependencies(
