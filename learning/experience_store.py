@@ -197,6 +197,32 @@ class ExperienceStore:
             "contains_conversation_content": False,
         }
 
+
+    def strategy_performance(self, task_type: str) -> list[dict[str, Any]]:
+        """Return aggregate strategy outcomes for one bounded task family.
+
+        No raw records or user content leave the ledger. This is evidence for
+        a recommendation only; callers must not treat it as authorization.
+        """
+        if not isinstance(task_type, str) or task_type not in _TASK_TYPES:
+            raise ExperienceStoreError("unsupported task type")
+        with file_lock(self.path):
+            records = self._load_unlocked()["records"]
+        totals: dict[str, dict[str, int]] = {}
+        for item in records:
+            if item["task_type"] != task_type:
+                continue
+            strategy = item["strategy_id"]
+            counts = totals.setdefault(strategy, {name: 0 for name in sorted(_OUTCOMES)})
+            counts[item["outcome"]] += 1
+        return [
+            {"strategy_id": strategy, "outcomes": counts,
+             "sample_count": sum(counts.values()),
+             "score": round((counts["success"] + 0.5 * counts["partial"])
+                            / max(1, sum(counts.values())), 4)}
+            for strategy, counts in sorted(totals.items())
+        ]
+
     def delete_all(self) -> None:
         """Delete the local ledger under the same cross-process lock."""
         with file_lock(self.path):
