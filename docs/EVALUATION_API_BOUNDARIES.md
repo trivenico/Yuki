@@ -30,10 +30,17 @@ candidate-governance, semantic-evaluation, or model-promotion system.
   candidate-to-path mapping. Multi-file model bundles need a separately
   specified canonical manifest verifier; they are not accepted by this helper.
 - The verifier does not itself load model files or guarantee that a provider
-  later loads the same bytes. Deployment must make artifacts immutable between
-  verification and inference, or have the model loader verify and consume the
-  same open file descriptor/content-addressed object. Adapter construction
-  must additionally enforce provider authorization, availability,
+  later loads the same bytes. Current Ollama, llama.cpp, and Unsloth-compatible
+  adapters are clients of separately managed loopback inference servers; they
+  do not load weights in Yuki's Python process. A local file hash therefore
+  does not attest which weights those servers loaded. Deployment must bind
+  verification to the exact immutable object consumed by the loader, or use a
+  trusted loader-integrated attestation protocol. See
+  `docs/LOCAL_INFERENCE_ARTIFACT_ATTESTATION.md` for the required trust,
+  nonce, signature, lifecycle, and fail-closed contract. Until that is
+  implemented and composed, local inference candidate evaluation must remain
+  disabled where loaded-artifact identity cannot be established. Adapter
+  construction must additionally enforce provider authorization, availability,
   classification policy, and transport-level deadlines.
 - Candidate registration is currently a trusted server/operator action; no
   public candidate-management API is exposed. Revocation prevents future
@@ -68,10 +75,12 @@ candidate-governance, semantic-evaluation, or model-promotion system.
 
 1. Bind registry ownership to the deployment's authenticated owner/workspace
    policy and restrict candidate registration to trusted operator workflows.
-2. Bind `FileArtifactVerifier` (or an equivalent platform-specific
-   verifier) to the actual model loader; verify the exact immutable bytes used
-   for inference, not merely a path checked before a separate load. Define and
-   test a canonical signed manifest format before supporting multi-file bundles.
+2. Implement and compose the local inference attestation contract in
+   `docs/LOCAL_INFERENCE_ARTIFACT_ATTESTATION.md`: canonical multi-file
+   manifests, trusted server supervision, authenticated loaded-object
+   attestation, nonce/replay protection, lifecycle invalidation, and a
+   fail-closed evaluation gate. The current HTTP client adapters cannot prove
+   loaded weight identity by themselves.
 3. Add independently reviewed benchmark suites with dataset provenance,
    licensing, train/validation/test separation, leakage controls, semantic
    grading protocols, safety cases, and human-reviewed adjudication.
