@@ -356,6 +356,30 @@ class YukiConversationAPI:
                 except Exception:
                     return await self._respond(send, 500, {"error": "provider_catalog_unavailable"})
 
+            delete_match = re.fullmatch(r"/v1/conversations/([^/]+)", path)
+            if delete_match and method == "DELETE":
+                conversation_id = delete_match.group(1)
+                if not _CONVERSATION_ID.fullmatch(conversation_id):
+                    return await self._respond(send, 404, {"error": "not_found"})
+                # Serialize with API-managed generations, then let the shared
+                # database lease check protect other API processes.
+                with self._active_lock:
+                    active = any(
+                        key[0] == user.user_id and key[1] == conversation_id
+                        for key in self._active_generations
+                    )
+                    if active:
+                        return await self._respond(send, 409, {"error": "generation_active"})
+                    try:
+                        await asyncio.to_thread(
+                            self.conversations.store.delete_conversation,
+                            owner_id=user.user_id,
+                            conversation_id=conversation_id,
+                        )
+                    except ConversationConflict:
+                        return await self._respond(send, 409, {"error": "generation_active"})
+                return await self._respond(send, 200, {"deleted": True})
+
             if method == "GET" and path == "/v1/conversations":
                 items = await asyncio.to_thread(
                     self.conversations.list, owner_id=user.user_id, limit=50
