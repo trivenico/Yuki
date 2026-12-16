@@ -998,6 +998,8 @@ This update records the clean-base recovery work created on 16 December. These a
 
 ### Clean-base recovery PRs
 
+| [#1597](https://github.com/trivenico/Yuki/pull/1597) | Owner-scoped permanent conversation deletion recovered from historical #734 | Adds transactional owner-scoped deletion, active-generation and database-lease barriers, API/store tests and explicit limits. Conversation deletion is not account-wide erasure; exact-head CI is not yet visible. |
+
 | PR | Capability recovered | Current boundary / dependency |
 |---|---|---|
 | [#1590](https://github.com/trivenico/Yuki/pull/1590) | Knowledge Core workspace resolution from authenticated membership | Resolves exactly one active workspace membership using a fresh SQLite connection. Workspace selection does not grant source access. Per-request source authorization, private DB lifecycle, trusted workspace roots/mount attestation and parser pinning remain required. Supersedes stale #1588 for this slice. |
