@@ -783,10 +783,16 @@ class AccountErasureCoordinator:
             "devices_revoked", "inference_jobs_cancelled", "device_tasks_cancelled",
             "device_task_leases_fenced", "capability_grants_revoked",
         )
+        remaining_fields = (
+            "remaining_active_devices", "remaining_pairing_challenges",
+            "remaining_inference_jobs", "remaining_device_tasks",
+            "remaining_capability_grants",
+        )
         if (outcome.get("verified") is not True
                 or outcome.get("pairing_disabled") is not True
                 or outcome.get("tombstone_request_id") != request_id
-                or any(type(outcome.get(field)) is not int or outcome[field] < 0 for field in count_fields)):
+                or any(type(outcome.get(field)) is not int or outcome[field] < 0 for field in count_fields)
+                or any(type(outcome.get(field)) is not int or outcome[field] != 0 for field in remaining_fields)):
             self.ledger.fail_stage(owner_id=owner_id, request_id=request_id, stage_name=stage_name, worker_id=self.worker_id, lease_token=claim["lease_token"], reason_code="device_credential_erasure_unverified", blocked=True)
             return {"request_id": request_id, "stage_name": stage_name, "status": "blocked", "reason_code": "device_credential_erasure_unverified"}
         import hashlib
