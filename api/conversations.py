@@ -249,15 +249,25 @@ class YukiConversationAPI:
                 payload = await self._body(receive)
                 if (set(payload) != {"task_type", "outcome", "rating"}
                         or not isinstance(payload.get("task_type"), str)
-                        or not isinstance(payload.get("outcome"), str)
                         or type(payload.get("rating")) is not int
                         or not 1 <= payload["rating"] <= 5):
                     return await self._respond(send, 400, {"error": "invalid_structured_feedback"})
+                # Keep the coarse outcome consistent with the owner's rating;
+                # clients cannot label a low rating as a success (or vice versa).
+                expected_outcome = (
+                    "success" if payload["rating"] >= 4
+                    else "partial" if payload["rating"] == 3
+                    else "failure"
+                )
+                if payload.get("outcome") != expected_outcome:
+                    return await self._respond(send, 400, {
+                        "error": "feedback_outcome_rating_mismatch"
+                    })
                 try:
                     recorded = await asyncio.to_thread(
                         self.learning_service.record_user_feedback, user,
                         task_type=payload["task_type"],
-                        outcome=payload["outcome"], rating=payload["rating"],
+                        outcome=expected_outcome, rating=payload["rating"],
                     )
                 except Exception:
                     return await self._respond(send, 400, {"error": "invalid_structured_feedback"})
