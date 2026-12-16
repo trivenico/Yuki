@@ -151,6 +151,13 @@ class WorkflowRunStore:
                 "ON workflow_runs(state, lease_expires_at)"
             )
             db.execute("""
+                CREATE TABLE IF NOT EXISTS learning_reconciliation_cursors (
+                    owner_hash TEXT PRIMARY KEY,
+                    last_event_id INTEGER NOT NULL DEFAULT 0 CHECK(last_event_id >= 0),
+                    updated_at TEXT NOT NULL
+                )
+            """)
+            db.execute("""
                 CREATE TABLE IF NOT EXISTS task_events (
                     event_id INTEGER PRIMARY KEY AUTOINCREMENT,
                     task_id TEXT NOT NULL,
@@ -953,6 +960,46 @@ class WorkflowRunStore:
             )
             return TaskEvent(cursor.lastrowid, task_id, sequence, "task.feedback",
                              actor_id.strip(), json.loads(payload_json), now)
+
+    def get_learning_reconciliation_cursor(self, owner_id: str) -> int:
+        owner_hash = self.owner_digest(owner_id)
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT last_event_id FROM learning_reconciliation_cursors WHERE owner_hash=?",
+                (owner_hash,),
+            ).fetchone()
+            return int(row["last_event_id"]) if row else 0
+
+    def advance_learning_reconciliation_cursor(
+        self, owner_id: str, *, expected_event_id: int, next_event_id: int,
+    ) -> int:
+        """CAS-advance a per-owner cursor only after its event page is processed."""
+        if (type(expected_event_id) is not int or expected_event_id < 0
+                or type(next_event_id) is not int or next_event_id < expected_event_id):
+            raise ValueError("reconciliation cursor values are invalid.")
+        owner_hash = self.owner_digest(owner_id)
+        now = _now()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT last_event_id FROM learning_reconciliation_cursors WHERE owner_hash=?",
+                (owner_hash,),
+            ).fetchone()
+            current = int(row["last_event_id"]) if row else 0
+            if current != expected_event_id:
+                raise WorkflowConflict("learning reconciliation cursor changed concurrently.")
+            if row is None:
+                db.execute(
+                    "INSERT INTO learning_reconciliation_cursors(owner_hash,last_event_id,updated_at) "
+                    "VALUES (?,?,?)", (owner_hash, next_event_id, now),
+                )
+            else:
+                db.execute(
+                    "UPDATE learning_reconciliation_cursors SET last_event_id=?,updated_at=? "
+                    "WHERE owner_hash=? AND last_event_id=?",
+                    (next_event_id, now, owner_hash, expected_event_id),
+                )
+            return next_event_id
 
     def list_owner_task_events(
         self, owner_id: str, *, after_event_id: int = 0, limit: int = 100,
