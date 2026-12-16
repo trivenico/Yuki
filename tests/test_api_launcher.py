@@ -64,7 +64,7 @@ class ApiLauncherTests(unittest.TestCase):
         provider_runtime.select = Mock(return_value={})
         with tempfile.TemporaryDirectory() as directory, patch.object(
             launcher, "load_config", return_value={"workspace": directory}
-        ), patch.object(launcher, "BuiltInAuthService", return_value=object()), patch.object(
+        ), patch.object(launcher, "BuiltInAuthService", return_value=SimpleNamespace(assert_single_owner=Mock(return_value=0))), patch.object(
             launcher, "build_provider_application_runtime", return_value=provider_runtime
         ), patch.object(
             launcher, "DevicePairingService", return_value=object()
@@ -99,7 +99,7 @@ class ApiLauncherTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, patch.object(
             launcher, "load_config", return_value={"workspace": directory}
         ), patch.object(
-            launcher, "BuiltInAuthService", return_value=object()
+            launcher, "BuiltInAuthService", return_value=SimpleNamespace(assert_single_owner=Mock(return_value=0))
         ), patch.object(
             launcher, "build_provider_application_runtime", return_value=provider_runtime
         ), patch.object(
@@ -126,7 +126,7 @@ class ApiLauncherTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, patch.object(
             launcher, "load_config", return_value={"workspace": directory}
         ), patch.object(
-            launcher, "BuiltInAuthService", return_value=object()
+            launcher, "BuiltInAuthService", return_value=SimpleNamespace(assert_single_owner=Mock(return_value=0))
         ), patch.object(
             launcher, "build_provider_application_runtime", return_value=provider_runtime
         ), patch.object(
@@ -161,7 +161,7 @@ class ApiLauncherTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, patch.object(
             launcher, "load_config", return_value={"workspace": directory}
         ), patch.object(
-            launcher, "BuiltInAuthService", return_value=object()
+            launcher, "BuiltInAuthService", return_value=SimpleNamespace(assert_single_owner=Mock(return_value=0))
         ), patch.object(
             launcher, "build_provider_application_runtime", return_value=provider_runtime
         ), patch.object(
