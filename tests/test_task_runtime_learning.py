@@ -100,21 +100,48 @@ class TaskRuntimeLearningTests(unittest.TestCase):
         self.learning.record_task_outcome("alice", "success", source_event_id=event_id)
         self.assertEqual(self.learning.summary("alice")["total"], 1)
 
-    def test_completion_learning_replay_uses_durable_event_identity(self):
+    def test_reconciler_recovers_missing_completion_and_is_idempotent(self):
         self.learning.set_consent(
             "alice", local_learning=True, model_training=False, confirm=True,
         )
-        task, claimed = self._enqueue_and_claim("learning-idempotent-event")
-        completed = self.runtime.complete(
-            actor_id="alice", task_id=task.task_id,
-            expected_version=claimed.version,
+        task, claimed = self._enqueue_and_claim("learning-reconcile")
+        completed = self.store.transition_with_event(
+            task.task_id, expected_version=claimed.version, to_state="succeeded",
+            result={"private": "must not be copied"}, event_kind="task.completed",
+            actor_id="worker-a", event_payload={"state_version": claimed.version + 1},
+            expected_lease_owner="worker-a",
             expected_lease_generation=claimed.lease_generation,
-            worker_id="worker-a", result={"ok": True}, learning_owner_id="alice",
         )
-        event_id = f"{task.task_id}:completed:{completed.version}"
-        self.learning.record_task_outcome("alice", "success", source_event_id=event_id)
-        self.learning.record_task_outcome("alice", "success", source_event_id=event_id)
+        first = self.runtime.reconcile_learning_events(actor_id="alice", limit=100)
+        second = self.runtime.reconcile_learning_events(
+            actor_id="alice", after_event_id=0, limit=100,
+        )
+        self.assertGreaterEqual(first["recorded"], 1)
+        self.assertEqual(second["recorded"], 1)
         self.assertEqual(self.learning.summary("alice")["total"], 1)
+        ledger = next((self.root / "learning" / "owners").glob("*/experiences.json"))
+        self.assertNotIn("must not be copied", ledger.read_text(encoding="utf-8"))
+
+    def test_reconciler_is_owner_scoped_and_validates_page_bounds(self):
+        self.learning.set_consent(
+            "alice", local_learning=True, model_training=False, confirm=True,
+        )
+        self.learning.set_consent(
+            "bob", local_learning=True, model_training=False, confirm=True,
+        )
+        task, claimed = self._enqueue_and_claim("learning-owner-reconcile")
+        self.store.transition_with_event(
+            task.task_id, expected_version=claimed.version, to_state="succeeded",
+            result={"ok": True}, event_kind="task.completed", actor_id="worker-a",
+            event_payload={"state_version": claimed.version + 1},
+            expected_lease_owner="worker-a",
+            expected_lease_generation=claimed.lease_generation,
+        )
+        bob = self.runtime.reconcile_learning_events(actor_id="bob")
+        self.assertEqual(bob["scanned"], 0)
+        self.assertEqual(self.learning.summary("bob")["total"], 0)
+        with self.assertRaises(ValueError):
+            self.runtime.reconcile_learning_events(actor_id="alice", limit=0)
 
     def test_learning_failure_does_not_reverse_committed_task_transition(self):
         class BrokenLearning:
