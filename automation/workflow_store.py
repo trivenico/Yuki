@@ -913,6 +913,8 @@ class WorkflowRunStore:
             raise ValueError("corrected must be a boolean.")
         if type(expected_version) is not int or expected_version < 0:
             raise ValueError("expected_version must be a non-negative integer.")
+        if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 200 or owner_id != actor_id.strip():
+            raise PermissionError("task feedback actor must match the authenticated owner.")
         payload_json = _bounded_json({"rating": rating, "corrected": corrected}, 1024, "task feedback")
         now = _now()
         owner_hash = self.owner_digest(owner_id)
