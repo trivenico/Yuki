@@ -56,8 +56,14 @@ When local-learning consent is active, the owner learning ledger receives the
 rating and a coarse outcome label. A corrected response is labeled
 `user_corrected`; otherwise ratings map to success/partial/failure bands.
 The authenticated generic feedback endpoint enforces the same mapping: ratings 4–5 are success, 3 is partial, and 1–2 are failure; callers cannot submit an inconsistent outcome label. This is subjective owner feedback, not a verified execution metric. If the
-separate learning ledger is unavailable, the durable task event remains but
-aggregate learning is not updated; a reconciliation worker is still required.
+separate learning ledger is unavailable, the durable task event remains the
+source of truth until reconciliation runs. Each experience record now carries
+an optional source-event identity. Workflow completion/failure and feedback
+pass a stable task/event/version key; replaying the same source event is
+idempotent under the owner lifecycle lock. Schema v1 ledgers are read and
+upgraded in memory to schema v2, with the next write persisting the new field.
+This makes replay safe, but a background reconciliation scanner/worker that
+discovers missing signals is still required.
 No free-text explanation, prompt, result, or artifact is collected.
 
 ## Training boundary
