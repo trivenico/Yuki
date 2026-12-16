@@ -126,9 +126,9 @@ These are target contracts, not a claim that all routes already exist. Preserve 
 
 ## Current implementation baseline and honest gaps
 
-The repository already contains a `DevicePairingService` and an authenticated inference-job API for paired-device inference. It also has companion application services and a desktop optional dependency. These are useful foundations, but they do not yet establish the complete cloud-connected Windows desktop agent described above.
+The repository already contains a `DevicePairingService`, owner-authenticated pairing-challenge/pair/list/revoke routes, and an authenticated inference-job API for paired-device inference. The inference API is composed into the API runtime when pairing and inference services are supplied. The desktop code also has an authenticated durable conversation composition and optional desktop dependencies. The inference worker client currently uses bounded HTTPS polling of fixed inference endpoints; it is not a general device command channel.
 
-In particular, do not claim that a Windows device can already execute general cloud-assigned local tasks, that the cloud has a complete device-management API, or that a production desktop installer and OCI 24/7 service are ready. The implementation work still required includes device lifecycle APIs, a persistent outbound agent transport, device capability authorization, local task executor, desktop UI integration, OCI deployment composition, service hardening and end-to-end security/acceptance tests.
+These are useful foundations, but they do not yet establish the complete cloud-connected Windows desktop agent described above. In particular, do not claim that a Windows device can already execute general cloud-assigned local tasks, that desktop conversations already share the OCI canonical session, or that a production desktop installer and OCI 24/7 service are ready. Remaining implementation includes persistent cloud-backed desktop session integration, device presence/health API, capability grants and versioned manifests, outbound reconnecting task transport, local task executor and workspace approval UX, device-target-aware durable task routing, OCI deployment composition, service hardening and end-to-end security/acceptance tests.
 
 ## Non-goals and safety boundaries
 
