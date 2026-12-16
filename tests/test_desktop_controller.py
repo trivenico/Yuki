@@ -12,6 +12,8 @@ from automation.specialist_catalog import build_specialist_agents
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
 from core.auth import BuiltInAuthService
+from core.account_backup_service import AccountBackupError, AccountBackupService
+from core.account_erasure_ledger import AccountErasureLedger
 from ui.desktop.auth import DesktopSessionManager
 from ui.desktop.bootstrap import AuthenticatedDesktopIdentity
 from ui.desktop.controller import DesktopCompanionController
@@ -74,6 +76,41 @@ class ControllerTests(unittest.TestCase):
                     Path(self.temp.name) / "restore",
                     "a sufficiently long passphrase",
                 )
+
+    def test_native_backup_ui_uses_account_service_and_respects_erasure_tombstone(self):
+        profile = Path(self.temp.name) / ".yuki"
+        profile.mkdir()
+        (profile / "profile.json").write_text('{"owner": "desktop"}', encoding="utf-8")
+        ledger = AccountErasureLedger(Path(self.temp.name) / "erasure.sqlite3")
+        service = AccountBackupService(ledger)
+        controller = DesktopCompanionController(
+            self.app, self.identity, self.sessions,
+            account_backup_service=service,
+        )
+        backup = Path(self.temp.name) / "account.yukibak"
+        with patch("ui.desktop.controller.desktop_data_root", return_value=profile):
+            controller.create_backup(backup, "a sufficiently long passphrase")
+            restored = Path(self.temp.name) / "restored"
+            controller.restore_backup(backup, restored, "a sufficiently long passphrase")
+            self.assertTrue((restored / ".yuki" / "profile.json").exists())
+
+            ledger.create_request(
+                owner_id=self.identity.actor_id,
+                idempotency_key="desktop-delete",
+                actor_id=self.identity.actor_id,
+                policy_version="privacy-v1",
+            )
+            with self.assertRaisesRegex(AccountBackupError, "tombstone"):
+                controller.create_backup(
+                    Path(self.temp.name) / "after-delete.yukibak",
+                    "a sufficiently long passphrase",
+                )
+            with self.assertRaisesRegex(Exception, "account is erased"):
+                controller.restore_backup(
+                    backup, Path(self.temp.name) / "restore-after-delete",
+                    "a sufficiently long passphrase",
+                )
+            self.assertFalse((Path(self.temp.name) / "restore-after-delete").exists())
 
     def test_restore_rejects_active_workspace_as_destination(self):
         workspace = Path(self.temp.name) / "workspace"
