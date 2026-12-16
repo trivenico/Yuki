@@ -130,6 +130,34 @@ class AuthenticatedSkillProposalAPITests(unittest.TestCase):
         revoked = self.request("GET", "/v1/skill-proposals", token=self.user_session.token)
         self.assertEqual(revoked[0]["status"], 401)
 
+    def test_rollback_route_fails_closed_without_registry_revocation(self):
+        created = self.request(
+            "POST", "/v1/skill-proposals", token=self.user_session.token,
+            body=self.payload,
+        )
+        proposal = self.decode(created)["proposal"]
+        approved = self.request(
+            "POST",
+            f"/v1/skill-proposals/owners/{self.user.user_id}/{proposal['proposal_id']}/review",
+            token=self.admin_session.token,
+            body={"decision": "approved", "review_evidence_sha256": "4" * 64},
+        )
+        self.assertEqual(approved[0]["status"], 200)
+        rollback = self.request(
+            "POST",
+            f"/v1/skill-proposals/owners/{self.user.user_id}/{proposal['proposal_id']}/rollback",
+            token=self.admin_session.token,
+            body={"rollback_evidence_sha256": "5" * 64},
+        )
+        self.assertEqual(rollback[0]["status"], 409)
+        self.assertEqual(
+            self.store.get(
+                owner_id=self.user.user_id,
+                proposal_id=proposal["proposal_id"],
+            )["status"],
+            "approved",
+        )
+
     def test_event_list_is_owner_scoped(self):
         created = self.request("POST", "/v1/skill-proposals", token=self.user_session.token, body=self.payload)
         proposal = self.decode(created)["proposal"]
