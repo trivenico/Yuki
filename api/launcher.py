@@ -54,7 +54,18 @@ def create_app(*, production_security: ProductionSecurityContext | None = None):
     provider_runtime = None
     try:
         auth = BuiltInAuthService(str(workspace / "auth.sqlite3"))
-        account_erasure_ledger = AccountErasureLedger(workspace / "account-erasure.sqlite3")
+        account_erasure_ledger = None
+        erasure_intake_enabled = os.environ.get(
+            "YUKI_ENABLE_ACCOUNT_ERASURE_INTAKE", "",
+        ).strip().lower() == "true"
+        if strict_mode and erasure_intake_enabled:
+            raise RuntimeError(
+                "account_erasure_intake_is_not_enabled_for_production_until_all_stages_are_verified"
+            )
+        if erasure_intake_enabled:
+            account_erasure_ledger = AccountErasureLedger(
+                workspace / "account-erasure.sqlite3",
+            )
         bootstrap_username = os.environ.get("YUKI_BOOTSTRAP_ADMIN_USERNAME", "").strip()
         bootstrap_password = os.environ.get("YUKI_BOOTSTRAP_ADMIN_PASSWORD", "")
         if bootstrap_username or bootstrap_password:
