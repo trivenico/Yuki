@@ -1,0 +1,399 @@
+# Yuki Advanced Intelligence and ASI Research Roadmap
+
+**Status:** research and engineering roadmap; not an AGI/ASI claim.
+
+## Executive decision
+
+Yuki will own its identity, durable state, memory policy, planning, model selection,
+evaluation, permissions, approvals, and recovery. Foundation models are replaceable
+inference engines. A stronger model may improve language reasoning, but it must not
+become the authority for identity, permissions, persistence, or side effects.
+
+The product goal is a capable personal assistant that degrades gracefully across
+small local models, larger local models, cloud models, specialist models, and
+deterministic operation without a model.
+
+Artificial general intelligence (AGI) and artificial superintelligence (ASI) are
+research concepts, not software features that can be enabled by adding a persona,
+prompt, agent count, memory database, or model router. No current implementation
+in this repository establishes either capability. Yuki must report evidence and
+limitations rather than self-certify.
+
+## Research basis
+
+The Google DeepMind / ICML 2024 *Levels of AGI* framework is useful as a
+comparative measurement reference: it separates capability performance,
+generality, and autonomy and emphasizes ecologically valid benchmarks. Yuki's
+long-term research ambition is ASI, but these measurement dimensions do not
+establish a path to or evidence of superintelligence.
+
+Reference: https://proceedings.mlr.press/v235/morris24b.html
+
+Ollama documents local inference and an OpenAI-compatible API surface for local
+and cloud models. Its compatibility is a transport/interface convenience, not
+evidence that different models have equivalent context limits, tool behavior,
+reasoning quality, or multimodal support.
+
+References:
+- https://github.com/ollama/ollama/blob/main/docs/api/introduction.mdx
+- https://github.com/ollama/ollama/blob/main/docs/api/openai-compatibility.mdx
+
+## Engineering principles
+
+1. **Model independence:** Yuki's core workflows work without a configured model.
+2. **Capability-based routing:** route by measured capability, context size,
+   latency, resource budget, privacy class, cost ceiling, and explicit user policy.
+3. **No implicit cloud fallback:** private/local-only tasks stay local or fail
+   clearly. Cloud use requires explicit task-level authorization.
+4. **Evidence-based claims:** distinguish provider configured, live-probed,
+   inference-tested, benchmarked, and production-accepted states.
+5. **Safe autonomy:** generated plans and tool calls are untrusted proposals.
+   Authorization, approval, audit, and recovery remain in Yuki's trusted runtime.
+6. **Continuous evaluation:** model upgrades and routing changes must pass
+   versioned regression suites before promotion.
+7. **Human-directed learning:** preference and outcome feedback are separately
+   consented; no automatic weight updates or silent data export.
+
+## Capability workstreams
+
+### A. Native, model-independent intelligence
+
+- Deterministic intent classification for stable commands.
+- Bounded goal decomposition and dependency-aware plans.
+- Persistent task state, idempotency, leases, cancellation, and recovery.
+- Retrieval over authorized, owner-scoped knowledge.
+- Evidence provenance and contradiction tracking.
+- Policy-aware model routing and explicit degraded modes.
+
+### B. Model-augmented reasoning
+
+- Structured problem decomposition and explicit assumptions.
+- Independent verification passes for high-impact outputs.
+- Tool proposal validation against request-advertised schemas.
+- Confidence calibration based on benchmarked outcomes, not self-reported model confidence.
+- Context budgeting and summarization with source references.
+- Specialist delegation only to approved, activated workers.
+
+### C. Learning and adaptation
+
+- Explicit preference feedback (pairwise choices and corrections).
+- Task outcome ledger with success criteria and user confirmation.
+- Offline evaluation datasets with provenance, consent, retention, and deletion.
+- Optional supervised fine-tuning or preference optimization in a separate
+  training pipeline with data review, reproducible runs, model cards, and rollback.
+- No online self-modification of production weights.
+
+### D. Advanced capability evaluation
+
+Evaluate separate cognitive/task domains such as language, quantitative reasoning,
+coding, planning, tool use, memory, perception, and novel-task adaptation. Report:
+- benchmark suite and immutable version;
+- model/provider identity and exact configuration;
+- task count, pass count, and failure categories;
+- held-out/generalization performance;
+- latency, cost, and resource use;
+- safety and policy violations;
+- reproducibility and confidence intervals where appropriate.
+
+Do not convert these measures into a claim of AGI. Report performance, breadth,
+and the policy ceiling for autonomy separately.
+
+### F. User-visible capability scorecard
+
+The requested improvements—learning ability, memory, processing speed, analysis,
+decision quality, problem solving, creativity, and human benefit—must be measured
+as separate outcomes rather than described as a single intelligence level.
+
+| Capability | Evaluation signal | Release gate |
+|---|---|---|
+| Learning | Held-out task improvement after consented feedback; compare against a no-feedback baseline | Reproducible offline evaluation; no regression in safety or privacy |
+| Memory | Retrieval precision/recall, source attribution, stale-memory rate, deletion/forget verification | Owner isolation, consent enforcement, verified deletion and restore tests |
+| Processing speed | End-to-end p50/p95 latency, throughput, cancellation responsiveness, CPU/RAM/VRAM | Hardware-labelled benchmark; no quality or policy regression |
+| Analysis and decisions | Accuracy on versioned tasks, calibration, abstention quality, decision reversals after new evidence | Independent verification for high-impact actions; human approval where required |
+| Problem solving | Goal completion, plan validity, recovery rate, tool-call correctness, cost per completed task | Held-out multi-step tasks with bounded execution and rollback |
+| Creativity and innovation | Blind human ratings for novelty, usefulness, feasibility, and originality | Human review; clearly separate generated suggestions from verified facts |
+| Human benefit | User-confirmed time saved, task completion, accessibility, error reduction, user satisfaction | Opt-in measurement, privacy-preserving aggregation, monitor adverse outcomes |
+
+Every benchmark report must include the tested model/runtime version, dataset
+provenance, task distribution, baseline, sample size, confidence intervals where
+appropriate, hardware, latency/cost, failures, and safety outcomes. Scores must
+not be combined into a self-awarded AGI/ASI label. A benchmark improvement is not
+permission to expand autonomy.
+
+### E. ASI research track — long-term ambition
+
+ASI research is exploratory and should remain isolated from production authority.
+Candidate research areas include scalable oversight, robust evaluation under
+distribution shift, interpretability, uncertainty estimation, adversarial
+robustness, safe delegation, and corrigibility. There is no validated engineering
+recipe for producing ASI, and no benchmark currently lets Yuki claim it.
+
+Research prototypes must run in isolated environments with synthetic or
+consented data, strict resource budgets, immutable experiment records, and
+human review. They must never gain broader production permissions by virtue of
+their research status or benchmark score.
+
+## Local and cloud execution strategy
+
+- **No model:** native commands, planning proposals, local task inspection,
+  approvals, deterministic workflows, and authorized local retrieval.
+- **Small local model:** classification, extraction, short summaries, simple
+  drafting, and constrained task decomposition after quality testing.
+- **Larger local model:** complex coding/reasoning where hardware and measured
+  quality justify it.
+- **Cloud model:** only for explicitly allowed tasks and data classifications.
+- **Specialist model:** vision, speech, embeddings, reranking, or other narrow
+  modalities through separately tested adapters.
+
+The current provider factory already supports offline, Ollama, OpenAI-compatible,
+Gemini CLI, llama.cpp, Unsloth-compatible local endpoints, and explicit Hybrid
+routing. Existing Hybrid behavior is local-first and only routes named task
+classes to cloud. This roadmap extends those contracts; it does not replace them
+with a second router.
+
+## Delivery order
+
+1. Finish the active integration lineage and exact-head CI.
+2. Complete provider capability metadata, live health, bounded timeouts,
+   cancellation, and privacy-aware route decisions.
+3. Connect the authenticated Knowledge Core host dependencies before exposing
+   retrieval to model context.
+4. Complete specialist activation, task execution, result validation, and
+   lifecycle parity across CLI, desktop, and web.
+5. Connect consented feedback to durable task outcomes and versioned evaluation.
+6. Add benchmark suites and model promotion gates.
+7. Run local/cloud interoperability and degraded-mode acceptance on supported OSes.
+8. Keep ASI research prototypes separate from production runtime.
+
+## Current command
+
+python main.py intelligence status
+
+This is a read-only inventory. It does not make provider requests, execute tools,
+enable cloud routing, or classify Yuki as AGI/ASI.
+
+
+## Advanced assistant capability program — engineering work packages
+
+This section translates the requested advanced-assistant qualities into concrete,
+bounded engineering work in service of Yuki's long-term ASI research ambition.
+These work packages improve usefulness and reliability; they do not establish
+that ASI is achievable by this plan or that Yuki has it.
+
+### 1. Advanced learning and adaptation
+
+**Build**
+- Bind corrections, pairwise preferences, and verified task outcomes to the
+  authenticated owner and a declared task family.
+- Keep local-learning consent separate from model-training consent.
+- Add consent revocation, account deletion, retention expiry, and backup
+  deletion propagation as one lifecycle with auditable completion evidence.
+- Create a reviewed, versioned offline dataset export with provenance,
+  minimization, secret/PII screening, deduplication, and human approval.
+- Evaluate candidate models on held-out tasks before promotion; preserve
+  rollback to the last accepted model.
+
+**Measure:** held-out improvement over a no-feedback baseline, regressions by
+task family, privacy incidents, deletion completion, and reproducibility.
+
+**Never:** silently train on conversations, update production weights online,
+or treat consent for feedback storage as consent for training.
+
+### 2. Greater, trustworthy memory
+
+**Build**
+- Separate short-lived conversation context, durable user-approved memories,
+  task/workflow state, and indexed knowledge sources.
+- Attach owner/workspace scope, provenance, timestamps, sensitivity, retention,
+  and deletion lineage to every durable memory record.
+- Add hybrid lexical/vector retrieval only after Knowledge Core authorization,
+  workspace resolution, source verification, and private storage are composed.
+- Add contradiction/staleness detection, source citations, bounded context
+  assembly, and user-visible memory inspection/correction.
+- Verify deletion across active stores, indexes, caches, and backup expiry.
+
+**Measure:** retrieval precision/recall, citation correctness, stale-memory rate,
+cross-owner isolation, context-token efficiency, and deletion/restore tests.
+
+### 3. Faster processing and analysis
+
+**Build**
+- Benchmark end-to-end latency by task family and provider, including queue
+  wait, retrieval, inference, tool execution, and verification.
+- Record p50/p95 latency, throughput, cancellation time, CPU/RAM/VRAM, tokens,
+  and cost with hardware and model identity.
+- Add bounded concurrency, backpressure, request deadlines, cancellation,
+  caching with authorization-aware keys, and graceful degradation.
+- Route using measured capability, context fit, privacy, quality, resource
+  budget, latency, and cost—not provider labels or catalog readiness alone.
+
+**Measure:** p50/p95, throughput, resource use, cost per successful task, and
+quality/safety parity against a fixed baseline.
+
+### 4. Better decisions and judgment
+
+**Build**
+- Represent material decisions with goals, constraints, evidence, assumptions,
+  alternatives, uncertainty, and reversible/irreversible impact.
+- Require independent verification and explicit human approval for high-impact
+  external side effects.
+- Add calibrated abstention, contradiction checks, policy enforcement, and
+  decision audit trails.
+- Keep authorization outside model-generated plans and tool arguments.
+
+**Measure:** decision accuracy, calibration error, appropriate abstention,
+unsupported-claim rate, policy violations, and recovery after new evidence.
+
+### 5. Advanced problem solving
+
+**Build**
+- Add bounded hierarchical planning with explicit dependencies, budgets,
+  deadlines, checkpoints, and cancellation.
+- Use specialist delegation only to approved workers with least privilege,
+  owner-bound task context, typed contracts, and validated results.
+- Add evidence-backed completion criteria, retry classification, lease fencing,
+  idempotency, crash recovery, and compensating actions.
+- Keep sandboxed execution opt-in and unavailable until independently validated
+  OS isolation, resource quotas, filesystem/network controls, and escape tests.
+
+**Measure:** held-out multi-step task success, plan validity, recovery rate,
+duplicate side effects, tool correctness, and cost per verified completion.
+
+### 6. Creativity and innovation
+
+**Build**
+- Support divergent idea generation followed by feasibility, novelty, safety,
+  and evidence review.
+- Separate brainstorming hypotheses from verified facts and executable plans.
+- Compare candidate solutions against baselines and preserve human selection.
+- Add optional multimodal inputs only through permissioned, bounded adapters.
+
+**Measure:** blind human ratings for novelty, usefulness, feasibility, originality,
+and factuality; record disagreement and downstream outcomes.
+
+### 7. Human benefit and responsible deployment
+
+**Build**
+- Measure opt-in user-confirmed time saved, accessibility, task completion,
+  error reduction, and satisfaction.
+- Provide clear controls for consent, memory inspection, deletion, autonomy,
+  cloud use, microphone/camera use, and external side effects.
+- Add abuse monitoring, incident response, safe shutdown, rollback, and
+  accessible explanations of failures and limitations.
+
+**Measure:** user-confirmed benefit, adverse outcomes, complaint rate, accessibility
+task success, privacy/security incidents, and recovery time.
+
+## Capability maturity and promotion gates
+
+| Stage | Deliverable | Promotion requirement |
+|---|---|---|
+| 0 — Foundations | Authentication, owner scope, consent, durable state, audit | Isolation and deletion tests |
+| 1 — Reliable assistant | Planning, retrieval, provider routing, tool contracts | Exact-head integration and security suites |
+| 2 — Adaptive assistant | Feedback/outcome lifecycle and offline evaluation | Reviewed data, held-out gains, rollback proof |
+| 3 — Efficient assistant | Benchmarked routing, caching, concurrency and degradation | Reproducible latency/resource benchmarks without quality regression |
+| 4 — Advanced problem solver | Specialist orchestration, verification and recovery | Held-out end-to-end tasks and least-privilege audit |
+| 5 — Research track | Generalization, oversight, interpretability and robustness experiments | Isolated experiments, independent review, no production privilege escalation |
+
+A stage is not complete because code exists or a PR is open. It requires passing
+tests on the exact commit, security review where relevant, operational evidence,
+and documented limitations. No stage confers AGI/ASI status or automatically
+expands autonomy.
+
+## Immediate implementation backlog
+
+1. Add account-deletion hooks and backup-retention/deletion verification for
+   owner learning and memory stores.
+2. Add trusted task-family metadata to durable task records and learning events.
+3. Add a chat feedback UI using the existing authenticated preference endpoint.
+4. Complete Knowledge Core workspace/auth/source-verification composition before
+   enabling retrieval in model context.
+5. Add benchmark harnesses for task success, memory retrieval, decision quality,
+   latency, resource use, and creativity review.
+6. Add model promotion/rollback records and reproducible offline evaluation.
+7. Finish specialist lifecycle parity, supervised recovery, and verified outputs.
+8. Complete fresh-install, backup/restore, deployment, and security acceptance.
+
+Track each work package in a dedicated PR with exact tests, acceptance criteria,
+dependency links, and a concise changelog. Keep the canonical `main.py`
+dispatcher thin; compose services in runtime modules and expose supported
+operator workflows through `yuki_cli.py` and authenticated application APIs.
+
+
+## Evaluation engine and candidate registry integration — 2026-12-16
+
+The repository contains immutable content-addressed benchmark definitions,
+bounded model evaluation, a built-in core smoke suite, owner-scoped idempotent
+run storage, trusted server-side adapters with transport-enforced deadlines,
+and deterministic comparison of recorded candidate reports.
+
+The canonical CLI exposes a read-only inventory:
+
+```bash
+python main.py evaluation catalog
+```
+
+It lists benchmark identity and case metadata without loading providers,
+calling a model, executing tools, or promoting candidates.
+
+The hosted runtime optionally composes `AuthenticatedEvaluationAPI` when an
+`EvaluationService` is injected. Its routes derive owner identity from the
+bearer session and prevent callers from submitting provider/model identity or
+reports.
+
+A durable `EvaluationCandidateRegistry` now stores owner-scoped immutable
+candidate IDs, provider/model identity, artifact SHA-256 digests, and
+irreversible revocation in private SQLite. The
+`RegisteredCandidateAdapterResolver` resolves only active candidates for the
+authenticated owner, requires an explicit trusted `artifact_verifier` to
+return literal `True` before adapter construction, and rejects adapter
+provider/model identity mismatches. The verifier must hash the actual loaded
+artifact bytes against the registered digest. `evaluation/artifact_verifier.py`
+now provides a bounded local single-file SHA-256 verifier that rejects symlink
+paths and path escapes, opens regular files without following the final
+symlink, checks file identity and size, and hashes in bounded chunks.
+Regression coverage includes digest mismatch, path escape, symlink, empty and
+oversized files, and integration with candidate resolution. This helper alone
+does not prove that a later model loader consumes the same bytes: production
+composition must bind verification to immutable/content-addressed artifacts or
+verify the exact open object consumed by inference. Multi-file model bundles
+need a separately specified canonical manifest verifier. Registration remains
+a trusted server/operator action; revocation blocks future resolutions but
+does not cancel in-flight runs.
+
+The run store records candidate IDs and provider/model identity. Retain the
+candidate registry as the authoritative immutable mapping to artifact digests;
+never reuse candidate IDs for different artifacts. See
+`docs/EVALUATION_API_BOUNDARIES.md` for the complete trust boundary.
+
+The built-in evaluator still uses coarse keyword assertions, response bounds,
+runtime errors, and latency. It is not a semantic-quality, safety,
+generalization, AGI, or ASI benchmark. Next work is deployment-level candidate
+registry composition, artifact-verifier implementations for actual providers,
+and independently reviewed semantic, generalization, safety, memory,
+latency/resource, and human-benefit benchmarks. Evaluation must remain separate
+from promotion; no score may expand production permissions or autonomy.
+
+## Capability benchmark catalog implementation — 2026-12-16
+
+The repository now exposes a read-only, unscored capability-dimension catalog
+through:
+
+```bash
+python main.py intelligence benchmarks
+```
+
+The catalog defines nine separately measured dimensions: reasoning, learning,
+memory, processing performance, decision quality, problem solving, creativity,
+human benefit, and robustness/oversight. Each dimension specifies outcomes,
+candidate metrics, evidence requirements, known measurement gaps, and remains
+`not_assessed` with a null score until independently reviewed evidence exists.
+
+The command does not load provider configuration, call a model, execute tools,
+train weights, promote candidates, or expand autonomy. The overall intelligence
+level remains `not_assessed`; AGI and ASI claims remain false. Scores, when
+future benchmark integrations exist, cannot independently authorize production
+promotion or broader permissions.
+
+This is a measurement contract and engineering scaffold—not an intelligence
+benchmark result, a scientific validation, or evidence of ASI.
