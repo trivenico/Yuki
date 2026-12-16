@@ -8,6 +8,7 @@ from api.agents import AuthenticatedAgentRegistryAPI
 from api.income import AuthenticatedIncomeOpportunityAPI
 from api.inference import AuthenticatedInferenceAPI
 from api.device_tasks import AuthenticatedDeviceTaskAPI
+from api.device_capabilities import AuthenticatedDeviceCapabilityAPI
 from api.evaluations import AuthenticatedEvaluationAPI
 from api.mcp_management import AuthenticatedMCPManagementAPI
 from api.oauth_connections import AuthenticatedOAuthConnectionAPI
@@ -29,6 +30,7 @@ from core.resource_lifecycle import ResourceLifecycle, ResourceShutdownError
 from core.device_pairing import DevicePairingService
 from core.device_agent import DeviceAgentService
 from core.device_task_queue import DeviceTaskQueue
+from core.device_capability_grants import DeviceCapabilityGrantStore
 from core.income_opportunities import SQLiteIncomeOpportunityStore
 from core.inference_jobs import InferenceJobService
 from core.oauth_connection_registry import SQLiteOAuthConnectionRegistry
@@ -124,6 +126,7 @@ def build_conversation_runtime(
     device_agent: DeviceAgentService | None = None,
     inference_jobs: InferenceJobService | None = None,
     device_task_queue: DeviceTaskQueue | None = None,
+    device_capability_grants: DeviceCapabilityGrantStore | None = None,
     income_opportunities: SQLiteIncomeOpportunityStore | None = None,
     oauth_connections: SQLiteOAuthConnectionRegistry | None = None,
     oauth_disconnect_service_for_provider: Callable[[str], Any] | None = None,
@@ -159,6 +162,13 @@ def build_conversation_runtime(
         raise TypeError("device_task_queue must be a DeviceTaskQueue")
     if device_task_queue is not None and (device_pairing is None or device_task_queue.pairing is not device_pairing):
         raise ValueError("device_task_queue must use the configured device pairing service")
+    if device_capability_grants is not None:
+        if not isinstance(device_capability_grants, DeviceCapabilityGrantStore):
+            raise TypeError("device_capability_grants must be a DeviceCapabilityGrantStore")
+        if device_pairing is None or device_capability_grants.database_path != device_pairing.database_path:
+            raise ValueError("device_capability_grants must share the configured device database")
+        if device_task_queue is None or device_task_queue.capability_authorizer is not device_capability_grants:
+            raise ValueError("device_task_queue must use the configured capability grant store")
     if device_agent is not None and not isinstance(device_agent, DeviceAgentService):
         raise TypeError("device_agent must be a DeviceAgentService")
     if device_agent is not None and (device_pairing is None or device_agent.pairing is not device_pairing):
@@ -284,6 +294,8 @@ def build_conversation_runtime(
                 agent_activation_registry=agent_activation_registry,
                 agent_deployment_supervisor=agent_deployment_supervisor,
             )
+        if device_capability_grants is not None:
+            app = AuthenticatedDeviceCapabilityAPI(app, auth_service, device_capability_grants)
         if device_task_queue is not None:
             app = AuthenticatedDeviceTaskAPI(app, auth_service, device_task_queue)
         return ConversationRuntime(
