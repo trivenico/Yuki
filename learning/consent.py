@@ -58,7 +58,8 @@ class LearningConsentStore:
             data = json.loads(raw)
         except (json.JSONDecodeError, RecursionError) as exc:
             raise LearningConsentError("learning_consent_invalid") from exc
-        if (not isinstance(data, dict) or data.get("schema_version") != _SCHEMA_VERSION
+        if (not isinstance(data, dict) or type(data.get("schema_version")) is not int
+                or data.get("schema_version") != _SCHEMA_VERSION
                 or not isinstance(data.get("owners"), dict)):
             raise LearningConsentError("learning_consent_invalid")
         if len(data["owners"]) > 100_000:
@@ -79,6 +80,17 @@ class LearningConsentStore:
         with file_lock(self.path):
             value = self._load_unlocked()["owners"].get(key, {})
         return value.get("local_learning", False), value.get("model_training", False)
+
+    def delete(self, owner_id: str) -> bool:
+        """Remove one owner's consent record without changing other owners."""
+        key = self._owner_key(owner_id)
+        with file_lock(self.path):
+            data = self._load_unlocked()
+            if key not in data["owners"]:
+                return False
+            del data["owners"][key]
+            atomic_write_json(self.path, data)
+        return True
 
     def set(
         self, owner_id: str, *, local_learning: bool,

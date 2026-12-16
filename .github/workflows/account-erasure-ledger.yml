@@ -16,6 +16,11 @@ on:
       - "tests/test_owner_memory_erasure.py"
       - "tests/test_memory_consent_erasure.py"
       - "tests/test_auth.py"
+      - "learning/**"
+      - "tests/test_owner_learning_erasure.py"
+      - "tests/test_learning_preference_integration.py"
+      - "tests/test_preference_store.py"
+      - "docs/LEARNING_LIFECYCLE.md"
       - ".github/workflows/account-erasure-ledger.yml"
   pull_request:
     paths:
@@ -63,3 +68,6 @@ jobs:
           python -m unittest discover -s tests -p "test_owner_memory_erasure.py" -v
           python -m unittest discover -s tests -p "test_memory_consent_erasure.py" -v
           python -m unittest discover -s tests -p "test_auth.py" -v
+          python -m unittest discover -s tests -p "test_owner_learning_erasure.py" -v
+          python -m unittest discover -s tests -p "test_learning_preference_integration.py" -v
+          python -m unittest discover -s tests -p "test_preference_store.py" -v
