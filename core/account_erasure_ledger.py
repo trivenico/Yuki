@@ -109,6 +109,7 @@ class AccountErasureLedger:
                     lease_owner TEXT,
                     lease_token TEXT,
                     lease_expires_at REAL,
+                    lease_fence_evidence_ref TEXT,
                     updated_at TEXT NOT NULL,
                     PRIMARY KEY(request_id, stage_name),
                     UNIQUE(request_id, ordinal)
