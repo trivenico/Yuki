@@ -18,6 +18,7 @@ class TaskRuntimeLearningTests(unittest.TestCase):
             self.store,
             authorize=lambda actor, action, task: actor in {"alice", "bob"} and action in self.grants,
             learning_service=self.learning,
+            learning_reconciliation_authorize=lambda owner: owner == "alice",
         )
         self.steps = [{"name": "review", "action": "emit", "argument": "private payload",
                        "requires_approval": False}]
@@ -104,11 +105,35 @@ class TaskRuntimeLearningTests(unittest.TestCase):
     def test_reconciler_requires_explicit_learning_reconcile_permission(self):
         denied = TaskRuntime(
             self.store,
-            authorize=lambda actor, action, task: False,
+            authorize=lambda actor, action, task: True,
             learning_service=self.learning,
         )
         with self.assertRaises(PermissionError):
             denied.reconcile_learning_events(actor_id="alice")
+
+    def test_reconciler_uses_separate_host_maintenance_authority(self):
+        calls = []
+        runtime = TaskRuntime(
+            self.store,
+            authorize=lambda actor, action, task: True,
+            learning_service=self.learning,
+            learning_reconciliation_authorize=lambda owner: calls.append(owner) or owner == "alice",
+        )
+        result = runtime.reconcile_learning_events(actor_id="alice")
+        self.assertEqual(calls, ["alice"])
+        self.assertEqual(result["scanned"], 0)
+        with self.assertRaises(PermissionError):
+            runtime.reconcile_learning_events(actor_id="bob")
+
+    def test_reconciler_maintenance_authorizer_exception_fails_closed(self):
+        def broken(_owner):
+            raise OSError("maintenance identity unavailable")
+        runtime = TaskRuntime(
+            self.store, learning_service=self.learning,
+            learning_reconciliation_authorize=broken,
+        )
+        with self.assertRaises(PermissionError):
+            runtime.reconcile_learning_events(actor_id="alice")
 
     def test_reconciler_recovers_missing_completion_and_is_idempotent(self):
         self.learning.set_consent(
