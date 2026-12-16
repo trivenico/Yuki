@@ -90,6 +90,15 @@ def test_delete_owner_removes_only_target_namespace_and_key(tmp_path):
     assert (other_namespace / "memory.enc.json").exists()
     assert shared_legacy.read_text(encoding="utf-8") == "unassigned legacy data"
 
+    # Repeated erasure is safe and reports that no additional files were removed.
+    second = service.delete_owner("owner-a", owner_fenced=True)
+    assert second == {
+        "consent_disabled": True,
+        "key_deleted_or_absent": True,
+        "files_unlinked": 0,
+        "namespace_removed": True,
+    }
+
 
 def test_delete_owner_preflights_unknown_files_before_key_deletion(tmp_path):
     service, consent, keyring, digest = _service(tmp_path)
