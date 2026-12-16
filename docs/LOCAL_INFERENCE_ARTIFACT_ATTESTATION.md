@@ -20,10 +20,14 @@ ordinary model-list response is not a cryptographic attestation of loaded weight
 ## Required deployment protocol
 
 1. **Immutable artifact identity.** Bind a never-reused candidate ID to
-   provider ID, model ID, and artifact digest. Multi-file bundles need a
-   canonical versioned manifest with sorted normalized relative paths,
-   per-file lengths and SHA-256 digests, no symlinks or duplicate paths, and
-   bounded file count and total bytes.
+   provider ID, model ID, and artifact digest. Yuki now provides
+   `providers.model_manifest` for a canonical versioned manifest with sorted
+   normalized relative paths, per-file lengths and SHA-256 digests, no
+   symlinks or duplicate/case-colliding paths, and bounded file count and
+   total bytes. `providers.model_artifact_verifier` can stream-verify every
+   listed file beneath a trusted root on supported POSIX systems using
+   directory-descriptor-relative no-follow opens. The portable fallback is
+   more limited; immutable artifact storage remains recommended.
 2. **Trusted server identity.** Launch the inference server under a trusted
    deployment supervisor. An unauthenticated loopback response is not
    sufficient: other local processes can connect to loopback.
@@ -58,10 +62,14 @@ ordinary model-list response is not a cryptographic attestation of loaded weight
 ## Current implementation boundary
 
 Yuki currently provides owner-scoped immutable candidate metadata,
-RegisteredCandidateAdapterResolver, and bounded single-file SHA-256
-verification beneath a trusted local artifact root. It does not yet implement
-canonical multi-file manifests, a trusted inference-server supervisor,
-server-side loaded-object attestation, signature verification, nonce/replay
-protection, or runtime composition that enforces those checks. Local inference
-evaluation must remain disabled in deployments that cannot independently
-establish these properties.
+RegisteredCandidateAdapterResolver, canonical multi-file manifest validation,
+and bounded streaming verification of listed artifact files beneath a
+trusted local root. POSIX verification uses directory-descriptor-relative
+no-follow opens; non-POSIX fallback has weaker race resistance. The verifier
+report explicitly sets `loaded_model_attested=false`.
+
+Yuki does not yet implement trusted publisher signature verification, a
+trusted inference-server supervisor, server-side loaded-object attestation,
+nonce/replay protection, lifecycle invalidation, or runtime composition that
+enforces those checks. Local inference evaluation must remain disabled in
+deployments that cannot independently establish loaded-artifact identity.
