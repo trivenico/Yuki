@@ -185,10 +185,26 @@ class ErasureArtifactRegistryTests(unittest.TestCase):
             owner_id="owner-a", request_id="erase-a",
             destination_id="backup-3", category="backup",
         )
-        receipt_registry.expect_destination(
-            owner_id="owner-a", request_id="erase-a",
-            destination_id="backup-3", category="backup",
+        unfenced_registry = ErasureArtifactRegistry(
+            Path(self.temp.name) / "unfenced.sqlite3",
+            work_fence_store=self.fence,
+            inventory_verifier=lambda *args: True,
+            deletion_receipt_verifier=lambda *args: True,
+            destination_fence_verifier=lambda *args: False,
+            clock=lambda: 1000,
         )
+        unfenced_registry.expect_destination(
+            owner_id="owner-a", request_id="erase-a",
+            destination_id="backup-4", category="backup",
+        )
+        with self.assertRaisesRegex(ErasureArtifactError, "destination_writer_fence_unverified"):
+            unfenced_registry.register_destination(
+                owner_id="owner-a", request_id="erase-a",
+                destination_id="backup-4", category="backup",
+                inventory_complete=True, inventory_evidence="scan",
+                writer_fence_evidence="unverified-writer-fence",
+            )
+
         receipt_registry.register_destination(
             owner_id="owner-a", request_id="erase-a",
             destination_id="backup-3", category="backup",
