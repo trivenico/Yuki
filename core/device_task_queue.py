@@ -74,7 +74,7 @@ class DeviceTaskQueue:
 
     def __init__(
         self, database_path: str | Path, pairing: DevicePairingService, *,
-        capability_authorizer: Callable[[str, str, str], bool] | None = None,
+        capability_authorizer: Callable[[str, str, str], bool] | Any | None = None,
         lease_seconds: int = 120, max_payload_bytes: int = 64_000,
         max_tasks_per_owner: int = 500,
     ):
@@ -86,8 +86,8 @@ class DeviceTaskQueue:
             raise ValueError("invalid_max_payload_bytes")
         if isinstance(max_tasks_per_owner, bool) or not isinstance(max_tasks_per_owner, int) or not 1 <= max_tasks_per_owner <= 100_000:
             raise ValueError("invalid_max_tasks_per_owner")
-        if capability_authorizer is not None and not callable(capability_authorizer):
-            raise TypeError("capability_authorizer must be callable")
+        if capability_authorizer is not None and not (callable(capability_authorizer) or callable(getattr(capability_authorizer, "is_authorized_in_transaction", None))):
+            raise TypeError("capability_authorizer must be callable or provide is_authorized_in_transaction")
         self.database_path = prepare_private_sqlite_path(database_path)
         if Path(self.database_path).resolve() != Path(pairing.database_path).expanduser().resolve():
             raise ValueError("device_tasks_and_pairing_must_share_database")
@@ -127,6 +127,13 @@ class DeviceTaskQueue:
                 db.execute("ALTER TABLE device_tasks ADD COLUMN leased_device_id TEXT")
             db.execute("CREATE INDEX IF NOT EXISTS idx_device_tasks_claim ON device_tasks(status,target_mode,device_id,leased_device_id,created_at)")
             db.execute("CREATE INDEX IF NOT EXISTS idx_device_tasks_owner ON device_tasks(owner_id,created_at)")
+
+    def _capability_allowed(self, db, owner_id: str, device_id: str, capability: str) -> bool:
+        # Reuse the queue transaction: a second SQLite writer can self-block.
+        transactional = getattr(self.capability_authorizer, "is_authorized_in_transaction", None)
+        if callable(transactional):
+            return transactional(db, owner_id, device_id, capability) is True
+        return self.capability_authorizer(owner_id, device_id, capability) is True
 
     def _connect(self):
         db = sqlite3.connect(self.database_path, timeout=5.0)
@@ -228,7 +235,7 @@ class DeviceTaskQueue:
             """, (device.owner_id, device.device_id)).fetchall()
             selected = next((
                 row for row in rows
-                if self.capability_authorizer(device.owner_id, device.device_id, row["required_capability"]) is True
+                if self._capability_allowed(db, device.owner_id, device.device_id, row["required_capability"])
             ), None)
             if selected is None:
                 return None
@@ -284,7 +291,7 @@ class DeviceTaskQueue:
                 raise ValueError("task_lease_expired_or_not_owned")
             # Recheck the grant at completion: revocation of a capability must
             # prevent a late result from being accepted.
-            if self.capability_authorizer(device.owner_id, device.device_id, row["required_capability"]) is not True:
+            if not self._capability_allowed(db, device.owner_id, device.device_id, row["required_capability"]):
                 raise PermissionError("device_capability_not_authorized")
             status = "succeeded" if result_json is not None else "failed"
             db.execute("""
