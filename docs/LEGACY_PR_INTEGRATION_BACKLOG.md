@@ -1081,3 +1081,21 @@ The preflight remains non-executing and is not exposed by the public HTTP API.
 No candidate registration, activation, execution, or runtime registry
 revocation is implemented. Exact-head CI and runtime composition tests remain
 required before merge.
+
+
+### Supervised learning reconciliation worker — 2026-12-16
+
+PR #1595 now adds `automation/learning_reconciliation.py`, a bounded,
+explicitly invoked wrapper around TaskRuntime's durable owner-scoped event
+reconciler. A trusted host scheduler supplies authenticated owner identifiers;
+the worker caps owners and page sizes, deduplicates owners, surfaces failures
+to the supervisor, and relies on per-owner CAS cursors plus idempotent event
+identities for safe retry. It never enumerates accounts, executes tasks,
+starts itself, or modifies model weights. Cross-platform CI now includes its
+focused tests and the workflow-store regressions on push and pull_request.
+
+This is not an automatically running scheduler, hosted service, or complete
+operational lifecycle. Scheduler integration, owner enumeration, health and
+alerting, bounded retry/backoff, retention and deployment controls remain
+required before production activation. Exact-head CI is pending; no local test
+execution is claimed.
