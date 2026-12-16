@@ -209,6 +209,7 @@ class SQLiteOAuthCredentialVault:
             db.execute("BEGIN IMMEDIATE")
             try:
                 self._assert_owner_not_work_fenced(owner)
+                self._assert_owner_not_work_fenced(owner)
                 assert_owner_not_erasing(db, owner)
                 row = db.execute(
                     "SELECT version FROM oauth_credentials WHERE owner_id=? AND provider_id=? AND account_id=?",
