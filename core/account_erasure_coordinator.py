@@ -12,11 +12,13 @@ from core.owner_memory_service import OwnerMemoryService
 from learning.service import OwnerLearningService
 from knowledge.erasure import KnowledgeCoreErasureService, KnowledgeErasureError
 from core.oauth_erasure_service import OAuthErasureService, OAuthErasureError
+from core.device_pairing import DevicePairingService, DevicePairingError
 
 
 SESSION_REVOCATION_ADAPTER_VERSION = "builtin-auth-session-revocation-v1"
 ACTIVE_WORK_FENCE_ADAPTER_VERSION = "conversation-store-owner-work-fence-v1"
 OAUTH_CREDENTIAL_ERASURE_ADAPTER_VERSION = "oauth-credential-erasure-v1"
+DEVICE_CREDENTIAL_ERASURE_ADAPTER_VERSION = "paired-device-erasure-v1"
 CONVERSATION_ERASURE_ADAPTER_VERSION = "conversation-store-owner-erasure-v1"
 _SESSION_EVIDENCE_PREFIX = "auth-session-revocation:"
 
@@ -34,7 +36,8 @@ class AccountErasureCoordinator:
                  owner_memory_service: OwnerMemoryService | None = None,
                  learning_service: OwnerLearningService | None = None,
                  knowledge_service: KnowledgeCoreErasureService | None = None,
-                 oauth_erasure_service: OAuthErasureService | None = None) -> None:
+                 oauth_erasure_service: OAuthErasureService | None = None,
+                 device_pairing_service: DevicePairingService | None = None) -> None:
         if not isinstance(ledger, AccountErasureLedger):
             raise TypeError("ledger_must_be_account_erasure_ledger")
         if not isinstance(auth_service, BuiltInAuthService):
@@ -72,6 +75,9 @@ class AccountErasureCoordinator:
             conversation_store is None or oauth_erasure_service.work_fence_store is not conversation_store
         ):
             raise ValueError("oauth_erasure_requires_same_trusted_conversation_fence_store")
+        if device_pairing_service is not None and not isinstance(device_pairing_service, DevicePairingService):
+            raise TypeError("device_pairing_service_must_be_device_pairing_service")
+        self.device_pairing_service = device_pairing_service
         self.ledger = ledger
         self.auth_service = auth_service
         self.conversation_store = conversation_store
@@ -750,3 +756,33 @@ class AccountErasureCoordinator:
             "connection_rows_deleted": outcome["connection_rows_deleted"],
             "evidence_ref": evidence_ref, "idempotent_replay": False,
         }
+
+    def run_device_credentials_stage(self, *, owner_id: str, request_id: str) -> dict:
+        """Revoke paired devices only after the account work fence and OAuth stage."""
+        if self.device_pairing_service is None or self.conversation_store is None:
+            raise RuntimeError("device_credential_erasure_adapter_unavailable")
+        stage_name = ERASURE_STAGES[7]
+        request = self.ledger.get_request(owner_id=owner_id, request_id=request_id)
+        stage = next(item for item in request["stages"] if item["stage_name"] == stage_name)
+        if stage["status"] == "completed":
+            return {"request_id": request_id, "stage_name": stage_name, "status": "completed", "evidence_ref": stage["evidence_ref"], "idempotent_replay": True}
+        if stage["status"] == "blocked":
+            return {"request_id": request_id, "stage_name": stage_name, "status": "blocked", "reason_code": stage["reason_code"]}
+        if not self.conversation_store.is_owner_work_fenced(owner_id=owner_id, request_id=request_id):
+            raise ErasureConflict("matching_owner_work_fence_required")
+        claim = self.ledger.claim_stage(owner_id=owner_id, request_id=request_id, stage_name=stage_name, worker_id=self.worker_id)
+        try:
+            outcome = self.device_pairing_service.erase_owner_devices(owner_id, request_id)
+        except DevicePairingError:
+            self.ledger.fail_stage(owner_id=owner_id, request_id=request_id, stage_name=stage_name, worker_id=self.worker_id, lease_token=claim["lease_token"], reason_code="device_credential_erasure_conflict", blocked=True)
+            return {"request_id": request_id, "stage_name": stage_name, "status": "blocked", "reason_code": "device_credential_erasure_conflict"}
+        except Exception:
+            self.ledger.fail_stage(owner_id=owner_id, request_id=request_id, stage_name=stage_name, worker_id=self.worker_id, lease_token=claim["lease_token"], reason_code="device_credential_erasure_adapter_error")
+            raise
+        if outcome.get("verified") is not True or outcome.get("pairing_disabled") is not True or outcome.get("tombstone_request_id") != request_id or type(outcome.get("devices_revoked")) is not int or type(outcome.get("inference_jobs_cancelled")) is not int:
+            self.ledger.fail_stage(owner_id=owner_id, request_id=request_id, stage_name=stage_name, worker_id=self.worker_id, lease_token=claim["lease_token"], reason_code="device_credential_erasure_unverified", blocked=True)
+            return {"request_id": request_id, "stage_name": stage_name, "status": "blocked", "reason_code": "device_credential_erasure_unverified"}
+        import hashlib
+        evidence_ref = "device-erasure:" + hashlib.sha256((owner_id + ":" + request_id).encode("utf-8")).hexdigest()
+        completed = self.ledger.complete_stage(owner_id=owner_id, request_id=request_id, stage_name=stage_name, worker_id=self.worker_id, lease_token=claim["lease_token"], adapter_version=DEVICE_CREDENTIAL_ERASURE_ADAPTER_VERSION, evidence_ref=evidence_ref)
+        return {"request_id": request_id, "stage_name": stage_name, "status": "completed", "request_status": completed["request_status"], "devices_revoked": outcome["devices_revoked"], "inference_jobs_cancelled": outcome["inference_jobs_cancelled"], "evidence_ref": evidence_ref, "idempotent_replay": False}
