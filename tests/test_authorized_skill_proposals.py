@@ -13,6 +13,7 @@ from core.authorized_skill_proposals import (
 )
 from core.skill_improvement_proposals import SkillImprovementProposalStore
 from core.skill_proposal_evidence import SkillProposalEvidenceVerifier
+from core.skill_artifact_store import ImmutableSkillArtifactStore
 from core.skill_proposal_promotion_gate import SkillProposalPromotionGate
 
 
@@ -28,7 +29,11 @@ class AuthorizedSkillProposalServiceTests(unittest.TestCase):
         self.author_session = self.auth.authenticate("author-user", "author-password-123")
         self.store = SkillImprovementProposalStore(root / "proposals.sqlite3")
         self.verifier = SkillProposalEvidenceVerifier(root)
-        self.gate = SkillProposalPromotionGate(self.store, self.verifier)
+        self.artifact_store = ImmutableSkillArtifactStore(root / "immutable-artifacts")
+        self.staged_artifact = self.artifact_store.stage(b"safe proposal bytes")
+        self.gate = SkillProposalPromotionGate(
+            self.store, self.verifier, artifact_store=self.artifact_store,
+        )
         self.service = AuthorizedSkillProposalService(self.auth, self.store, self.gate)
         (root / "artifacts").mkdir()
         (root / "evidence").mkdir()
@@ -71,7 +76,7 @@ class AuthorizedSkillProposalServiceTests(unittest.TestCase):
                 self.author_session.token, owner_id=self.proposal["owner_id"],
                 proposal_id=self.proposal["proposal_id"],
                 current_base_manifest_sha256=self.base_digest,
-                artifact_relative_path="artifacts/candidate.py",
+                artifact_id=self.staged_artifact["artifact_id"],
                 evidence_relative_paths=["evidence/test.txt"],
             )
 
@@ -86,7 +91,7 @@ class AuthorizedSkillProposalServiceTests(unittest.TestCase):
             self.admin_session.token, owner_id=self.proposal["owner_id"],
             proposal_id=self.proposal["proposal_id"],
             current_base_manifest_sha256=self.base_digest,
-            artifact_relative_path="artifacts/candidate.py",
+            artifact_id=self.staged_artifact["artifact_id"],
             evidence_relative_paths=["evidence/test.txt"],
         )
         self.assertTrue(result["eligible_for_operator_review"])
