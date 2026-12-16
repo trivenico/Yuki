@@ -19,7 +19,7 @@ from typing import Any
 
 from core.sqlite_file_security import prepare_private_sqlite_path
 
-_TOKEN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,199}$")
+_TOKEN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_./:-]{0,127}$")
 _DIGEST = re.compile(r"^[a-f0-9]{64}$")
 _NONCE = re.compile(r"^[A-Za-z0-9_-]{40,64}$")
 _MAX_TTL_SECONDS = 300
