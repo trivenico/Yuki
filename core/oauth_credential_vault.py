@@ -432,16 +432,18 @@ class SQLiteOAuthCredentialVault:
         state = self.owner_erasure_state(owner_id=owner)
         if state is None or state[0] != digest or state[1] != "completed":
             raise OAuthCredentialError("oauth_credentials_stage_not_completed")
-        destroy = getattr(self._cipher, "destroy_owner_key", None)
-        verify = getattr(self._cipher, "is_owner_key_destroyed", None)
-        if not callable(destroy) or not callable(verify):
-            raise OAuthCredentialError("owner_scoped_key_destruction_unavailable")
         with self._connect() as db:
             rows = db.execute(
                 "SELECT key_id,status FROM oauth_owner_key_inventory "
                 "WHERE owner_id=? AND request_digest=? ORDER BY key_id",
                 (owner, digest),
             ).fetchall()
+        if not rows:
+            return {"verified": True, "keys_destroyed": 0, "keys_remaining": 0}
+        destroy = getattr(self._cipher, "destroy_owner_key", None)
+        verify = getattr(self._cipher, "is_owner_key_destroyed", None)
+        if not callable(destroy) or not callable(verify):
+            raise OAuthCredentialError("owner_scoped_key_destruction_unavailable")
         destroyed = 0
         for key_id, status in rows:
             if status == "destroyed":
