@@ -89,6 +89,12 @@ class YukiApplicationRuntime:
         return self.brain_runtime.workers
 
     @property
+    def learning_service(self):
+        """Expose the consent-gated learning service owned by the worker runtime."""
+        self._ensure_open()
+        return self.brain_runtime.workers.learning_service
+
+    @property
     def provider(self):
         self._ensure_open()
         return self.brain_runtime.provider
