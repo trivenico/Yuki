@@ -101,11 +101,12 @@ class LearningReconciliationSupervisor:
                     self._consecutive_failures += 1
                     # Store a stable category only; exception text may contain
                     # owner identifiers, SQL fragments, or sensitive context.
-                    self._last_error_code = (
+                    raw_code = (
                         exc.args[0] if isinstance(exc, LearningReconciliationWorkerError)
                         and exc.args and isinstance(exc.args[0], str)
                         else "reconciliation_run_failed"
-                    )[:80]
+                    )
+                    self._last_error_code = raw_code.split(":", 1)[0][:80]
                     exponent = min(self._consecutive_failures - 1, 20)
                     delay = min(self._interval * (2 ** exponent), self._max_backoff)
             self._stop.wait(delay)
