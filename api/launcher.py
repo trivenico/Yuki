@@ -53,7 +53,7 @@ def create_app(*, production_security: ProductionSecurityContext | None = None):
     startup_resources = []
     provider_runtime = None
     try:
-        auth = BuiltInAuthService(str(workspace / "auth.sqlite3"))
+        auth = BuiltInAuthService(str(workspace / "auth.sqlite3"), single_owner_mode=True)
         account_erasure_ledger = None
         erasure_intake_enabled = os.environ.get(
             "YUKI_ENABLE_ACCOUNT_ERASURE_INTAKE", "",
@@ -78,6 +78,7 @@ def create_app(*, production_security: ProductionSecurityContext | None = None):
             except PermissionError as exc:
                 if str(exc) != "Initial administrator already exists.":
                     raise
+        auth.assert_single_owner()
 
         memory_consent_store = None
         memory_for_owner = None
