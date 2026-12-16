@@ -1099,3 +1099,13 @@ operational lifecycle. Scheduler integration, owner enumeration, health and
 alerting, bounded retry/backoff, retention and deployment controls remain
 required before production activation. Exact-head CI is pending; no local test
 execution is claimed.
+
+
+Follow-up security hardening for the learning reconciler: the worker now
+requires an explicit per-owner authorizer returning exact `True`; TaskRuntime
+also enforces its independent `learning:reconcile` permission before reading
+owner events. Input iteration is bounded even for repeated-owner generators.
+Focused tests cover denied owners, authorization service failure, and bounded
+enumeration. The learning regression workflow now includes worker and workflow
+store paths on both push and pull_request. This remains an explicitly invoked
+primitive; no scheduler or production owner enumerator is composed.
