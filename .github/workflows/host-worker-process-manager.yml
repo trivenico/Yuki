@@ -49,6 +49,8 @@ on:
       - 'tests/test_worker_supervisor_service.py'
       - 'api/runtime.py'
       - 'api/device_tasks.py'
+      - 'api/device_capabilities.py'
+      - 'tests/test_device_capabilities_api.py'
       - 'api/launcher.py'
       - 'tests/test_api_runtime.py'
       - 'core/device_agent.py'
