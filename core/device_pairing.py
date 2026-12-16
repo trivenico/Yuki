@@ -292,7 +292,7 @@ class DevicePairingService:
                 "WHERE owner_id=? AND revoked_at IS NULL",
                 (now, owner_id),
             ).rowcount
-            cancelled = 0
+            inference_cancelled = 0
             has_jobs = db.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='inference_jobs'"
             ).fetchone()
@@ -307,11 +307,58 @@ class DevicePairingService:
                         "lease_token_hash=NULL, error_code='owner_erasure_device_revoked', updated_at=? "
                         "WHERE device_id IN (" + placeholders + ") AND status IN ('queued','running')"
                     )
-                    cancelled = db.execute(sql, (now, *device_ids)).rowcount
+                    inference_cancelled = db.execute(sql, (now, *device_ids)).rowcount
+            task_queued_cancelled = 0
+            task_running_fenced = 0
+            has_tasks = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='device_tasks'"
+            ).fetchone()
+            if has_tasks:
+                task_queued_cancelled = db.execute(
+                    "UPDATE device_tasks SET status='cancelled', error_code='owner_erasure_device_revoked', "
+                    "result_json=NULL, leased_device_id=NULL, lease_expires_at=NULL, "
+                    "lease_token_hash=NULL, updated_at=? WHERE owner_id=? AND status='queued'",
+                    (now, owner_id),
+                ).rowcount
+                task_running_fenced = db.execute(
+                    "UPDATE device_tasks SET status='failed', error_code='owner_erasure_outcome_unknown', "
+                    "result_json=NULL, leased_device_id=NULL, lease_expires_at=NULL, "
+                    "lease_token_hash=NULL, updated_at=? WHERE owner_id=? AND status='running'",
+                    (now, owner_id),
+                ).rowcount
+            grants_revoked = 0
+            has_grants = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='device_capability_grants'"
+            ).fetchone()
+            if has_grants:
+                grants = db.execute(
+                    "SELECT grant_id,device_id,capability FROM device_capability_grants "
+                    "WHERE owner_id=? AND revoked_at IS NULL", (owner_id,)
+                ).fetchall()
+                for grant in grants:
+                    db.execute(
+                        "UPDATE device_capability_grants SET revoked_at=? WHERE grant_id=? AND owner_id=? AND revoked_at IS NULL",
+                        (now, grant["grant_id"], owner_id),
+                    )
+                    has_audit = db.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='device_capability_audit'"
+                    ).fetchone()
+                    if has_audit:
+                        import uuid
+                        db.execute(
+                            "INSERT INTO device_capability_audit(event_id,grant_id,owner_id,device_id,capability,actor_id,event_type,occurred_at) VALUES(?,?,?,?,?,?,?,?)",
+                            (uuid.uuid4().hex, grant["grant_id"], owner_id, grant["device_id"],
+                             grant["capability"], "account-erasure:" + request_id,
+                             "grant_revoked", now),
+                        )
+                    grants_revoked += 1
             return {
                 "owner_id": owner_id,
                 "devices_revoked": revoked,
-                "inference_jobs_cancelled": cancelled,
+                "inference_jobs_cancelled": inference_cancelled,
+                "device_tasks_cancelled": task_queued_cancelled,
+                "device_task_leases_fenced": task_running_fenced,
+                "capability_grants_revoked": grants_revoked,
                 "pairing_disabled": True,
                 "tombstone_request_id": request_id,
                 "verified": True,
