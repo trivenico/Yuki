@@ -43,6 +43,7 @@ email = [
 
 [project.scripts]
 yuki = "main:main"
+yuki-device-agent = "core.device_agent_client:main"
 
 [tool.setuptools]
 py-modules = ["main", "integrated_terminal", "yuki_cli"]
