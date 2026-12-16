@@ -56,8 +56,15 @@ class ConversationRuntime:
         *, rate_limit_database_path: str,
         rate_limit_bucket_hasher: Callable[[str, str], str],
         owned_resources: tuple[Any, ...] = (),
+        startup_resources: tuple[Any, ...] = (),
         production_security: ProductionSecurityContext | None = None,
     ):
+        if not isinstance(startup_resources, (tuple, list)):
+            raise TypeError("startup_resources must be a tuple or list")
+        if any(resource is None or not callable(getattr(resource, "start", None)) for resource in startup_resources):
+            raise TypeError("each startup resource must expose start()")
+        self._startup_resources = tuple(startup_resources)
+        self._started_resources: list[Any] = []
         self.app = app
         limited_app = SensitiveEndpointRateLimitMiddleware(
             app, rate_limit_database_path, bucket_hasher=rate_limit_bucket_hasher,
@@ -103,6 +110,20 @@ class ConversationRuntime:
         while True:
             message = await receive()
             if message["type"] == "lifespan.startup":
+                try:
+                    for resource in self._startup_resources:
+                        resource.start()
+                        self._started_resources.append(resource)
+                except Exception as startup_error:
+                    try:
+                        self.close()
+                    except Exception:
+                        pass
+                    await send({
+                        "type": "lifespan.startup.failed",
+                        "message": f"Yuki background service startup failed: {type(startup_error).__name__}",
+                    })
+                    return
                 await send({"type": "lifespan.startup.complete"})
             elif message["type"] == "lifespan.shutdown":
                 self.close()
@@ -158,12 +179,17 @@ def build_conversation_runtime(
     production_security: ProductionSecurityContext | None = None,
     require_central_authorization: bool = False,
     owned_resources: tuple[Any, ...] = (),
+    startup_resources: tuple[Any, ...] = (),
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
 
     Provider/auth construction belongs to the caller. API owner identity is
     always derived by the authenticated API from its session, never from config.
     """
+    if not isinstance(startup_resources, (tuple, list)):
+        raise TypeError("startup_resources must be a tuple or list")
+    if any(resource is None or not callable(getattr(resource, "start", None)) for resource in startup_resources):
+        raise TypeError("each startup resource must expose start()")
     if type(require_central_authorization) is not bool:
         raise TypeError("require_central_authorization must be a boolean")
     if authorization_gateway is not None and not isinstance(authorization_gateway, AuthorizationGateway):
@@ -405,6 +431,7 @@ def build_conversation_runtime(
             rate_limit_database_path=auth_service.database_path,
             rate_limit_bucket_hasher=auth_service.rate_limit_bucket_hash,
             owned_resources=tuple(owned_resources),
+            startup_resources=tuple(startup_resources),
             production_security=(production_security if require_central_authorization else None),
         )
     except Exception as startup_error:
