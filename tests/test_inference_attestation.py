@@ -96,14 +96,14 @@ def test_rejects_identity_or_challenge_mismatch(field, value):
 
 
 def test_rejects_modified_signed_payload():
-    envelope, keys = _signed_attestation()
+    envelope, keys, private_key = _signed_attestation()
     envelope["loader_version"] = "untrusted-loader"
     with pytest.raises(InferenceAttestationError, match="signature verification failed"):
         _verify(envelope, keys)
 
 
 def test_rejects_unknown_key_and_invalid_signature():
-    envelope, keys = _signed_attestation()
+    envelope, keys, private_key = _signed_attestation()
     with pytest.raises(InferenceAttestationError, match="not trusted"):
         _verify(envelope, {})
     envelope["signature"] = base64.b64encode(b"x" * 64).decode("ascii")
@@ -118,7 +118,7 @@ def test_rejects_unknown_key_and_invalid_signature():
     (1000, 1010, 1020),
 ])
 def test_rejects_expired_future_or_overlong_attestation(issued_at, expires_at, now):
-    envelope, keys = _signed_attestation()
+    envelope, keys, private_key = _signed_attestation()
     envelope["issued_at"] = issued_at
     envelope["expires_at"] = expires_at
     envelope["signature"] = base64.b64encode(
@@ -131,7 +131,7 @@ def test_rejects_expired_future_or_overlong_attestation(issued_at, expires_at, n
 
 
 def test_rejects_unknown_fields_and_boolean_timestamps():
-    envelope, keys = _signed_attestation()
+    envelope, keys, private_key = _signed_attestation()
     envelope["debug"] = "unexpected"
     with pytest.raises(InferenceAttestationError, match="unsupported schema"):
         _verify(envelope, keys)
@@ -142,6 +142,6 @@ def test_rejects_unknown_fields_and_boolean_timestamps():
 
 
 def test_rejects_wrong_expected_artifact_digest():
-    envelope, keys = _signed_attestation()
+    envelope, keys, private_key = _signed_attestation()
     with pytest.raises(InferenceAttestationError, match="loaded_artifact_digest"):
         _verify(envelope, keys, expected_artifact_digest="e" * 64)
