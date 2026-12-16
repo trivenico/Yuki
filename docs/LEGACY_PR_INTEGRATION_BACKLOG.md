@@ -976,3 +976,49 @@ failure; their cancellation is not proof of a code regression.
 No production-readiness or AGI/ASI claim follows from this audit. All old PR
 chains must be reconciled by code, dependencies, license provenance and exact
 head CI—not merely by copying their descriptions.
+
+
+## Follow-up CI repair and historical capability review — 2026-12-16
+
+### Canonical launcher regression
+
+On the previous PR head `a98c88e6447f4efecdb0ec9456f5587c1955c8e6`, the
+canonical launcher workflow failed on Linux, macOS and Windows in the shared
+CLI command-routing test suite. The complete runner logs identify one stale
+assertion in `test_learning_cli_exposes_consent_lifecycle`: its expected
+subcommand set omitted the newly exposed `learning insights` command. The
+new insights behavior tests passed in the same run.
+
+Updated the expected CLI command inventory to include `insights` in commit
+`f43aadd654d651fc3641879e8ce1239e6bcb69a2`. GitHub Actions has been triggered
+again for that exact PR head; the canonical launcher, quality gates and
+dependent workflow checks were queued/pending at the time of this update.
+This is a targeted test-contract repair, not a claim that the new run passed.
+
+### Additional historical capability review
+
+- **Worker lifecycle and proactive alerts (#1099 / tracking issue #1112):**
+  the historical draft describes durable worker session fencing, bounded
+  supervision, authenticated operator health, owner-isolated alert history,
+  deduplicated/cooldown-gated observations, explicit notification outbox
+  dispatch, owner preferences, authenticated alert lifecycle operations,
+  task-event monitoring and a read-only operational intelligence view.
+  The boundaries are important: no worker starts implicitly, no notification
+  transport or scheduler is enabled by default, and alert observation does not
+  execute or retry tasks. Reconcile these capabilities against the current
+  specialist supervisor, task runtime and authenticated conversation runtime
+  before enabling any transport or background monitor. Tracking issue #1112
+  is referenced by PR #1099; it is not itself a pull request.
+- **Upstream reuse and licensing (#392, #394):** reviewed the merged PR
+  descriptions and patches. #392 selectively reuses OpenJarvis latency
+  distribution statistics with Apache-2.0 attribution and imports a bounded
+  Agent Skills Markdown metadata subset while retaining Yuki's high-risk
+  approval boundary. #394 bundles an adapted Hermes systematic-debugging
+  skill with MIT license and attribution, removes unsupported Hermes tool
+  calls, and verifies installation through Yuki's real parser/installer.
+  Preserve the source revision, license notices and opt-in/high-risk approval
+  model; do not import upstream runtime authority or execution semantics.
+
+The review remains targeted rather than exhaustive. PR #1589 remains draft and
+must not merge until its dependency chain is resolved, the latest exact-head
+CI completes successfully, and the full security/release review is accepted.
