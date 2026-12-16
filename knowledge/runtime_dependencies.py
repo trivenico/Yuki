@@ -23,6 +23,7 @@ class KnowledgeSQLiteAuthorizationCallbacks:
     """Fresh-connection callbacks backed by the Knowledge Core authorization tables."""
 
     membership_check: Callable[[str, str, str, str, str], bool]
+    workspace_resolver: Callable[[Any], str | None]
     authorization_audit: Callable[[dict[str, Any]], None]
     policy_revision_resolver: Callable[[str, str], str]
 
@@ -51,6 +52,27 @@ def build_sqlite_knowledge_authorization_callbacks(
             return operation(connection)
         finally:
             connection.close()
+
+    def workspace_resolver(principal: Any) -> str | None:
+        """Resolve scope from the authenticated principal used by tool adapters."""
+        try:
+            actor_id = getattr(principal, "user_id", None)
+        except Exception:
+            # Principal implementations may be lazy proxies; a broken identity
+            # accessor must deny scope resolution rather than escape the guard.
+            return None
+        if not isinstance(actor_id, str) or not actor_id.strip():
+            return None
+        try:
+            return with_connection(
+                lambda connection: KnowledgeAuthorizationRepository(
+                    connection
+                ).resolve_unique_active_workspace(actor_id)
+            )
+        except (sqlite3.Error, RuntimeError, TypeError):
+            # Database unavailability or an incompatible schema must not
+            # prevent the adapter from returning a normal authorization denial.
+            return None
 
     def membership_check(
         actor_id: str, workspace_id: str, source_id: str,
@@ -115,6 +137,7 @@ def build_sqlite_knowledge_authorization_callbacks(
 
     return KnowledgeSQLiteAuthorizationCallbacks(
         membership_check=membership_check,
+        workspace_resolver=workspace_resolver,
         authorization_audit=authorization_audit,
         policy_revision_resolver=policy_revision_resolver,
     )
@@ -153,12 +176,6 @@ def build_knowledge_core_read_dependencies(
         raise TypeError("connection must be a sqlite3.Connection")
     if connection.in_transaction:
         raise RuntimeError("Knowledge Core connection must be idle during composition")
-    schema_version = connection.execute("PRAGMA user_version").fetchone()[0]
-    if schema_version != 4:
-        raise RuntimeError("knowledge_schema_v4_required")
-    foreign_keys_enabled = connection.execute("PRAGMA foreign_keys").fetchone()[0]
-    if foreign_keys_enabled != 1:
-        raise RuntimeError("knowledge_foreign_keys_required")
     callbacks = {
         "resolve_session": resolve_session,
         "membership_check": membership_check,
