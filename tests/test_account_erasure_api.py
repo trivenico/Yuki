@@ -15,7 +15,9 @@ class AccountErasureAPITests(unittest.TestCase):
         root = Path(self.temp.name)
         self.auth = BuiltInAuthService(str(root / "auth.sqlite3"))
         self.auth.bootstrap_admin("owner-a", "CorrectHorseBatteryStaple!2026")
-        self.token_a = self.auth.authenticate("owner-a", "CorrectHorseBatteryStaple!2026").token
+        issued = self.auth.authenticate("owner-a", "CorrectHorseBatteryStaple!2026")
+        self.token_a = issued.token
+        self.owner_id = issued.user.user_id
         self.ledger = AccountErasureLedger(root / "erasure.sqlite3")
         self.delegated = []
         async def app(scope, receive, send):
@@ -70,7 +72,7 @@ class AccountErasureAPITests(unittest.TestCase):
         self.assertFalse(response["deletion_complete"])
         self.assertEqual(response["request"]["status"], "in_progress")
         stage = self.ledger.get_stage(
-            owner_id="owner-a", request_id=response["request"]["request_id"],
+            owner_id=self.owner_id, request_id=response["request"]["request_id"],
             stage_name="session_revocation",
         )
         self.assertEqual(stage["status"], "completed")
@@ -92,7 +94,7 @@ class AccountErasureAPITests(unittest.TestCase):
             body=b'{"confirm":true,"confirm":true,"idempotency_key":"delete-a"}',
         )
         self.assertEqual(status, 400)
-        self.assertFalse(self.ledger.is_owner_erasure_tombstoned(owner_id="owner-a"))
+        self.assertFalse(self.ledger.is_owner_erasure_tombstoned(owner_id=self.owner_id))
 
     def test_unrelated_paths_delegate_to_existing_application(self):
         status, payload = self._call("/v1/chat", token=self.token_a)
