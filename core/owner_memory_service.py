@@ -230,3 +230,77 @@ class OwnerMemoryService:
             key = hashlib.sha256(owner_id.encode("utf-8")).hexdigest()
             store = MemoryStore(self.root / key / "memory.enc.json")
         return MemoryContextAdapter(store, enabled=enabled)
+
+
+    def delete_owner(self, owner_id: str, *, owner_fenced: bool) -> dict[str, int | bool]:
+        """Erase this owner's local memory after the caller has fenced all writers.
+
+        The caller must first prevent new owner work and drain active memory
+        operations. This primitive disables model-context consent, removes the
+        per-owner OS keyring key (making surviving ciphertext undecryptable),
+        then unlinks only the two known owner-namespace files. It deliberately
+        does not touch the shared legacy file, consent records for other owners,
+        backups, exports, logs, or other subsystems.
+        """
+        owner = self._validate_owner_id(owner_id)
+        if owner_fenced is not True:
+            raise PermissionError("owner_memory_erasure_requires_active_work_fence")
+
+        # Revoke model-context use before touching stored material. A failure
+        # here leaves the data intact and prevents a misleading success result.
+        self.consent.set_enabled(owner, False)
+
+        key = hashlib.sha256(owner.encode("utf-8")).hexdigest()
+        namespace = self.root / key
+        if namespace.is_symlink():
+            raise RuntimeError("owner_memory_namespace_unsafe")
+
+        keyring = self._keyring()
+        account = "owner-" + key
+        try:
+            existing_key = keyring.get_password("yuki-companion-memory", account)
+            if existing_key is not None:
+                keyring.delete_password("yuki-companion-memory", account)
+                if keyring.get_password("yuki-companion-memory", account) is not None:
+                    raise RuntimeError("owner_memory_key_deletion_unverified")
+        except Exception as exc:
+            raise RuntimeError("owner_memory_key_deletion_failed") from exc
+
+        deleted_files = 0
+        if namespace.exists():
+            if not namespace.is_dir():
+                raise RuntimeError("owner_memory_namespace_unsafe")
+            info = namespace.stat()
+            if os.name == "posix" and (
+                info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077
+            ):
+                raise RuntimeError("owner_memory_namespace_permissions_unsafe")
+
+            allowed = {"memory.enc.json", "memory.json"}
+            try:
+                children = list(namespace.iterdir())
+            except OSError as exc:
+                raise RuntimeError("owner_memory_namespace_unreadable") from exc
+            if any(child.name not in allowed for child in children):
+                raise RuntimeError("owner_memory_namespace_contains_unmanaged_files")
+
+            for child in children:
+                try:
+                    child_info = child.lstat()
+                except FileNotFoundError:
+                    continue
+                if not stat.S_ISREG(child_info.st_mode) or child_info.st_nlink != 1:
+                    raise RuntimeError("owner_memory_file_unsafe")
+                child.unlink()
+                deleted_files += 1
+            try:
+                namespace.rmdir()
+            except OSError as exc:
+                raise RuntimeError("owner_memory_namespace_not_empty") from exc
+
+        return {
+            "consent_disabled": True,
+            "key_deleted_or_absent": True,
+            "files_unlinked": deleted_files,
+            "namespace_removed": not namespace.exists(),
+        }
