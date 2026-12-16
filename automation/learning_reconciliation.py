@@ -6,7 +6,7 @@ not enumerate accounts, start itself, execute tasks, or change model weights.
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import Any
+from typing import Any, Callable
 
 
 class LearningReconciliationWorkerError(RuntimeError):
@@ -16,7 +16,10 @@ class LearningReconciliationWorkerError(RuntimeError):
 class LearningReconciliationWorker:
     """Run owner-scoped durable event reconciliation under host supervision."""
 
-    def __init__(self, task_runtime: Any, *, max_owners_per_run: int = 100):
+    def __init__(
+        self, task_runtime: Any, *, owner_authorizer: Callable[[str], bool],
+        max_owners_per_run: int = 100,
+    ):
         if not callable(getattr(task_runtime, "reconcile_learning_events", None)):
             raise TypeError("task_runtime_must_support_learning_reconciliation")
         if type(max_owners_per_run) is not int or not 1 <= max_owners_per_run <= 1000:
