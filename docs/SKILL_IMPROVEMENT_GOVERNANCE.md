@@ -50,6 +50,30 @@ be marked `rolled_back` with a rollback evidence digest.
 - Versions are unique per owner and skill.
 - Every mutation uses a SQLite transaction and private database path.
 
+## Digest-bound promotion preflight
+
+`SkillProposalPromotionGate` is a read-only preflight for an independently
+approved proposal. Immediately before an operator handoff it:
+
+1. Loads the proposal under the authenticated owner's namespace.
+2. Requires the proposal state to be `approved` and reviewer identity to be
+   present and distinct from the author.
+3. Requires the current base-manifest digest to match the proposal's reviewed
+   base digest.
+4. Re-reads the staged artifact and every evidence file and recomputes their
+   digests; any changed or missing byte blocks the handoff.
+5. Returns a deterministic verification digest and explicit
+   `eligible_for_operator_review=true`, while keeping
+   `registered=false`, `activated=false`, and
+   `execution_permitted=false`.
+
+The gate is not an installer, registry adapter, sandbox, or authorization
+system. Its caller must authenticate the owner and operator and enforce
+reviewer roles. The next trusted promotion service must separately validate
+the skill manifest, permissions, isolation results and existing persistent
+approval store before registration; invocation remains subject to fresh
+per-invocation approval.
+
 ## Important security boundary
 
 An approved proposal is **not** an installed skill and is **not** an execution
