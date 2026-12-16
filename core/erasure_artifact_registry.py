@@ -58,6 +58,7 @@ class ErasureArtifactRegistry:
         inventory_verifier: Callable[..., bool],
         deletion_receipt_verifier: Callable[..., bool],
         destination_fence_verifier: Callable[..., bool],
+        destination_fence_status_verifier: Callable[..., bool],
         clock: Callable[[], float] = time.time,
     ):
         if not isinstance(database_path, (str, Path)) or not str(database_path).strip():
@@ -67,13 +68,15 @@ class ErasureArtifactRegistry:
         ):
             raise ErasureArtifactValidationError("trusted_work_fence_store_required")
         if (not callable(inventory_verifier) or not callable(deletion_receipt_verifier)
-                or not callable(destination_fence_verifier)):
+                or not callable(destination_fence_verifier)
+                or not callable(destination_fence_status_verifier)):
             raise ErasureArtifactValidationError("trusted_evidence_verifiers_required")
         self.database_path = prepare_private_sqlite_path(database_path)
         self.work_fence_store = work_fence_store
         self.inventory_verifier = inventory_verifier
         self.deletion_receipt_verifier = deletion_receipt_verifier
         self.destination_fence_verifier = destination_fence_verifier
+        self.destination_fence_status_verifier = destination_fence_status_verifier
         self._clock = clock
         with self._connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
@@ -372,14 +375,14 @@ class ErasureArtifactRegistry:
             raise ErasureArtifactValidationError("categories_invalid")
         marks = ",".join("?" for _ in selected)
         with self._connect() as db:
-            destinations = db.execute(
-                f"SELECT COUNT(*) total, SUM(CASE WHEN d.inventory_complete=1 "
-                f"AND d.writer_fence_evidence_digest IS NOT NULL THEN 1 ELSE 0 END) complete "
-                f"FROM erasure_artifact_expected_destinations e LEFT JOIN erasure_artifact_destinations d "
+            destination_rows = db.execute(
+                f"SELECT e.destination_id,e.category,d.inventory_complete,"
+                f"d.writer_fence_evidence_digest FROM erasure_artifact_expected_destinations e "
+                f"LEFT JOIN erasure_artifact_destinations d "
                 f"ON d.owner_id=e.owner_id AND d.request_id=e.request_id AND d.destination_id=e.destination_id "
                 f"WHERE e.owner_id=? AND e.request_id=? AND e.category IN ({marks}) AND e.required=1",
                 (owner, request, *selected),
-            ).fetchone()
+            ).fetchall()
             counts = {state: 0 for state in _STATES}
             rows = db.execute(
                 f"SELECT state,COUNT(*) count FROM erasure_artifacts "
@@ -397,8 +400,21 @@ class ErasureArtifactRegistry:
                 f"AND category IN ({marks}) AND state='retained' AND retention_until IS NOT NULL AND retention_until<=?",
                 (owner, request, *selected, self._clock()),
             ).fetchone()[0]
-        total_destinations = destinations["total"] or 0
-        complete_destinations = destinations["complete"] or 0
+        total_destinations = len(destination_rows)
+        complete_destinations = 0
+        for destination_row in destination_rows:
+            fence_digest = destination_row["writer_fence_evidence_digest"]
+            if not destination_row["inventory_complete"] or not fence_digest:
+                continue
+            try:
+                fence_current = self.destination_fence_status_verifier(
+                    owner, request, destination_row["destination_id"],
+                    destination_row["category"], fence_digest
+                ) is True
+            except Exception:
+                fence_current = False
+            if fence_current:
+                complete_destinations += 1
         inventory_complete = total_destinations > 0 and total_destinations == complete_destinations
         return {
             "inventory_complete": inventory_complete,
