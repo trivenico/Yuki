@@ -11,6 +11,8 @@ from datetime import datetime, timezone
 import sqlite3
 import uuid
 
+from knowledge.erasure import KnowledgeErasureError, assert_owner_not_erased
+
 
 class KnowledgeAuthorizationManagementError(PermissionError):
     """A management operation was invalid, unauthorized, or not auditable."""
@@ -80,6 +82,10 @@ class KnowledgeAuthorizationManager:
         workspace = self._value(workspace_id, "workspace_id")
         scope = self._value(scope_id, "scope_id")
         with self._transaction(actor=actor, session_token=session_token, workspace=workspace, action="membership.bootstrap_owner", target=actor):
+            try:
+                assert_owner_not_erased(self._db, actor)
+            except KnowledgeErasureError as exc:
+                raise KnowledgeAuthorizationManagementError("owner_knowledge_erased") from exc
             row = self._db.execute(
                 "SELECT owner_id FROM knowledge_scopes WHERE scope_id=? AND workspace_id=? AND status='active'",
                 (scope, workspace),
