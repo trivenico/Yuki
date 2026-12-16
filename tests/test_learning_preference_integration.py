@@ -84,7 +84,6 @@ class OwnerPreferenceFeedbackIntegrationTests(unittest.TestCase):
 
     def test_consent_revocation_serializes_with_inflight_preference_write(self):
         import threading
-        import time
         from unittest.mock import patch
         from learning.preference_store import PreferenceStore
 
@@ -123,7 +122,6 @@ class OwnerPreferenceFeedbackIntegrationTests(unittest.TestCase):
             revoker = threading.Thread(target=revoke)
             revoker.start()
             self.assertTrue(revoke_started.wait(timeout=2))
-            time.sleep(0.05)
             self.assertFalse(revoked.is_set())
             release.set()
             writer.join(timeout=3)
