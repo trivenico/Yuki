@@ -116,6 +116,10 @@ def build_parser() -> argparse.ArgumentParser:
     auth = sub.add_parser("auth", help="Manage the local Yuki owner account")
     auth_commands = auth.add_subparsers(dest="auth_command", required=True)
     auth_commands.add_parser("bootstrap-admin", help="Create the first local administrator account")
+
+    release = sub.add_parser("release", help="Inspect conservative production release requirements")
+    release_commands = release.add_subparsers(dest="release_command", required=True)
+    release_commands.add_parser("gate", help="Show required evidence; never marks requirements satisfied")
     return parser
 
 
@@ -377,6 +381,15 @@ def run_cli(
     password_input: Callable[[str], str] | None = None,
 ) -> int:
     args = build_parser().parse_args(argv)
+
+    if args.command == "release" and args.release_command == "gate":
+        try:
+            from core.production_release_gate import build_production_release_gate
+            _write_json(build_production_release_gate(), output_fn)
+            return 3
+        except Exception as exc:
+            output_fn(f"Yuki production release gate failed ({type(exc).__name__}).")
+            return 4
 
     if args.command == "agents" and args.agent_command == "catalog":
         try:
