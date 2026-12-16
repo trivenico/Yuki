@@ -235,13 +235,15 @@ class DeviceAgentClient:
         with _exclusive_file_lock(lock_path):
             try:
                 metadata = self.sequence_path.lstat()
-                if not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1:
-                    raise RuntimeError("device sequence state path is not a private regular file")
-                current = int(self.sequence_path.read_text(encoding="ascii").strip())
             except FileNotFoundError:
                 current = 0
-            except (ValueError, OSError) as exc:
-                raise RuntimeError("device sequence state is unreadable; refusing unsafe reset") from exc
+            else:
+                if not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1:
+                    raise RuntimeError("device sequence state path is not a private regular file")
+                try:
+                    current = int(self.sequence_path.read_text(encoding="ascii").strip())
+                except (ValueError, OSError) as exc:
+                    raise RuntimeError("device sequence state is unreadable; refusing unsafe reset") from exc
             if not 0 <= current < 2**63 - 1:
                 raise RuntimeError("device sequence exhausted or invalid")
             next_value = current + 1
