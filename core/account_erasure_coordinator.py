@@ -840,6 +840,7 @@ class AccountErasureCoordinator:
         except OAuthCredentialError as exc:
             blocked = exc.args and exc.args[0] in {
                 "owner_scoped_key_destruction_unavailable",
+                "encryption_key_is_shared_or_scope_unverified",
                 "owner_key_destruction_unverified",
                 "owner_key_destruction_verification_failed",
                 "owner_key_destruction_incomplete",
