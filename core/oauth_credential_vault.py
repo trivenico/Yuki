@@ -440,12 +440,19 @@ class SQLiteOAuthCredentialVault:
             ).fetchall()
         if not rows:
             return {"verified": True, "keys_destroyed": 0, "keys_remaining": 0}
+        owner_scope = getattr(self._cipher, "is_owner_scoped_key", None)
         destroy = getattr(self._cipher, "destroy_owner_key", None)
         verify = getattr(self._cipher, "is_owner_key_destroyed", None)
-        if not callable(destroy) or not callable(verify):
+        if not callable(owner_scope) or not callable(destroy) or not callable(verify):
             raise OAuthCredentialError("owner_scoped_key_destruction_unavailable")
         destroyed = 0
         for key_id, status in rows:
+            try:
+                scoped = owner_scope(owner, key_id) is True
+            except Exception:
+                scoped = False
+            if not scoped:
+                raise OAuthCredentialError("encryption_key_is_shared_or_scope_unverified")
             if status == "destroyed":
                 if verify(owner, key_id, request_id) is not True:
                     raise OAuthCredentialError("owner_key_destruction_verification_failed")
