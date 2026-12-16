@@ -259,6 +259,55 @@ class ApiLauncherTests(unittest.TestCase):
             self.assertEqual(captured["agent_health_store"].snapshot(), ())
             self.assertEqual(captured["specialist_tool_audit_store"].get_status()["entries"], 0)
 
+    def test_opt_in_learning_reconciliation_is_owner_and_consent_bound(self):
+        import tempfile
+        from pathlib import Path
+        from automation.learning_reconciliation_supervisor import LearningReconciliationSupervisor
+
+        class Provider:
+            def is_available(self):
+                return True
+            def generate(self, prompt):
+                return "bounded response"
+
+        learning = SimpleNamespace(
+            record_task_outcome=lambda *args, **kwargs: True,
+            consent_for_owner=lambda owner: (True, False),
+        )
+        provider_runtime = SimpleNamespace(
+            adapter=SimpleNamespace(provider=Provider()),
+            manager=SimpleNamespace(create_selected_adapter=lambda: Provider()),
+            agent_loop=object(), catalog=lambda: [], select=lambda _name: {},
+            close=Mock(),
+        )
+        captured = {}
+        def capture_runtime(*args, **kwargs):
+            captured.update(kwargs)
+            return object()
+
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {
+            "YUKI_BOOTSTRAP_ADMIN_USERNAME": "private.owner",
+            "YUKI_BOOTSTRAP_ADMIN_PASSWORD": "A very private secure password 9!",
+            "YUKI_ENABLE_LOCAL_LEARNING_RECONCILIATION": "true",
+            "YUKI_WEB_HOST": "127.0.0.1",
+        }, clear=True), patch.object(
+            launcher, "load_config", return_value={"workspace": directory, "storage_backend": "sqlite"},
+        ), patch.object(
+            launcher, "OwnerLearningService", return_value=learning,
+        ), patch.object(
+            launcher, "build_provider_application_runtime", return_value=provider_runtime,
+        ), patch.object(
+            launcher, "build_inference_job_service", return_value=object(),
+        ), patch.object(
+            launcher, "build_conversation_runtime", side_effect=capture_runtime,
+        ):
+            launcher.create_app()
+
+        self.assertEqual(len(captured["startup_resources"]), 1)
+        supervisor = captured["startup_resources"][0]
+        self.assertIsInstance(supervisor, LearningReconciliationSupervisor)
+        self.assertIn(supervisor, captured["owned_resources"])
+
     def test_default_bind_is_loopback_and_uses_configured_port(self):
         app = object()
         run = Mock()
