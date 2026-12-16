@@ -22,6 +22,8 @@ from core.authorization_gateway import AuthorizationGateway
 
 _EVENT_KINDS = frozenset({"task.created", "task.approved", "task.progress", "task.artifact", "task.completed", "task.failed", "task.cancelled", "task.interrupted"})
 _CODE = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
+_LEARNING_TASK_TYPES = frozenset({"coding", "research", "writing", "planning", "file_management", "question_answering", "workflow", "other"})
+_LEARNING_STRATEGY = re.compile(r"^[a-z][a-z0-9_.-]{0,63}$")
 
 
 @dataclass(frozen=True)
@@ -187,16 +189,42 @@ class TaskRuntime:
             actor_id=actor, task_id=task_id,
         )
 
-    def _record_experience(self, actor: str, outcome: str) -> None:
-        """Record only a minimal task outcome after the durable transition commits."""
+    def _record_experience(
+        self, actor: str, outcome: str, *, task_type: str | None = None,
+        strategy_id: str | None = None,
+    ) -> None:
+        """Record bounded, content-free signals after the durable transition commits."""
         if self.learning_service is None:
             return
         try:
-            self.learning_service.record_task_outcome(actor, outcome)
+            if task_type is not None and strategy_id is not None:
+                self.learning_service.record_strategy_outcome(
+                    actor, task_type=task_type, strategy_id=strategy_id, outcome=outcome,
+                )
+            else:
+                self.learning_service.record_task_outcome(actor, outcome)
         except Exception:
             # Learning is an optional side effect; it must never reverse or
             # misreport an already committed task state transition.
             return
+
+    def _learning_context(self, run: WorkflowRun) -> tuple[str | None, str | None]:
+        """Read only the trusted strategy labels persisted at task creation."""
+        if self.learning_service is None:
+            return None, None
+        try:
+            events = self.store.list_task_events(run.run_id, limit=1)
+            if not events or events[0].kind != "task.created":
+                return None, None
+            payload = events[0].payload
+            task_type = payload.get("learning_task_type")
+            strategy_id = payload.get("learning_strategy_id")
+            if (task_type in _LEARNING_TASK_TYPES and isinstance(strategy_id, str)
+                    and _LEARNING_STRATEGY.fullmatch(strategy_id)):
+                return task_type, strategy_id
+        except Exception:
+            pass
+        return None, None
 
     @staticmethod
     def _actor(actor_id: str) -> str:
@@ -360,8 +388,20 @@ class TaskRuntime:
         digest = hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()
         return f"{owner_hash}:{digest}"
 
-    def enqueue(self, *, actor_id: str, idempotency_key: str, name: str, steps: list[dict[str, Any]]) -> TaskRecord:
+    def enqueue(
+        self, *, actor_id: str, idempotency_key: str, name: str,
+        steps: list[dict[str, Any]], learning_task_type: str | None = None,
+        learning_strategy_id: str | None = None,
+    ) -> TaskRecord:
         actor = self._actor(actor_id)
+        if (learning_task_type is None) != (learning_strategy_id is None):
+            raise ValueError("learning_task_type_and_strategy_id_must_be_provided_together")
+        if learning_task_type is not None and (
+            learning_task_type not in _LEARNING_TASK_TYPES
+            or not isinstance(learning_strategy_id, str)
+            or not _LEARNING_STRATEGY.fullmatch(learning_strategy_id)
+        ):
+            raise ValueError("learning_strategy_metadata_invalid")
         if not self._allowed(actor, "task:create", ""):
             raise PermissionError("task creation is not authorized.")
         run = self.store.create(
@@ -373,9 +413,18 @@ class TaskRuntime:
         )
         existing = self.store.list_task_events(run.run_id, limit=1)
         if not existing:
+            payload = {"name": run.workflow_name, "step_count": len(run.definition)}
+            if learning_task_type is not None:
+                payload.update({"learning_task_type": learning_task_type,
+                                "learning_strategy_id": learning_strategy_id})
             self.store.append_task_event(run.run_id, kind="task.created", actor_id=actor,
-                                         payload={"name": run.workflow_name, "step_count": len(run.definition)},
-                                         expected_version=run.version)
+                                         payload=payload, expected_version=run.version)
+        elif learning_task_type is not None:
+            prior = existing[0].payload
+            if (prior.get("learning_task_type"), prior.get("learning_strategy_id")) != (
+                learning_task_type, learning_strategy_id
+            ):
+                raise WorkflowConflict("idempotent_task_learning_metadata_conflict")
         return self._record(self.store.get(run.run_id))
 
     def list_tasks(
@@ -622,7 +671,8 @@ class TaskRuntime:
             delegation_fence=delegation_fence,
         )
         if learning_owner is not None:
-            self._record_experience(learning_owner, "success")
+            task_type, strategy_id = self._learning_context(run)
+            self._record_experience(learning_owner, "success", task_type=task_type, strategy_id=strategy_id)
         return self._record(completed)
 
     def fail(
@@ -662,7 +712,8 @@ class TaskRuntime:
             delegation_fence=delegation_fence,
         )
         if learning_owner is not None:
-            self._record_experience(learning_owner, "failure")
+            task_type, strategy_id = self._learning_context(run)
+            self._record_experience(learning_owner, "failure", task_type=task_type, strategy_id=strategy_id)
         return self._record(failed)
 
 
