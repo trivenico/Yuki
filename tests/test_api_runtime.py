@@ -4,6 +4,7 @@ from pathlib import Path
 
 from api.runtime import build_conversation_runtime
 from api.agents import AuthenticatedAgentRegistryAPI
+from api.inference import AuthenticatedInferenceAPI
 from automation.agent_catalog import AgentManifestStore
 from automation.agent_activation import AgentActivationRegistry, TrustedHandlerBinding
 from automation.agent_deployment import AgentDeploymentSupervisor
@@ -16,6 +17,9 @@ from api.oauth_authorization import AuthenticatedOAuthAuthorizationAPI
 from api.oauth_connections import AuthenticatedOAuthConnectionAPI
 from core.agent_execution_loop import AgentExecutionLoop
 from core.auth import BuiltInAuthService
+from core.device_agent import DeviceAgentService
+from core.device_pairing import DevicePairingService
+from core.inference_jobs import InferenceJobService
 from core.conversation_store import ConversationStore
 from core.guarded_tool_runtime import GuardedToolRuntime
 from core.oauth_connection_registry import SQLiteOAuthConnectionRegistry
@@ -491,6 +495,23 @@ class ConversationRuntimeTests(unittest.TestCase):
             )
             self.assertIsInstance(runtime.app, AuthenticatedAgentRegistryAPI)
             self.assertIs(runtime.app.agent_deployment_supervisor, deployment)
+            runtime.close()
+
+    def test_runtime_composes_device_agent_heartbeat_service(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            pairing = DevicePairingService(root / "pairing.sqlite")
+            jobs = InferenceJobService(root / "pairing.sqlite", pairing)
+            device_agent = DeviceAgentService(root / "device-agent.sqlite", pairing)
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                device_pairing=pairing, inference_jobs=jobs,
+                device_agent=device_agent,
+            )
+            self.assertIsInstance(runtime.app, AuthenticatedInferenceAPI)
+            self.assertIs(runtime.app.device_agent, device_agent)
             runtime.close()
 
 if __name__ == "__main__":
