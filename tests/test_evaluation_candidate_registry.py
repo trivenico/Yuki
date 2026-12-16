@@ -3,9 +3,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from evaluation.benchmark_registry import BenchmarkDefinition, BenchmarkRegistry
 from evaluation.candidate_registry import EvaluationCandidateRegistry
-from evaluation.service import RegisteredCandidateAdapterResolver, TrustedEvaluationAdapter
-
+from evaluation.model_eval import EvalCase
+from evaluation.run_store import EvaluationRunStore
+from evaluation.service import (\n    EvaluationService, RegisteredCandidateAdapterResolver, TrustedEvaluationAdapter,\n)\n
 
 class EvaluationCandidateRegistryTests(unittest.TestCase):
     def setUp(self):
@@ -93,6 +95,32 @@ class EvaluationCandidateRegistryTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "identity"):
             mismatch("owner-a", "candidate-v1")
+
+    def test_evaluation_service_executes_only_registry_bound_adapter(self):
+        self._register()
+        benchmark_registry = BenchmarkRegistry()
+        benchmark = benchmark_registry.register(BenchmarkDefinition(
+            "candidate-bound-smoke", 1, "Candidate-bound smoke",
+            (EvalCase("case-1", "reasoning", "Explain retries", required_terms=("retry",)),),
+        ))
+        adapter = TrustedEvaluationAdapter(
+            "local-provider", "model-7b-q4",
+            lambda prompt, *, timeout_seconds: "A retry is bounded.",
+        )
+        resolver = RegisteredCandidateAdapterResolver(
+            self.registry, lambda candidate: adapter,
+        )
+        store = EvaluationRunStore(Path(self.temp.name) / "runs.sqlite3")
+        service = EvaluationService(benchmark_registry, store, resolver)
+        run = service.run(
+            owner_id="owner-a", idempotency_key="candidate-bound-run",
+            benchmark_id=benchmark.benchmark_id, benchmark_version=benchmark.version,
+            benchmark_digest=benchmark.digest, candidate_id="candidate-v1",
+        )
+        self.assertEqual(run.provider_id, "local-provider")
+        self.assertEqual(run.model_id, "model-7b-q4")
+        self.assertEqual(run.candidate_id, "candidate-v1")
+        self.assertEqual(run.report["passed_count"], 1)
 
     def test_adapter_resolver_cannot_use_revoked_or_other_owner_candidate(self):
         self._register()
