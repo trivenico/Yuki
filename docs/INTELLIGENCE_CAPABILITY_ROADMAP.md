@@ -63,6 +63,7 @@ The hybrid language/runtime boundaries, optional GPU/native acceleration policy,
 Linear algebra, probability and optimization are planned as measurable engineering foundations—not as a shortcut to AGI/ASI. The detailed implementation and evaluation plan is in [MATHEMATICAL_FOUNDATIONS.md](MATHEMATICAL_FOUNDATIONS.md).
 
 - **Linear algebra:** versioned vector spaces, semantic retrieval/ranking, strict owner/workspace filtering and retrieval benchmarks.
+  - A dependency-free, deterministic Python cosine-similarity backend now provides the CPU reference implementation and typed backend contract in `core/compute/`; it ranks vectors only and deliberately does not bypass document authorization or perform retrieval itself.
 - **Probability:** calibrated task-specific confidence, evidence provenance, uncertainty tracking and safe abstention.
 - **Optimization:** constrained planning and scheduling for cost, latency and resource budgets, with authorization and safety constraints treated as hard constraints.
 - **Evaluation:** held-out benchmarks, reproducible baselines, calibration/quality metrics, performance profiling and human-reviewed promotion.
