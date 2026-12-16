@@ -34,6 +34,18 @@ class AccountErasureLedgerTests(unittest.TestCase):
             stage_name=ERASURE_STAGES[0], worker_id="worker-a",
         )
 
+    def test_owner_erasure_request_is_a_permanent_restore_tombstone(self):
+        self.assertTrue(self.ledger.is_owner_erasure_tombstoned(owner_id=self.owner))
+        self.assertFalse(self.ledger.is_owner_erasure_tombstoned(owner_id=self.other))
+        claim = self._claim_first()
+        self.ledger.fail_stage(
+            owner_id=self.owner, request_id=self.request["request_id"],
+            stage_name=ERASURE_STAGES[0], worker_id="worker-a",
+            lease_token=claim["lease_token"], reason_code="provider_unavailable",
+        )
+        # A failed or partially blocked erasure still forbids restoring stale backups.
+        self.assertTrue(self.ledger.is_owner_erasure_tombstoned(owner_id=self.owner))
+
     def test_request_creation_is_idempotent_and_freezes_policy(self):
         replay = self.ledger.create_request(
             owner_id=self.owner, idempotency_key="delete-account-1",
