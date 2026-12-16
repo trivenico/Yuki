@@ -135,6 +135,29 @@ class SQLiteMaintenanceLeaseStore:
                 db.rollback()
                 raise
 
+    def is_current(self, lease: MaintenanceLease, *, now: float | None = None) -> bool:
+        """Check that a lease generation is still current and unexpired.
+
+        This is an observation, not an atomic fence for writes to another
+        database. Callers must not treat it as cross-store transaction safety.
+        """
+        if not isinstance(lease, MaintenanceLease):
+            raise TypeError("maintenance_lease_required")
+        current = time.time() if now is None else now
+        if isinstance(current, bool) or not isinstance(current, (int, float)):
+            raise ValueError("lease_clock_invalid")
+        with closing(self._connect()) as db:
+            row = db.execute(
+                "SELECT holder_hash, generation, expires_at FROM maintenance_leases WHERE lease_name=?",
+                (lease.name,),
+            ).fetchone()
+        return bool(
+            row is not None
+            and row["holder_hash"] == self._holder_hash(lease.holder_id)
+            and row["generation"] == lease.generation
+            and row["expires_at"] > current
+        )
+
     def release(self, lease: MaintenanceLease) -> bool:
         if not isinstance(lease, MaintenanceLease):
             raise TypeError("maintenance_lease_required")
