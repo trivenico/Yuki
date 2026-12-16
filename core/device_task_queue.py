@@ -289,17 +289,30 @@ class DeviceTaskQueue:
             stored = row["lease_token_hash"] or ""
             if row["status"] != "running" or not row["lease_expires_at"] or row["lease_expires_at"] <= stamp or not hmac.compare_digest(stored, supplied):
                 raise ValueError("task_lease_expired_or_not_owned")
-            # Recheck the grant at completion: revocation of a capability must
-            # prevent a late result from being accepted.
+            # Recheck the grant at completion: revocation prevents accepting a
+            # late result. Commit an unknown outcome and fence the lease before
+            # returning the authorization error; raising inside this transaction
+            # would roll back the safety transition.
             if not self._capability_allowed(db, device.owner_id, device.device_id, row["required_capability"]):
-                raise PermissionError("device_capability_not_authorized")
-            status = "succeeded" if result_json is not None else "failed"
-            db.execute("""
-                UPDATE device_tasks SET status=?,result_json=?,error_code=?,
-                    leased_device_id=NULL,lease_expires_at=NULL,lease_token_hash=NULL,updated_at=?
-                WHERE task_id=? AND status='running' AND lease_token_hash=?
-            """, (status, result_json, error_code, stamp, task_id, supplied))
+                db.execute("""
+                    UPDATE device_tasks SET status='failed',result_json=NULL,
+                        error_code='capability_revoked_outcome_unknown',
+                        leased_device_id=NULL,lease_expires_at=NULL,
+                        lease_token_hash=NULL,updated_at=?
+                    WHERE task_id=? AND status='running' AND lease_token_hash=?
+                """, (stamp, task_id, supplied))
+                authorization_revoked = True
+            else:
+                authorization_revoked = False
+                status = "succeeded" if result_json is not None else "failed"
+                db.execute("""
+                    UPDATE device_tasks SET status=?,result_json=?,error_code=?,
+                        leased_device_id=NULL,lease_expires_at=NULL,lease_token_hash=NULL,updated_at=?
+                    WHERE task_id=? AND status='running' AND lease_token_hash=?
+                """, (status, result_json, error_code, stamp, task_id, supplied))
             updated = db.execute("SELECT * FROM device_tasks WHERE task_id=?", (task_id,)).fetchone()
+        if authorization_revoked:
+            raise PermissionError("device_capability_not_authorized")
         return self._task(updated)
 
     def cancel_task(self, owner_id: str, task_id: str) -> bool:
