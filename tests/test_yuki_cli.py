@@ -1493,5 +1493,50 @@ class YukiCliTests(unittest.TestCase):
 
 
 
+    def test_learning_insights_are_consent_gated_and_advisory_only(self):
+        from automation.local_worker_runtime import LOCAL_OPERATOR_ACTOR
+        from learning.service import OwnerLearningService
+
+        with tempfile.TemporaryDirectory() as workspace:
+            service = OwnerLearningService(Path(workspace) / "learning")
+            service.set_consent(
+                LOCAL_OPERATOR_ACTOR, local_learning=True,
+                model_training=False, confirm=True,
+            )
+            for _ in range(5):
+                service.record_task_outcome(LOCAL_OPERATOR_ACTOR, "failure")
+            output = []
+            code = run_cli(
+                ["learning", "insights"],
+                config_loader=lambda: {"workspace": workspace},
+                provider_factory=lambda *_args, **_kwargs: (_ for _ in ()).throw(
+                    AssertionError("learning insights must not initialize a provider")
+                ),
+                output_fn=output.append,
+            )
+            self.assertEqual(code, 0)
+            report = json.loads(output[0])
+            self.assertTrue(report["advisory_only"])
+            self.assertFalse(report["model_training_performed"])
+            self.assertFalse(report["skills_or_permissions_changed"])
+            self.assertFalse(report["contains_conversation_content"])
+            self.assertEqual(report["insights"][0]["task_type"], "workflow")
+            self.assertEqual(report["insights"][0]["sample_count"], 5)
+
+    def test_learning_insights_are_empty_without_local_consent(self):
+        with tempfile.TemporaryDirectory() as workspace:
+            output = []
+            code = run_cli(
+                ["learning", "insights"],
+                config_loader=lambda: {"workspace": workspace},
+                output_fn=output.append,
+            )
+            self.assertEqual(code, 0)
+            report = json.loads(output[0])
+            self.assertFalse(report["consent"]["local_learning"])
+            self.assertEqual(report["insights"], [])
+
+
+
 if __name__ == "__main__":
     unittest.main()
