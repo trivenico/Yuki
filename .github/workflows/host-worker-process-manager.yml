@@ -15,16 +15,7 @@ on:
       - 'api/runtime.py'
       - 'api/device_tasks.py'
       - 'api/launcher.py'
-      - 'core/device_task_queue.py'
-      - 'tests/test_device_tasks_api.py'
-      - 'tests/test_device_tasks_runtime.py'
-      - 'api/device_tasks.py'
-      - 'api/launcher.py'
-      - 'core/device_task_queue.py'
-      - 'tests/test_device_tasks_api.py'
-      - 'tests/test_device_tasks_runtime.py'
       - 'tests/test_api_runtime.py'
-      - 'docs/AGENT_MANIFEST_CATALOG.md'
       - 'core/device_agent.py'
       - 'core/device_agent_client.py'
       - 'core/device_task_queue.py'
@@ -36,6 +27,7 @@ on:
       - 'tests/test_device_tasks_runtime.py'
       - 'yuki_cli.py'
       - 'tests/test_yuki_cli.py'
+      - 'docs/AGENT_MANIFEST_CATALOG.md'
       - '.github/workflows/host-worker-process-manager.yml'
   push:
     branches: [main, integration/host-worker-process-manager, integration/specialist-worker-deployment-composition]
@@ -51,7 +43,20 @@ on:
       - 'tests/test_specialist_worker_deployment.py'
       - 'tests/test_worker_supervisor_service.py'
       - 'api/runtime.py'
+      - 'api/device_tasks.py'
+      - 'api/launcher.py'
       - 'tests/test_api_runtime.py'
+      - 'core/device_agent.py'
+      - 'core/device_agent_client.py'
+      - 'core/device_task_queue.py'
+      - 'tests/test_device_agent.py'
+      - 'tests/test_device_agent_api.py'
+      - 'tests/test_device_agent_client.py'
+      - 'tests/test_device_task_queue.py'
+      - 'tests/test_device_tasks_api.py'
+      - 'tests/test_device_tasks_runtime.py'
+      - 'yuki_cli.py'
+      - 'tests/test_yuki_cli.py'
       - 'docs/AGENT_MANIFEST_CATALOG.md'
       - '.github/workflows/host-worker-process-manager.yml'
   workflow_dispatch:
@@ -74,7 +79,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - name: Run process manager and supervisor lifecycle tests
+      - name: Run process manager, device task API and supervisor lifecycle tests
         run: |
           python -m unittest discover -s tests -p 'test_worker_process_manager.py' -v
           python -m unittest discover -s tests -p 'test_specialist_worker_deployment.py' -v
