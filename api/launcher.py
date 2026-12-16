@@ -17,6 +17,7 @@ from core.structured_tool_protocol import StructuredToolProtocol
 from providers.authorized_agent_adapter import AuthorizedProviderAgentAdapter
 from core.config import load_config
 from core.device_pairing import DevicePairingService
+from core.account_erasure_ledger import AccountErasureLedger
 from core.income_opportunities import SQLiteIncomeOpportunityStore
 from core.inference_runtime import build_inference_job_service
 from core.provider_application_runtime import build_provider_application_runtime
@@ -53,6 +54,7 @@ def create_app(*, production_security: ProductionSecurityContext | None = None):
     provider_runtime = None
     try:
         auth = BuiltInAuthService(str(workspace / "auth.sqlite3"))
+        account_erasure_ledger = AccountErasureLedger(workspace / "account-erasure.sqlite3")
         bootstrap_username = os.environ.get("YUKI_BOOTSTRAP_ADMIN_USERNAME", "").strip()
         bootstrap_password = os.environ.get("YUKI_BOOTSTRAP_ADMIN_PASSWORD", "")
         if bootstrap_username or bootstrap_password:
@@ -128,6 +130,7 @@ def create_app(*, production_security: ProductionSecurityContext | None = None):
             provider_selector=provider_runtime.select,
             agent_loop_for_owner=agent_loop_for_owner,
             device_pairing=device_pairing,
+            account_erasure_ledger=account_erasure_ledger,
             inference_jobs=inference_jobs,
             income_opportunities=income_opportunities,
             memory_consent_store=memory_consent_store,
