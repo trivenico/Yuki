@@ -40,8 +40,9 @@ class TrustedEvaluationAdapter:
 class RegisteredCandidateAdapterResolver:
     """Resolve only active owner-scoped candidates and verify adapter identity.
 
-    adapter_factory is trusted server code. It must independently verify that
-    the loaded artifact matches candidate.artifact_digest before inference.
+    artifact_verifier is trusted server code and must verify the actual loaded
+    artifact bytes against candidate.artifact_digest. Adapter construction is
+    refused unless that verifier returns the literal boolean True.
     """
 
     def __init__(self, registry, adapter_factory, artifact_verifier):
