@@ -897,6 +897,61 @@ class WorkflowRunStore:
             return TaskEvent(cursor.lastrowid, task_id, sequence, kind, actor_id.strip(),
                              json.loads(payload_json), now)
 
+    def append_task_feedback(
+        self, task_id: str, *, owner_id: str, actor_id: str,
+        rating: int, corrected: bool, expected_version: int,
+    ):
+        """Atomically append one owner-authenticated rating to a terminal task."""
+        from automation.task_runtime import TaskEvent
+        if not isinstance(task_id, str) or not task_id.strip() or len(task_id) > 200:
+            raise ValueError("task_id must be non-empty bounded text.")
+        if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 200 or "\\x00" in actor_id:
+            raise ValueError("actor_id must be non-empty bounded text.")
+        if type(rating) is not int or not 1 <= rating <= 5:
+            raise ValueError("rating must be an integer from 1 to 5.")
+        if type(corrected) is not bool:
+            raise ValueError("corrected must be a boolean.")
+        if type(expected_version) is not int or expected_version < 0:
+            raise ValueError("expected_version must be a non-negative integer.")
+        payload_json = _bounded_json({"rating": rating, "corrected": corrected}, 1024, "task feedback")
+        now = _now()
+        owner_hash = self.owner_digest(owner_id)
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT * FROM workflow_runs WHERE run_id=? AND owner_hash=?",
+                (task_id, owner_hash),
+            ).fetchone()
+            if row is None:
+                raise KeyError("task not found.")
+            if row["version"] != expected_version:
+                raise WorkflowConflict("task version changed; reload before submitting feedback.")
+            if row["state"] not in {"succeeded", "failed"}:
+                raise WorkflowTransitionError("feedback is accepted only for completed or failed tasks.")
+            prior = db.execute(
+                "SELECT 1 FROM task_events WHERE task_id=? AND kind='task.feedback' LIMIT 1",
+                (task_id,),
+            ).fetchone()
+            if prior:
+                raise WorkflowConflict("task feedback has already been submitted.")
+            sequence = db.execute(
+                "SELECT COALESCE(MAX(sequence), 0) + 1 FROM task_events WHERE task_id=?",
+                (task_id,),
+            ).fetchone()[0]
+            updated = db.execute(
+                "UPDATE workflow_runs SET updated_at=?, version=version+1 WHERE run_id=? AND version=? AND owner_hash=?",
+                (now, task_id, expected_version, owner_hash),
+            )
+            if updated.rowcount != 1:
+                raise WorkflowConflict("task changed concurrently.")
+            cursor = db.execute(
+                "INSERT INTO task_events(task_id, sequence, kind, actor_id, payload_json, created_at) "
+                "VALUES (?, ?, 'task.feedback', ?, ?, ?)",
+                (task_id, sequence, actor_id.strip(), payload_json, now),
+            )
+            return TaskEvent(cursor.lastrowid, task_id, sequence, "task.feedback",
+                             actor_id.strip(), json.loads(payload_json), now)
+
     def list_task_events(self, task_id: str, *, after_sequence: int = 0, limit: int = 100):
         from automation.task_runtime import TaskEvent
         if not isinstance(task_id, str) or not task_id:
