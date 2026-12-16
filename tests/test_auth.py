@@ -26,6 +26,24 @@ class BuiltInAuthServiceTests(unittest.TestCase):
             lockout_seconds=30,
         )
 
+    def test_active_owner_enumeration_is_bounded_and_excludes_disabled_accounts(self):
+        admin = self.auth.bootstrap_admin("root.user", "Correct horse battery staple 9!")
+        alice = self.auth.create_account("alice.user", "A sufficiently long password 3!")
+        bob = self.auth.create_account("bob.user", "A sufficiently long password 4!")
+        self.assertTrue(self.auth.disable_user(bob.user_id))
+        self.assertEqual(
+            self.auth.list_active_user_ids(limit=1),
+            tuple(sorted((admin.user_id, alice.user_id))[:1]),
+        )
+        first = self.auth.list_active_user_ids(limit=1)
+        second = self.auth.list_active_user_ids(after_user_id=first[-1], limit=10)
+        self.assertEqual(set(first + second), {admin.user_id, alice.user_id})
+        self.assertNotIn(bob.user_id, first + second)
+        with self.assertRaises(ValueError):
+            self.auth.list_active_user_ids(limit=0)
+        with self.assertRaises(ValueError):
+            self.auth.list_active_user_ids(after_user_id="bad\\x00cursor")
+
     def test_first_admin_bootstrap_is_one_time_and_signup_is_least_privilege(self):
         admin = self.auth.bootstrap_admin("root.user", "Correct horse battery staple 9!")
         self.assertIn("users:manage", admin.permissions)
