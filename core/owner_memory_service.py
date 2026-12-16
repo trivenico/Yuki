@@ -283,8 +283,7 @@ class OwnerMemoryService:
         keyring = self._keyring()
         account = "owner-" + key
         try:
-            existing_key = keyring.get_password(_MEMORY_KEYRING_SERVICE, account)
-            if existing_key is not None:
+            if keyring.get_password(_MEMORY_KEYRING_SERVICE, account) is not None:
                 keyring.delete_password(_MEMORY_KEYRING_SERVICE, account)
                 if keyring.get_password(_MEMORY_KEYRING_SERVICE, account) is not None:
                     raise RuntimeError("owner_memory_key_deletion_unverified")
