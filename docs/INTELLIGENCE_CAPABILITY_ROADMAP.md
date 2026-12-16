@@ -54,6 +54,10 @@ Memory should be separated into:
 
 Every memory record needs an owner boundary, source, creation/update time, confidence or review status, retention policy and deletion path. Retrieval must not turn untrusted documents into instructions. Account deletion must propagate through derived indexes, exports, encryption keys and backups before it can be called complete.
 
+## Compute and continual learning
+
+The hybrid language/runtime boundaries, optional GPU/native acceleration policy, and safe everyday-learning pipeline are specified in [COMPUTE_AND_LEARNING_ARCHITECTURE.md](COMPUTE_AND_LEARNING_ARCHITECTURE.md). Python remains the required control plane; Rust, C++, CUDA, Triton, JAX, Mojo/MAX and TypeScript are optional components selected by measured need. Daily adaptation uses consent-aware memory, preferences and reviewed skills; it does not imply automatic model-weight training.
+
 ## Mathematical foundations
 
 Linear algebra, probability and optimization are planned as measurable engineering foundations—not as a shortcut to AGI/ASI. The detailed implementation and evaluation plan is in [MATHEMATICAL_FOUNDATIONS.md](MATHEMATICAL_FOUNDATIONS.md).
