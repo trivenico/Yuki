@@ -33,6 +33,19 @@ This is not two independent Yuki installations that synchronize entire databases
 
 The Windows agent initiates the connection outbound. Do not require an inbound listener, port-forwarding, or public exposure of a PC. Use HTTPS for request/response APIs and an authenticated WebSocket or long-poll transport for device presence and task notifications. Reconnect with bounded exponential backoff and jitter; use a durable cloud queue so a disconnected device does not lose work.
 
+## Current command-line entry point
+
+The canonical launcher now exposes the existing outbound heartbeat client through:
+
+```powershell
+$env:YUKI_DEVICE_ENDPOINT = "https://your-yuki-host.example"
+$env:YUKI_DEVICE_TOKEN = "<short-lived-or-revocable-device-credential>"
+python main.py device-agent --once
+python main.py device-agent --interval 30
+```
+
+Use the Windows OS credential store for a durable installation; environment variables above are a development/operator example, not a recommended long-term secret store. The client sends bounded hardware metadata over HTTPS, persists a replay-resistant sequence counter, and supports a one-shot smoke check or a foreground heartbeat loop. It does **not** yet claim or execute general desktop tasks, stream conversation events, or install itself as a Windows service. Do not expose the token in shell history, logs, screenshots, or support bundles. Stop the foreground loop with Ctrl+C; server-side device revocation remains the authority for disabling credentials.
+
 ## Responsibilities
 
 ### OCI cloud control plane
