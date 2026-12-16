@@ -12,6 +12,7 @@ from api.runtime import build_conversation_runtime
 from core.auth import BuiltInAuthService
 from core.config import load_config
 from core.device_pairing import DevicePairingService
+from core.device_agent import DeviceAgentService
 from core.income_opportunities import SQLiteIncomeOpportunityStore
 from core.inference_jobs import InferenceJobService
 from core.provider_application_runtime import build_provider_application_runtime
@@ -55,6 +56,7 @@ def create_app():
         inference_database = workspace / "inference.sqlite3"
         device_pairing = DevicePairingService(inference_database)
         inference_jobs = InferenceJobService(inference_database, device_pairing)
+        device_agent = DeviceAgentService(workspace / "device-agent.sqlite3", device_pairing)
         income_opportunities = SQLiteIncomeOpportunityStore(
             str(workspace / "income-opportunities.sqlite3")
         )
@@ -66,6 +68,7 @@ def create_app():
             provider_selector=provider_runtime.select,
             device_pairing=device_pairing,
             inference_jobs=inference_jobs,
+            device_agent=device_agent,
             income_opportunities=income_opportunities,
             memory_for_owner=memory_for_owner,
             memory_consent_store=memory_consent_store,
