@@ -95,20 +95,30 @@ class AgentActivationRegistryTests(unittest.TestCase):
         self.assertEqual(self.registry.get_active(agent_id="research")["version"], "1.1.0")
 
     def test_resolved_binding_is_narrowed_to_manifest_grants(self):
+        broad_registry = AgentActivationRegistry(
+            str(Path(self.tmp.name) / "broad.sqlite3"), self.catalog,
+            {"research": TrustedHandlerBinding(
+                self.handler,
+                frozenset({"research", "summarize", "admin"}),
+                frozenset({"web:read", "secrets:read", "workspace:write"}),
+            )},
+        )
         approved = self.publish(
             "2.0.0", capabilities=["research"], permissions=["web:read"],
         )
-        self.registry.activate(
+        broad_registry.activate(
             actor_id="admin", agent_id="research", version="2.0.0",
             expected_digest=approved["digest"], now=self.now,
         )
-        resolved = self.registry.resolve(agent_id="research")
+        resolved = broad_registry.resolve(agent_id="research")
         self.assertIsNotNone(resolved)
         self.assertIs(resolved.handler, self.handler)
         self.assertEqual(resolved.capabilities, frozenset({"research"}))
         self.assertEqual(resolved.permissions, frozenset({"web:read"}))
         self.assertNotIn("summarize", resolved.capabilities)
-        self.assertNotIn("workspace:read", resolved.permissions)
+        self.assertNotIn("admin", resolved.capabilities)
+        self.assertNotIn("secrets:read", resolved.permissions)
+        self.assertNotIn("workspace:write", resolved.permissions)
 
     def test_rollback_is_compare_and_set_and_audited(self):
         first = self.publish("1.0.0")
