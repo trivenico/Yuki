@@ -6,7 +6,6 @@ an explicit allowlist of capabilities backed by reviewed task handlers.
 """
 from __future__ import annotations
 
-from contextlib import closing
 from datetime import datetime, timedelta, timezone
 import re
 import sqlite3
@@ -31,6 +30,26 @@ def _stamp(value: datetime) -> str:
     return value.astimezone(timezone.utc).isoformat()
 
 
+class _ManagedConnection:
+    """Commit or roll back explicitly, then always close the SQLite handle."""
+
+    def __init__(self, connection):
+        self.connection = connection
+
+    def __enter__(self):
+        return self.connection
+
+    def __exit__(self, exc_type, exc, traceback):
+        try:
+            if exc_type is None:
+                self.connection.commit()
+            else:
+                self.connection.rollback()
+        finally:
+            self.connection.close()
+        return False
+
+
 class DeviceCapabilityGrantStore:
     """Persist explicit owner/device/capability grants; every lookup fails closed."""
 
@@ -49,8 +68,8 @@ class DeviceCapabilityGrantStore:
         capabilities = frozenset(allowed_capabilities)
         if any(not isinstance(item, str) or not _CAPABILITY.fullmatch(item) for item in capabilities):
             raise ValueError("invalid_capability_allowlist")
-        if "*" in capabilities:
-            raise ValueError("wildcard_capabilities_are_forbidden")
+        if capabilities.intersection({"*", "all", "admin", "root"}):
+            raise ValueError("wildcard_or_administrative_capabilities_are_forbidden")
         self.allowed_capabilities = capabilities
         Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as db:
@@ -104,7 +123,7 @@ class DeviceCapabilityGrantStore:
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA busy_timeout=5000")
         db.execute("PRAGMA foreign_keys=ON")
-        return closing(db)
+        return _ManagedConnection(db)
 
     def grant(
         self,
