@@ -5,6 +5,16 @@
 
 **Engineering update:** 16 December 2026. The 40% figure and workstream percentages below are historical and must not be presented as a verified current completion percentage. Recent integration work has extended specialist deployment into the API runtime and tightened manifest-scoped authority, but the exact-head CI for those stacked branches is still queued/pending. No new release gate is marked complete by those commits alone.
 
+## Supported platform target
+
+The first release target is deliberately limited to two environments:
+
+- **Desktop:** Windows 11 x64 on Python 3.11, with Python 3.12 included in compatibility CI. PowerShell is the documented shell. Windows 10 and macOS are not first-release acceptance targets.
+- **Cloud:** Oracle Cloud Infrastructure (OCI), Oracle Linux 9 x86_64, Python 3.11. Deployment must use a dedicated non-root service account, private application/data directories, explicit firewall rules, TLS termination at a trusted reverse proxy, and systemd supervision. Do not expose the development server directly to the public network.
+- **Optional later target:** macOS. It must not delay the Windows + Oracle Linux release, but changes should avoid unnecessary platform-specific assumptions.
+
+The supported Python floor remains the package's declared Python 3.10 minimum until the complete test matrix establishes whether that floor is supportable. The first-release reference environment is Python 3.11; compatibility with Python 3.10 and 3.12 must be demonstrated by CI rather than inferred from the version declaration. The OCI image, architecture, Python build, and available system libraries must be recorded in deployment acceptance evidence.
+
 ## What the percentage means
 
 | Workstream | Estimated completion | Evidence / remaining gap |
