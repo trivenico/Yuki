@@ -116,6 +116,13 @@ class AccountErasureLedger:
                 CREATE INDEX IF NOT EXISTS idx_erasure_stage_claim
                     ON account_erasure_stages(request_id, ordinal, status);
             """)
+            columns = {row["name"] for row in db.execute(
+                "PRAGMA table_info(account_erasure_stages)"
+            ).fetchall()}
+            if "lease_fence_evidence_ref" not in columns:
+                db.execute(
+                    "ALTER TABLE account_erasure_stages ADD COLUMN lease_fence_evidence_ref TEXT"
+                )
 
     @contextmanager
     def _connect(self):
@@ -331,10 +338,10 @@ class AccountErasureLedger:
                     """UPDATE account_erasure_stages
                        SET status='running', attempts=attempts+1, lease_owner=?,
                            lease_token=?, lease_expires_at=?, started_at=?, updated_at=?,
-                           reason_code=NULL
+                           lease_fence_evidence_ref=?, reason_code=NULL
                        WHERE request_id=? AND stage_name=?""",
                     (new_worker, token, now + lease_seconds, _utcnow(), _utcnow(),
-                     request_id, stage_name),
+                     proof_ref, request_id, stage_name),
                 )
                 db.commit()
                 return {
@@ -415,12 +422,13 @@ class AccountErasureLedger:
                        finished_at=?, updated_at=?, lease_owner=NULL, lease_token=NULL,
                        lease_expires_at=NULL
                        WHERE request_id=? AND stage_name=? AND status='running'
-                         AND lease_owner=? AND lease_token=?
+                         AND lease_owner=? AND lease_token=? AND lease_expires_at>?
                          AND EXISTS (
                              SELECT 1 FROM account_erasure_requests r
                              WHERE r.request_id=account_erasure_stages.request_id AND r.owner_id=?
                          )""",
-                    (status, reason, _utcnow(), _utcnow(), request_id, stage_name, worker, token, owner),
+                    (status, reason, _utcnow(), _utcnow(), request_id, stage_name,
+                     worker, token, time.time(), owner),
                 )
                 if cursor.rowcount != 1:
                     raise ErasureConflict("stage_lease_not_owned")
