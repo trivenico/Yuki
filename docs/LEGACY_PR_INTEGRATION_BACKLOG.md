@@ -5,6 +5,15 @@
 
 This is a review of the currently visible open-PR backlog and selected older PR chains. GitHub search returns at most 100 results per query; this document records the major capability clusters reviewed, not a claim that every historical PR has been exhaustively code-reviewed.
 
+### Authenticated proposal HTTP API — 2026-12-16
+
+- Added `api/skill_proposals.py` with owner-scoped submit/list/read/audit routes and operator-only review/rollback routes. The API resolves live sessions before dispatch and delegates all actor/permission checks to `AuthorizedSkillProposalService`.
+- Composed the API in `api/runtime.py`; canonical `api/launcher.py` persists the proposal ledger in the private workspace and injects the auth-bound service.
+- Added `tests/test_skill_proposals_api.py` for auth, owner isolation, review permission, actor derivation, duplicate JSON rejection, route-prefix delegation and revoked-session behavior.
+- Cross-platform proposal workflow now covers API/runtime/launcher paths and runs the API test suite.
+- No source-code upload, candidate execution, public artifact-path selection, skill registry mutation or activation is exposed. Operator preflight remains internal service-only.
+- Public deployment still requires full production security review and the exact-head CI result; no green status is inferred from queued runs.
+
 ### Session-authenticated proposal authorization — 2026-12-16
 
 - Added `core/authorized_skill_proposals.py`, a service facade that resolves every session through `BuiltInAuthService`; submitter/owner/reviewer/rollback actor IDs are server-derived.
