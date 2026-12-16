@@ -8,6 +8,7 @@ from typing import Any
 
 from core.device_pairing import DevicePairingError, DevicePairingService
 from core.inference_jobs import InferenceJobService
+from core.device_agent import DeviceAgentService, heartbeat_to_dict
 
 _MAX_BODY = 70_000
 _JOB_ID = re.compile(r"^[0-9a-f]{32}$")
@@ -22,7 +23,7 @@ class AuthenticatedInferenceAPI:
     """
 
     def __init__(self, app, auth_service, pairing: DevicePairingService,
-                 jobs: InferenceJobService):
+                 jobs: InferenceJobService, *, device_agent: DeviceAgentService | None = None):
         if not isinstance(pairing, DevicePairingService):
             raise TypeError("pairing must be a DevicePairingService")
         if not isinstance(jobs, InferenceJobService):
@@ -31,6 +32,11 @@ class AuthenticatedInferenceAPI:
         self.auth = auth_service
         self.pairing = pairing
         self.jobs = jobs
+        if device_agent is not None and not isinstance(device_agent, DeviceAgentService):
+            raise TypeError("device_agent must be a DeviceAgentService")
+        if device_agent is not None and device_agent.pairing is not pairing:
+            raise ValueError("device_agent must use the configured device pairing service")
+        self.device_agent = device_agent
 
     def __getattr__(self, name):
         """Preserve the wrapped conversation API's existing runtime surface."""
@@ -61,6 +67,27 @@ class AuthenticatedInferenceAPI:
                     "device_token": credential.token,
                     "device": self._device(credential.device),
                 })
+
+            if path == "/v1/devices/heartbeat" and method == "POST":
+                token = self._bearer(scope)
+                if token is None:
+                    return await self._respond(send, 401, {"error": "device_authentication_required"})
+                if self.device_agent is None:
+                    return await self._respond(send, 503, {"error": "device_agent_not_configured"})
+                payload = await self._body(receive)
+                if set(payload) != {"sequence", "status", "capabilities"}:
+                    return await self._respond(send, 400, {"error": "invalid_request"})
+                try:
+                    heartbeat = await asyncio.to_thread(
+                        self.device_agent.heartbeat, token,
+                        sequence=payload["sequence"], status=payload["status"],
+                        capabilities=payload["capabilities"],
+                    )
+                except PermissionError:
+                    return await self._respond(send, 401, {"error": "invalid_device_credential"})
+                except (ValueError, TypeError):
+                    return await self._respond(send, 400, {"error": "invalid_heartbeat"})
+                return await self._respond(send, 200, heartbeat_to_dict(heartbeat))
 
             worker_claim = path in {"/v1/inference/claim", "/v1/inference/worker/jobs/claim"}
             worker_completion = re.fullmatch(
@@ -144,6 +171,11 @@ class AuthenticatedInferenceAPI:
                 })
 
             if path == "/v1/devices" and method == "GET":
+                if self.device_agent is not None:
+                    devices = await asyncio.to_thread(self.device_agent.list_devices, user.user_id)
+                    return await self._respond(send, 200, {
+                        "devices": [heartbeat_to_dict(d) for d in devices],
+                    })
                 devices = await asyncio.to_thread(self.pairing.list_devices, user.user_id)
                 return await self._respond(send, 200, {
                     "devices": [self._device(d) for d in devices],
@@ -153,8 +185,9 @@ class AuthenticatedInferenceAPI:
             if match and method == "DELETE":
                 if not _DEVICE_ID.fullmatch(match.group(1)):
                     return await self._respond(send, 404, {"error": "not_found"})
+                revoker = self.device_agent.revoke_device if self.device_agent is not None else self.pairing.revoke_device
                 revoked = await asyncio.to_thread(
-                    self.pairing.revoke_device, user.user_id, match.group(1)
+                    revoker, user.user_id, match.group(1)
                 )
                 return await self._respond(send, 200 if revoked else 404,
                                            {"revoked": True} if revoked else {"error": "not_found"})
