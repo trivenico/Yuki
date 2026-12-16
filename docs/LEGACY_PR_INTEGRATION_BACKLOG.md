@@ -1098,3 +1098,22 @@ permissions or autonomy based on model-generated claims or benchmark scores.
   lifecycle coordinator has completed or explicitly recorded every required
   deletion/retention stage. Remote provider revocation and backup expiry must
   be reported distinctly from local row deletion.
+
+
+## Owner-wide learning erasure primitive — 2026-12-16
+
+- Added `LearningConsentStore.delete(owner_id)` to remove only the selected owner's
+  hashed consent entry under the existing cross-process file lock and atomic
+  JSON replacement.
+- Added `OwnerLearningService.delete_owner(owner)` to erase that owner's
+  experience ledger, preference ledger and consent entry. The operation is
+  idempotent for an already-erased owner and does not modify another owner's
+  records or consent.
+- Added a service regression covering both learning ledgers, consent removal,
+  owner isolation and repeated deletion.
+- This is still a subsystem primitive, not an account-deletion transaction.
+  Authentication must be disabled/session-revoked first; memory, conversations,
+  OAuth credentials, keyring keys, remote provider grants, exports, snapshots,
+  WAL/checkpoints and backups require separately tracked lifecycle stages.
+- Exact-head CI is required; no local test execution or production readiness is
+  claimed.
