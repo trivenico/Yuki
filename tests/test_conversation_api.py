@@ -483,5 +483,57 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual(data, {"deleted": True, "deleted_count": 3})
         self.assertEqual(memory.owner_ids, [self.user.user_id])
 
+    def test_conversation_delete_requires_auth_confirmation_and_owner_scope(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        cid = conversation["conversation_id"]
+
+        status, data, _ = self.request("DELETE", f"/v1/conversations/{cid}", {"confirm": True})
+        self.assertEqual(status, 401)
+
+        status, data, _ = self.request(
+            "DELETE", f"/v1/conversations/{cid}", {}, self.issued.token,
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(data, {"error": "explicit_confirmation_required"})
+
+        status, data, _ = self.request(
+            "DELETE", f"/v1/conversations/{cid}", {"confirm": True}, self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(data, {"deleted": True})
+
+        status, data, _ = self.request(
+            "GET", f"/v1/conversations/{cid}/messages", token=self.issued.token,
+        )
+        self.assertEqual(status, 404)
+
+    def test_conversation_delete_is_owner_scoped_and_blocks_active_generation(self):
+        other = self.app.conversations.create(owner_id="another-owner")
+        other_id = other["conversation_id"]
+        status, data, _ = self.request(
+            "DELETE", f"/v1/conversations/{other_id}",
+            {"confirm": True}, self.issued.token,
+        )
+        self.assertEqual(status, 404)
+
+        own = self.app.conversations.create(owner_id=self.user.user_id)
+        own_id = own["conversation_id"]
+        lease_token = "active-generation-lease"
+        self.app.conversations.store.acquire_generation_lease(
+            owner_id=self.user.user_id, conversation_id=own_id,
+            lease_token=lease_token, ttl_seconds=60,
+        )
+        status, data, _ = self.request(
+            "DELETE", f"/v1/conversations/{own_id}",
+            {"confirm": True}, self.issued.token,
+        )
+        self.assertEqual(status, 409)
+        self.assertEqual(data, {"error": "conversation_generation_active"})
+        self.app.conversations.store.release_generation_lease(
+            owner_id=self.user.user_id, conversation_id=own_id,
+            lease_token=lease_token,
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
