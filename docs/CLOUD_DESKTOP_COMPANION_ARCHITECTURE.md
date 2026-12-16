@@ -1,0 +1,139 @@
+# Yuki Cloud + Windows Companion Architecture
+
+**Status:** target architecture and implementation contract, 16 December 2026  
+**Release targets:** Oracle Linux 9 on Oracle Cloud Infrastructure (OCI), plus Windows 11 x64 desktop. macOS is optional and is not a Gate A dependency.
+
+## Product contract
+
+Yuki is one logical assistant with one owner identity and a shared cloud-backed conversation/task experience. The OCI deployment is the continuously available control plane. Each Windows PC or laptop is a separately enrolled execution device and user interface. A device may be offline without taking the cloud service offline.
+
+This is not two independent Yuki installations that synchronize entire databases. The cloud owns canonical account identity, conversation history, durable task state, approvals, schedules, audit records and policy-governed memory. A Windows device owns its local device key, local workspace permissions, local application integrations, local model configuration and any explicitly local-only data. The user can choose whether a given conversation or memory item is eligible for cloud storage.
+
+## Target topology
+
+```text
+                 HTTPS / WSS (outbound from device)
++-------------------------------+       +----------------------------------+
+| Windows 11 PC / laptop        |       | OCI: Oracle Linux 9              |
+|                               |       |                                  |
+| Yuki Desktop UI               |<----->| Authenticated Yuki API            |
+| Yuki Device Agent             |       | Identity / sessions / policy     |
+| - device key in OS key store  |       | Canonical conversations          |
+| - outbound reconnect loop     |       | Durable task queue + approvals   |
+| - explicit capability grants |       | Memory / learning / audit        |
+| - local file/app adapters     |       | Scheduler + supervised workers   |
+| - optional local inference    |       | Provider/model routing            |
+| - local task executor         |       | Device registry + task router     |
++-------------------------------+       +----------------------------------+
+             |                                      |
+             v                                      v
+      Local resources                         Cloud resources
+      (user-authorized only)                  (owner-scoped)
+```
+
+The Windows agent initiates the connection outbound. Do not require an inbound listener, port-forwarding, or public exposure of a PC. Use HTTPS for request/response APIs and an authenticated WebSocket or long-poll transport for device presence and task notifications. Reconnect with bounded exponential backoff and jitter; use a durable cloud queue so a disconnected device does not lose work.
+
+## Responsibilities
+
+### OCI cloud control plane
+
+- Run the authenticated API behind a trusted TLS reverse proxy; bind the application server to loopback/private interfaces.
+- Keep the canonical task queue, approvals, device registry, audit trail and cloud-authorized conversation state.
+- Run only explicitly activated cloud workers under a dedicated non-root service account with resource limits and least privilege.
+- Keep durable storage outside the source checkout. Use encrypted secrets, tested backup/restore, retention and account-erasure workflows.
+- Route a task to cloud only when the task policy and required capabilities permit it. Cloud workers never receive a Windows filesystem path or Windows credential.
+- Continue cloud-safe schedules and tasks when every Windows device is offline.
+
+### Windows desktop and device agent
+
+- Provide a desktop UI for the same owner account, showing cloud conversation/task state and device connectivity.
+- Pair through a short-lived, single-use challenge created by an authenticated cloud session. Store only a revocable device credential securely (Windows Credential Manager/DPAPI-backed OS key store); never store a reusable pairing code.
+- Maintain an outbound authenticated connection and heartbeat. Device status must distinguish online, disconnected, revoked and needs-upgrade.
+- Advertise a versioned capability manifest (for example, selected workspace read, selected workspace write, approved app integration, local inference). The cloud intersects requested task capabilities with owner grants and device policy; it never trusts a client-supplied permission claim.
+- Execute local work only inside user-selected workspace roots and per-capability allowlists. Require explicit confirmation for destructive file changes, shell execution, software installation, credential access, screen capture, microphone/camera use, or external transmission.
+- Support pause, revoke, disconnect and local data wipe controls. Revocation must invalidate the device token server-side and stop accepting new work immediately.
+- Keep local model execution optional. A local model is not automatically allowed to access cloud data or local files.
+
+## Task routing and consistency
+
+Every task has an immutable task ID, owner ID, idempotency key, requested capability set, data classification, execution target policy, deadline, approval state and audit correlation ID.
+
+Execution target policy is one of:
+- `cloud_only`: execute on approved cloud workers only.
+- `this_device_only`: execute on the named paired device; remain queued or expire if it is offline.
+- `any_approved`: select an eligible cloud worker or explicitly enrolled device according to policy.
+- `local_only`: do not upload task payload or local file content to the cloud; execute in the local agent and retain results locally unless the owner explicitly exports them.
+
+Never silently move a local-only task to cloud. Never silently move a task requiring a local path, local application or desktop interaction to a cloud worker. If the selected target is unavailable, report waiting/offline or request a new owner decision.
+
+Use lease-based claiming, bounded lease renewal, idempotent completion and explicit unknown-outcome states. A network timeout is not proof that a side effect did not happen. For file writes, use a staged patch/preview and atomic replacement where supported; preserve rollback evidence. Task cancellation is cooperative and must not claim a process has stopped until it is confirmed.
+
+Conversation history is cloud-canonical only for cloud-enabled conversations. Local-only conversations stay on the device. Cross-device visibility requires an explicit cloud-sync setting and clear indication when content leaves the PC. Avoid bidirectional replication of SQLite database files; synchronize versioned domain events through authenticated APIs.
+
+## Security requirements
+
+1. Authenticate the human owner separately from the device. Device bearer credentials are distinct from browser sessions and must be scoped, revocable, rotated and stored hashed server-side.
+2. Use short-lived one-time pairing challenges, rate limits, replay protection and audit events for pair, revoke and credential rotation.
+3. Bind every device, task, approval and result to the authenticated owner. Never accept owner IDs from untrusted request bodies.
+4. Use TLS with certificate validation. Do not disable verification. Prefer short-lived device credentials and consider proof-of-possession/mTLS for higher-assurance deployments.
+5. Enforce capability allowlists server-side and again in the local executor. A manifest is a ceiling, not a grant; only owner-approved capabilities may be activated.
+6. Treat task descriptions, model output, files, tool results and device metadata as untrusted input. Never let prompt text expand device privileges.
+7. Require approval for high-impact actions and bind approvals to the exact action digest, device, workspace, expiry and one-time nonce.
+8. Do not expose arbitrary shell, unrestricted filesystem, browser cookies, password stores, SSH keys or cloud instance credentials to remote tasks.
+9. Protect cloud secrets with a dedicated secret store; do not bake API keys or device tokens into desktop bundles, logs, crash reports or source files.
+10. Record audit events for enrollment, heartbeat anomalies, capability changes, task claim/completion, approval, revocation and data export without logging secrets or raw private content.
+11. Apply request size limits, per-device quotas, rate limits, replay detection and protocol version checks.
+12. Device revocation and owner erasure must invalidate credentials and stop leases before deleting associated records. Backup copies need tombstone/retention propagation.
+
+## API and protocol shape
+
+The implementation should evolve the existing authenticated device/inference APIs rather than create a second identity system. Proposed versioned resources:
+
+- `POST /v1/devices/pairing-challenges` — authenticated owner creates one-time challenge.
+- `POST /v1/devices/pair` — device consumes challenge and receives one-time credential.
+- `GET /v1/devices` — owner lists enrolled devices and last-seen state.
+- `POST /v1/devices/{device_id}/heartbeat` — device presence, protocol version and health.
+- `GET /v1/devices/{device_id}/capabilities` — current server-authorized capability grants.
+- `POST /v1/devices/{device_id}/revoke` — owner revokes device and active leases.
+- `POST /v1/device-tasks/claim` — authenticated device claims an eligible task lease.
+- `POST /v1/device-tasks/{task_id}/events` — progress/result events with lease and idempotency validation.
+- Authenticated WebSocket `/v1/devices/connect` — server-to-device notifications over a device-initiated connection.
+
+These are target contracts, not a claim that all routes already exist. Preserve the existing `DevicePairingService` and `AuthenticatedInferenceAPI` semantics where appropriate, but inference-job claiming alone is not a complete desktop companion protocol. Do not reuse inference endpoints for arbitrary filesystem or shell actions.
+
+## Delivery phases and acceptance
+
+### Phase 1 — Cloud foundation
+- Canonical API, persistent storage, auth/session security, task queue, approvals, health and backup/restore.
+- OCI Oracle Linux 9 deployment with systemd, non-root service, TLS reverse proxy, firewall and tested restart/recovery.
+- Acceptance: cloud chat and cloud-safe task continue while Windows devices are disconnected.
+
+### Phase 2 — Windows companion enrollment
+- Windows desktop shell, secure pairing, device list, heartbeat, reconnect and revocation.
+- Acceptance: pair/revoke/re-pair tests; invalid, expired, replayed and cross-owner challenges rejected; no inbound Windows port required.
+
+### Phase 3 — Local capability execution
+- Workspace selection, capability manifest, task leases, progress/result protocol, approval UX, cancellation and audit.
+- Acceptance: owner A cannot access owner B device; unapproved capabilities fail closed; local-only task payload never appears in cloud logs/storage; offline task remains queued; revoke stops new claims.
+
+### Phase 4 — Unified daily-use experience
+- Shared conversation view, cloud/local target selection, notifications, settings, voice controls and optional local model.
+- Acceptance: same owner sees consistent cloud-backed history on desktop clients; local-only data remains local; interrupted connections recover without duplicate side effects.
+
+### Phase 5 — Production release
+- Signed Windows installer and update channel, software supply-chain evidence, independent security review, Windows clean-install/upgrade/uninstall tests, OCI restore drill, monitoring and incident runbooks.
+- Acceptance: exact release commit passes required CI and all release-gate evidence is independently reviewed.
+
+## Current implementation baseline and honest gaps
+
+The repository already contains a `DevicePairingService` and an authenticated inference-job API for paired-device inference. It also has companion application services and a desktop optional dependency. These are useful foundations, but they do not yet establish the complete cloud-connected Windows desktop agent described above.
+
+In particular, do not claim that a Windows device can already execute general cloud-assigned local tasks, that the cloud has a complete device-management API, or that a production desktop installer and OCI 24/7 service are ready. The implementation work still required includes device lifecycle APIs, a persistent outbound agent transport, device capability authorization, local task executor, desktop UI integration, OCI deployment composition, service hardening and end-to-end security/acceptance tests.
+
+## Non-goals and safety boundaries
+
+- No unrestricted remote shell or silent remote control of the Windows desktop.
+- No automatic access to all user files, browser profiles, passwords, camera or microphone.
+- No silent upload of local files or local-only conversation content.
+- No autonomous privilege escalation, self-modifying production code or unreviewed worker activation.
+- No claim of AGI/ASI based on architecture or agent count.
