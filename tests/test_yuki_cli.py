@@ -36,6 +36,43 @@ class FakeReport:
 
 
 class YukiCliTests(unittest.TestCase):
+    def test_device_agent_command_is_exposed_in_canonical_cli(self):
+        parser = build_parser()
+        choices = parser._subparsers._group_actions[0].choices
+        self.assertIn("device-agent", choices)
+
+    def test_device_agent_command_uses_outbound_client_without_provider_startup(self):
+        output = []
+        fake_client = Mock()
+        with patch("core.device_agent_client.DeviceAgentClient", return_value=fake_client) as factory:
+            code = run_cli(
+                ["device-agent", "--endpoint", "https://yuki.example", "--once"],
+                config_loader=lambda: (_ for _ in ()).throw(
+                    AssertionError("device heartbeat must not initialize cloud/provider runtime")
+                ),
+                output_fn=output.append,
+            )
+        self.assertEqual(code, 2)
+        self.assertIn("YUKI_DEVICE_ENDPOINT and YUKI_DEVICE_TOKEN", output[0])
+        factory.assert_not_called()
+
+    def test_device_agent_dispatches_to_client_when_credential_is_present(self):
+        output = []
+        fake_client = Mock()
+        with patch.dict("os.environ", {"YUKI_DEVICE_TOKEN": "t" * 32}), patch(
+            "core.device_agent_client.DeviceAgentClient", return_value=fake_client
+        ) as factory:
+            code = run_cli(
+                ["device-agent", "--endpoint", "https://yuki.example", "--once"],
+                config_loader=lambda: (_ for _ in ()).throw(
+                    AssertionError("device heartbeat must not initialize provider runtime")
+                ),
+                output_fn=output.append,
+            )
+        self.assertEqual(code, 0)
+        factory.assert_called_once()
+        fake_client.run.assert_called_once_with(interval_seconds=30, once=True)
+
     def test_skills_audit_is_static_and_does_not_initialize_provider(self):
         report = {
             "skill_module_count": 2,
