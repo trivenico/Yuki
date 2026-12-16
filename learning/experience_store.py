@@ -14,7 +14,7 @@ from typing import Any
 
 from core.json_file_store import atomic_write_json, file_lock
 
-_SCHEMA_VERSION = 1
+_SCHEMA_VERSION = 2
 _MAX_RECORDS = 10_000
 _TASK_TYPES = frozenset({
     "coding", "research", "writing", "planning", "file_management",
@@ -66,22 +66,28 @@ class ExperienceStore:
         except (json.JSONDecodeError, RecursionError) as exc:
             raise ExperienceStoreError("experience store contains invalid JSON") from exc
         if (not isinstance(data, dict) or type(data.get("schema_version")) is not int
-                or data.get("schema_version") != _SCHEMA_VERSION
+                or data.get("schema_version") not in {1, _SCHEMA_VERSION}
                 or not isinstance(data.get("records"), list)
                 or len(data["records"]) > _MAX_RECORDS):
             raise ExperienceStoreError("experience store schema is invalid")
+        version = data["schema_version"]
         for record in data["records"]:
-            self._validate_record(record)
+            self._validate_record(record, legacy=(version == 1))
+            if version == 1:
+                record["source_event_id"] = None
+        data["schema_version"] = _SCHEMA_VERSION
         return data
 
     @staticmethod
-    def _validate_record(item: Any) -> None:
+    def _validate_record(item: Any, *, legacy: bool = False) -> None:
         from datetime import datetime
 
         expected_fields = {
             "task_type", "outcome", "strategy_id", "user_rating",
             "model_training_eligible", "created_at",
         }
+        if not legacy:
+            expected_fields.add("source_event_id")
         if not isinstance(item, dict) or set(item) != expected_fields:
             raise ExperienceStoreError("experience record is malformed")
         if not isinstance(item["task_type"], str) or item["task_type"] not in _TASK_TYPES:
@@ -105,6 +111,13 @@ class ExperienceStore:
             raise ExperienceStoreError("experience record timestamp is malformed") from exc
         if timestamp.tzinfo is None or timestamp.utcoffset() is None:
             raise ExperienceStoreError("experience record timestamp must include a timezone")
+        source_event_id = item.get("source_event_id")
+        if source_event_id is not None and (
+            not isinstance(source_event_id, str) or not source_event_id
+            or len(source_event_id) > 256
+            or any(ord(char) < 33 or ord(char) > 126 for char in source_event_id)
+        ):
+            raise ExperienceStoreError("experience source event ID is malformed")
 
     @staticmethod
     def _validate_text(value: str, field: str, maximum: int) -> str:
@@ -118,7 +131,7 @@ class ExperienceStore:
     def record(
         self, *, task_type: str, outcome: str, strategy_id: str,
         allow_local_learning: bool, allow_model_training: bool = False,
-        user_rating: int | None = None,
+        user_rating: int | None = None, source_event_id: str | None = None,
     ) -> bool:
         """Persist a minimal signal only under explicit local-learning consent.
 
@@ -142,6 +155,12 @@ class ExperienceStore:
             or not 1 <= user_rating <= 5
         ):
             raise ExperienceStoreError("user_rating must be an integer from 1 to 5")
+        if source_event_id is not None and (
+            not isinstance(source_event_id, str) or not source_event_id
+            or len(source_event_id) > 256
+            or any(ord(char) < 33 or ord(char) > 126 for char in source_event_id)
+        ):
+            raise ExperienceStoreError("source_event_id must be a bounded printable identifier")
         from datetime import datetime, timezone
         record = {
             "task_type": task_type,
@@ -150,10 +169,22 @@ class ExperienceStore:
             "user_rating": user_rating,
             "model_training_eligible": allow_model_training,
             "created_at": datetime.now(timezone.utc).isoformat(),
+            "source_event_id": source_event_id,
         }
         with file_lock(self.path):
             self._validate_store_path()
             data = self._load_unlocked()
+            if source_event_id is not None:
+                existing = next((
+                    item for item in data["records"]
+                    if item.get("source_event_id") == source_event_id
+                ), None)
+                if existing is not None:
+                    comparable = ("task_type", "outcome", "strategy_id", "user_rating",
+                                   "model_training_eligible")
+                    if any(existing.get(key) != record[key] for key in comparable):
+                        raise ExperienceStoreError("source_event_id_conflicts_with_existing_signal")
+                    return True
             if len(data["records"]) >= _MAX_RECORDS:
                 raise ExperienceStoreError("experience record limit reached")
             data["records"].append(record)
