@@ -104,6 +104,13 @@ class AuthenticatedSkillProposalAPI:
                 if method != "POST":
                     return await self._respond(send, 405, {"error": "method_not_allowed"})
                 body = await self._body(receive)
+                if action == "rollback":
+                    # Proposal-ledger rollback is not deployment rollback.
+                    # Until registry revocation is composed atomically, refuse
+                    # this route rather than imply that an active skill is disabled.
+                    return await self._respond(send, 409, {
+                        "error": "trusted_registry_rollback_not_configured",
+                    })
                 if action == "review":
                     if set(body) != {"decision", "review_evidence_sha256"}:
                         return await self._respond(send, 400, {"error": "invalid_request"})
