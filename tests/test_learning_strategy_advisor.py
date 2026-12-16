@@ -46,6 +46,19 @@ class StrategyAdvisorTests(unittest.TestCase):
             )
         self.assertEqual(self.service.summary("owner-a")["total"], 1)
 
+    def test_replaying_same_durable_event_is_idempotent(self):
+        for _ in range(3):
+            self.service.record_strategy_outcome(
+                "owner-a", task_type="coding", strategy_id="plan_first",
+                outcome="success", source_event_id="task-123:completed:4",
+            )
+        self.assertEqual(self.service.summary("owner-a")["total"], 1)
+        with self.assertRaises(Exception):
+            self.service.record_strategy_outcome(
+                "owner-a", task_type="coding", strategy_id="plan_first",
+                outcome="failure", source_event_id="task-123:completed:4",
+            )
+
     def test_consent_off_returns_no_recommendation(self):
         self.service.set_consent(
             "owner-a", local_learning=False, model_training=False, confirm=True,
