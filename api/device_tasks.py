@@ -95,7 +95,7 @@ class AuthenticatedDeviceTaskAPI:
                     return await self._respond(send, 400, {"error": "invalid_request"})
                 try:
                     task = await asyncio.to_thread(
-                        self.queue.create_task, user.user.user_id,
+                        self.queue.create_task, user.user_id,
                         task_kind=payload["task_kind"],
                         required_capability=payload["required_capability"],
                         target_mode=payload["target_mode"],
@@ -108,17 +108,17 @@ class AuthenticatedDeviceTaskAPI:
                 return await self._respond(send, 201, {"task": task.public_dict()})
 
             if path == "/v1/device-tasks" and method == "GET":
-                tasks = await asyncio.to_thread(self.queue.list_tasks, user.user.user_id)
+                tasks = await asyncio.to_thread(self.queue.list_tasks, user.user_id)
                 return await self._respond(send, 200, {"tasks": [task.public_dict() for task in tasks]})
 
             match = re.fullmatch(r"/v1/device-tasks/([0-9a-f]{32})(/cancel)?", path)
             if match and method == "GET" and not match.group(2):
-                task = await asyncio.to_thread(self.queue.get_task, user.user.user_id, match.group(1))
+                task = await asyncio.to_thread(self.queue.get_task, user.user_id, match.group(1))
                 return await self._respond(send, 200 if task else 404,
                                            {"task": task.public_dict()} if task else {"error": "not_found"})
             if match and method == "POST" and match.group(2) == "/cancel":
                 cancelled = await asyncio.to_thread(
-                    self.queue.cancel_task, user.user.user_id, match.group(1)
+                    self.queue.cancel_task, user.user_id, match.group(1)
                 )
                 return await self._respond(send, 200 if cancelled else 404,
                                            {"cancelled": True} if cancelled else {"error": "not_found"})
