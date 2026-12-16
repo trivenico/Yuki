@@ -219,8 +219,8 @@ class TaskRuntime:
             payload = events[0].payload
             task_type = payload.get("learning_task_type")
             strategy_id = payload.get("learning_strategy_id")
-            if (task_type in _LEARNING_TASK_TYPES and isinstance(strategy_id, str)
-                    and _LEARNING_STRATEGY.fullmatch(strategy_id)):
+            if (isinstance(task_type, str) and task_type in _LEARNING_TASK_TYPES
+                    and isinstance(strategy_id, str) and _LEARNING_STRATEGY.fullmatch(strategy_id)):
                 return task_type, strategy_id
         except Exception:
             pass
@@ -397,7 +397,8 @@ class TaskRuntime:
         if (learning_task_type is None) != (learning_strategy_id is None):
             raise ValueError("learning_task_type_and_strategy_id_must_be_provided_together")
         if learning_task_type is not None and (
-            learning_task_type not in _LEARNING_TASK_TYPES
+            not isinstance(learning_task_type, str)
+            or learning_task_type not in _LEARNING_TASK_TYPES
             or not isinstance(learning_strategy_id, str)
             or not _LEARNING_STRATEGY.fullmatch(learning_strategy_id)
         ):
