@@ -1129,3 +1129,16 @@ The supervisor is not yet composed into the API launcher or an OS service.
 Production still needs trusted owner enumeration, durable scheduler/leader
 coordination, alert delivery, restart policy and service-manager integration.
 Exact-head CI remains to be verified; no local test execution is claimed.
+
+
+### Authenticated active-owner enumeration primitive — 2026-12-16
+
+PR #1595 adds `BuiltInAuthService.list_active_user_ids(after_user_id, limit)`.
+It returns bounded, stable pages of enabled owner IDs only (no usernames or
+roles), excludes disabled accounts, and validates page bounds/cursors. This
+supplies a safe identity-registry primitive for a future host-owned reconciler,
+but it does not itself authorize learning writes. The independent per-owner
+worker authorizer and TaskRuntime `learning:reconcile` permission check remain
+mandatory. The supervisor is still not composed into the API launcher, and
+multi-instance leader election/durable owner-page scheduling remain open.
+Dedicated auth tests are included in the learning regression workflow.
