@@ -9,31 +9,62 @@ on:
       - "core/conversation_store.py"
       - "core/conversation_service.py"
       - "core/owner_memory_service.py"
-      - "companion/memory.py"
+      - "core/oauth_*.py"
       - "core/sqlite_file_security.py"
-      - "core/oauth_credential_vault.py"
-      - "core/oauth_connection_registry.py"
-      - "tests/test_oauth_credential_vault.py"
-      - "tests/test_oauth_connection_registry.py"
-      - "docs/OAUTH_OWNER_ERASURE.md"
+      - "companion/memory.py"
+      - "learning/**"
+      - "knowledge/**"
       - "tests/test_account_erasure_ledger.py"
       - "tests/test_account_erasure_coordinator.py"
       - "tests/test_owner_memory_erasure.py"
       - "tests/test_memory_consent_erasure.py"
       - "tests/test_auth.py"
-      - "knowledge/**"
+      - "tests/test_owner_learning_erasure.py"
+      - "tests/test_learning_preference_integration.py"
+      - "tests/test_preference_store.py"
       - "tests/test_knowledge_erasure.py"
       - "tests/test_knowledge_generation_repository.py"
       - "tests/test_knowledge_sqlite_repository.py"
       - "tests/test_knowledge_retrieval_repository.py"
+      - "tests/test_oauth_connection_registry.py"
+      - "tests/test_oauth_credential_vault.py"
+      - "tests/test_oauth_erasure_service.py"
+      - "docs/ACCOUNT_ERASURE_LIFECYCLE.md"
+      - "docs/LEARNING_LIFECYCLE.md"
+      - "docs/OAUTH_OWNER_ERASURE.md"
+      - ".github/workflows/account-erasure-ledger.yml"
+  pull_request:
+    paths:
+      - "core/account_erasure_ledger.py"
+      - "core/account_erasure_coordinator.py"
+      - "core/auth.py"
+      - "core/conversation_store.py"
+      - "core/conversation_service.py"
+      - "core/owner_memory_service.py"
+      - "core/oauth_*.py"
+      - "core/sqlite_file_security.py"
+      - "companion/memory.py"
       - "learning/**"
+      - "knowledge/**"
+      - "tests/test_account_erasure_ledger.py"
+      - "tests/test_account_erasure_coordinator.py"
+      - "tests/test_owner_memory_erasure.py"
+      - "tests/test_memory_consent_erasure.py"
+      - "tests/test_auth.py"
       - "tests/test_owner_learning_erasure.py"
       - "tests/test_learning_preference_integration.py"
       - "tests/test_preference_store.py"
-      - "docs/LEARNING_LIFECYCLE.md"
+      - "tests/test_knowledge_erasure.py"
+      - "tests/test_knowledge_generation_repository.py"
+      - "tests/test_knowledge_sqlite_repository.py"
+      - "tests/test_knowledge_retrieval_repository.py"
+      - "tests/test_oauth_connection_registry.py"
+      - "tests/test_oauth_credential_vault.py"
+      - "tests/test_oauth_erasure_service.py"
       - "docs/ACCOUNT_ERASURE_LIFECYCLE.md"
+      - "docs/LEARNING_LIFECYCLE.md"
+      - "docs/OAUTH_OWNER_ERASURE.md"
       - ".github/workflows/account-erasure-ledger.yml"
-  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -51,13 +82,13 @@ jobs:
         os: [ubuntu-latest, windows-latest]
         python-version: ["3.10", "3.11", "3.12"]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - name: Test account erasure ledger and coordinator
+      - name: Test account erasure, learning, Knowledge Core and OAuth adapters
         run: |
           python -m unittest discover -s tests -p "test_account_erasure_ledger.py" -v
           python -m unittest discover -s tests -p "test_account_erasure_coordinator.py" -v
@@ -71,5 +102,6 @@ jobs:
           python -m unittest discover -s tests -p "test_knowledge_generation_repository.py" -v
           python -m unittest discover -s tests -p "test_knowledge_sqlite_repository.py" -v
           python -m unittest discover -s tests -p "test_knowledge_retrieval_repository.py" -v
-          python -m unittest discover -s tests -p "test_oauth_credential_vault.py" -v
           python -m unittest discover -s tests -p "test_oauth_connection_registry.py" -v
+          python -m unittest discover -s tests -p "test_oauth_credential_vault.py" -v
+          python -m unittest discover -s tests -p "test_oauth_erasure_service.py" -v

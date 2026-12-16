@@ -1,6 +1,6 @@
 # Owner-scoped OAuth erasure adapters
 
-**Status:** local storage primitives only; not an account deletion workflow.
+**Status:** local credential/connection storage plus a fenced erasure adapter; no provider-specific revocation transport is registered and this is not a complete account deletion workflow.
 
 ## Credential vault
 
@@ -25,7 +25,9 @@ Do not claim remote revocation succeeded merely because local credentials were d
 
 ## Boundaries
 
-These methods do not delete OAuth client registrations, API keys stored outside this vault, provider-side user data, remote grants, session tokens, encryption keys, memory, learning, conversations, Knowledge Core data, exports, logs, replicas or backups. They do not provide authenticated API endpoints or enforce the active-work fence themselves. The future coordinator must derive owner identity from the authenticated principal and call these adapters only after fencing and remote-revocation handling.
+The `OAuthErasureService` composes the local registry and vault with a trusted provider-revocation callback and the exact owner work fence. It persists a hashed per-account attempt before calling the provider. Only a confirmed response with a redacted `oauth-revocation:` receipt permits local credential deletion. Ambiguous, unsupported, failed or interrupted attempts are not automatically retried; they require operator reconciliation. Both stores persist owner tombstones that block new connection registration, token storage and refresh while preserving reads needed for provider revocation.
+
+No provider-specific revocation transport is registered by this PR. Without a configured callback, accounts remain locally stored and the account-erasure credentials stage remains incomplete. These methods do not delete OAuth client registrations, API keys stored outside this vault, provider-side user data, session tokens, encryption keys, memory, learning, conversations, Knowledge Core data, exports, logs, replicas or backups. They do not provide authenticated API endpoints or run autonomously; the future hosted composition must derive owner identity from the authenticated principal and inject the trusted revocation transport only after the owner work fence is active.
 
 ## Acceptance
 

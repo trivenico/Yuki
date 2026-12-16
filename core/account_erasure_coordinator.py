@@ -1,6 +1,6 @@
 """Narrow, fail-closed coordinator for explicitly implemented account-erasure stages.
 
-Only local sign-in/session revocation, conversation fencing/deletion, local owner-memory erasure, consented local-learning erasure, and local Knowledge Core erasure are registered here.
+Only local sign-in/session revocation, conversation fencing/deletion, local owner-memory erasure, consented local-learning erasure, local Knowledge Core erasure, and guarded OAuth credential erasure are registered here.
 No user-facing API or automatic multi-stage runner is provided.
 """
 from __future__ import annotations
@@ -11,6 +11,7 @@ from core.conversation_store import ConversationConflict, ConversationStore
 from core.owner_memory_service import OwnerMemoryService
 from learning.service import OwnerLearningService
 from knowledge.erasure import KnowledgeCoreErasureService, KnowledgeErasureError
+from core.oauth_erasure_service import OAuthErasureService, OAuthErasureError
 
 
 SESSION_REVOCATION_ADAPTER_VERSION = "builtin-auth-session-revocation-v1"
@@ -31,7 +32,8 @@ class AccountErasureCoordinator:
                  conversation_store: ConversationStore | None = None,
                  owner_memory_service: OwnerMemoryService | None = None,
                  learning_service: OwnerLearningService | None = None,
-                 knowledge_service: KnowledgeCoreErasureService | None = None) -> None:
+                 knowledge_service: KnowledgeCoreErasureService | None = None,
+                 oauth_erasure_service: OAuthErasureService | None = None) -> None:
         if not isinstance(ledger, AccountErasureLedger):
             raise TypeError("ledger_must_be_account_erasure_ledger")
         if not isinstance(auth_service, BuiltInAuthService):
@@ -61,12 +63,21 @@ class AccountErasureCoordinator:
             conversation_store is None or knowledge_service.work_fence_store is not conversation_store
         ):
             raise ValueError("knowledge_erasure_requires_same_trusted_conversation_fence_store")
+        if oauth_erasure_service is not None and not isinstance(
+            oauth_erasure_service, OAuthErasureService
+        ):
+            raise TypeError("oauth_erasure_service_must_be_oauth_erasure_service")
+        if oauth_erasure_service is not None and (
+            conversation_store is None or oauth_erasure_service.work_fence_store is not conversation_store
+        ):
+            raise ValueError("oauth_erasure_requires_same_trusted_conversation_fence_store")
         self.ledger = ledger
         self.auth_service = auth_service
         self.conversation_store = conversation_store
         self.owner_memory_service = owner_memory_service
         self.learning_service = learning_service
         self.knowledge_service = knowledge_service
+        self.oauth_erasure_service = oauth_erasure_service
         self.worker_id = worker_id.strip()
 
     def run_session_revocation_stage(self, *, owner_id: str,
@@ -625,5 +636,116 @@ class AccountErasureCoordinator:
             "status": "completed", "request_status": completed["request_status"],
             "scope_count": outcome["scope_count"],
             "source_count": outcome["source_count"],
+            "evidence_ref": evidence_ref, "idempotent_replay": False,
+        }
+
+
+    def run_credentials_stage(self, *, owner_id: str, request_id: str) -> dict:
+        """Revoke configured remote OAuth grants before deleting local credentials."""
+        if self.oauth_erasure_service is None or self.conversation_store is None:
+            raise RuntimeError("oauth_erasure_adapter_unavailable")
+        stage_name = ERASURE_STAGES[6]
+        request = self.ledger.get_request(owner_id=owner_id, request_id=request_id)
+        stage = next(item for item in request["stages"] if item["stage_name"] == stage_name)
+        if stage["status"] == "completed":
+            return {
+                "request_id": request_id, "stage_name": stage_name,
+                "status": "completed", "evidence_ref": stage["evidence_ref"],
+                "idempotent_replay": True,
+            }
+        if stage["status"] == "blocked":
+            return {
+                "request_id": request_id, "stage_name": stage_name,
+                "status": "blocked", "reason_code": stage["reason_code"],
+            }
+        if not self.conversation_store.is_owner_work_fenced(
+            owner_id=owner_id, request_id=request_id,
+        ):
+            raise ErasureConflict("matching_owner_work_fence_required")
+
+        claim = self.ledger.claim_stage(
+            owner_id=owner_id, request_id=request_id,
+            stage_name=stage_name, worker_id=self.worker_id,
+        )
+        try:
+            outcome = self.oauth_erasure_service.erase_owner(
+                owner_id, request_id=request_id,
+            )
+        except OAuthErasureError as exc:
+            blocked_codes = {
+                "matching_owner_work_fence_required",
+                "oauth_owner_already_erasing",
+                "oauth_erasure_fence_persistence_failed",
+                "oauth_account_limit_exceeded",
+                "oauth_revocation_journal_conflict",
+                "oauth_remote_revocation_requires_operator_review",
+                "oauth_remote_revocation_ambiguous",
+                "oauth_remote_revocation_not_confirmed",
+                "oauth_credential_missing_for_remote_revocation",
+                "oauth_records_reappeared_after_erasure",
+                "oauth_local_deletion_verification_failed",
+                "oauth_owner_tombstone_verification_failed",
+            }
+            blocked = exc.code in blocked_codes
+            self.ledger.fail_stage(
+                owner_id=owner_id, request_id=request_id, stage_name=stage_name,
+                worker_id=self.worker_id, lease_token=claim["lease_token"],
+                reason_code="oauth_operator_review_required" if blocked
+                    else "oauth_erasure_adapter_error",
+                blocked=blocked,
+            )
+            if blocked:
+                return {
+                    "request_id": request_id, "stage_name": stage_name,
+                    "status": "blocked", "reason_code": "oauth_operator_review_required",
+                }
+            raise
+        except Exception:
+            self.ledger.fail_stage(
+                owner_id=owner_id, request_id=request_id, stage_name=stage_name,
+                worker_id=self.worker_id, lease_token=claim["lease_token"],
+                reason_code="oauth_erasure_adapter_error",
+            )
+            raise
+
+        evidence_ref = outcome.get("evidence_ref")
+        remote_count = outcome.get("remote_revocations_confirmed")
+        verified = (
+            outcome.get("verified") is True
+            and outcome.get("owner_tombstones_persisted") is True
+            and outcome.get("local_credentials_deleted") is True
+            and outcome.get("connection_metadata_deleted") is True
+            and type(remote_count) is int and remote_count >= 0
+            and type(outcome.get("credential_rows_deleted")) is int
+            and outcome["credential_rows_deleted"] >= 0
+            and type(outcome.get("connection_rows_deleted")) is int
+            and outcome["connection_rows_deleted"] >= 0
+            and isinstance(evidence_ref, str)
+            and evidence_ref.startswith("oauth-erasure:")
+            and len(evidence_ref) <= 500
+        )
+        if not verified:
+            self.ledger.fail_stage(
+                owner_id=owner_id, request_id=request_id, stage_name=stage_name,
+                worker_id=self.worker_id, lease_token=claim["lease_token"],
+                reason_code="oauth_erasure_unverified", blocked=True,
+            )
+            return {
+                "request_id": request_id, "stage_name": stage_name,
+                "status": "blocked", "reason_code": "oauth_erasure_unverified",
+            }
+
+        completed = self.ledger.complete_stage(
+            owner_id=owner_id, request_id=request_id, stage_name=stage_name,
+            worker_id=self.worker_id, lease_token=claim["lease_token"],
+            adapter_version="oauth-credential-erasure-v1",
+            evidence_ref=evidence_ref,
+        )
+        return {
+            "request_id": request_id, "stage_name": stage_name,
+            "status": "completed", "request_status": completed["request_status"],
+            "remote_revocations_confirmed": remote_count,
+            "credential_rows_deleted": outcome["credential_rows_deleted"],
+            "connection_rows_deleted": outcome["connection_rows_deleted"],
             "evidence_ref": evidence_ref, "idempotent_replay": False,
         }

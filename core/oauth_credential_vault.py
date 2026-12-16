@@ -13,6 +13,10 @@ import json
 from pathlib import Path
 
 from core.sqlite_file_security import prepare_private_sqlite_path
+from core.oauth_erasure_state import (
+    assert_owner_not_erasing, begin_owner_erasure, complete_owner_erasure,
+    ensure_owner_erasure_schema, owner_erasure_state,
+)
 import re
 import sqlite3
 import time
@@ -95,6 +99,7 @@ class SQLiteOAuthCredentialVault:
                 PRIMARY KEY(owner_id, provider_id, account_id)
             )""")
             db.execute("CREATE INDEX IF NOT EXISTS idx_oauth_credentials_owner ON oauth_credentials(owner_id, provider_id)")
+            ensure_owner_erasure_schema(db)
 
     @contextmanager
     def _connect(self):
@@ -184,6 +189,7 @@ class SQLiteOAuthCredentialVault:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
+                assert_owner_not_erasing(db, owner)
                 row = db.execute(
                     "SELECT version FROM oauth_credentials WHERE owner_id=? AND provider_id=? AND account_id=?",
                     (owner, provider, account),
@@ -257,6 +263,7 @@ class SQLiteOAuthCredentialVault:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
+                assert_owner_not_erasing(db, owner)
                 row = db.execute("""SELECT version,refresh_digest FROM oauth_credentials
                     WHERE owner_id=? AND provider_id=? AND account_id=?""",
                     (owner, provider, account)).fetchone()
@@ -318,18 +325,25 @@ class SQLiteOAuthCredentialVault:
                     db.execute("ROLLBACK")
                 raise
 
-    def list_accounts(self, *, owner_id: str, provider_id: str | None = None) -> list[dict]:
+    def list_accounts(self, *, owner_id: str, provider_id: str | None = None, limit: int | None = None) -> list[dict]:
         owner = self._identifier(owner_id, "owner_id")
         if provider_id is not None:
             provider_id = self._identifier(provider_id, "provider_id")
+        if limit is not None and (type(limit) is not int or not 1 <= limit <= 1001):
+            raise OAuthCredentialError("invalid_account_limit")
         with self._connect() as db:
             if provider_id is None:
-                rows = db.execute("""SELECT provider_id,account_id,expires_at,scopes_json,version,connected_at
-                    FROM oauth_credentials WHERE owner_id=? ORDER BY provider_id,account_id""", (owner,)).fetchall()
+                query = """SELECT provider_id,account_id,expires_at,scopes_json,version,connected_at
+                    FROM oauth_credentials WHERE owner_id=? ORDER BY provider_id,account_id"""
+                rows = db.execute(query, (owner,)).fetchall() if limit is None else db.execute(
+                    query + " LIMIT ?", (owner, limit)
+                ).fetchall()
             else:
-                rows = db.execute("""SELECT provider_id,account_id,expires_at,scopes_json,version,connected_at
-                    FROM oauth_credentials WHERE owner_id=? AND provider_id=? ORDER BY account_id""",
-                    (owner, provider_id)).fetchall()
+                query = """SELECT provider_id,account_id,expires_at,scopes_json,version,connected_at
+                    FROM oauth_credentials WHERE owner_id=? AND provider_id=? ORDER BY account_id"""
+                rows = db.execute(query, (owner, provider_id)).fetchall() if limit is None else db.execute(
+                    query + " LIMIT ?", (owner, provider_id, limit)
+                ).fetchall()
         result = []
         for provider, account, expiry, scopes_json, version, connected in rows:
             try:
@@ -359,6 +373,37 @@ class SQLiteOAuthCredentialVault:
                 deleted = cursor.rowcount
                 db.execute("COMMIT")
                 return deleted
+            except Exception:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
+
+
+    def owner_erasure_state(self, *, owner_id):
+        owner = self._identifier(owner_id, "owner_id")
+        with self._connect() as db:
+            return owner_erasure_state(db, owner)
+
+    def begin_owner_erasure(self, *, owner_id, request_id):
+        owner = self._identifier(owner_id, "owner_id")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                created = begin_owner_erasure(db, owner, request_id)
+                db.execute("COMMIT")
+                return created
+            except Exception:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
+
+    def complete_owner_erasure(self, *, owner_id, request_id):
+        owner = self._identifier(owner_id, "owner_id")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                complete_owner_erasure(db, owner, request_id)
+                db.execute("COMMIT")
             except Exception:
                 if db.in_transaction:
                     db.execute("ROLLBACK")

@@ -10,6 +10,10 @@ import time
 from dataclasses import dataclass
 
 from core.sqlite_file_security import prepare_private_sqlite_path
+from core.oauth_erasure_state import (
+    assert_owner_not_erasing, begin_owner_erasure, complete_owner_erasure,
+    ensure_owner_erasure_schema, owner_erasure_state, owner_key, request_key,
+)
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@+-]{0,255}$")
 _SCOPE = re.compile(r"^[\x21\x23-\x5B\x5D-\x7E]{1,128}$")
@@ -52,6 +56,37 @@ class SQLiteOAuthConnectionRegistry:
             if "generation" not in columns:
                 db.execute("ALTER TABLE oauth_connections ADD COLUMN generation INTEGER NOT NULL DEFAULT 1")
             db.execute("CREATE INDEX IF NOT EXISTS idx_oauth_connections_owner ON oauth_connections(owner_id, connected_at DESC)")
+            ensure_owner_erasure_schema(db)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS oauth_erasure_attempts (
+                    owner_key TEXT NOT NULL,
+                    provider_key TEXT NOT NULL,
+                    account_key TEXT NOT NULL,
+                    request_key TEXT NOT NULL,
+                    status TEXT NOT NULL CHECK(status IN
+                        ('attempting','confirmed','ambiguous','unsupported','failed')),
+                    receipt_ref TEXT,
+                    attempted_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY(owner_key,provider_key,account_key)
+                )
+            """)
+            journal_columns = db.execute("PRAGMA table_info(oauth_erasure_attempts)").fetchall()
+            journal_expected = {
+                "owner_key", "provider_key", "account_key", "request_key",
+                "status", "receipt_ref", "attempted_at", "updated_at",
+            }
+            if {row[1] for row in journal_columns} != journal_expected:
+                raise RuntimeError("oauth_revocation_journal_schema_invalid")
+            journal_defs = {
+                row[1]: (row[2].upper(), row[3], row[5]) for row in journal_columns
+            }
+            if (any(journal_defs.get(name) != ("TEXT", 1, pk)
+                    for name, pk in (("owner_key", 1), ("provider_key", 2), ("account_key", 3)))
+                    or any(journal_defs.get(name) != ("TEXT", 1, 0)
+                           for name in ("request_key", "status", "attempted_at", "updated_at"))
+                    or journal_defs.get("receipt_ref") != ("TEXT", 0, 0)):
+                raise RuntimeError("oauth_revocation_journal_schema_invalid")
 
     def _connect(self):
         db = sqlite3.connect(self.database_path, timeout=5.0)
@@ -91,27 +126,37 @@ class SQLiteOAuthConnectionRegistry:
         scopes = self._scopes(scopes)
         connected_at = int(self._clock())
         with self._connection() as db:
-            db.execute("""
-                INSERT INTO oauth_connections(owner_id, provider_id, account_id, scopes_json, connected_at)
-                VALUES(?,?,?,?,?)
-                ON CONFLICT(owner_id, provider_id, account_id) DO UPDATE SET
-                    scopes_json=excluded.scopes_json, connected_at=excluded.connected_at,
-                    generation=oauth_connections.generation+1
-            """, (owner_id, provider_id, account_id, json.dumps(scopes), connected_at))
-            generation = db.execute(
-                "SELECT generation FROM oauth_connections WHERE owner_id=? AND provider_id=? AND account_id=?",
-                (owner_id, provider_id, account_id),
-            ).fetchone()[0]
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                assert_owner_not_erasing(db, owner_id)
+                db.execute("""
+                    INSERT INTO oauth_connections(owner_id, provider_id, account_id, scopes_json, connected_at)
+                    VALUES(?,?,?,?,?)
+                    ON CONFLICT(owner_id, provider_id, account_id) DO UPDATE SET
+                        scopes_json=excluded.scopes_json, connected_at=excluded.connected_at,
+                        generation=oauth_connections.generation+1
+                """, (owner_id, provider_id, account_id, json.dumps(scopes), connected_at))
+                generation = db.execute(
+                    "SELECT generation FROM oauth_connections WHERE owner_id=? AND provider_id=? AND account_id=?",
+                    (owner_id, provider_id, account_id),
+                ).fetchone()[0]
+                db.execute("COMMIT")
+            except Exception:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
         return OAuthConnectionRecord(provider_id, account_id, scopes, connected_at, generation)
 
-    def list_for_owner(self, *, owner_id):
+    def list_for_owner(self, *, owner_id, limit=100):
         owner_id = self._identifier(owner_id, "owner_id")
+        if type(limit) is not int or not 1 <= limit <= 1001:
+            raise ValueError("limit is invalid")
         with self._connection() as db:
             rows = db.execute("""
                 SELECT provider_id, account_id, scopes_json, connected_at, generation
                 FROM oauth_connections WHERE owner_id=? ORDER BY connected_at DESC, provider_id, account_id
-                LIMIT 100
-            """, (owner_id,)).fetchall()
+                LIMIT ?
+            """, (owner_id, limit)).fetchall()
         records = []
         for row in rows:
             scopes = json.loads(row["scopes_json"])
@@ -176,3 +221,148 @@ class SQLiteOAuthConnectionRegistry:
                 if db.in_transaction:
                     db.execute("ROLLBACK")
                 raise
+
+
+    def owner_erasure_state(self, *, owner_id):
+        owner = self._identifier(owner_id, "owner_id")
+        with self._connection() as db:
+            return owner_erasure_state(db, owner)
+
+    def begin_owner_erasure(self, *, owner_id, request_id):
+        owner = self._identifier(owner_id, "owner_id")
+        request_key(request_id)
+        with self._connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                created = begin_owner_erasure(db, owner, request_id)
+                db.execute("COMMIT")
+                return created
+            except Exception:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
+
+    def complete_owner_erasure(self, *, owner_id, request_id):
+        owner = self._identifier(owner_id, "owner_id")
+        with self._connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                complete_owner_erasure(db, owner, request_id)
+                db.execute("COMMIT")
+            except Exception:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
+
+    def get_erasure_attempt(self, *, owner_id, provider_id, account_id, request_id):
+        owner = self._identifier(owner_id, "owner_id")
+        provider = self._identifier(provider_id, "provider_id")
+        account = self._identifier(account_id, "account_id")
+        request = request_key(request_id)
+        with self._connection() as db:
+            row = db.execute(
+                """SELECT request_key,status,receipt_ref FROM oauth_erasure_attempts
+                   WHERE owner_key=? AND provider_key=? AND account_key=?""",
+                (owner_key(owner), owner_key(provider), owner_key(account)),
+            ).fetchone()
+        if row is None:
+            return None
+        if row["request_key"] != request:
+            raise ValueError("oauth_revocation_request_mismatch")
+        return {"status": row["status"], "receipt_ref": row["receipt_ref"]}
+
+    def begin_erasure_attempt(self, *, owner_id, provider_id, account_id, request_id):
+        owner = self._identifier(owner_id, "owner_id")
+        provider = self._identifier(provider_id, "provider_id")
+        account = self._identifier(account_id, "account_id")
+        request = request_key(request_id)
+        now = str(int(self._clock()))
+        with self._connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                erasure = owner_erasure_state(db, owner)
+                if erasure is None or erasure[0] != request or erasure[1] != "in_progress":
+                    raise ValueError("oauth_erasure_not_in_progress")
+                row = db.execute(
+                    """SELECT request_key,status,receipt_ref FROM oauth_erasure_attempts
+                       WHERE owner_key=? AND provider_key=? AND account_key=?""",
+                    (owner_key(owner), owner_key(provider), owner_key(account)),
+                ).fetchone()
+                if row is not None:
+                    if row["request_key"] != request:
+                        raise ValueError("oauth_revocation_request_mismatch")
+                    db.execute("COMMIT")
+                    return {
+                        "status": row["status"], "receipt_ref": row["receipt_ref"],
+                        "created": False,
+                    }
+                db.execute(
+                    """INSERT INTO oauth_erasure_attempts
+                       (owner_key,provider_key,account_key,request_key,status,receipt_ref,attempted_at,updated_at)
+                       VALUES (?,?,?,?, 'attempting',NULL,?,?)""",
+                    (owner_key(owner), owner_key(provider), owner_key(account), request, now, now),
+                )
+                db.execute("COMMIT")
+                return {"status": "attempting", "receipt_ref": None, "created": True}
+            except Exception:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
+
+    def finish_erasure_attempt(
+        self, *, owner_id, provider_id, account_id, request_id, status, receipt_ref=None,
+    ):
+        owner = self._identifier(owner_id, "owner_id")
+        provider = self._identifier(provider_id, "provider_id")
+        account = self._identifier(account_id, "account_id")
+        request = request_key(request_id)
+        if status not in {"confirmed", "ambiguous", "unsupported", "failed"}:
+            raise ValueError("oauth_revocation_status_invalid")
+        if receipt_ref is not None and (
+            not isinstance(receipt_ref, str) or not receipt_ref.startswith("oauth-revocation:")
+            or len(receipt_ref) > 500
+        ):
+            raise ValueError("oauth_revocation_receipt_invalid")
+        if status == "confirmed" and receipt_ref is None:
+            raise ValueError("oauth_revocation_receipt_required")
+        now = str(int(self._clock()))
+        with self._connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                erasure = owner_erasure_state(db, owner)
+                if erasure is None or erasure[0] != request or erasure[1] != "in_progress":
+                    raise ValueError("oauth_erasure_not_in_progress")
+                row = db.execute(
+                    """SELECT request_key,status,receipt_ref FROM oauth_erasure_attempts
+                       WHERE owner_key=? AND provider_key=? AND account_key=?""",
+                    (owner_key(owner), owner_key(provider), owner_key(account)),
+                ).fetchone()
+                if row is None or row["request_key"] != request:
+                    raise ValueError("oauth_revocation_attempt_not_found")
+                if row["status"] != "attempting":
+                    if row["status"] == status and row["receipt_ref"] == receipt_ref:
+                        db.execute("COMMIT")
+                        return
+                    raise ValueError("oauth_revocation_attempt_already_final")
+                db.execute(
+                    """UPDATE oauth_erasure_attempts SET status=?,receipt_ref=?,updated_at=?
+                       WHERE owner_key=? AND provider_key=? AND account_key=? AND request_key=?""",
+                    (status, receipt_ref, now, owner_key(owner), owner_key(provider),
+                     owner_key(account), request),
+                )
+                db.execute("COMMIT")
+            except Exception:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
+
+
+    def count_confirmed_erasure_attempts(self, *, owner_id, request_id):
+        owner = self._identifier(owner_id, "owner_id")
+        request = request_key(request_id)
+        with self._connection() as db:
+            return db.execute(
+                """SELECT COUNT(*) FROM oauth_erasure_attempts
+                   WHERE owner_key=? AND request_key=? AND status='confirmed'""",
+                (owner_key(owner), request),
+            ).fetchone()[0]

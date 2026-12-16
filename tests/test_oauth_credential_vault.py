@@ -172,6 +172,28 @@ class OAuthCredentialVaultTests(unittest.TestCase):
         self.assertEqual(len(self.vault.list_accounts(owner_id="owner-a")), 2)
         self.assertEqual(len(self.vault.list_accounts(owner_id="owner-b")), 1)
 
+    def test_owner_erasure_fence_blocks_store_and_refresh_rotation(self):
+        self.store()
+        self.vault.begin_owner_erasure(owner_id="owner-a", request_id="erase-a")
+        with self.assertRaises(PermissionError):
+            self.store(account="acct-2")
+        with self.assertRaises(PermissionError):
+            self.vault.rotate(
+                owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+                expected_version=1, expected_refresh_token="refresh.token-1",
+                access_token="access.token-2", refresh_token="refresh.token-2",
+                expires_at=3000, scopes=["jobs:read"],
+            )
+        # Reads remain available to the trusted revocation adapter until
+        # remote provider revocation has been confirmed.
+        self.assertEqual(
+            self.vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1").refresh_token,
+            "refresh.token-1",
+        )
+        self.vault.complete_owner_erasure(owner_id="owner-a", request_id="erase-a")
+        with self.assertRaises(PermissionError):
+            self.store(account="acct-3")
+
     def test_disconnect_deletes_credentials_and_is_idempotent(self):
         self.store()
         self.assertTrue(self.vault.disconnect(owner_id="owner-a", provider_id="upwork", account_id="acct-1"))

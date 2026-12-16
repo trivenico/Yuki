@@ -78,6 +78,31 @@ class OAuthConnectionRegistryTests(unittest.TestCase):
         self.assertEqual(len(self.registry.list_for_owner(owner_id="owner-a")), 2)
         self.assertEqual(len(self.registry.list_for_owner(owner_id="owner-b")), 1)
 
+    def test_owner_erasure_fence_blocks_new_connections_and_is_request_bound(self):
+        self.registry.register(owner_id="owner-a", provider_id="p", account_id="a", scopes=())
+        self.registry.begin_owner_erasure(owner_id="owner-a", request_id="erase-a")
+        with self.assertRaises(PermissionError):
+            self.registry.register(owner_id="owner-a", provider_id="p", account_id="b", scopes=())
+        self.assertEqual(len(self.registry.list_for_owner(owner_id="owner-a")), 1)
+        self.registry.complete_owner_erasure(owner_id="owner-a", request_id="erase-a")
+        with self.assertRaises(PermissionError):
+            self.registry.begin_owner_erasure(owner_id="owner-a", request_id="erase-b")
+        self.assertEqual(self.registry.owner_erasure_state(owner_id="owner-a")[1], "completed")
+
+    def test_revocation_attempt_is_claimed_once_and_never_reissued(self):
+        self.registry.begin_owner_erasure(owner_id="owner-a", request_id="erase-a")
+        first = self.registry.begin_erasure_attempt(
+            owner_id="owner-a", provider_id="provider-a", account_id="account-a",
+            request_id="erase-a",
+        )
+        second = self.registry.begin_erasure_attempt(
+            owner_id="owner-a", provider_id="provider-a", account_id="account-a",
+            request_id="erase-a",
+        )
+        self.assertTrue(first["created"])
+        self.assertFalse(second["created"])
+        self.assertEqual(second["status"], "attempting")
+
     def test_creates_missing_database_parent_directory(self):
         nested = str(Path(self.temp.name) / "nested" / "registry.sqlite3")
         registry = SQLiteOAuthConnectionRegistry(nested, clock=lambda: 1234)
