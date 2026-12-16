@@ -82,5 +82,56 @@ class OwnerPreferenceFeedbackIntegrationTests(unittest.TestCase):
         self.assertEqual(self.service.preference_summary("owner-b")["total_comparisons"], 1)
 
 
+    def test_consent_revocation_serializes_with_inflight_preference_write(self):
+        import threading
+        import time
+        from unittest.mock import patch
+        from learning.preference_store import PreferenceStore
+
+        self.service.set_consent(
+            "owner-a", local_learning=True, model_training=False, confirm=True,
+        )
+        entered = threading.Event()
+        release = threading.Event()
+        revoked = threading.Event()
+        original_record = PreferenceStore.record
+
+        def blocked_record(store, **kwargs):
+            entered.set()
+            if not release.wait(timeout=5):
+                raise RuntimeError("test_write_release_timeout")
+            return original_record(store, **kwargs)
+
+        def write():
+            self.service.record_preference(
+                "owner-a", task_type="coding", preferred_strategy="plan_first",
+                rejected_strategy="direct_edit", criterion="accuracy",
+            )
+
+        def revoke():
+            self.service.set_consent(
+                "owner-a", local_learning=False, model_training=False, confirm=True,
+            )
+            revoked.set()
+
+        with patch.object(PreferenceStore, "record", blocked_record):
+            writer = threading.Thread(target=write)
+            writer.start()
+            self.assertTrue(entered.wait(timeout=2))
+            revoker = threading.Thread(target=revoke)
+            revoker.start()
+            time.sleep(0.05)
+            self.assertFalse(revoked.is_set())
+            release.set()
+            writer.join(timeout=3)
+            revoker.join(timeout=3)
+
+        self.assertFalse(writer.is_alive())
+        self.assertFalse(revoker.is_alive())
+        self.assertTrue(revoked.is_set())
+        self.assertEqual(self.service.preference_summary("owner-a")["total_comparisons"], 0)
+        self.assertFalse(self.service.get_consent("owner-a")["local_learning"])
+
+
 if __name__ == "__main__":
     unittest.main()
