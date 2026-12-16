@@ -56,7 +56,8 @@ class SkillProposalPromotionGateTests(unittest.TestCase):
             "owner_id": "owner-a",
             "proposal_id": self.proposal["proposal_id"],
             "current_base_manifest_sha256": self.base,
-            "artifact_relative_path": "artifacts/candidate.py",
+            "artifact_relative_path": None,
+            "artifact_id": self.staged["artifact_id"],
             "evidence_relative_paths": ["evidence/tests.txt"],
         }
         values.update(kwargs)
@@ -84,6 +85,11 @@ class SkillProposalPromotionGateTests(unittest.TestCase):
         with self.assertRaisesRegex(SkillProposalPromotionError, "artifact_or_evidence"):
             self.verify(artifact_relative_path=None, artifact_id="0" * 64)
 
+    def test_mutable_path_is_rejected_by_default(self):
+        self.approve()
+        with self.assertRaisesRegex(SkillProposalPromotionError, "artifact_or_evidence"):
+            self.verify(artifact_id=None, artifact_relative_path="artifacts/candidate.py")
+
     def test_pending_or_rejected_proposal_cannot_pass_gate(self):
         with self.assertRaisesRegex(SkillProposalPromotionError, "not_approved"):
             self.verify()
@@ -99,7 +105,12 @@ class SkillProposalPromotionGateTests(unittest.TestCase):
         self.approve()
         with self.assertRaisesRegex(SkillProposalPromotionError, "base_manifest_changed"):
             self.verify(current_base_manifest_sha256="4" * 64)
-        (self.root / "artifacts" / "candidate.py").write_bytes(b"tampered")
+        stored_path = (
+            self.root / "immutable-artifacts" / self.staged["artifact_id"][:2]
+            / self.staged["artifact_id"][2:]
+        )
+        stored_path.chmod(0o600)
+        stored_path.write_bytes(b"tampered")
         with self.assertRaisesRegex(SkillProposalPromotionError, "artifact_or_evidence"):
             self.verify()
 
