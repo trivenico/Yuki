@@ -55,6 +55,8 @@ class ErasureArtifactRegistry:
 
     def __init__(
         self, database_path: str | Path, *, work_fence_store,
+        inventory_verifier: Callable[..., bool],
+        deletion_receipt_verifier: Callable[..., bool],
         clock: Callable[[], float] = time.time,
     ):
         if not isinstance(database_path, (str, Path)) or not str(database_path).strip():
@@ -63,8 +65,12 @@ class ErasureArtifactRegistry:
             getattr(work_fence_store, "is_owner_work_fenced", None)
         ):
             raise ErasureArtifactValidationError("trusted_work_fence_store_required")
+        if not callable(inventory_verifier) or not callable(deletion_receipt_verifier):
+            raise ErasureArtifactValidationError("trusted_evidence_verifiers_required")
         self.database_path = prepare_private_sqlite_path(database_path)
         self.work_fence_store = work_fence_store
+        self.inventory_verifier = inventory_verifier
+        self.deletion_receipt_verifier = deletion_receipt_verifier
         self._clock = clock
         with self._connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
@@ -168,6 +174,14 @@ class ErasureArtifactRegistry:
         if category not in CATEGORIES or type(inventory_complete) is not bool:
             raise ErasureArtifactValidationError("destination_inventory_invalid")
         digest = _digest(inventory_evidence, "inventory_evidence")
+        try:
+            valid_evidence = self.inventory_verifier(
+                owner, request, destination, category, inventory_complete, inventory_evidence
+            ) is True
+        except Exception:
+            valid_evidence = False
+        if not valid_evidence:
+            raise ErasureArtifactError("inventory_evidence_unverified")
         now = self._clock()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -177,13 +191,12 @@ class ErasureArtifactRegistry:
                     "WHERE owner_id=? AND request_id=? AND destination_id=?",
                     (owner, request, destination),
                 ).fetchone()
-                if prior and (prior["category"] != category or
-                              prior["inventory_evidence_digest"] != digest):
+                if prior and prior["category"] != category:
                     raise ErasureArtifactError("destination_inventory_conflict")
                 db.execute(
                     "INSERT INTO erasure_artifact_destinations VALUES(?,?,?,?,?,?,?) "
                     "ON CONFLICT(owner_id,request_id,destination_id) DO UPDATE SET "
-                    "inventory_complete=excluded.inventory_complete,updated_at=excluded.updated_at",
+                    "inventory_complete=excluded.inventory_complete,inventory_evidence_digest=excluded.inventory_evidence_digest,updated_at=excluded.updated_at",
                     (owner, request, destination, category, int(inventory_complete), digest, now),
                 )
                 db.commit()
@@ -259,6 +272,14 @@ class ErasureArtifactRegistry:
         if not isinstance(artifact_digest, str) or not re.fullmatch(r"[a-f0-9]{64}", artifact_digest):
             raise ErasureArtifactValidationError("artifact_digest_invalid")
         evidence_digest = _digest(evidence, "deletion_evidence")
+        try:
+            valid_receipt = self.deletion_receipt_verifier(
+                owner, request, destination, artifact_digest, evidence
+            ) is True
+        except Exception:
+            valid_receipt = False
+        if not valid_receipt:
+            raise ErasureArtifactError("deletion_receipt_unverified")
         now = self._clock()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
