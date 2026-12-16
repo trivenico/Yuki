@@ -1349,5 +1349,36 @@ class YukiCliTests(unittest.TestCase):
             self.assertEqual(parsed.skill_id, "example.skill")
 
 
+    def test_production_release_gate_is_conservative_and_does_not_load_provider(self):
+        output = []
+        code = run_cli(
+            ["release", "gate"],
+            config_loader=lambda: (_ for _ in ()).throw(
+                AssertionError("release inventory must not load provider configuration")
+            ),
+            provider_factory=lambda _config: (_ for _ in ()).throw(
+                AssertionError("release inventory must not initialize a provider")
+            ),
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 3)
+        report = json.loads(output[0])
+        self.assertEqual(report["status"], "blocked")
+        self.assertFalse(report["production_ready"])
+        self.assertEqual(report["requirement_count"], 12)
+        self.assertEqual(report["verified_count"], 0)
+        self.assertEqual(
+            report["blocking_requirement_ids"],
+            [item["id"] for item in report["requirements"]],
+        )
+        self.assertTrue(all(item["status"] == "not_verified" for item in report["requirements"]))
+
+    def test_production_release_gate_command_is_exposed(self):
+        parser = build_parser()
+        choices = parser._subparsers._group_actions[0].choices
+        release = choices["release"]._subparsers._group_actions[0].choices
+        self.assertIn("gate", release)
+
+
 if __name__ == "__main__":
     unittest.main()
