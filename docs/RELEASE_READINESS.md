@@ -1,7 +1,9 @@
 # Yuki release readiness and progress
 
-**Snapshot:** 20 November 2026  
-**Overall estimate:** approximately **40% of the intended personal-assistant MVP**. This is an engineering estimate, not a test-derived metric. It weights user-facing capability, integration, reliability, security, and packaging—not the number of modules or commits.
+**Historical estimate snapshot:** 20 November 2026  
+**Historical overall estimate:** approximately **40% of the intended personal-assistant MVP**. This is an engineering estimate, not a test-derived metric. It weights user-facing capability, integration, reliability, security, and packaging—not the number of modules or commits.
+
+**Engineering update:** 16 December 2026. The 40% figure and workstream percentages below are historical and must not be presented as a verified current completion percentage. Recent integration work has extended specialist deployment into the API runtime and tightened manifest-scoped authority, but the exact-head CI for those stacked branches is still queued/pending. No new release gate is marked complete by those commits alone.
 
 ## What the percentage means
 
@@ -17,6 +19,27 @@
 | Installation, portability and operations | 35% | Starter launchers and data-path handling exist; self-contained packaging, clean-install matrix, backup/restore and upgrade/recovery remain |
 
 These workstream estimates are rounded and overlap in places; they should not be summed or treated as precise measurements. The overall estimate is rounded to the nearest five percentage points.
+
+## First use: restricted local preview
+
+A restricted local developer preview is already represented by the current CLI/runtime path; it does not require waiting for all specialist or ASI research work. On a checked-out integration revision with its declared dependencies installed, the documented first-use sequence is:
+
+```sh
+python -m venv .venv
+# Activate the environment for your operating system.
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+python -m pip install -e .
+python main.py doctor
+python main.py setup
+python main.py provider-status
+python main.py provider-test
+python main.py chat
+```
+
+The provider test is an explicit live request. Run it only when you intend to contact the configured provider. Use `python main.py doctor --strict` to fail the readiness check when provider setup is incomplete. The authenticated local web surface is an optional separate command: `python main.py web`; it binds to loopback by default and requires the optional web dependencies.
+
+This is a developer preview, not a release endorsement. A user should only treat it as usable after the installation and chat path succeeds on their own machine. A GitHub branch or documentation sequence is not evidence that a fresh install has passed.
 
 ## What you can use now
 
@@ -55,7 +78,7 @@ A Gate A release can be useful without claiming Gate B or C is complete. Full JA
 
 ## Timing
 
-No calendar date is committed. A realistic usable-MVP date depends on the target operating system, chosen model/provider, hardware, and whether CI reveals regressions. The next milestone is Gate A, not all 100 planned specialist roles. After Gate A passes, Yuki can be released as a practical personal MVP while the deeper sandbox, security workspace and voice work continue.
+No release date is committed. A planning range of **2–4 weeks for Gate A** is a working estimate only, contingent on exact-head CI, clean installation on the target operating system, provider connectivity, persistent-chat acceptance, task lifecycle tests, and backup/restore evidence. CI failures, dependency/base-branch conflicts, or security findings can extend it. This estimate is not a promise or proof of completion. The next milestone is Gate A, not all 100 planned specialist roles. After Gate A passes, Yuki can be released as a practical personal MVP while the deeper sandbox, security workspace and voice work continue.
 
 ## Verification discipline
 
