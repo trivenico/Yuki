@@ -1392,7 +1392,8 @@ class YukiCliTests(unittest.TestCase):
         choices = parser._subparsers._group_actions[0].choices
         learning = choices["learning"]._subparsers._group_actions[0].choices
         self.assertEqual(set(learning), {
-            "status", "enable", "training-enable", "training-disable", "disable", "delete",
+            "status", "insights", "enable", "training-enable",
+            "training-disable", "disable", "delete",
         })
 
     def test_learning_status_is_read_only_and_does_not_initialize_provider(self):
