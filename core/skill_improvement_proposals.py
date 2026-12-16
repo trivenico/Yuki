@@ -51,7 +51,8 @@ class SkillImprovementProposalStore:
                     reviewer_id TEXT,
                     review_evidence_sha256 TEXT,
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE(owner_id, skill_name, version)
                 )
             """)
             db.execute("""
@@ -207,7 +208,7 @@ class SkillImprovementProposalStore:
     ) -> dict[str, Any]:
         owner = self._actor(owner_id, "owner_id")
         reviewer = self._actor(reviewer_id, "reviewer_id")
-        if decision not in {"approved", "rejected"}:
+        if not isinstance(decision, str) or decision not in {"approved", "rejected"}:
             raise SkillProposalError("review_decision_invalid")
         review_digest = self._digest(review_evidence_sha256, "review_evidence_sha256")
         if not isinstance(proposal_id, str) or not re.fullmatch(r"[0-9a-f]{32}", proposal_id):
