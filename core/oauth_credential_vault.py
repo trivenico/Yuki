@@ -339,3 +339,27 @@ class SQLiteOAuthCredentialVault:
             result.append({"provider_id": provider, "account_id": account, "expires_at": expiry,
                            "scopes": scopes, "version": version, "connected_at": connected})
         return result
+
+
+    def delete_owner(self, *, owner_id: str) -> int:
+        """Delete all locally stored credentials for one owner.
+
+        This removes local encrypted token rows only. It does not revoke remote
+        provider grants; callers must attempt provider revocation while tokens
+        are still available, then invoke this method to erase local copies.
+        """
+        owner = self._identifier(owner_id, "owner_id")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                cursor = db.execute(
+                    "DELETE FROM oauth_credentials WHERE owner_id=?",
+                    (owner,),
+                )
+                deleted = cursor.rowcount
+                db.execute("COMMIT")
+                return deleted
+            except Exception:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
