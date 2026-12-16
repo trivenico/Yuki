@@ -32,6 +32,8 @@ class StrategyAdvisorTests(unittest.TestCase):
             "owner-a", task_type="coding", min_samples=3,
         )
         self.assertEqual(result["strategy_id"], "plan_first")
+        self.assertIn("conservative_score", result)
+        self.assertLessEqual(result["conservative_score"], result["score"])
         self.assertTrue(result["recommendation_only"])
         self.assertFalse(result["auto_applied"])
         self.assertFalse(result["model_weights_changed"])
