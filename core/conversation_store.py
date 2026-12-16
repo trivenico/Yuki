@@ -460,6 +460,44 @@ class ConversationStore:
             "started_at": row["started_at"], "updated_at": row["updated_at"],
         } for row in rows]
 
+    def delete_conversation(self, *, owner_id: str, conversation_id: str) -> bool:
+        """Permanently delete one owner's conversation and its FK-owned history.
+
+        The owner predicate and active-lease check are evaluated in the same
+        write transaction. Lease expiry is not proof that a worker has stopped;
+        stale leases require supervised recovery before deletion.
+        """
+        owner = self._owner(owner_id)
+        if not isinstance(conversation_id, str) or not conversation_id.strip():
+            raise ValueError("conversation_id must be non-empty text.")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                row = db.execute(
+                    "SELECT 1 FROM conversations WHERE conversation_id=? AND owner_id=?",
+                    (conversation_id, owner),
+                ).fetchone()
+                if row is None:
+                    raise ConversationNotFound("conversation not found.")
+                lease = db.execute(
+                    "SELECT 1 FROM conversation_generation_leases "
+                    "WHERE conversation_id=? AND owner_id=?",
+                    (conversation_id, owner),
+                ).fetchone()
+                if lease is not None:
+                    raise ConversationConflict("generation_active")
+                cursor = db.execute(
+                    "DELETE FROM conversations WHERE conversation_id=? AND owner_id=?",
+                    (conversation_id, owner),
+                )
+                if cursor.rowcount != 1:
+                    raise ConversationConflict("conversation_changed_during_deletion")
+                db.commit()
+                return True
+            except Exception:
+                db.rollback()
+                raise
+
     def archive_conversation(self, *, owner_id: str, conversation_id: str) -> dict[str, Any]:
         owner = self._owner(owner_id)
         with self._connect() as db:
