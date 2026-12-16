@@ -15,6 +15,7 @@ on:
       - "tests/test_learning_reconciliation_worker.py"
       - "automation/workflow_store.py"
       - "automation/hosted_specialist_runtime.py"
+      - "tests/test_hosted_specialist_runtime.py"
       - "automation/specialist_worker.py"
       - "ui/desktop/launch.py"
       - "api/conversations.py"
@@ -106,5 +107,7 @@ jobs:
         run: python -m unittest discover -s tests -p "test_api_runtime.py" -v
       - name: Test canonical launcher composition
         run: python -m unittest discover -s tests -p "test_api_launcher.py" -v
+      - name: Test hosted specialist runtime composition
+        run: python -m unittest discover -s tests -p "test_hosted_specialist_runtime.py" -v
       - name: Test mutation rate limits
         run: python -m unittest discover -s tests -p "test_http_rate_limit.py" -v
