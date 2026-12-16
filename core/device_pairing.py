@@ -228,11 +228,29 @@ class DevicePairingService:
         if not isinstance(device_id, str) or not 1 <= len(device_id) <= 128:
             return False
         with self._connect() as db:
+            # Revocation and cancellation share one transaction with device
+            # authentication/lease transitions. A revoked endpoint must never
+            # leave queued work permanently assigned to an unreachable device.
+            db.execute("BEGIN IMMEDIATE")
             changed = db.execute("""
                 UPDATE paired_devices SET revoked_at=?
                 WHERE owner_id=? AND device_id=? AND revoked_at IS NULL
             """, (_stamp(_now()), owner_id, device_id)).rowcount
-            return changed == 1
+            if changed != 1:
+                return False
+            jobs_table = db.execute("""
+                SELECT 1 FROM sqlite_master
+                WHERE type='table' AND name='inference_jobs'
+            """).fetchone()
+            if jobs_table is not None:
+                now = _stamp(_now())
+                db.execute("""
+                    UPDATE inference_jobs
+                    SET status='cancelled', lease_expires_at=NULL,
+                        lease_token_hash=NULL, updated_at=?
+                    WHERE device_id=? AND status IN ('queued','running')
+                """, (now, device_id))
+            return True
 
 
 class _Connection:
