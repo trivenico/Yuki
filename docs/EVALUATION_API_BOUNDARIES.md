@@ -23,10 +23,17 @@ candidate-governance, semantic-evaluation, or model-promotion system.
   literal `True`, constructs the trusted adapter, and checks that its
   provider/model identity matches the registry record. Pass this resolver as
   `EvaluationService.adapter_for_candidate`.
-- The trusted `artifact_verifier` is deployment code and must hash the actual
-  loaded artifact bytes and compare them with `candidate.artifact_digest`.
-  The registry does not itself locate, load, or hash model files. Adapter
-  construction must additionally enforce provider authorization, availability,
+- `FileArtifactVerifier` provides a bounded local single-file verifier:
+  it streams SHA-256 over the opened regular file, rejects symlinks and paths
+  outside a configured artifact root, checks file identity/size during open,
+  and enforces a maximum byte count. Deployment code supplies the trusted
+  candidate-to-path mapping. Multi-file model bundles need a separately
+  specified canonical manifest verifier; they are not accepted by this helper.
+- The verifier does not itself load model files or guarantee that a provider
+  later loads the same bytes. Deployment must make artifacts immutable between
+  verification and inference, or have the model loader verify and consume the
+  same open file descriptor/content-addressed object. Adapter construction
+  must additionally enforce provider authorization, availability,
   classification policy, and transport-level deadlines.
 - Candidate registration is currently a trusted server/operator action; no
   public candidate-management API is exposed. Revocation prevents future
@@ -61,8 +68,10 @@ candidate-governance, semantic-evaluation, or model-promotion system.
 
 1. Bind registry ownership to the deployment's authenticated owner/workspace
    policy and restrict candidate registration to trusted operator workflows.
-2. Implement and test artifact loading plus digest verification against the
-   exact bytes used by inference; fail closed on mismatch or unavailable files.
+2. Bind `FileArtifactVerifier` (or an equivalent platform-specific
+   verifier) to the actual model loader; verify the exact immutable bytes used
+   for inference, not merely a path checked before a separate load. Define and
+   test a canonical signed manifest format before supporting multi-file bundles.
 3. Add independently reviewed benchmark suites with dataset provenance,
    licensing, train/validation/test separation, leakage controls, semantic
    grading protocols, safety cases, and human-reviewed adjudication.
