@@ -38,6 +38,14 @@ class StrategyAdvisorTests(unittest.TestCase):
         self.assertFalse(result["auto_applied"])
         self.assertFalse(result["model_weights_changed"])
 
+    def test_replaying_same_durable_event_is_idempotent(self):
+        for _ in range(3):
+            self.service.record_strategy_outcome(
+                "owner-a", task_type="coding", strategy_id="plan_first",
+                outcome="success", source_event_id="task-123:completed:4",
+            )
+        self.assertEqual(self.service.summary("owner-a")["total"], 1)
+
     def test_consent_off_returns_no_recommendation(self):
         self.service.set_consent(
             "owner-a", local_learning=False, model_training=False, confirm=True,
