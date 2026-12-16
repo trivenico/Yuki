@@ -113,14 +113,27 @@ class TaskRuntimeLearningTests(unittest.TestCase):
             expected_lease_generation=claimed.lease_generation,
         )
         first = self.runtime.reconcile_learning_events(actor_id="alice", limit=100)
-        second = self.runtime.reconcile_learning_events(
-            actor_id="alice", after_event_id=0, limit=100,
-        )
+        second = self.runtime.reconcile_learning_events(actor_id="alice", limit=100)
         self.assertGreaterEqual(first["recorded"], 1)
-        self.assertEqual(second["recorded"], 1)
+        self.assertEqual(second["scanned"], 0)
+        self.assertEqual(second["recorded"], 0)
         self.assertEqual(self.learning.summary("alice")["total"], 1)
         ledger = next((self.root / "learning" / "owners").glob("*/experiences.json"))
         self.assertNotIn("must not be copied", ledger.read_text(encoding="utf-8"))
+
+    def test_reconciler_cursor_is_owner_scoped_and_compare_and_swap(self):
+        self.assertEqual(self.store.get_learning_reconciliation_cursor("alice"), 0)
+        self.assertEqual(
+            self.store.advance_learning_reconciliation_cursor(
+                "alice", expected_event_id=0, next_event_id=12,
+            ), 12,
+        )
+        self.assertEqual(self.store.get_learning_reconciliation_cursor("alice"), 12)
+        self.assertEqual(self.store.get_learning_reconciliation_cursor("bob"), 0)
+        with self.assertRaises(Exception):
+            self.store.advance_learning_reconciliation_cursor(
+                "alice", expected_event_id=0, next_event_id=20,
+            )
 
     def test_reconciler_is_owner_scoped_and_validates_page_bounds(self):
         self.learning.set_consent(
