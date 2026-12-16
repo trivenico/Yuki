@@ -990,3 +990,14 @@ Remaining limitations: issuer identity authentication, signing-key custody/rotat
 ### Guarded evolution lifecycle recovery — PR #1381 — 2026-12-15
 
 Restored automation/evolution_manager.py, tests/test_evolution_manager.py and docs/AUTONOMOUS_EVOLUTION_ARCHITECTURE.md from the historical draft after reviewing the implementation. This is an immutable-value state machine requiring test and evaluation digests, a human approver, distinct staged and rollback references, and explicit activation/rollback operator identities. It cannot execute generated code, install skills, modify model weights, run training, merge code or deploy. It is a governance primitive only; durable candidate storage, isolated validation/training jobs, evaluation orchestration, model/skill/code artifact registries and dashboard integration remain separate work.
+
+
+## Evidence-based intelligence assessment recovery — 2026-12-16
+
+- Selectively ported the model-independent intelligence status and unscored capability benchmark catalog from stale draft PR #1589 onto the current integration base.
+- Added `python main.py intelligence status` and `python main.py intelligence benchmarks` through lazy `yuki_cli.py` dispatch; `main.py` remains unchanged and lightweight.
+- Added the `intelligence*` package to distribution discovery and included status/catalog regression tests.
+- The status command is read-only and does not probe providers or execute tools. The benchmark catalog records nine capability dimensions as `not_assessed` with null scores and no AGI/ASI claims.
+- The roadmap explicitly treats ASI as a long-term research ambition, not a current capability claim. Scores cannot automatically promote models or expand autonomy.
+- This port intentionally excludes the separate provider-routing, learning/erasure, evaluation registry, and inference-attestation work from #1589; those need independent selective review and their own tests.
+- PR #1593 is draft; exact-head CI and independent review remain required. No local test execution has been performed in this environment.
