@@ -109,6 +109,13 @@ class ConversationAPITests(unittest.TestCase):
         )
         self.assertEqual(status, 200)
         self.assertEqual(data, {"deleted": True})
+        # Repeated deletion is safe and does not disclose whether a foreign
+        # owner's resource exists; a missing owned conversation is a 404.
+        status, data, _ = self.request(
+            "DELETE", f"/v1/conversations/{conversation_id}", token=self.issued.token,
+        )
+        self.assertEqual(status, 404)
+        self.assertEqual(data, {"error": "not_found"})
         status, data, _ = self.request(
             "GET", f"/v1/conversations/{conversation_id}/messages", token=self.issued.token,
         )
