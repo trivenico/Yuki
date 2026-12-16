@@ -51,6 +51,34 @@ class BuiltInAuthServiceTests(unittest.TestCase):
         self.assertIsNone(self.auth.resolve_session(session.token))
         self.assertFalse(self.auth.revoke_session(session.token))
 
+    def test_revoke_all_sessions_is_owner_scoped_idempotent_and_verified(self):
+        owner = self.auth.create_account("erase.owner", "A sufficiently long password 6!")
+        other = self.auth.create_account("keep.owner", "A sufficiently long password 7!")
+        sessions = [
+            self.auth.authenticate("erase.owner", "A sufficiently long password 6!"),
+            self.auth.authenticate("erase.owner", "A sufficiently long password 6!"),
+        ]
+        other_session = self.auth.authenticate("keep.owner", "A sufficiently long password 7!")
+
+        result = self.auth.revoke_all_sessions(owner.user_id)
+        self.assertTrue(result["owner_found"])
+        self.assertEqual(result["revoked_sessions"], 2)
+        self.assertEqual(result["remaining_unrevoked_sessions"], 0)
+        self.assertTrue(result["verified"])
+        for session in sessions:
+            self.assertIsNone(self.auth.resolve_session(session.token))
+        self.assertIsNotNone(self.auth.resolve_session(other_session.token))
+
+        replay = self.auth.revoke_all_sessions(owner.user_id)
+        self.assertTrue(replay["verified"])
+        self.assertEqual(replay["revoked_sessions"], 0)
+        self.assertIsNotNone(self.auth.resolve_session(other_session.token))
+
+        missing = self.auth.revoke_all_sessions("unknown-owner")
+        self.assertFalse(missing["owner_found"])
+        self.assertFalse(missing["verified"])
+        self.assertIsNotNone(self.auth.resolve_session(other_session.token))
+
     def test_invalid_credentials_are_generic_and_lock_account(self):
         self.auth.create_account("alice.user", "A sufficiently long password 3!")
         for _ in range(3):
