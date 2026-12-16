@@ -25,6 +25,7 @@ from automation.hosted_specialist_runtime import build_hosted_specialist_runtime
 from learning.service import OwnerLearningService
 from automation.learning_reconciliation import LearningReconciliationWorker
 from automation.learning_reconciliation_supervisor import LearningReconciliationSupervisor
+from automation.maintenance_lease import SQLiteMaintenanceLeaseStore
 from core.resource_lifecycle import rollback_resources
 from core.portable_paths import ensure_private_directory
 
@@ -163,12 +164,17 @@ def create_app(*, production_security: ProductionSecurityContext | None = None):
                     owner_authorizer=reconciliation_authorizer,
                     max_owners_per_run=1,
                 )
+                maintenance_lease_store = SQLiteMaintenanceLeaseStore(
+                    str(workspace / "maintenance-leases.sqlite3")
+                )
                 learning_supervisor = LearningReconciliationSupervisor(
                     worker,
                     owner_source=reconciliation_owner_source,
                     interval_seconds=300,
                     max_backoff_seconds=3600,
                     batch_size=100,
+                    lease_store=maintenance_lease_store,
+                    lease_ttl_seconds=900,
                 )
         # Ownership of provider_runtime transfers to build_conversation_runtime
         # at this call. That builder marks exceptions after its rollback attempt;
