@@ -80,6 +80,17 @@ class LearningConsentStore:
             value = self._load_unlocked()["owners"].get(key, {})
         return value.get("local_learning", False), value.get("model_training", False)
 
+    def delete(self, owner_id: str) -> bool:
+        """Remove one owner's consent record without changing other owners."""
+        key = self._owner_key(owner_id)
+        with file_lock(self.path):
+            data = self._load_unlocked()
+            if key not in data["owners"]:
+                return False
+            del data["owners"][key]
+            atomic_write_json(self.path, data)
+        return True
+
     def set(
         self, owner_id: str, *, local_learning: bool,
         model_training: bool, confirm: bool,
