@@ -16,6 +16,7 @@ from core.oauth_erasure_service import OAuthErasureService, OAuthErasureError
 
 SESSION_REVOCATION_ADAPTER_VERSION = "builtin-auth-session-revocation-v1"
 ACTIVE_WORK_FENCE_ADAPTER_VERSION = "conversation-store-owner-work-fence-v1"
+OAUTH_CREDENTIAL_ERASURE_ADAPTER_VERSION = "oauth-credential-erasure-v1"
 CONVERSATION_ERASURE_ADAPTER_VERSION = "conversation-store-owner-erasure-v1"
 _SESSION_EVIDENCE_PREFIX = "auth-session-revocation:"
 
@@ -82,7 +83,7 @@ class AccountErasureCoordinator:
 
     def run_session_revocation_stage(self, *, owner_id: str,
                                      request_id: str) -> dict:
-        """Run only session_revocation; later stages have separate gated methods."""
+        """Run only session_revocation; all other stages remain unregistered."""
         request = self.ledger.get_request(owner_id=owner_id, request_id=request_id)
         stage = next(item for item in request["stages"]
                      if item["stage_name"] == ERASURE_STAGES[0])
@@ -738,7 +739,7 @@ class AccountErasureCoordinator:
         completed = self.ledger.complete_stage(
             owner_id=owner_id, request_id=request_id, stage_name=stage_name,
             worker_id=self.worker_id, lease_token=claim["lease_token"],
-            adapter_version="oauth-credential-erasure-v1",
+            adapter_version=OAUTH_CREDENTIAL_ERASURE_ADAPTER_VERSION,
             evidence_ref=evidence_ref,
         )
         return {
