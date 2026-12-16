@@ -398,7 +398,7 @@ class TaskRuntime:
 
         This never executes a task. The caller supplies the authenticated owner;
         the store query independently enforces that owner's task boundary.
-        Persist the returned cursor only after this page has been processed.
+        Advance the durable cursor only after every event in this page is handled.
         """
         actor = self._actor(actor_id)
         if type(limit) is not int or not 1 <= limit <= 100:
@@ -474,8 +474,8 @@ class TaskRuntime:
                 else:
                     skipped += 1
             except Exception:
-                # Do not advance a durable caller cursor past an event that
-                # failed unexpectedly; retrying this page is idempotent.
+                # Do not advance the durable cursor past an event that failed;
+                # retrying this page is idempotent.
                 raise
         if events:
             self.store.advance_learning_reconciliation_cursor(
