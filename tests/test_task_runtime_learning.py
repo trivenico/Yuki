@@ -154,6 +154,12 @@ class TaskRuntimeLearningTests(unittest.TestCase):
                 name="workflow", steps=self.steps,
                 learning_task_type="coding",
             )
+        with self.assertRaises(ValueError):
+            self.runtime.enqueue(
+                actor_id="alice", idempotency_key="bad-strategy-type",
+                name="workflow", steps=self.steps,
+                learning_task_type=["coding"], learning_strategy_id="plan_first",
+            )
         task = self.runtime.enqueue(
             actor_id="alice", idempotency_key="strategy-conflict",
             name="workflow", steps=self.steps,
