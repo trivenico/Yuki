@@ -352,10 +352,19 @@ server-supplied resolver callback rather than a concrete durable candidate
 registry. See `docs/EVALUATION_API_BOUNDARIES.md` for exact route behavior,
 trust boundaries, deployment gates, and current limitations.
 
-The next integration work is to implement the server-owned candidate registry
-and add independently reviewed semantic, generalization, safety, memory,
-latency/resource, and human-benefit benchmarks. Do not treat the smoke suite
-as proof of reasoning quality or AGI/ASI.
+The server-owned candidate registry foundation is now implemented in
+`evaluation/candidate_registry.py`: candidate IDs are owner-scoped and immutable,
+provider/model identity and artifact digests are persisted in private SQLite,
+and revocation blocks future adapter resolution. `RegisteredCandidateAdapterResolver`
+binds the registry record to a trusted server adapter and rejects identity
+mismatches. Candidate registration remains a trusted operator/server action;
+the adapter factory must verify the actual artifact bytes against the recorded
+digest. See `docs/EVALUATION_API_BOUNDARIES.md` for deployment requirements.
+
+The next work is to compose this registry into the production evaluation
+service configuration and add independently reviewed semantic, generalization,
+safety, memory, latency/resource, and human-benefit benchmarks. Do not treat
+the smoke suite as proof of reasoning quality or AGI/ASI.
 
 
 ## Capability benchmark catalog implementation — 2026-12-16
