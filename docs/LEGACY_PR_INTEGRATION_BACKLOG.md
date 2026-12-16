@@ -1142,3 +1142,29 @@ worker authorizer and TaskRuntime `learning:reconcile` permission check remain
 mandatory. The supervisor is still not composed into the API launcher, and
 multi-instance leader election/durable owner-page scheduling remain open.
 Dedicated auth tests are included in the learning regression workflow.
+
+
+### Private single-owner and exact-head learning safety update — 2026-12-16
+
+The private launcher now configures built-in authentication in single-owner
+mode, disables public account signup and rejects workspaces with multiple
+human accounts. One-time administrator bootstrap remains the provisioning
+path. Windows/OCI enrollments are device principals, not human accounts.
+Retain authentication, device revocation, owner-scoped storage, consent,
+audit, backup and deletion controls.
+
+PR #1595 currently contains the bounded consent-aware learning worker,
+explicit supervisor, authenticated active-owner enumeration, dedicated
+maintenance authorization, opt-in launcher lifecycle and SQLite lease store.
+The lease is only a single-host duplicate-start guard: its generation is not
+atomically enforced in the separate workflow cursor and experience ledger
+transactions. Do not enable multi-process/multi-host reconciliation or claim
+distributed fencing until that race is eliminated and tested. At the observed
+head `a15b81208451247f0b872444c02eee1c8258e18c`, PR #1595 remained open,
+draft and unmerged; exact-head Actions were queued/pending, not green.
+
+The intelligence roadmap now explicitly records these boundaries and the
+model-independent adaptation plan. Continue recovering legacy capabilities
+bottom-up and selectively; never blindly merge stale/divergent branches or
+restore name-only skill approval, unrestricted execution, silent remote file
+access or autonomous privilege changes.
