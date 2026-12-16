@@ -63,13 +63,14 @@ ordinary model-list response is not a cryptographic attestation of loaded weight
 
 Yuki currently provides owner-scoped immutable candidate metadata,
 RegisteredCandidateAdapterResolver, canonical multi-file manifest validation,
-and bounded streaming verification of listed artifact files beneath a
-trusted local root. POSIX verification uses directory-descriptor-relative
-no-follow opens; non-POSIX fallback has weaker race resistance. The verifier
-report explicitly sets `loaded_model_attested=false`.
+pinned-key Ed25519 manifest signature verification, and bounded streaming
+verification of listed artifact files beneath a trusted local root. POSIX
+verification uses directory-descriptor-relative no-follow opens; non-POSIX
+fallback has weaker race resistance. The artifact verifier report explicitly
+sets `loaded_model_attested=false`.
 
-Yuki does not yet implement trusted publisher signature verification, a
-trusted inference-server supervisor, server-side loaded-object attestation,
+Yuki does not yet implement publisher key provisioning/rotation/revocation,
+a trusted inference-server supervisor, server-side loaded-object attestation,
 nonce/replay protection, lifecycle invalidation, or runtime composition that
 enforces those checks. Local inference evaluation must remain disabled in
 deployments that cannot independently establish loaded-artifact identity.
