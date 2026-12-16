@@ -1,13 +1,14 @@
 import hashlib
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from core.account_erasure_coordinator import (
     AccountErasureCoordinator,
     SESSION_REVOCATION_ADAPTER_VERSION,
 )
-from core.account_erasure_ledger import AccountErasureLedger, ERASURE_STAGES
+from core.account_erasure_ledger import AccountErasureLedger, ERASURE_STAGES, ErasureConflict
 from core.auth import BuiltInAuthService
 
 
@@ -92,8 +93,25 @@ class AccountErasureCoordinatorTests(unittest.TestCase):
             digest, expected_user_id=other.user_id,
         ))
 
+    def test_auth_adapter_failure_is_recorded_without_persisting_exception_text(self):
+        with patch.object(
+            self.auth, "disable_and_revoke_sessions_for_erasure",
+            side_effect=RuntimeError("sensitive-provider-detail"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "sensitive-provider-detail"):
+                self.coordinator.run_session_revocation_stage(
+                    owner_id=self.owner.user_id,
+                    request_id=self.request["request_id"],
+                )
+        stage = self.ledger.get_request(
+            owner_id=self.owner.user_id, request_id=self.request["request_id"],
+        )["stages"][0]
+        self.assertEqual(stage["status"], "failed")
+        self.assertEqual(stage["reason_code"], "auth_adapter_error")
+        self.assertNotIn("sensitive-provider-detail", str(stage))
+
     def test_only_session_revocation_is_executable(self):
-        with self.assertRaises(Exception):
+        with self.assertRaises(ErasureConflict):
             self.ledger.claim_stage(
                 owner_id=self.owner.user_id, request_id=self.request["request_id"],
                 stage_name=ERASURE_STAGES[1], worker_id="trusted-erasure-worker",
