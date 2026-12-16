@@ -40,7 +40,7 @@ def _signed_attestation():
     envelope["signature"] = base64.b64encode(
         private_key.sign(canonical_manifest_bytes(envelope))
     ).decode("ascii")
-    return envelope, {"supervisor-2026": public_key}
+    return envelope, {"supervisor-2026": public_key}, private_key
 
 
 def _verify(envelope, keys, **overrides):
@@ -61,7 +61,7 @@ def _verify(envelope, keys, **overrides):
 
 
 def test_verifies_signed_challenge_bound_loaded_artifact_claim():
-    envelope, keys = _signed_attestation()
+    envelope, keys, _private_key = _signed_attestation()
     result = _verify(envelope, keys)
     assert result.server_id == "local-inference-a"
     assert result.process_generation == "boot-0007"
@@ -80,13 +80,19 @@ def test_verifies_signed_challenge_bound_loaded_artifact_claim():
     ("loaded_artifact_digest", "d" * 64),
 ])
 def test_rejects_identity_or_challenge_mismatch(field, value):
-    envelope, keys = _signed_attestation()
-    # Re-sign to model an authentic but unexpected supervisor response.
-    private_key = Ed25519PrivateKey.generate()
-    # A changed signed claim with an unrelated key must still be rejected.
-    envelope[field] = value
-    with pytest.raises(InferenceAttestationError):
-        _verify(envelope, keys)
+    envelope, keys, _private_key = _signed_attestation()
+    mismatch = {
+        "nonce": {"expected_nonce": value},
+        "server_id": {"expected_server_id": value},
+        "process_generation": {"expected_process_generation": value},
+        "candidate_id": {"expected_candidate_id": value},
+        "provider_id": {"expected_provider_id": value},
+        "model_id": {"expected_model_id": value},
+        "manifest_digest": {"expected_manifest_digest": value},
+        "loaded_artifact_digest": {"expected_artifact_digest": value},
+    }[field]
+    with pytest.raises(InferenceAttestationError, match="does not match"):
+        _verify(envelope, keys, **mismatch)
 
 
 def test_rejects_modified_signed_payload():
@@ -116,7 +122,7 @@ def test_rejects_expired_future_or_overlong_attestation(issued_at, expires_at, n
     envelope["issued_at"] = issued_at
     envelope["expires_at"] = expires_at
     envelope["signature"] = base64.b64encode(
-        Ed25519PrivateKey.generate().sign(canonical_manifest_bytes({
+        private_key.sign(canonical_manifest_bytes({
             key: value for key, value in envelope.items() if key != "signature"
         }))
     ).decode("ascii")
