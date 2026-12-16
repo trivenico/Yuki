@@ -66,7 +66,7 @@ class BuiltInAuthService:
 
     def __init__(self, database_path, *, password_iterations=_DEFAULT_ITERATIONS,
                  session_ttl_seconds=12 * 60 * 60, max_failed_logins=5,
-                 lockout_seconds=300):
+                 lockout_seconds=300, single_owner_mode=False):
         if not isinstance(database_path, str) or not database_path.strip():
             raise ValueError("database_path must be a non-empty path.")
         if isinstance(password_iterations, bool) or not isinstance(password_iterations, int) or not _MIN_ITERATIONS <= password_iterations <= 2_000_000:
@@ -77,6 +77,9 @@ class BuiltInAuthService:
             raise ValueError("max_failed_logins must be between 3 and 20.")
         if isinstance(lockout_seconds, bool) or not isinstance(lockout_seconds, int) or not 30 <= lockout_seconds <= 86400:
             raise ValueError("lockout_seconds must be between 30 seconds and 24 hours.")
+        if type(single_owner_mode) is not bool:
+            raise ValueError("single_owner_mode must be a boolean.")
+        self.single_owner_mode = single_owner_mode
         self.database_path = prepare_private_sqlite_path(database_path)
         self.password_iterations = password_iterations
         self.session_ttl_seconds = session_ttl_seconds
@@ -169,6 +172,9 @@ class BuiltInAuthService:
         digest = self._password_digest(password, salt)
         user_id, now = secrets.token_urlsafe(18), _timestamp(_utcnow())
         with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if self.single_owner_mode and db.execute("SELECT 1 FROM auth_users LIMIT 1").fetchone():
+                raise PermissionError("Single-owner mode does not permit additional accounts.")
             db.execute(
                 "INSERT INTO auth_users(user_id,username,password_salt,password_hash,password_iterations,role,created_at) VALUES(?,?,?,?,?,?,?)",
                 (user_id, username, salt, digest, self.password_iterations, "user", now),
@@ -192,6 +198,14 @@ class BuiltInAuthService:
             )
         return AuthenticatedUser(user_id, username, "admin", _ROLE_PERMISSIONS["admin"], 1)
 
+
+    def assert_single_owner(self):
+        """Fail closed if a private single-owner workspace contains multiple accounts."""
+        with self._connect() as db:
+            count = db.execute("SELECT COUNT(*) AS n FROM auth_users").fetchone()["n"]
+        if count > 1:
+            raise RuntimeError("single_owner_workspace_contains_multiple_accounts")
+        return count
 
     def consume_login_rate_limit(self, username, client_ip, *, limit=10, window_seconds=60):
         """Atomically enforce username and peer-IP budgets across app processes."""
