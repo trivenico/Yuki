@@ -101,6 +101,19 @@ The implementation should evolve the existing authenticated device/inference API
 
 These are target contracts, not a claim that all routes already exist. Preserve the existing `DevicePairingService` and `AuthenticatedInferenceAPI` semantics where appropriate, but inference-job claiming alone is not a complete desktop companion protocol. Do not reuse inference endpoints for arbitrary filesystem or shell actions.
 
+## Existing companion and distributed-inference work to reconcile
+
+The historical backlog contains important implementations that must be reviewed and integrated in dependency order rather than recreated:
+
+- **PR #531 — device heartbeat/capability registry:** metadata-only, replay-resistant device presence. It is separate from pairing and does not execute tasks. It remains an open draft with a divergent base.
+- **PR #1077 — heartbeat/reservation revocation fencing:** serializes heartbeat, capacity and reservation mutations with revocation. Review this before composing a device presence service with pairing.
+- **PR #604 — device capacity reservations:** atomic RAM/CPU/GPU reservation authority and scheduler integration; still needs inference-worker dispatch/renewal integration.
+- **PR #1091 — inference lease renewal and no-replay:** terminalizes expired claims as unknown outcome, adds owner-confirmed retry lineage, token-fenced renewal and local worker deadlines. This is a prerequisite for safely operating the existing inference worker; do not replace it with a generic task-queue retry policy.
+- **PR #538 — paired remote inference transport:** fixed HTTPS claim/completion transport for the inference worker, not a general desktop command channel. Its dependency branch is divergent and must be reconciled with the newer lease and reservation work.
+- **PR #1058 and related desktop onboarding/provider PRs:** reusable onboarding and provider-selection foundations; their UI and end-to-end integration remain separate work.
+
+The new `DeviceTaskQueue` in this branch is an additive service-layer experiment for bounded desktop tasks. It does not replace the metadata registry, capacity reservation authority, inference-specific worker protocol, or local desktop application. Its leases deliberately become unknown-outcome failures rather than automatically replaying side-effecting tasks. The old inference and device PRs above still need exact-head CI, review and bottom-up integration before enabling a production worker fleet.
+
 ## Delivery phases and acceptance
 
 ### Phase 1 — Cloud foundation
