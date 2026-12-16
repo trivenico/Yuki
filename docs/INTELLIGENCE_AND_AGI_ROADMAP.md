@@ -348,9 +348,18 @@ irreversible revocation in private SQLite. The
 authenticated owner, requires an explicit trusted `artifact_verifier` to
 return literal `True` before adapter construction, and rejects adapter
 provider/model identity mismatches. The verifier must hash the actual loaded
-artifact bytes against the registered digest. Registration remains a trusted
-server/operator action; revocation blocks future resolutions but does not
-cancel in-flight runs.
+artifact bytes against the registered digest. `evaluation/artifact_verifier.py`
+now provides a bounded local single-file SHA-256 verifier that rejects symlink
+paths and path escapes, opens regular files without following the final
+symlink, checks file identity and size, and hashes in bounded chunks.
+Regression coverage includes digest mismatch, path escape, symlink, empty and
+oversized files, and integration with candidate resolution. This helper alone
+does not prove that a later model loader consumes the same bytes: production
+composition must bind verification to immutable/content-addressed artifacts or
+verify the exact open object consumed by inference. Multi-file model bundles
+need a separately specified canonical manifest verifier. Registration remains
+a trusted server/operator action; revocation blocks future resolutions but
+does not cancel in-flight runs.
 
 The run store records candidate IDs and provider/model identity. Retain the
 candidate registry as the authoritative immutable mapping to artifact digests;
