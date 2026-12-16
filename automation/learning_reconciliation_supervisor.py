@@ -6,8 +6,8 @@ an owner enumerator and an independent authorization callback.
 from __future__ import annotations
 
 from threading import Event, Lock, Thread
-from time import monotonic, time
-from typing import Callable, Iterable, Any
+from time import time
+from typing import Any, Callable, Iterable
 
 from automation.learning_reconciliation import (
     LearningReconciliationWorker,
