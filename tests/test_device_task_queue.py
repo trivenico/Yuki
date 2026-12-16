@@ -63,7 +63,7 @@ class DeviceTaskQueueTests(unittest.TestCase):
         claimed = self.queue.claim_next(self.device_a.token)
         self.assertEqual(claimed.task_id, task.task_id)
 
-    def test_any_approved_lease_is_fenced_to_device_and_requeued_on_revoke(self):
+    def test_any_approved_lease_is_fenced_and_marked_unknown_on_revoke(self):
         task = self._create(target_mode="any_approved", device_id=None,
                             idempotency_key="request-shared-0001")
         claimed = self.queue.claim_next(self.device_a.token)
