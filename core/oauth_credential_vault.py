@@ -386,7 +386,16 @@ class SQLiteOAuthCredentialVault:
             db.execute("BEGIN IMMEDIATE")
             try:
                 state = owner_erasure_state(db, owner)
-                if state is None or state[0] != request or state[1] != "in_progress":
+                if state is None or state[0] != request:
+                    raise ValueError("oauth_erasure_request_not_active")
+                if state[1] == "completed":
+                    if db.execute(
+                        "SELECT 1 FROM oauth_credentials WHERE owner_id=? LIMIT 1", (owner,)
+                    ).fetchone():
+                        raise ValueError("oauth_credential_rows_reappeared")
+                    db.execute("COMMIT")
+                    return 0
+                if state[1] != "in_progress":
                     raise ValueError("oauth_erasure_request_not_active")
                 cursor = db.execute(
                     "DELETE FROM oauth_credentials WHERE owner_id=?",
