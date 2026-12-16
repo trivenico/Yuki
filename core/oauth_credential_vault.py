@@ -171,7 +171,7 @@ class SQLiteOAuthCredentialVault:
 
     def bind_owner_work_fence_store(self, store) -> None:
         """Bind the durable account work fence before enabling OAuth erasure."""
-        if not callable(getattr(store, "is_owner_work_fenced", None)):
+        if not callable(getattr(store, "owner_work_write_guard", None)):
             raise ValueError("owner_work_fence_store_required")
         if self._work_fence_store is not None and self._work_fence_store is not store:
             raise ValueError("owner_work_fence_store_already_bound")
@@ -204,7 +204,7 @@ class SQLiteOAuthCredentialVault:
             refresh_key, refresh_cipher = self._encrypt(refresh, self._aad(owner, provider, account, "refresh"))
         now = int(self._clock())
         with self._owner_work_write_guard(owner):
-        with self._connect() as db:
+            with self._connect() as db:
                 db.execute("BEGIN IMMEDIATE")
                 try:
                     assert_owner_not_erasing(db, owner)
@@ -230,7 +230,7 @@ class SQLiteOAuthCredentialVault:
                         db.execute("ROLLBACK")
                     raise
     
-        def get(self, *, owner_id: str, provider_id: str, account_id: str) -> StoredOAuthCredential | None:
+    def get(self, *, owner_id: str, provider_id: str, account_id: str) -> StoredOAuthCredential | None:
         owner = self._identifier(owner_id, "owner_id")
         provider = self._identifier(provider_id, "provider_id")
         account = self._identifier(account_id, "account_id")
@@ -315,7 +315,7 @@ class SQLiteOAuthCredentialVault:
                         db.execute("ROLLBACK")
                     raise
     
-        def disconnect(
+    def disconnect(
         self, *, owner_id: str, provider_id: str, account_id: str,
         expected_version: int | None = None,
     ) -> bool:
