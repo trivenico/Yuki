@@ -61,6 +61,24 @@ class LearningPreferenceAPITests(unittest.TestCase):
             return messages[0]["status"], json.loads(messages[1]["body"])
         return asyncio.run(run())
 
+    def test_feedback_rating_and_outcome_must_agree(self):
+        self.learning.set_consent(
+            self.user, local_learning=True, model_training=False, confirm=True,
+        )
+        mismatched = {"task_type": "coding", "outcome": "success", "rating": 1}
+        status, data = self.request(
+            "POST", "/v1/learning/feedback", mismatched, self.session.token,
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(data["error"], "feedback_outcome_rating_mismatch")
+        matched = {"task_type": "coding", "outcome": "failure", "rating": 1}
+        status, data = self.request(
+            "POST", "/v1/learning/feedback", matched, self.session.token,
+        )
+        self.assertEqual(status, 201)
+        summary = self.learning.summary(self.user)
+        self.assertEqual(summary["by_outcome"]["failure"], 1)
+
     def test_preference_feedback_requires_authentication_and_confirmation(self):
         payload = {
             "task_type": "coding", "preferred_strategy": "plan_first",
