@@ -6,6 +6,7 @@ on:
       - "core/account_erasure_ledger.py"
       - "core/account_erasure_coordinator.py"
       - "core/auth.py"
+      - "core/conversation_store.py"
       - "core/sqlite_file_security.py"
       - "tests/test_account_erasure_ledger.py"
       - "tests/test_account_erasure_coordinator.py"

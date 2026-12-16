@@ -76,6 +76,11 @@ class ConversationStore:
                     expires_at REAL NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_generation_leases_expiry ON conversation_generation_leases(expires_at);
+                CREATE TABLE IF NOT EXISTS owner_work_fences (
+                    owner_id TEXT PRIMARY KEY,
+                    request_id TEXT NOT NULL,
+                    fenced_at TEXT NOT NULL
+                );
 
                 CREATE TABLE IF NOT EXISTS conversation_generation_runs (
                     generation_id TEXT PRIMARY KEY,
@@ -304,6 +309,53 @@ class ConversationStore:
         return [self._message(row) for row in rows]
 
 
+    def fence_owner_work(self, *, owner_id: str, request_id: str) -> dict[str, Any]:
+        """Durably reject new owner generations and prevent existing leases renewing.
+
+        Existing leases are deliberately retained until their workers release them.
+        Lease expiry is not treated as proof that a worker stopped.
+        """
+        owner = self._owner(owner_id)
+        if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 100:
+            raise ValueError("request_id must be non-empty text of at most 100 characters.")
+        request = request_id.strip()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                current = db.execute(
+                    "SELECT request_id FROM owner_work_fences WHERE owner_id=?", (owner,)
+                ).fetchone()
+                if current is not None and current["request_id"] != request:
+                    raise ConversationConflict("owner work is fenced by another erasure request.")
+                db.execute(
+                    """INSERT INTO owner_work_fences(owner_id, request_id, fenced_at)
+                       VALUES (?, ?, ?)
+                       ON CONFLICT(owner_id) DO NOTHING""",
+                    (owner, request, self._now()),
+                )
+                active = db.execute(
+                    "SELECT COUNT(*) AS count FROM conversation_generation_leases WHERE owner_id=?",
+                    (owner,),
+                ).fetchone()["count"]
+                db.commit()
+                return {
+                    "owner_id": owner,
+                    "request_id": request,
+                    "active_generation_leases": active,
+                    "evidence_ref": "conversation-work-fence:" + request,
+                }
+            except Exception:
+                db.rollback()
+                raise
+
+    def is_owner_work_fenced(self, *, owner_id: str) -> bool:
+        owner = self._owner(owner_id)
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT 1 FROM owner_work_fences WHERE owner_id=?", (owner,)
+            ).fetchone()
+        return row is not None
+
     def acquire_generation_lease(self, *, owner_id: str, conversation_id: str, lease_token: str, ttl_seconds: int = 600) -> dict[str, Any]:
         """Atomically claim one conversation's generation slot across processes."""
         owner = self._owner(owner_id)
@@ -326,6 +378,11 @@ class ConversationStore:
                     raise ConversationNotFound("conversation not found.")
                 if conversation["archived"]:
                     raise ConversationConflict("conversation is archived.")
+                fenced = db.execute(
+                    "SELECT request_id FROM owner_work_fences WHERE owner_id=?", (owner,)
+                ).fetchone()
+                if fenced is not None:
+                    raise ConversationConflict("owner work is fenced for account erasure.")
                 current = db.execute(
                     "SELECT expires_at FROM conversation_generation_leases WHERE conversation_id=?",
                     (conversation_id,),
@@ -371,8 +428,11 @@ class ConversationStore:
                 """UPDATE conversation_generation_leases
                    SET expires_at=?
                    WHERE conversation_id=? AND owner_id=? AND lease_token=?
-                     AND expires_at>?""",
-                (expires_at, conversation_id, owner, lease_token.strip(), now),
+                     AND expires_at>?
+                     AND NOT EXISTS (
+                         SELECT 1 FROM owner_work_fences f WHERE f.owner_id=?
+                     )""",
+                (expires_at, conversation_id, owner, lease_token.strip(), now, owner),
             )
             if cursor.rowcount != 1:
                 return None

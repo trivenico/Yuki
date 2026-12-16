@@ -46,14 +46,15 @@ The account-erasure branch includes:
 
 - core.account_erasure_ledger.AccountErasureLedger: owner-bound idempotent requests, immutable actor/policy snapshots, ordered stages, leases, explicit worker-fence proof for expired-lease reclaim, bounded reason codes and evidence-backed completion.
 - BuiltInAuthService.disable_and_revoke_sessions_for_erasure(owner_id, request_id): disables local sign-in and revokes every unrevoked local session in one transaction, verifies zero unrevoked session rows remain, and emits a stable non-secret audit reference. It does not revoke external identity-provider sessions, device credentials or OAuth grants.
-- core.account_erasure_coordinator.AccountErasureCoordinator: trusted worker composition for exactly one stage, session_revocation. It verifies the auth adapter's disabled state, zero remaining sessions and evidence prefix before completing the ledger stage. Unknown owners and unverifiable results are blocked; exceptions are recorded with a bounded generic reason. A completed stage replay returns its existing evidence without rerunning the adapter.
+- core.account_erasure_coordinator.AccountErasureCoordinator: trusted worker composition for the first two stages only. The session-revocation adapter verifies local sign-in disablement, zero remaining local sessions and a stable audit evidence reference. The active-work adapter writes a durable owner fence into the conversation store, rejects new generation leases, prevents existing lease renewal, and waits until every existing generation lease is released before completing the stage. Existing lease expiry is not treated as proof that a worker stopped.
+- core.conversation_store.ConversationStore: durable owner work-fence tombstone. The fence is idempotent for the same erasure request, conflicts with a different request, and is checked atomically during generation lease acquisition and renewal. A worker already holding a lease is not assumed stopped merely because the fence was written.
 
-The coordinator does not expose an HTTP endpoint, accept a worker identity from the caller, start a background worker, or iterate over later stages. Active-work, conversation, memory, learning, Knowledge Core, credential, key, export, log, backup and replica stages remain unimplemented and unregistered. A crash after local revocation but before ledger completion requires supervisor-fenced recovery; lease expiry alone does not permit retry.
+The coordinator does not expose an HTTP endpoint, accept a worker identity from the caller, or start a background worker. Conversation deletion, memory, learning, Knowledge Core, credentials, keys, exports, logs, backups and replicas remain unimplemented and unregistered. If a generation is still active, the stage reports a draining state and remains retryable; a trusted supervisor must resolve abandoned/stale leases rather than relying on lease expiry alone.
 
 ## Remaining implementation blockers
 
 - Authenticated request/status API and live-account reauthorization.
-- Trusted process supervisor / worker-fence adapter and crash-recovery composition.
+- Trusted process supervisor / worker-fence adapter for abandoned generation leases and crash-recovery composition.
 - Active-work fence, then conversation, memory, learning, Knowledge Core, credential, key, export, log, backup and replica adapters.
 - Account-wide deletion tombstones, backup expiry, restore-time replay, signed completion receipts and privacy/security review.
 - Production activation. The feature must remain unreachable from user-facing account deletion until these controls exist.

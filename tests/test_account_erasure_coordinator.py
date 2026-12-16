@@ -9,6 +9,7 @@ from core.account_erasure_coordinator import (
     SESSION_REVOCATION_ADAPTER_VERSION,
 )
 from core.account_erasure_ledger import AccountErasureLedger, ERASURE_STAGES, ErasureConflict
+from core.conversation_store import ConversationConflict, ConversationStore
 from core.auth import BuiltInAuthService
 
 
@@ -109,6 +110,58 @@ class AccountErasureCoordinatorTests(unittest.TestCase):
         self.assertEqual(stage["status"], "failed")
         self.assertEqual(stage["reason_code"], "auth_adapter_error")
         self.assertNotIn("sensitive-provider-detail", str(stage))
+
+    def test_active_work_fence_blocks_new_leases_and_waits_for_existing_lease(self):
+        self.coordinator.run_session_revocation_stage(
+            owner_id=self.owner.user_id, request_id=self.request["request_id"],
+        )
+        store = ConversationStore(str(Path(self.tempdir.name) / "conversations.sqlite3"))
+        conversation = store.create_conversation(owner_id=self.owner.user_id)
+        cid = conversation["conversation_id"]
+        store.acquire_generation_lease(
+            owner_id=self.owner.user_id, conversation_id=cid,
+            lease_token="existing-generation-lease", ttl_seconds=120,
+        )
+        coordinator = AccountErasureCoordinator(
+            self.ledger, self.auth, worker_id="trusted-erasure-worker",
+            conversation_store=store,
+        )
+        draining = coordinator.run_active_work_fence_stage(
+            owner_id=self.owner.user_id, request_id=self.request["request_id"],
+        )
+        self.assertEqual(draining["status"], "draining")
+        self.assertEqual(draining["active_generation_leases"], 1)
+        self.assertTrue(draining["new_work_blocked"])
+        self.assertTrue(store.is_owner_work_fenced(owner_id=self.owner.user_id))
+        with self.assertRaises(ConversationConflict):
+            store.acquire_generation_lease(
+                owner_id=self.owner.user_id, conversation_id=cid,
+                lease_token="new-generation-lease", ttl_seconds=120,
+            )
+        self.assertIsNone(store.renew_generation_lease(
+            owner_id=self.owner.user_id, conversation_id=cid,
+            lease_token="existing-generation-lease", ttl_seconds=120,
+        ))
+        self.assertTrue(store.release_generation_lease(
+            owner_id=self.owner.user_id, conversation_id=cid,
+            lease_token="existing-generation-lease",
+        ))
+        completed = coordinator.run_active_work_fence_stage(
+            owner_id=self.owner.user_id, request_id=self.request["request_id"],
+        )
+        self.assertEqual(completed["status"], "completed")
+        self.assertTrue(completed["new_work_blocked"])
+        state = self.ledger.get_request(
+            owner_id=self.owner.user_id, request_id=self.request["request_id"],
+        )
+        self.assertEqual(state["stages"][1]["status"], "completed")
+        self.assertEqual(state["stages"][2]["status"], "pending")
+
+    def test_active_work_fence_requires_conversation_store_adapter(self):
+        with self.assertRaisesRegex(RuntimeError, "conversation_store_adapter_unavailable"):
+            self.coordinator.run_active_work_fence_stage(
+                owner_id=self.owner.user_id, request_id=self.request["request_id"],
+            )
 
     def test_only_session_revocation_is_executable(self):
         with self.assertRaises(ErasureConflict):
