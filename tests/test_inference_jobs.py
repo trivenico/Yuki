@@ -71,6 +71,25 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
             )
         self.assertEqual(self.jobs.get_job("owner", self.job.job_id).status, "cancelled")
 
+    def test_revoking_device_cancels_queued_and_leased_jobs_atomically(self):
+        queued = self.jobs.create_job(
+            "owner", model_id="local/model",
+            device_id=self.device.device.device_id, input_text="queued",
+        )
+        claimed = self.jobs.claim_next(self.device.token)
+        self.assertEqual(claimed.job_id, self.job.job_id)
+        self.assertTrue(self.pairing.revoke_device("owner", self.device.device.device_id))
+
+        self.assertEqual(self.jobs.get_job("owner", self.job.job_id).status, "cancelled")
+        self.assertEqual(self.jobs.get_job("owner", queued.job_id).status, "cancelled")
+        with self.assertRaises(PermissionError):
+            self.jobs.claim_next(self.device.token)
+        with self.assertRaises(PermissionError):
+            self.jobs.complete_job(
+                self.device.token, self.job.job_id,
+                lease_token=claimed.lease_token, result_text="late result",
+            )
+
     def test_wrong_lease_token_cannot_complete_job(self):
         claimed = self.jobs.claim_next(self.device.token)
         with self.assertRaisesRegex(ValueError, "not_owned"):
