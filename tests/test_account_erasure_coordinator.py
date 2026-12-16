@@ -168,6 +168,97 @@ class AccountErasureCoordinatorTests(unittest.TestCase):
         self.assertEqual(state["stages"][1]["status"], "completed")
         self.assertEqual(state["stages"][2]["status"], "pending")
 
+    def test_conversations_stage_deletes_only_fenced_owner_data_and_is_idempotent(self):
+        self.coordinator.run_session_revocation_stage(
+            owner_id=self.owner.user_id, request_id=self.request["request_id"],
+        )
+        store = ConversationStore(str(Path(self.tempdir.name) / "conversations.sqlite3"))
+        first = store.create_conversation(owner_id=self.owner.user_id)
+        second = store.create_conversation(owner_id=self.owner.user_id)
+        foreign = store.create_conversation(owner_id="another-owner")
+        store.append_message(
+            owner_id=self.owner.user_id, conversation_id=first["conversation_id"],
+            role="user", content="owner private message", idempotency_key="owner-message",
+        )
+        store.append_message(
+            owner_id=self.owner.user_id, conversation_id=second["conversation_id"],
+            role="user", content="second private message", idempotency_key="owner-message-2",
+        )
+        store.append_message(
+            owner_id="another-owner", conversation_id=foreign["conversation_id"],
+            role="user", content="foreign message", idempotency_key="foreign-message",
+        )
+        coordinator = AccountErasureCoordinator(
+            self.ledger, self.auth, worker_id="trusted-erasure-worker",
+            conversation_store=store,
+        )
+        fenced = coordinator.run_active_work_fence_stage(
+            owner_id=self.owner.user_id, request_id=self.request["request_id"],
+        )
+        self.assertEqual(fenced["status"], "completed")
+        result = coordinator.run_conversations_stage(
+            owner_id=self.owner.user_id, request_id=self.request["request_id"],
+        )
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(result["conversations_deleted"], 2)
+        self.assertEqual(result["messages_deleted"], 2)
+        self.assertEqual(store.list_conversations(owner_id=self.owner.user_id), [])
+        self.assertEqual(len(store.list_conversations(owner_id="another-owner")), 1)
+        foreign_messages = store.list_messages(
+            owner_id="another-owner", conversation_id=foreign["conversation_id"],
+        )
+        self.assertEqual(len(foreign_messages), 1)
+        self.assertEqual(foreign_messages[0]["content"], "foreign message")
+        replay = coordinator.run_conversations_stage(
+            owner_id=self.owner.user_id, request_id=self.request["request_id"],
+        )
+        self.assertTrue(replay["idempotent_replay"])
+        self.assertEqual(replay["evidence_ref"], result["evidence_ref"])
+        state = self.ledger.get_request(
+            owner_id=self.owner.user_id, request_id=self.request["request_id"],
+        )
+        self.assertEqual(state["stages"][2]["status"], "completed")
+        self.assertEqual(state["stages"][3]["status"], "pending")
+
+    def test_fence_and_bulk_delete_detect_lease_with_mismatched_owner_column(self):
+        store = ConversationStore(str(Path(self.tempdir.name) / "conversations.sqlite3"))
+        conversation = store.create_conversation(owner_id=self.owner.user_id)
+        store.acquire_generation_lease(
+            owner_id=self.owner.user_id,
+            conversation_id=conversation["conversation_id"],
+            lease_token="integrity-mismatch-lease",
+        )
+        store.fence_owner_work(
+            owner_id=self.owner.user_id, request_id=self.request["request_id"],
+        )
+        with store._connect() as db:
+            db.execute(
+                "UPDATE conversation_generation_leases SET owner_id=? WHERE conversation_id=?",
+                ("another-owner", conversation["conversation_id"]),
+            )
+        fence = store.fence_owner_work(
+            owner_id=self.owner.user_id, request_id=self.request["request_id"],
+        )
+        self.assertEqual(fence["active_generation_leases"], 1)
+        with self.assertRaisesRegex(ConversationConflict, "owner_generation_work_not_drained"):
+            store.delete_all_owner_conversations(
+                owner_id=self.owner.user_id, request_id=self.request["request_id"],
+            )
+        self.assertIsNotNone(store.get_conversation(
+            owner_id=self.owner.user_id, conversation_id=conversation["conversation_id"],
+        ))
+
+    def test_conversations_stage_cannot_run_before_prior_stages(self):
+        store = ConversationStore(str(Path(self.tempdir.name) / "conversations.sqlite3"))
+        coordinator = AccountErasureCoordinator(
+            self.ledger, self.auth, worker_id="trusted-erasure-worker",
+            conversation_store=store,
+        )
+        with self.assertRaises(ErasureConflict):
+            coordinator.run_conversations_stage(
+                owner_id=self.owner.user_id, request_id=self.request["request_id"],
+            )
+
     def test_active_work_fence_requires_conversation_store_adapter(self):
         with self.assertRaisesRegex(RuntimeError, "conversation_store_adapter_unavailable"):
             self.coordinator.run_active_work_fence_stage(

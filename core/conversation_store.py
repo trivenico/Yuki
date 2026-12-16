@@ -350,12 +350,15 @@ class ConversationStore:
                     (owner, request, self._now()),
                 )
                 active_leases = db.execute(
-                    "SELECT COUNT(*) AS count FROM conversation_generation_leases WHERE owner_id=?",
+                    """SELECT COUNT(*) AS count FROM conversation_generation_leases l
+                       JOIN conversations c ON c.conversation_id=l.conversation_id
+                       WHERE c.owner_id=?""",
                     (owner,),
                 ).fetchone()["count"]
                 active_runs = db.execute(
-                    """SELECT COUNT(*) AS count FROM conversation_generation_runs
-                       WHERE owner_id=? AND status='running'""",
+                    """SELECT COUNT(*) AS count FROM conversation_generation_runs g
+                       JOIN conversations c ON c.conversation_id=g.conversation_id
+                       WHERE c.owner_id=? AND g.status='running'""",
                     (owner,),
                 ).fetchone()["count"]
                 db.commit()
@@ -545,6 +548,84 @@ class ConversationStore:
             "status": row["status"], "checkpoint": json.loads(row["checkpoint"]),
             "started_at": row["started_at"], "updated_at": row["updated_at"],
         } for row in rows]
+
+    def delete_all_owner_conversations(self, *, owner_id: str, request_id: str) -> dict[str, Any]:
+        """Delete one fenced owner's complete conversation dataset transactionally.
+
+        The durable owner fence and absence of active leases/runs are rechecked
+        under the same immediate transaction as deletion. The fence tombstone
+        itself is retained so this owner cannot resume writing conversation data.
+        """
+        owner = self._owner(owner_id)
+        if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 100:
+            raise ValueError("request_id must be non-empty text of at most 100 characters.")
+        request = request_id.strip()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                fence = db.execute(
+                    "SELECT request_id FROM owner_work_fences WHERE owner_id=?", (owner,)
+                ).fetchone()
+                if fence is None or fence["request_id"] != request:
+                    raise ConversationConflict("matching_owner_work_fence_required.")
+                leases = db.execute(
+                    """SELECT COUNT(*) AS count FROM conversation_generation_leases l
+                       JOIN conversations c ON c.conversation_id=l.conversation_id
+                       WHERE c.owner_id=?""",
+                    (owner,),
+                ).fetchone()["count"]
+                runs = db.execute(
+                    """SELECT COUNT(*) AS count FROM conversation_generation_runs g
+                       JOIN conversations c ON c.conversation_id=g.conversation_id
+                       WHERE c.owner_id=? AND g.status='running'""",
+                    (owner,),
+                ).fetchone()["count"]
+                if leases or runs:
+                    raise ConversationConflict("owner_generation_work_not_drained.")
+                conversations = db.execute(
+                    "SELECT COUNT(*) AS count FROM conversations WHERE owner_id=?", (owner,)
+                ).fetchone()["count"]
+                messages = db.execute(
+                    """SELECT COUNT(*) AS count FROM conversation_messages m
+                       JOIN conversations c ON c.conversation_id=m.conversation_id
+                       WHERE c.owner_id=?""",
+                    (owner,),
+                ).fetchone()["count"]
+                db.execute("DELETE FROM conversations WHERE owner_id=?", (owner,))
+                remaining_conversations = db.execute(
+                    "SELECT COUNT(*) AS count FROM conversations WHERE owner_id=?", (owner,)
+                ).fetchone()["count"]
+                remaining_messages = db.execute(
+                    """SELECT COUNT(*) AS count FROM conversation_messages m
+                       JOIN conversations c ON c.conversation_id=m.conversation_id
+                       WHERE c.owner_id=?""",
+                    (owner,),
+                ).fetchone()["count"]
+                remaining_leases = db.execute(
+                    "SELECT COUNT(*) AS count FROM conversation_generation_leases WHERE owner_id=?",
+                    (owner,),
+                ).fetchone()["count"]
+                remaining_runs = db.execute(
+                    "SELECT COUNT(*) AS count FROM conversation_generation_runs WHERE owner_id=?",
+                    (owner,),
+                ).fetchone()["count"]
+                if any((remaining_conversations, remaining_messages, remaining_leases, remaining_runs)):
+                    raise ConversationConflict("owner_conversation_erasure_verification_failed.")
+                db.commit()
+                return {
+                    "owner_id": owner,
+                    "request_id": request,
+                    "conversations_deleted": conversations,
+                    "messages_deleted": messages,
+                    "remaining_conversations": remaining_conversations,
+                    "remaining_messages": remaining_messages,
+                    "remaining_generation_leases": remaining_leases,
+                    "remaining_generation_runs": remaining_runs,
+                    "evidence_ref": "conversation-erasure:" + request,
+                }
+            except Exception:
+                db.rollback()
+                raise
 
     def archive_conversation(self, *, owner_id: str, conversation_id: str) -> dict[str, Any]:
         owner = self._owner(owner_id)

@@ -12,6 +12,7 @@ from core.conversation_store import ConversationConflict, ConversationStore
 
 SESSION_REVOCATION_ADAPTER_VERSION = "builtin-auth-session-revocation-v1"
 ACTIVE_WORK_FENCE_ADAPTER_VERSION = "conversation-store-owner-work-fence-v1"
+CONVERSATION_ERASURE_ADAPTER_VERSION = "conversation-store-owner-erasure-v1"
 _SESSION_EVIDENCE_PREFIX = "auth-session-revocation:"
 
 
@@ -202,4 +203,95 @@ class AccountErasureCoordinator:
             "status": "completed", "request_status": completed["request_status"],
             "evidence_ref": evidence_ref, "new_work_blocked": True,
             "idempotent_replay": False,
+        }
+
+    def run_conversations_stage(self, *, owner_id: str, request_id: str) -> dict:
+        """Delete all conversation data only after the durable work fence is complete."""
+        if self.conversation_store is None:
+            raise RuntimeError("conversation_store_adapter_unavailable")
+        stage_name = ERASURE_STAGES[2]
+        request = self.ledger.get_request(owner_id=owner_id, request_id=request_id)
+        stage = next(item for item in request["stages"] if item["stage_name"] == stage_name)
+        if stage["status"] == "completed":
+            return {
+                "request_id": request_id, "stage_name": stage_name,
+                "status": "completed", "evidence_ref": stage["evidence_ref"],
+                "idempotent_replay": True,
+            }
+        if stage["status"] == "blocked":
+            return {
+                "request_id": request_id, "stage_name": stage_name,
+                "status": "blocked", "reason_code": stage["reason_code"],
+            }
+
+        claim = self.ledger.claim_stage(
+            owner_id=owner_id, request_id=request_id,
+            stage_name=stage_name, worker_id=self.worker_id,
+        )
+        try:
+            outcome = self.conversation_store.delete_all_owner_conversations(
+                owner_id=owner_id, request_id=request_id,
+            )
+        except ConversationConflict as exc:
+            message = str(exc)
+            blocked = "not_drained" not in message
+            reason = (
+                "conversation_generation_work_not_drained"
+                if not blocked else "conversation_erasure_fence_or_verification_conflict"
+            )
+            self.ledger.fail_stage(
+                owner_id=owner_id, request_id=request_id, stage_name=stage_name,
+                worker_id=self.worker_id, lease_token=claim["lease_token"],
+                reason_code=reason, blocked=blocked,
+            )
+            return {
+                "request_id": request_id, "stage_name": stage_name,
+                "status": "blocked" if blocked else "draining",
+                "reason_code": reason,
+            }
+        except Exception:
+            self.ledger.fail_stage(
+                owner_id=owner_id, request_id=request_id, stage_name=stage_name,
+                worker_id=self.worker_id, lease_token=claim["lease_token"],
+                reason_code="conversation_erasure_adapter_error",
+            )
+            raise
+
+        counts = (
+            outcome.get("conversations_deleted"),
+            outcome.get("messages_deleted"),
+            outcome.get("remaining_conversations"),
+            outcome.get("remaining_messages"),
+            outcome.get("remaining_generation_leases"),
+            outcome.get("remaining_generation_runs"),
+        )
+        evidence_ref = outcome.get("evidence_ref")
+        if (
+            any(type(value) is not int or value < 0 for value in counts)
+            or any(value != 0 for value in counts[2:])
+            or not isinstance(evidence_ref, str)
+            or not evidence_ref.startswith("conversation-erasure:")
+            or len(evidence_ref) > 500
+        ):
+            self.ledger.fail_stage(
+                owner_id=owner_id, request_id=request_id, stage_name=stage_name,
+                worker_id=self.worker_id, lease_token=claim["lease_token"],
+                reason_code="conversation_erasure_unverified", blocked=True,
+            )
+            return {
+                "request_id": request_id, "stage_name": stage_name,
+                "status": "blocked", "reason_code": "conversation_erasure_unverified",
+            }
+
+        completed = self.ledger.complete_stage(
+            owner_id=owner_id, request_id=request_id, stage_name=stage_name,
+            worker_id=self.worker_id, lease_token=claim["lease_token"],
+            adapter_version=CONVERSATION_ERASURE_ADAPTER_VERSION,
+            evidence_ref=evidence_ref,
+        )
+        return {
+            "request_id": request_id, "stage_name": stage_name,
+            "status": "completed", "request_status": completed["request_status"],
+            "conversations_deleted": counts[0], "messages_deleted": counts[1],
+            "evidence_ref": evidence_ref, "idempotent_replay": False,
         }
