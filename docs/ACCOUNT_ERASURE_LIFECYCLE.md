@@ -40,7 +40,7 @@ An account-erasure request must be authenticated, re-authorized against the live
 9. **Retention exceptions:** legal holds and security/audit retention must be represented as explicit policy outcomes and disclosed; they must not be silently labelled erased.
 10. **Least privilege:** each adapter receives only its subsystem-scoped deletion capability. The coordinator itself must not receive unrestricted filesystem or cloud credentials.
 
-## Implemented milestone: durable ledger and five local stages
+## Implemented milestone: durable ledger and seven local stages
 
 The account-erasure branch includes:
 
