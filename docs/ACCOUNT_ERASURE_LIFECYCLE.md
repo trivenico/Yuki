@@ -158,3 +158,19 @@ or local backup UI cloud-backed. Desktop account erasure/backup remains blocked
 until a separately authenticated cloud session and control-plane client are
 composed; never point the desktop at a second local ledger and treat it as the
 cloud account's source of truth.
+
+
+### Destination write-fence lifetime verification
+
+A destination is not considered inventoried merely because a write-freeze receipt
+was valid when its scan began. The artifact registry now requires two distinct
+trusted checks: the initial `destination_fence_verifier` validates the supplied
+fence evidence, and `destination_fence_status_verifier` re-checks the persisted
+fence-evidence digest against the live provider state every time a summary is
+computed. The status verifier receives owner, erasure request, destination,
+category and the evidence digest; it must return the literal boolean `True`.
+Exceptions, timeouts, missing fences and provider unavailability fail closed and
+leave that destination incomplete. Provider adapters must keep the destination
+write freeze in force until the erasure workflow is conclusively finalized;
+the registry does not acquire, renew or release provider locks itself. A provider
+that cannot prove a still-active freeze cannot satisfy final verification.
