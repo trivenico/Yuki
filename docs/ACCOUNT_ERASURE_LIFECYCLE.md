@@ -57,6 +57,7 @@ The existing account-erasure branch now includes `core.account_erasure_ledger.Ac
 Implemented ledger behavior:
 
 - Creates owner-bound requests with a unique per-owner idempotency key and freezes the actor and policy-version snapshot.
+- Adds `BuiltInAuthService.revoke_all_sessions(owner_id)` as the first narrow local-store primitive: it revokes every unrevoked local session for that account, verifies zero unrevoked session rows remain, is idempotent, and leaves other owners' sessions untouched. It does not revoke external identity-provider sessions, device credentials or OAuth grants.
 - Persists the ordered mandatory stages from session revocation through final verification.
 - Allows a worker to claim only the next stage after all prior stages are completed.
 - Requires the current worker identity, lease token, adapter version and a non-secret evidence reference to complete a stage.
@@ -68,7 +69,7 @@ Not implemented by this milestone:
 
 - Authenticated request/status API or live-account reauthorization.
 - Trusted process supervisor / worker-fence adapter; the callback is an explicit trust boundary and is not yet composed.
-- Session, active-work, conversation, memory, learning, Knowledge Core, credential, key, export, log, backup or replica deletion adapters.
+- Active-work, conversation, memory, learning, Knowledge Core, credential, key, export, log, backup or replica deletion adapters. The local authentication service now exposes a session-revocation primitive, but it is not yet wired to an account-erasure stage adapter or API.
 - Account-wide deletion tombstones, backup expiry, restore-time replay, signed completion receipts or privacy/security review.
 - Production activation. The ledger must remain unreachable from user-facing account deletion until these controls exist.
 
