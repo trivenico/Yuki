@@ -151,6 +151,27 @@ class OAuthCredentialVaultTests(unittest.TestCase):
         self.assertEqual(len(self.vault.list_accounts(owner_id="owner-b")), 1)
         self.assertEqual(self.vault.delete_owner(owner_id="owner-a"), 0)
 
+    def test_delete_owner_rolls_back_when_sqlite_rejects_deletion(self):
+        self.store(owner="owner-a", account="acct-1")
+        self.store(owner="owner-a", account="acct-2")
+        self.store(owner="owner-b", account="acct-1")
+        with self.vault._connect() as db:
+            db.execute("""
+                CREATE TRIGGER reject_owner_a_erasure
+                BEFORE DELETE ON oauth_credentials
+                WHEN OLD.owner_id = 'owner-a'
+                BEGIN
+                    SELECT RAISE(ABORT, 'simulated erasure failure');
+                END
+            """)
+
+        import sqlite3
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.vault.delete_owner(owner_id="owner-a")
+
+        self.assertEqual(len(self.vault.list_accounts(owner_id="owner-a")), 2)
+        self.assertEqual(len(self.vault.list_accounts(owner_id="owner-b")), 1)
+
     def test_disconnect_deletes_credentials_and_is_idempotent(self):
         self.store()
         self.assertTrue(self.vault.disconnect(owner_id="owner-a", provider_id="upwork", account_id="acct-1"))
