@@ -16,7 +16,7 @@ from typing import Any, Mapping
 from providers.model_manifest import canonical_manifest_bytes
 
 _HEX_SHA256 = re.compile(r"^[a-f0-9]{64}$")
-_TOKEN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
+_TOKEN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_./:-]{0,127}$")
 _ATTESTATION_FIELDS = {
     "schema_version",
     "algorithm",
