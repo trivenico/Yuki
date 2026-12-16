@@ -1,0 +1,114 @@
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+
+from evaluation.candidate_registry import EvaluationCandidateRegistry
+from evaluation.service import RegisteredCandidateAdapterResolver, TrustedEvaluationAdapter
+
+
+class EvaluationCandidateRegistryTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.path = Path(self.temp.name) / "candidates.sqlite3"
+        self.registry = EvaluationCandidateRegistry(self.path)
+        self.digest = "a" * 64
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def _register(self, owner="owner-a", candidate="candidate-v1", **overrides):
+        values = {
+            "owner_id": owner,
+            "candidate_id": candidate,
+            "provider_id": "local-provider",
+            "model_id": "model-7b-q4",
+            "artifact_digest": self.digest,
+        }
+        values.update(overrides)
+        return self.registry.register(**values)
+
+    def test_registration_is_immutable_idempotent_and_restart_durable(self):
+        first = self._register()
+        repeated = self._register()
+        self.assertEqual(first, repeated)
+        reopened = EvaluationCandidateRegistry(self.path)
+        self.assertEqual(reopened.get(owner_id="owner-a", candidate_id="candidate-v1"), first)
+        with self.assertRaisesRegex(ValueError, "immutable"):
+            self._register(model_id="different-model")
+
+    def test_candidate_identity_is_owner_scoped(self):
+        self._register()
+        with self.assertRaises(KeyError):
+            self.registry.get(owner_id="owner-b", candidate_id="candidate-v1")
+        other = self._register(owner="owner-b")
+        self.assertEqual(other.owner_id, "owner-b")
+
+    def test_revocation_is_durable_and_cannot_be_reversed(self):
+        self._register()
+        revoked = self.registry.revoke(owner_id="owner-a", candidate_id="candidate-v1")
+        self.assertEqual(revoked.state, "revoked")
+        with self.assertRaises(KeyError):
+            self.registry.get(owner_id="owner-a", candidate_id="candidate-v1")
+        reopened = EvaluationCandidateRegistry(self.path)
+        self.assertEqual(
+            reopened.get(owner_id="owner-a", candidate_id="candidate-v1", include_revoked=True).state,
+            "revoked",
+        )
+        with self.assertRaisesRegex(ValueError, "revoked"):
+            self._register()
+
+    def test_artifact_digest_and_candidate_id_are_validated(self):
+        with self.assertRaisesRegex(ValueError, "SHA-256"):
+            self._register(artifact_digest="not-a-digest")
+        with self.assertRaisesRegex(ValueError, "identifier"):
+            self._register(candidate="../model")
+
+    def test_persisted_record_tampering_fails_closed(self):
+        record = self._register()
+        with sqlite3.connect(self.path) as db:
+            db.execute(
+                "UPDATE evaluation_candidates SET model_id=? WHERE owner_id=? AND candidate_id=?",
+                ("tampered", record.owner_id, record.candidate_id),
+            )
+        with self.assertRaisesRegex(RuntimeError, "integrity"):
+            self.registry.get(owner_id="owner-a", candidate_id="candidate-v1")
+
+    def test_adapter_resolver_binds_metadata_and_rejects_identity_mismatch(self):
+        self._register()
+        adapter = TrustedEvaluationAdapter(
+            "local-provider", "model-7b-q4",
+            lambda prompt, *, timeout_seconds: "bounded",
+        )
+        resolver = RegisteredCandidateAdapterResolver(
+            self.registry, lambda candidate: adapter,
+        )
+        self.assertIs(resolver("owner-a", "candidate-v1"), adapter)
+        mismatch = RegisteredCandidateAdapterResolver(
+            self.registry,
+            lambda candidate: TrustedEvaluationAdapter(
+                "cloud-provider", candidate.model_id,
+                lambda prompt, *, timeout_seconds: "wrong",
+            ),
+        )
+        with self.assertRaisesRegex(ValueError, "identity"):
+            mismatch("owner-a", "candidate-v1")
+
+    def test_adapter_resolver_cannot_use_revoked_or_other_owner_candidate(self):
+        self._register()
+        resolver = RegisteredCandidateAdapterResolver(
+            self.registry,
+            lambda candidate: TrustedEvaluationAdapter(
+                candidate.provider_id, candidate.model_id,
+                lambda prompt, *, timeout_seconds: "ok",
+            ),
+        )
+        with self.assertRaises(KeyError):
+            resolver("owner-b", "candidate-v1")
+        self.registry.revoke(owner_id="owner-a", candidate_id="candidate-v1")
+        with self.assertRaises(KeyError):
+            resolver("owner-a", "candidate-v1")
+
+
+if __name__ == "__main__":
+    unittest.main()
