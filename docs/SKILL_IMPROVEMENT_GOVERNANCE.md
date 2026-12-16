@@ -1,0 +1,59 @@
+# Skill improvement proposal governance
+
+## Purpose
+
+Yuki may learn which strategies work and may prepare a proposed skill revision,
+but it must not silently edit, install, register, or execute modified skill code.
+The proposal ledger is a metadata-only governance boundary between observed
+improvement opportunities and the existing trusted skill approval workflow.
+
+## Proposal contract
+
+Each proposal records:
+
+- owner and author identities;
+- skill name and positive, owner/skill-unique version;
+- exact base manifest SHA-256 and proposed artifact SHA-256;
+- a bounded rationale category;
+- one to twenty evidence records containing only an evidence kind and SHA-256;
+- lifecycle state and independent reviewer identity;
+- a digest of the review evidence.
+
+Raw source code, prompts, task results, conversation content, secrets, and
+arbitrary evidence URLs are not stored. The proposed artifact must be held and
+evaluated by a separate trusted pipeline; a digest in this ledger is not proof
+that tests ran or that the artifact is safe.
+
+## Lifecycle
+
+`pending_review` -> `approved` or `rejected`; an approved proposal may later
+be marked `rolled_back` with a rollback evidence digest.
+
+- The author cannot review their own proposal.
+- Reviews bind to the exact proposed artifact digest.
+- Audit events are append-only and protected by SQLite triggers.
+- All reads and mutations are owner-scoped.
+- Versions are unique per owner and skill.
+- Every mutation uses a SQLite transaction and private database path.
+
+## Important security boundary
+
+An approved proposal is **not** an installed skill and is **not** an execution
+permission. This module does not import candidate code, modify a skill
+manifest, register a skill, or change the active registry. The existing
+`SkillApprovalStore` and `ApprovedSkillRuntime` remain separate controls:
+a future promotion service must re-read the artifact, verify the exact digest,
+run isolated tests and security checks, require an authorized operator to
+approve the manifest, and preserve rollback evidence before any registration.
+
+The ledger records actor identities but does not authenticate them. Production
+API/CLI composition must supply authenticated owner identity and enforce
+reviewer/operator roles before calling mutation methods. It must not expose
+these methods directly to an untrusted model planner.
+
+## Validation
+
+The proposal safety workflow runs the focused tests on Linux and Windows with
+Python 3.11 and 3.12. Passing that workflow validates the ledger tests only;
+it does not establish that a proposed skill is safe, activated, or production
+ready.
