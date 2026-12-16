@@ -21,6 +21,8 @@ on:
       - "tests/test_skill_proposals_api.py"
   push:
     paths:
+      - "core/skill_artifact_store.py"
+      - "tests/test_skill_artifact_store.py"
       - "core/skill_improvement_proposals.py"
       - "core/skill_proposal_evidence.py"
       - "tests/test_skill_proposal_promotion_gate.py"
