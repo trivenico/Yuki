@@ -282,6 +282,7 @@ class OwnerLearningService:
                     ".lifecycle", ".lifecycle.lock",
                     "experiences.json", "experiences.json.lock",
                     "preferences.json", "preferences.json.lock",
+                    ".erased.json.lock",
                 }
                 for child in namespace.iterdir():
                     if child.name not in allowed:
