@@ -6,7 +6,6 @@ register, install, import, execute, or activate any skill artifact.
 from __future__ import annotations
 
 import hashlib
-from pathlib import Path
 from typing import Any
 
 from core.skill_improvement_proposals import SkillImprovementProposalStore
