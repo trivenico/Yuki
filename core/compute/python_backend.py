@@ -9,6 +9,7 @@ from core.compute.backend import SimilarityResult
 
 _MAX_DIMENSIONS = 65_536
 _MAX_CANDIDATES = 100_000
+_MAX_TOTAL_VECTOR_VALUES = 500_000
 _MAX_TOP_K = 10_000
 
 
@@ -40,6 +41,8 @@ class PythonSimilarityBackend:
             return []
         if len(query_values) > _MAX_DIMENSIONS:
             raise ValueError("vector_dimension_exceeded")
+        if len(candidates) * len(query_values) > _MAX_TOTAL_VECTOR_VALUES:
+            raise ValueError("total_vector_values_exceeded")
         query_norm = math.hypot(*query_values)
         scored: list[SimilarityResult] = []
         for index, candidate in enumerate(candidates):
