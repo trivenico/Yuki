@@ -159,3 +159,17 @@ The callback is supplied only by trusted host composition, must return exact
 independent second check. In a private single-owner deployment, the host should
 bind this callback to the one configured owner identity and the local/cloud
 service lifecycle; do not expose it as a user-controlled API parameter.
+
+
+## Private single-owner deployment boundary
+
+The canonical local web launcher now constructs `BuiltInAuthService` in
+`single_owner_mode`. Initial administrator bootstrap remains one-time; later
+account creation is rejected inside an immediate SQLite transaction, so two
+concurrent signup attempts cannot race to create a second account. Startup
+checks existing account count and refuses a legacy workspace containing more
+than one account rather than silently selecting an owner. This does not replace
+session authentication or device pairing: enrolled Windows devices remain
+separate device principals, not additional human accounts. Deployments that
+intentionally need multiple human accounts must use a separately reviewed
+composition, not this private launcher.
