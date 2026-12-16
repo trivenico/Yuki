@@ -317,6 +317,28 @@ class ConversationRuntimeTests(unittest.TestCase):
                     oauth_provider_catalog=lambda: [],
                 )
 
+    def test_startup_resources_must_be_uniquely_owned(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            class Service:
+                def start(self):
+                    pass
+                def close(self):
+                    pass
+            service = Service()
+            with self.assertRaisesRegex(ValueError, "must also be owned"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(),
+                    startup_resources=(service,), owned_resources=(),
+                )
+            with self.assertRaisesRegex(ValueError, "must not contain duplicates"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(),
+                    startup_resources=(service, service), owned_resources=(service,),
+                )
+
     def test_asgi_lifespan_starts_opt_in_services_and_stops_them_on_shutdown(self):
         class Service:
             def __init__(self):
