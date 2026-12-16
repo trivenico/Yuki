@@ -124,6 +124,38 @@ class AuthenticatedDeviceCapabilityAPITests(unittest.TestCase):
         finally:
             self.app = previous
 
+    def test_prefix_lookalike_route_is_delegated(self):
+        status, body = self.request("GET", "/v1/device-capabilities-evil")
+        self.assertEqual((status, body["delegated"]), (200, True))
+
+    def test_duplicate_json_keys_and_nonstandard_constants_are_rejected(self):
+        async def raw_request(raw):
+            sent = []
+            consumed = False
+            async def receive():
+                nonlocal consumed
+                if consumed:
+                    return {"type": "http.disconnect"}
+                consumed = True
+                return {"type": "http.request", "body": raw, "more_body": False}
+            async def send(message):
+                sent.append(message)
+            await self.app({
+                "type": "http", "method": "POST", "path": "/v1/device-capabilities",
+                "headers": [(b"authorization", f"Bearer {self.owner.token}".encode())],
+                "query_string": b"",
+            }, receive, send)
+            return sent[0]["status"], json.loads(sent[1]["body"])
+
+        duplicate_status, duplicate = asyncio.run(raw_request(
+            b'{"device_id":"one","device_id":"two","capability":"workspace.read","expires_in_seconds":600}'
+        ))
+        constant_status, constant = asyncio.run(raw_request(
+            b'{"device_id":"one","capability":"workspace.read","expires_in_seconds":NaN}'
+        ))
+        self.assertEqual((duplicate_status, duplicate["error"]), (400, "invalid_request"))
+        self.assertEqual((constant_status, constant["error"]), (400, "invalid_request"))
+
     def test_unrelated_routes_are_delegated(self):
         status, body = self.request("GET", "/healthz")
         self.assertEqual((status, body["delegated"]), (200, True))
