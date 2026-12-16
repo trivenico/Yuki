@@ -82,6 +82,7 @@ def build_hosted_specialist_runtime(
     principal_for_actor=None,
     workload_principal_for_agent=None,
     policy_revision: str | None = None,
+    learning_reconciliation_authorize=None,
 ) -> HostedSpecialistRuntime:
     """Build a fail-closed hosted specialist control plane for API composition.
 
@@ -146,6 +147,7 @@ def build_hosted_specialist_runtime(
         authorize=lambda _actor, _action, _task: False,
         learning_service=learning_service,
         delegation_authority=delegation_authority,
+        learning_reconciliation_authorize=learning_reconciliation_authorize,
     )
 
     def authorize_registry(actor_id: str, action: str, _resource_id: str) -> bool:
