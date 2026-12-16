@@ -140,8 +140,8 @@ class ErasureArtifactRegistry:
         request = _identifier(request_id, "request_id")
         destination = _safe_id(destination_id, "destination_id")
         self._fenced(owner, request)
-        if category not in CATEGORIES or type(required) is not bool:
-            raise ErasureArtifactValidationError("expected_destination_invalid")
+        if category not in CATEGORIES or required is not True:
+            raise ErasureArtifactValidationError("every_erasure_destination_must_be_required")
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
@@ -191,6 +191,13 @@ class ErasureArtifactRegistry:
                     "WHERE owner_id=? AND request_id=? AND destination_id=?",
                     (owner, request, destination),
                 ).fetchone()
+                expected = db.execute(
+                    "SELECT category,required FROM erasure_artifact_expected_destinations "
+                    "WHERE owner_id=? AND request_id=? AND destination_id=?",
+                    (owner, request, destination),
+                ).fetchone()
+                if expected is None or expected["category"] != category or expected["required"] != 1:
+                    raise ErasureArtifactError("destination_not_expected_by_trusted_inventory")
                 if prior and prior["category"] != category:
                     raise ErasureArtifactError("destination_inventory_conflict")
                 db.execute(
@@ -215,8 +222,8 @@ class ErasureArtifactRegistry:
         request = _identifier(request_id, "request_id")
         destination = _identifier(destination_id, "destination_id")
         self._fenced(owner, request)
-        if category not in CATEGORIES or type(required) is not bool:
-            raise ErasureArtifactValidationError("artifact_policy_invalid")
+        if category not in CATEGORIES or required is not True:
+            raise ErasureArtifactValidationError("every_discovered_artifact_must_be_required")
         if retention_until is not None and (
             type(retention_until) not in (int, float) or retention_until < 0
         ):
