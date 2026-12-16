@@ -153,6 +153,17 @@ class MemoryConsentStore:
             state = self._load()
             state[key] = enabled
             atomic_write_json(self.path, state)
+    def delete_owner(self, owner_id: str) -> bool:
+        """Remove the owner's consent record; missing state remains disabled."""
+        key = self._owner_key(owner_id)
+        with self._lock, file_lock(self.path):
+            state = self._load()
+            if key not in state:
+                return False
+            del state[key]
+            atomic_write_json(self.path, state)
+            return True
+
 
 
 class MemoryContextAdapter:
