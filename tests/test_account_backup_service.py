@@ -63,11 +63,12 @@ class AccountBackupServiceTests(unittest.TestCase):
             )
         self.assertFalse((Path(self.temp.name) / "wrong-owner").exists())
 
-    def test_untrusted_owner_override_is_rejected(self):
-        with self.assertRaisesRegex(ValueError, "owner_id_is_bound"):
-            self.service.create_backup(
-                self.source, self.backup, self.passphrase,
-                owner_id="owner-a", owner_id_override="owner-b",
+    def test_untrusted_tombstone_checker_override_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "owner_erasure_check_is_bound"):
+            self.service.restore_backup(
+                self.backup, Path(self.temp.name) / "restore",
+                self.passphrase, owner_id="owner-a",
+                owner_erasure_check=lambda owner: False,
             )
 
 
