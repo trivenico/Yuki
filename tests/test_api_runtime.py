@@ -11,7 +11,6 @@ from automation.specialist_worker_deployment import build_specialist_worker_depl
 from automation.agent_health import AgentHealthStore
 from automation.agent_coordinator import SpecialistAgentCoordinator
 from automation.task_runtime import TaskRuntime
-from automation.worker_process_manager import WorkerProcessManager
 from automation.workflow_store import WorkflowRunStore
 from api.oauth_authorization import AuthenticatedOAuthAuthorizationAPI
 from api.oauth_connections import AuthenticatedOAuthConnectionAPI
@@ -332,7 +331,7 @@ class ConversationRuntimeTests(unittest.TestCase):
     def test_runtime_rejects_specialist_deployment_without_matching_control_plane(self):
         with tempfile.TemporaryDirectory() as directory:
             auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
-            with self.assertRaisesRegex(ValueError, "requires the configured coordinator"):
+            with self.assertRaisesRegex(TypeError, "SpecialistWorkerDeployment"):
                 build_conversation_runtime(
                     {"storage_backend": "sqlite", "workspace": directory},
                     auth_service=auth, agent_loop=_loop(),
