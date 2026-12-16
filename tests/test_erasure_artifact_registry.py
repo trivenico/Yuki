@@ -1,3 +1,4 @@
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -269,6 +270,37 @@ class ErasureArtifactRegistryTests(unittest.TestCase):
                 owner_id="owner-a", request_id="erase-a",
                 destination_id="oci-backup", category="backup",
             )
+
+
+    def test_legacy_destination_table_migrates_writer_fence_digest(self):
+        database = Path(self.temp.name) / "legacy-artifacts.sqlite3"
+        with sqlite3.connect(database) as db:
+            db.execute("""
+                CREATE TABLE erasure_artifact_destinations (
+                    owner_id TEXT NOT NULL,
+                    request_id TEXT NOT NULL,
+                    destination_id TEXT NOT NULL,
+                    category TEXT NOT NULL,
+                    inventory_complete INTEGER NOT NULL,
+                    inventory_evidence_digest TEXT NOT NULL,
+                    updated_at REAL NOT NULL,
+                    PRIMARY KEY(owner_id, request_id, destination_id)
+                )
+            """)
+        ErasureArtifactRegistry(
+            database,
+            work_fence_store=self.fence,
+            inventory_verifier=lambda *args: True,
+            deletion_receipt_verifier=lambda *args: True,
+            destination_fence_verifier=lambda *args: True,
+            destination_fence_status_verifier=lambda *args: True,
+            clock=lambda: 1000,
+        )
+        with sqlite3.connect(database) as db:
+            columns = {row[1] for row in db.execute(
+                "PRAGMA table_info(erasure_artifact_destinations)"
+            )}
+        self.assertIn("writer_fence_evidence_digest", columns)
 
 
     def test_inventory_verification_requires_write_fence_to_remain_active(self):
