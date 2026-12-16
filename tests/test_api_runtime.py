@@ -7,9 +7,11 @@ from api.agents import AuthenticatedAgentRegistryAPI
 from automation.agent_catalog import AgentManifestStore
 from automation.agent_activation import AgentActivationRegistry, TrustedHandlerBinding
 from automation.agent_deployment import AgentDeploymentSupervisor
+from automation.specialist_worker_deployment import build_specialist_worker_deployment
 from automation.agent_health import AgentHealthStore
 from automation.agent_coordinator import SpecialistAgentCoordinator
 from automation.task_runtime import TaskRuntime
+from automation.worker_process_manager import WorkerProcessManager
 from automation.workflow_store import WorkflowRunStore
 from api.oauth_authorization import AuthenticatedOAuthAuthorizationAPI
 from api.oauth_connections import AuthenticatedOAuthConnectionAPI
@@ -243,6 +245,99 @@ class ConversationRuntimeTests(unittest.TestCase):
                 {"type": "lifespan.shutdown.complete"},
             ])
             self.assertTrue(runtime._closed)
+
+
+    def test_runtime_exposes_explicit_specialist_worker_lifecycle_without_autostart(self):
+        class StopEvent:
+            def __init__(self):
+                self.stopped = False
+            def set(self):
+                self.stopped = True
+            def is_set(self):
+                return self.stopped
+            def wait(self, timeout):
+                return self.stopped
+
+        class Handle:
+            def __init__(self, event):
+                self.event = event
+            def is_alive(self):
+                return not self.event.stopped
+            def join(self, timeout):
+                return None
+
+        class Adapter:
+            def __init__(self):
+                self.started = []
+            def create_stop_event(self):
+                return StopEvent()
+            def start(self, target, *, stop_event, worker_id):
+                self.started.append(worker_id)
+                return Handle(stop_event)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            catalog = AgentManifestStore(str(root / "catalog.sqlite"))
+            activation = AgentActivationRegistry(
+                str(root / "activation.sqlite"), catalog,
+                {"research": TrustedHandlerBinding(
+                    lambda value: value, frozenset({"research"}), frozenset(),
+                )},
+            )
+            submitted = catalog.submit(owner_id="owner", manifest={
+                "agent_id": "research", "name": "Research", "version": "1.0.0",
+                "capabilities": ["research"], "action": "emit", "permissions": [],
+            })
+            approved = catalog.review(
+                reviewer_id="admin", agent_id="research", version="1.0.0",
+                expected_digest=submitted["digest"], approve=True,
+            )
+            activation.activate(
+                actor_id="admin", agent_id="research", version="1.0.0",
+                expected_digest=approved["digest"],
+            )
+            task_runtime = TaskRuntime(
+                WorkflowRunStore(str(root / "tasks.sqlite")),
+                authorize=lambda *_args: True,
+            )
+            health = AgentHealthStore(str(root / "health.sqlite"))
+            coordinator = SpecialistAgentCoordinator(
+                task_runtime, str(root / "coordinator.sqlite"), [],
+                authorize=lambda *_args: True,
+            )
+            adapter = Adapter()
+            deployment = build_specialist_worker_deployment(
+                runtime=task_runtime, worker_id="research-worker",
+                service_actor_id="worker", handlers={"research": lambda value: value},
+                activation_registry=activation, agent_health_store=health,
+                process_adapter=adapter,
+            )
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                agent_coordinator=coordinator,
+                agent_manifest_store=catalog,
+                agent_activation_registry=activation,
+                agent_health_store=health,
+                specialist_worker_deployment=deployment,
+            )
+            self.assertEqual(adapter.started, [])
+            self.assertEqual(runtime.specialist_worker_health()["status"], "not_managed")
+            self.assertEqual(runtime.start_specialist_workers()["status"], "running")
+            self.assertEqual(adapter.started, ["research-worker"])
+            self.assertEqual(runtime.stop_specialist_workers()["status"], "stopped")
+            runtime.close()
+
+    def test_runtime_rejects_specialist_deployment_without_matching_control_plane(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            with self.assertRaisesRegex(ValueError, "requires the configured coordinator"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(),
+                    specialist_worker_deployment=object(),
+                )
 
     def test_invalid_dependencies_fail_before_store_creation(self):
         with tempfile.TemporaryDirectory() as directory:
