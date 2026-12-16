@@ -60,6 +60,12 @@ class PythonSimilarityBackendTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "top_k"):
                     self.backend.top_k_cosine([1.0], [[1.0]], k=value)
 
+    def test_rejects_excessive_total_vector_work(self):
+        query = [0.0] * 1000
+        candidates = [[0.0] * 1000 for _ in range(501)]
+        with self.assertRaisesRegex(ValueError, "total_vector_values"):
+            self.backend.top_k_cosine(query, candidates, k=1)
+
     def test_clamps_k_to_candidate_count(self):
         result = self.backend.top_k_cosine([1.0], [[1.0]], k=10)
         self.assertEqual(len(result), 1)
