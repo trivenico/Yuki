@@ -171,6 +171,8 @@ class Ed25519VerifierTests(unittest.TestCase):
             with self.subTest(token=token):
                 with self.assertRaises(WorkloadCredentialError):
                     self.verify(token)
+        self.assertEqual(self.resolver.calls, [])
+        self.assertEqual(self.state.consumed, set())
 
     def test_boolean_timestamp_is_rejected(self):
         claims = dict(self.claims, iat=True, jti="boolean-time")
