@@ -13,6 +13,7 @@ import hashlib
 import re
 import secrets
 import sqlite3
+import time
 from pathlib import Path
 from typing import Any
 
@@ -135,7 +136,7 @@ class InferenceChallengeStore:
     ) -> InferenceChallenge:
         if type(ttl_seconds) is not int or not 1 <= ttl_seconds <= _MAX_TTL_SECONDS:
             raise ValueError("ttl_seconds must be between 1 and 300")
-        issued_at = self._now(__import__("time").time_ns() // 1_000_000_000 if now is None else now)
+        issued_at = self._now(time.time_ns() // 1_000_000_000 if now is None else now)
         identity = self._identity(
             server_id=server_id,
             process_generation=process_generation,
@@ -269,3 +270,50 @@ class InferenceChallengeStore:
                 "WHERE consumed_at IS NULL AND expires_at>=?",
                 (current,),
             ).fetchone()[0])
+
+
+def verify_and_consume_inference_attestation(
+    store: InferenceChallengeStore,
+    challenge: InferenceChallenge,
+    envelope,
+    *,
+    trusted_public_keys,
+    now: int | None = None,
+):
+    """Verify the signed response first, then atomically consume its challenge.
+
+    Signature or identity failures leave the challenge unconsumed so a
+    legitimate response can still be retried before expiry. The challenge's
+    persisted identity is checked again by consume() after signature success.
+    """
+    from providers.inference_attestation import verify_inference_attestation
+
+    if not isinstance(store, InferenceChallengeStore):
+        raise TypeError("store must be an InferenceChallengeStore")
+    if not isinstance(challenge, InferenceChallenge):
+        raise TypeError("challenge must be an issued InferenceChallenge")
+    verified = verify_inference_attestation(
+        envelope,
+        trusted_public_keys=trusted_public_keys,
+        expected_nonce=challenge.nonce,
+        expected_server_id=challenge.server_id,
+        expected_process_generation=challenge.process_generation,
+        expected_candidate_id=challenge.candidate_id,
+        expected_provider_id=challenge.provider_id,
+        expected_model_id=challenge.model_id,
+        expected_manifest_digest=challenge.manifest_digest,
+        expected_artifact_digest=challenge.artifact_digest,
+        now=now,
+    )
+    store.consume(
+        nonce=challenge.nonce,
+        server_id=challenge.server_id,
+        process_generation=challenge.process_generation,
+        candidate_id=challenge.candidate_id,
+        provider_id=challenge.provider_id,
+        model_id=challenge.model_id,
+        manifest_digest=challenge.manifest_digest,
+        artifact_digest=challenge.artifact_digest,
+        now=now,
+    )
+    return verified
