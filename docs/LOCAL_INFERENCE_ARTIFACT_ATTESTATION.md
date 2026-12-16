@@ -1,0 +1,67 @@
+# Local inference artifact attestation
+
+Status: deployment contract; no local inference server attestation protocol is
+implemented by Yuki yet.
+
+## Why this boundary exists
+
+Yuki's current local inference integrations are clients of separately managed
+loopback services. The llama.cpp adapter sends Chat Completions requests to a
+loopback HTTP endpoint. The Unsloth-compatible adapter uses the shared
+OpenAI-compatible client against a loopback endpoint. Ollama uses its local
+HTTP API. These adapters do not open or load model weight files inside Yuki's
+Python process.
+
+Consequently, FileArtifactVerifier can verify a file in Yuki's trusted
+artifact directory, but it cannot prove that a separately managed inference
+server loaded that file. Comparing a configured model name or a server's
+ordinary model-list response is not a cryptographic attestation of loaded weights.
+
+## Required deployment protocol
+
+1. **Immutable artifact identity.** Bind a never-reused candidate ID to
+   provider ID, model ID, and artifact digest. Multi-file bundles need a
+   canonical versioned manifest with sorted normalized relative paths,
+   per-file lengths and SHA-256 digests, no symlinks or duplicate paths, and
+   bounded file count and total bytes.
+2. **Trusted server identity.** Launch the inference server under a trusted
+   deployment supervisor. An unauthenticated loopback response is not
+   sufficient: other local processes can connect to loopback.
+3. **Loaded-object binding.** The server or a loader-integrated sidecar must
+   report the digest of the exact immutable artifact objects it loaded, not
+   a configured path, tag, repository name, or separate metadata file.
+4. **Authenticated attestation.** Sign a versioned attestation containing
+   server identity, candidate ID, provider/model ID, artifact or manifest
+   digest, loader/runtime version, and a fresh Yuki-supplied nonce. Verify
+   against a deployment-pinned public key and reject stale/replayed nonces.
+5. **Lifecycle binding.** Invalidate attestation after server restart, model
+   unload/reload, artifact change, or candidate revocation. Prevent replacement
+   between attestation and inference; immutable content-addressed storage is
+   preferred.
+6. **Fail-closed evaluation.** Require successful attestation for the active
+   candidate before constructing or dispatching inference. Missing, invalid,
+   expired, mismatched, or unavailable attestation fails evaluation. No
+   automatic model fallback.
+7. **Audit and recovery.** Persist bounded identifiers and digest evidence;
+   define restart, revocation, key rotation, incident response, and rollback.
+
+## Explicit non-goals
+
+- Do not treat model names, tags, endpoint /models output, Ollama display
+  metadata, or a path checked before an independent load as proof of weights.
+- Do not expose an unauthenticated public attestation endpoint.
+- Do not let model output, benchmark scores, or attestation grant tools,
+  permissions, autonomy, or deployment authority.
+- Do not silently download weights, execute remote model code, or change the
+  active production model during evaluation.
+
+## Current implementation boundary
+
+Yuki currently provides owner-scoped immutable candidate metadata,
+RegisteredCandidateAdapterResolver, and bounded single-file SHA-256
+verification beneath a trusted local artifact root. It does not yet implement
+canonical multi-file manifests, a trusted inference-server supervisor,
+server-side loaded-object attestation, signature verification, nonce/replay
+protection, or runtime composition that enforces those checks. Local inference
+evaluation must remain disabled in deployments that cannot independently
+establish these properties.
