@@ -24,6 +24,20 @@ arbitrary evidence URLs are not stored. The proposed artifact must be held and
 evaluated by a separate trusted pipeline; a digest in this ledger is not proof
 that tests ran or that the artifact is safe.
 
+## Read-only evidence verification
+
+`SkillProposalEvidenceVerifier` can hash a proposed artifact and bounded
+evidence files beneath an operator-configured evidence root. It rejects
+absolute/traversal paths, symlink components, non-regular files, and files over
+the configured size limits. It returns SHA-256 metadata only; it never parses
+or executes candidate code. The caller must submit the returned digests to the
+proposal ledger and retain the evidence under an access-controlled location.
+
+This helper is not a sandbox or a complete defense against concurrent hostile
+filesystem mutation. Production deployments must use an isolated, immutable
+artifact/evidence staging area with restrictive OS permissions. It does not
+attest that a test report is truthful or that a test was actually executed.
+
 ## Lifecycle
 
 `pending_review` -> `approved` or `rejected`; an approved proposal may later
