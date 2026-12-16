@@ -1055,3 +1055,24 @@ evidence-based analysis and decisions, bounded problem solving, evaluated
 creativity, and measurable human benefit. ASI research remains isolated from
 production authority, requires independent review, and cannot grant additional
 permissions or autonomy based on model-generated claims or benchmark scores.
+
+
+## Owner-scoped conversation deletion — 2026-12-16
+
+- Added an authenticated `DELETE /v1/conversations/{conversation_id}` route.
+  It requires the exact `{"confirm": true}` body and derives ownership only
+  from the authenticated session.
+- Added a service/store deletion path using a single SQLite write transaction.
+  Foreign-key cascades remove messages, generation records and leases belonging
+  to that conversation.
+- Deletion is rejected with a conflict while an unexpired generation lease is
+  held, so active generation is not silently detached from its durable record.
+- Added API regressions for authentication, explicit confirmation, owner
+  isolation, successful deletion and active-generation conflict.
+- This is conversation-level deletion only. It does not delete an account,
+  other conversations, owner memory, learning records, OAuth credentials,
+  encryption keys, exports, snapshots or backups. SQLite WAL files and external
+  backup retention are not represented as erased by this endpoint.
+- GitHub Actions was triggered for commit
+  `bdced482bb15d0bd74503bf6c42748434b72b4b2`; all seven tracked workflows
+  were pending or queued at the first status check. No test pass is claimed.
