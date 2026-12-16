@@ -164,9 +164,12 @@ class AccountErasureCoordinator:
             )
             raise
 
-        active = outcome.get("active_generation_leases")
+        active_leases = outcome.get("active_generation_leases")
+        active_runs = outcome.get("active_generation_runs")
         evidence_ref = outcome.get("evidence_ref")
-        if type(active) is not int or active < 0 or not isinstance(evidence_ref, str):
+        if (type(active_leases) is not int or active_leases < 0
+                or type(active_runs) is not int or active_runs < 0
+                or not isinstance(evidence_ref, str)):
             self.ledger.fail_stage(
                 owner_id=owner_id, request_id=request_id, stage_name=stage_name,
                 worker_id=self.worker_id, lease_token=claim["lease_token"],
@@ -176,7 +179,7 @@ class AccountErasureCoordinator:
                 "request_id": request_id, "stage_name": stage_name,
                 "status": "blocked", "reason_code": "conversation_fence_unverified",
             }
-        if active:
+        if active_leases or active_runs:
             self.ledger.fail_stage(
                 owner_id=owner_id, request_id=request_id, stage_name=stage_name,
                 worker_id=self.worker_id, lease_token=claim["lease_token"],
@@ -184,8 +187,8 @@ class AccountErasureCoordinator:
             )
             return {
                 "request_id": request_id, "stage_name": stage_name,
-                "status": "draining", "active_generation_leases": active,
-                "new_work_blocked": True,
+                "status": "draining", "active_generation_leases": active_leases,
+                "active_generation_runs": active_runs, "new_work_blocked": True,
             }
 
         completed = self.ledger.complete_stage(

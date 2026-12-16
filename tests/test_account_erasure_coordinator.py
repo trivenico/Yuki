@@ -135,6 +135,16 @@ class AccountErasureCoordinatorTests(unittest.TestCase):
         self.assertTrue(draining["new_work_blocked"])
         self.assertTrue(peer_store.is_owner_work_fenced(owner_id=self.owner.user_id))
         with self.assertRaises(ConversationConflict):
+            peer_store.create_conversation(owner_id=self.owner.user_id)
+        with self.assertRaises(ConversationConflict):
+            peer_store.append_message(
+                owner_id=self.owner.user_id, conversation_id=cid, role="user",
+                content="must not be persisted", idempotency_key="late-message",
+                expected_version=0,
+            )
+        with self.assertRaises(ConversationConflict):
+            peer_store.archive_conversation(owner_id=self.owner.user_id, conversation_id=cid)
+        with self.assertRaises(ConversationConflict):
             peer_store.acquire_generation_lease(
                 owner_id=self.owner.user_id, conversation_id=cid,
                 lease_token="new-generation-lease", ttl_seconds=120,
