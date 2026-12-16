@@ -253,5 +253,55 @@ class OAuthCredentialVaultTests(unittest.TestCase):
             self.vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1")
 
 
+    def test_owner_key_inventory_survives_credential_deletion_and_requires_scoped_provider(self):
+        self.store(owner="owner-a", account="acct-1")
+        self.store(owner="owner-b", account="acct-1")
+        self.fence.fence_owner_work(owner_id="owner-a", request_id="erase-a")
+        self.vault.begin_owner_erasure(owner_id="owner-a", request_id="erase-a")
+        self.assertEqual(
+            self.vault.capture_owner_key_references(owner_id="owner-a", request_id="erase-a"),
+            1,
+        )
+        self.vault.delete_owner(owner_id="owner-a", request_id="erase-a")
+        self.vault.complete_owner_erasure(owner_id="owner-a", request_id="erase-a")
+
+        with self.assertRaisesRegex(OAuthCredentialError, "owner_scoped_key_destruction_unavailable"):
+            self.vault.destroy_owner_key_references(owner_id="owner-a", request_id="erase-a")
+        self.assertEqual(len(self.vault.list_accounts(owner_id="owner-b")), 1)
+
+    def test_owner_key_destruction_requires_provider_confirmation(self):
+        class ScopedCipher(TestOnlyCipher):
+            def __init__(self):
+                super().__init__()
+                self.destroyed = set()
+                self.calls = []
+
+            def destroy_owner_key(self, owner_id, key_id, request_id):
+                self.calls.append((owner_id, key_id, request_id))
+                self.destroyed.add((owner_id, key_id, request_id))
+                return True
+
+            def is_owner_key_destroyed(self, owner_id, key_id, request_id):
+                return (owner_id, key_id, request_id) in self.destroyed
+
+        self.store()
+        cipher = ScopedCipher()
+        # Existing ciphertext is test-only; the captured key ID is the cipher's
+        # declared key identifier and the provider API receives the owner scope.
+        vault = SQLiteOAuthCredentialVault(
+            self.path, cipher=cipher, hmac_key=b"h" * 32, clock=lambda: 1000,
+        )
+        vault.bind_owner_work_fence_store(self.fence)
+        self.fence.fence_owner_work(owner_id="owner-a", request_id="erase-a")
+        vault.begin_owner_erasure(owner_id="owner-a", request_id="erase-a")
+        vault.capture_owner_key_references(owner_id="owner-a", request_id="erase-a")
+        vault.delete_owner(owner_id="owner-a", request_id="erase-a")
+        vault.complete_owner_erasure(owner_id="owner-a", request_id="erase-a")
+        result = vault.destroy_owner_key_references(owner_id="owner-a", request_id="erase-a")
+        self.assertEqual(result, {"verified": True, "keys_destroyed": 1, "keys_remaining": 0})
+        self.assertEqual(cipher.calls, [("owner-a", "test-key-v1", "erase-a")])
+
+
+
 if __name__ == "__main__":
     unittest.main()
