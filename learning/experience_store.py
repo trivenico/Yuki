@@ -1,0 +1,136 @@
+"""Opt-in, privacy-minimizing experience ledger.
+
+This records structured task outcomes, not conversation transcripts. It is a
+learning signal for retrieval/strategy analysis, not a model-training dataset.
+"""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+from core.json_file_store import atomic_write_json, file_lock
+
+_SCHEMA_VERSION = 1
+_MAX_RECORDS = 10_000
+_TASK_TYPES = frozenset({
+    "coding", "research", "writing", "planning", "file_management",
+    "question_answering", "workflow", "other",
+})
+_OUTCOMES = frozenset({"success", "partial", "failure", "user_corrected"})
+_STRATEGIES = re.compile(r"^[a-z][a-z0-9_.-]{0,63}$")
+_SECRET_PATTERNS = (
+    re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
+    re.compile(r"\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b"),
+    re.compile(r"(?i)\b(password|api[_-]?key|access[_-]?token)\s*[:=]"),
+)
+
+
+class ExperienceStoreError(ValueError):
+    """Invalid experience data or store state."""
+
+
+class ExperienceStore:
+    """Cross-process-safe local store for explicitly opted-in task signals."""
+
+    def __init__(self, path: str | Path):
+        self.path = Path(path).expanduser()
+
+    def _load_unlocked(self) -> dict[str, Any]:
+        try:
+            raw = self.path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return {"schema_version": _SCHEMA_VERSION, "records": []}
+        except OSError as exc:
+            raise ExperienceStoreError("experience store could not be read") from exc
+        if len(raw.encode("utf-8")) > 5_000_000:
+            raise ExperienceStoreError("experience store exceeds its size limit")
+        try:
+            data = json.loads(raw)
+        except (json.JSONDecodeError, RecursionError) as exc:
+            raise ExperienceStoreError("experience store contains invalid JSON") from exc
+        if (not isinstance(data, dict) or data.get("schema_version") != _SCHEMA_VERSION
+                or not isinstance(data.get("records"), list)
+                or len(data["records"]) > _MAX_RECORDS):
+            raise ExperienceStoreError("experience store schema is invalid")
+        return data
+
+    @staticmethod
+    def _validate_text(value: str, field: str, maximum: int) -> str:
+        if not isinstance(value, str) or not value.strip() or len(value) > maximum:
+            raise ExperienceStoreError(f"{field} must be non-empty and bounded")
+        value = value.strip()
+        if any(pattern.search(value) for pattern in _SECRET_PATTERNS):
+            raise ExperienceStoreError(f"{field} appears to contain a secret")
+        return value
+
+    def record(
+        self,
+        *,
+        task_type: str,
+        outcome: str,
+        strategy_id: str,
+        allow_local_learning: bool,
+        allow_model_training: bool = False,
+        user_rating: int | None = None,
+    ) -> bool:
+        """Persist a minimal signal only under explicit local-learning consent.
+
+        Model-training eligibility is separately recorded only when both
+        local-learning and model-training consent are explicitly true. This
+        ledger deliberately contains no prompt, response, file content or PII.
+        """
+        if allow_local_learning is not True:
+            return False
+        if type(allow_model_training) is not bool:
+            raise ExperienceStoreError("allow_model_training must be boolean")
+        if (not isinstance(task_type, str) or task_type not in _TASK_TYPES
+                or not isinstance(outcome, str) or outcome not in _OUTCOMES):
+            raise ExperienceStoreError("unsupported task type or outcome")
+        if not isinstance(strategy_id, str) or not _STRATEGIES.fullmatch(strategy_id):
+            raise ExperienceStoreError("strategy_id must be a safe identifier")
+        if user_rating is not None and (
+            isinstance(user_rating, bool) or not isinstance(user_rating, int)
+            or not 1 <= user_rating <= 5
+        ):
+            raise ExperienceStoreError("user_rating must be an integer from 1 to 5")
+        from datetime import datetime, timezone
+        record = {
+            "task_type": task_type,
+            "outcome": outcome,
+            "strategy_id": strategy_id,
+            "user_rating": user_rating,
+            "model_training_eligible": bool(allow_model_training),
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        with file_lock(self.path):
+            data = self._load_unlocked()
+            if len(data["records"]) >= _MAX_RECORDS:
+                raise ExperienceStoreError("experience record limit reached")
+            data["records"].append(record)
+            atomic_write_json(self.path, data)
+        return True
+
+    def summary(self) -> dict[str, Any]:
+        """Return aggregate counts only; never returns underlying records."""
+        with file_lock(self.path):
+            records = self._load_unlocked()["records"]
+        by_outcome = {name: 0 for name in sorted(_OUTCOMES)}
+        training_eligible = 0
+        for item in records:
+            if not isinstance(item, dict) or item.get("outcome") not in by_outcome:
+                raise ExperienceStoreError("experience record is malformed")
+            by_outcome[item["outcome"]] += 1
+            training_eligible += item.get("model_training_eligible") is True
+        return {
+            "total": len(records),
+            "by_outcome": by_outcome,
+            "training_eligible_signals": training_eligible,
+            "contains_conversation_content": False,
+        }
+
+    def delete_all(self) -> None:
+        """Delete the local ledger under the same cross-process lock."""
+        with file_lock(self.path):
+            atomic_write_json(self.path, {"schema_version": _SCHEMA_VERSION, "records": []})
