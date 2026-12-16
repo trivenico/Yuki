@@ -5,7 +5,7 @@ from threading import RLock
 
 
 class HybridProvider:
-    """Route only explicitly named cloud tasks to cloud; all other work stays local.
+    """Keep default and compatibility generation local; gate cloud by explicit consent.
 
     This router only generates text. It never executes tools or actions. A missing
     local provider never triggers an implicit cloud fallback. Child provider
@@ -49,29 +49,77 @@ class HybridProvider:
 
     def generate(self, prompt: str) -> str:
         """Default route is local; callers must opt in to a named cloud task."""
-        return self.generate_for("general", prompt)
-
-    def generate_for(self, task: str, prompt: str) -> str:
         if self._closed:
             raise RuntimeError("Hybrid provider is closed.")
-        if not isinstance(task, str) or not task.strip():
-            raise ValueError("A task name is required.")
-        task_key = task.strip().lower()
-        if task_key in self.cloud_tasks:
-            if self.cloud_provider is None:
-                raise RuntimeError("This task is cloud-routed but no cloud provider is configured.")
-            try:
-                if self.cloud_provider.is_available() is not True:
-                    raise RuntimeError("Cloud provider is not available.")
-            except Exception as exc:
-                raise RuntimeError("Cloud provider is not available.") from exc
-            return self.cloud_provider.generate(prompt)
         try:
             if self.local_provider.is_available() is not True:
                 raise RuntimeError("Local provider is not available; cloud fallback is disabled.")
         except Exception as exc:
             raise RuntimeError("Local provider is not available; cloud fallback is disabled.") from exc
         return self.local_provider.generate(prompt)
+
+    def generate_for(self, task: str, prompt: str) -> str:
+        """Compatibility entry point that is deliberately local-only.
+
+        Task allowlists alone are not proof of public data or user consent.
+        Call generate_classified() with trusted classification and explicit
+        per-task consent when a cloud route is genuinely authorized.
+        """
+        if not isinstance(task, str) or not task.strip():
+            raise ValueError("A task name is required.")
+        return self.generate(prompt)
+
+    def generate_classified(
+        self,
+        task: str,
+        prompt: str,
+        *,
+        data_classification: str,
+        cloud_consent: bool = False,
+        required_capabilities=("text",),
+        local_capabilities=("text",),
+        cloud_capabilities=("text",),
+    ) -> str:
+        """Generate only after an explicit privacy- and capability-aware route decision.
+
+        Unlike the legacy allowlist-only generate_for method, this entry point
+        requires a caller-supplied data classification and consent decision.
+        Unspecified/private data is never sent to cloud.
+        """
+        from providers.routing_policy import decide_provider_route
+
+        if self._closed:
+            raise RuntimeError("Hybrid provider is closed.")
+        try:
+            local_available = self.local_provider.is_available() is True
+        except Exception:
+            local_available = False
+        try:
+            cloud_available = (
+                self.cloud_provider is not None
+                and self.cloud_provider.is_available() is True
+            )
+        except Exception:
+            cloud_available = False
+
+        decision = decide_provider_route(
+            task=task,
+            data_classification=data_classification,
+            cloud_task_allowlist=self.cloud_tasks,
+            cloud_consent=cloud_consent,
+            local_available=local_available,
+            cloud_available=cloud_available,
+            required_capabilities=required_capabilities,
+            local_capabilities=local_capabilities,
+            cloud_capabilities=cloud_capabilities,
+        )
+        if not decision.allowed:
+            raise RuntimeError(
+                "No provider is authorized and capable for this task: "
+                + decision.reason
+            )
+        provider = self.cloud_provider if decision.provider == "cloud" else self.local_provider
+        return provider.generate(prompt)
 
     def close(self) -> None:
         """Close child providers only when ownership was explicitly transferred."""
