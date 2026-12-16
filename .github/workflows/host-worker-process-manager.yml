@@ -4,14 +4,12 @@ on:
     paths:
       - 'automation/worker_process_manager.py'
       - 'automation/specialist_worker_deployment.py'
-      - 'automation/specialist_worker_deployment.py'
       - 'automation/worker_supervisor.py'
       - 'automation/specialist_worker.py'
       - 'automation/agent_activation.py'
       - 'automation/agent_catalog.py'
       - 'automation/agent_health.py'
       - 'tests/test_worker_process_manager.py'
-      - 'tests/test_specialist_worker_deployment.py'
       - 'tests/test_specialist_worker_deployment.py'
       - 'tests/test_worker_supervisor_service.py'
       - 'docs/AGENT_MANIFEST_CATALOG.md'
@@ -20,12 +18,14 @@ on:
     branches: [main, integration/host-worker-process-manager]
     paths:
       - 'automation/worker_process_manager.py'
+      - 'automation/specialist_worker_deployment.py'
       - 'automation/worker_supervisor.py'
       - 'automation/specialist_worker.py'
       - 'automation/agent_activation.py'
       - 'automation/agent_catalog.py'
       - 'automation/agent_health.py'
       - 'tests/test_worker_process_manager.py'
+      - 'tests/test_specialist_worker_deployment.py'
       - 'tests/test_worker_supervisor_service.py'
       - 'docs/AGENT_MANIFEST_CATALOG.md'
       - '.github/workflows/host-worker-process-manager.yml'
@@ -47,6 +47,5 @@ jobs:
       - name: Run process manager and supervisor lifecycle tests
         run: |
           python -m unittest discover -s tests -p 'test_worker_process_manager.py' -v
-          python -m unittest discover -s tests -p 'test_specialist_worker_deployment.py' -v
           python -m unittest discover -s tests -p 'test_specialist_worker_deployment.py' -v
           python -m unittest discover -s tests -p 'test_worker_supervisor_service.py' -v
