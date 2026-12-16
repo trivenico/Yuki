@@ -11,6 +11,10 @@ from core.account_erasure_ledger import (
 
 
 class AccountErasureLedgerTests(unittest.TestCase):
+    def test_erasure_stage_order_places_provider_revocation_before_key_destruction(self):
+        self.assertEqual(ERASURE_STAGES[5:9], (
+            "knowledge", "credentials", "encryption_keys", "exports",
+        ))
     def setUp(self):
         self.tempdir = tempfile.TemporaryDirectory()
         self.ledger = AccountErasureLedger(Path(self.tempdir.name) / "erasure.sqlite3")

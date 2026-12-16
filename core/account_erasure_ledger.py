@@ -24,6 +24,7 @@ ERASURE_STAGES = (
     "memory",
     "learning",
     "knowledge",
+    # This stage may complete only after every known provider grant has a confirmed revocation receipt.
     "credentials",
     "encryption_keys",
     "exports",
