@@ -214,3 +214,20 @@ Relevant older PRs:
 ## Explicitly not production claims
 
 An open PR, a branch being mergeable, a 100-entry catalog, a passing focused test suite, or a documented architecture does not mean the capability is integrated or production-ready. The local MVP should ship only after clean install, CLI startup, provider setup, persistent chat, Brain planning, supervised task approval/execution, privacy defaults, lifecycle shutdown, and cross-platform CI are verified on the exact release commit.
+
+## Device capability API recovery — 2026-12-16
+
+- PR #1537 now includes an authenticated owner-scoped device capability API for listing grants, reading append-only grant audit events, creating one bounded grant for an active owned device, and revoking one grant.
+- Owner and actor identities are derived from the authenticated session. The request body cannot choose either identity. Grant creation requires a reviewed capability allowlist and a bounded expiry; the launcher currently supplies an empty allowlist.
+- The runtime requires pairing, task queue and grant store to share the same device database, and requires the task queue to use the exact grant-store instance for transactional authorization. Device task claims remain deny-by-default until reviewed handlers and a restricted Windows executor are delivered.
+- Added `tests/test_device_capabilities_api.py` and `tests/test_device_capabilities_runtime.py`; the host-worker workflow now includes the API/runtime tests on push and pull-request events.
+- Latest branch head: `1b2b18df5a948d0d50a900211c1014b4c74403a5`. The focused host-worker and full quality-gate workflows were queued at the latest inspection; no exact-head pass is claimed.
+- PR #1537 remains 114 commits ahead and 1 behind its parent integration branch. The base-side provider-health change is already represented in the head's code, but ancestry is diverged. Do not force-push or merge until the branch is reconciled and exact-head CI passes.
+
+## Legacy skill and Knowledge Core reconciliation — 2026-12-16
+
+- PR #1592 is a clean six-commit branch on the approval-bound sandbox integration base and selectively restores trusted built-in skill approval dispatch. Its exact-head checks include successful security, authentication, workflow and manifest jobs, but the unified task-runtime workload-credential job failed on Ubuntu and macOS; the overall quality gate remains queued. Investigate the shared task-runtime failure before merge.
+- PR #1590 is a clean five-commit branch on the same integration base and ports fail-closed Knowledge Core workspace resolution from stale PR #1588. Most focused checks passed, but the unified task-runtime workload-credential job failed on Ubuntu and macOS and the overall quality gate remains queued.
+- PR #1588 is a stale historical source branch, 242 commits behind at its last recorded compare. Do not merge it with #1590. Its remaining skill and CLI changes require separate selective recovery.
+- PRs #1523, #1519 and #1510 remain useful sources for persistent skill authorization, execution-boundary enforcement, and approved/quarantined external skill catalog integration. Their current branch relationships are not a single clean merge chain; reconcile their code and tests against the canonical application runtime before porting. Do not merge them wholesale.
+- A clean branch relative to its declared base is not sufficient evidence of release readiness. All changes still require exact-head CI, review, integration tests and the production release gate.
