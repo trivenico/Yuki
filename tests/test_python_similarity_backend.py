@@ -25,6 +25,16 @@ class PythonSimilarityBackendTests(unittest.TestCase):
         result = self.backend.top_k_cosine([0.0, 0.0], [[1.0, 0.0], [0.0, 0.0]], k=2)
         self.assertEqual([item.score for item in result], [0.0, 0.0])
 
+    def test_extreme_finite_values_remain_finite(self):
+        result = self.backend.top_k_cosine(
+            [1e308, 1e308],
+            [[1e308, 1e308], [1e308, -1e308]],
+            k=2,
+        )
+        self.assertTrue(math.isfinite(result[0].score))
+        self.assertAlmostEqual(result[0].score, 1.0)
+        self.assertAlmostEqual(result[1].score, 0.0)
+
     def test_empty_candidates(self):
         self.assertEqual(self.backend.top_k_cosine([1.0], [], k=5), [])
 
