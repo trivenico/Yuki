@@ -210,7 +210,7 @@ class ExperienceStore:
             records = self._load_unlocked()["records"]
         totals: dict[str, dict[str, int]] = {}
         for item in records:
-            if item["task_type"] != task_type:
+            if item["task_type"] != task_type or item["strategy_id"] == "user_feedback_v1":
                 continue
             strategy = item["strategy_id"]
             counts = totals.setdefault(strategy, {name: 0 for name in sorted(_OUTCOMES)})
