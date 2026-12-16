@@ -44,6 +44,8 @@ class OAuthErasureService:
             raise TypeError("trusted_owner_work_fence_store_required")
         if revoker is not None and not callable(revoker):
             raise TypeError("oauth_revoker_must_be_callable")
+        registry.bind_owner_work_fence_store(work_fence_store)
+        vault.bind_owner_work_fence_store(work_fence_store)
         self.registry = registry
         self.vault = vault
         self.work_fence_store = work_fence_store
