@@ -67,9 +67,9 @@ class ApiLauncherTests(unittest.TestCase):
         ), patch.object(launcher, "BuiltInAuthService", return_value=Mock(spec=launcher.BuiltInAuthService)), patch.object(
             launcher, "build_provider_application_runtime", return_value=provider_runtime
         ), patch.object(
-            launcher, "DevicePairingService", return_value=Mock(spec=launcher.BuiltInAuthService)
-        ), patch.object(launcher, "build_inference_job_service", return_value=Mock(spec=launcher.BuiltInAuthService)), patch.object(
-            launcher, "SQLiteIncomeOpportunityStore", return_value=Mock(spec=launcher.BuiltInAuthService)
+            launcher, "DevicePairingService", return_value=object()
+        ), patch.object(launcher, "build_inference_job_service", return_value=object()), patch.object(
+            launcher, "SQLiteIncomeOpportunityStore", return_value=object()
         ), patch.object(
             launcher, "build_hosted_specialist_runtime", return_value=_hosted_specialists()
         ), patch.object(
@@ -130,11 +130,11 @@ class ApiLauncherTests(unittest.TestCase):
         ), patch.object(
             launcher, "build_provider_application_runtime", return_value=provider_runtime
         ), patch.object(
-            launcher, "DevicePairingService", return_value=Mock(spec=launcher.BuiltInAuthService)
+            launcher, "DevicePairingService", return_value=object()
         ), patch.object(
-            launcher, "build_inference_job_service", return_value=Mock(spec=launcher.BuiltInAuthService)
+            launcher, "build_inference_job_service", return_value=object()
         ), patch.object(
-            launcher, "SQLiteIncomeOpportunityStore", return_value=Mock(spec=launcher.BuiltInAuthService)
+            launcher, "SQLiteIncomeOpportunityStore", return_value=object()
         ), patch.object(
             launcher, "build_hosted_specialist_runtime", return_value=_hosted_specialists()
         ), patch.object(
@@ -165,11 +165,11 @@ class ApiLauncherTests(unittest.TestCase):
         ), patch.object(
             launcher, "build_provider_application_runtime", return_value=provider_runtime
         ), patch.object(
-            launcher, "DevicePairingService", return_value=Mock(spec=launcher.BuiltInAuthService)
+            launcher, "DevicePairingService", return_value=object()
         ), patch.object(
-            launcher, "build_inference_job_service", return_value=Mock(spec=launcher.BuiltInAuthService)
+            launcher, "build_inference_job_service", return_value=object()
         ), patch.object(
-            launcher, "SQLiteIncomeOpportunityStore", return_value=Mock(spec=launcher.BuiltInAuthService)
+            launcher, "SQLiteIncomeOpportunityStore", return_value=object()
         ), patch.object(
             launcher, "build_hosted_specialist_runtime", return_value=specialists
         ), patch.object(
@@ -234,7 +234,7 @@ class ApiLauncherTests(unittest.TestCase):
                 launcher, "build_hosted_specialist_runtime",
                 wraps=launcher.build_hosted_specialist_runtime,
             ) as build_specialists, patch.object(
-                launcher, "build_inference_job_service", return_value=Mock(spec=launcher.BuiltInAuthService),
+                launcher, "build_inference_job_service", return_value=object(),
             ), patch.object(
                 launcher, "build_conversation_runtime", side_effect=capture_runtime,
             ):
