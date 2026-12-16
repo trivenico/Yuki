@@ -4,6 +4,10 @@ on:
   push:
     paths:
       - "core/account_backup_service.py"
+      - "api/account_erasure.py"
+      - "api/runtime.py"
+      - "api/launcher.py"
+      - "tests/test_account_erasure_api.py"
       - "core/account_erasure_ledger.py"
       - "core/account_erasure_coordinator.py"
       - "core/device_pairing.py"
@@ -48,6 +52,10 @@ on:
   pull_request:
     paths:
       - "core/account_backup_service.py"
+      - "api/account_erasure.py"
+      - "api/runtime.py"
+      - "api/launcher.py"
+      - "tests/test_account_erasure_api.py"
       - "core/account_erasure_ledger.py"
       - "core/account_erasure_coordinator.py"
       - "core/device_pairing.py"
@@ -115,6 +123,7 @@ jobs:
       - name: Test owner erasure ledger, device, key and derived-storage lifecycle adapters
         run: |
           python -m unittest discover -s tests -p "test_account_erasure_ledger.py" -v
+          python -m unittest discover -s tests -p "test_account_erasure_api.py" -v
           python -m unittest discover -s tests -p "test_account_backup_service.py" -v
           python -m unittest discover -s tests -p "test_desktop_backup.py" -v
           python -m unittest discover -s tests -p "test_desktop_controller.py" -v
