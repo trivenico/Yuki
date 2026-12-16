@@ -479,12 +479,21 @@ class ConversationStore:
                 ).fetchone()
                 if row is None:
                     raise ConversationNotFound("conversation not found.")
+                # Treat any lease row for this conversation as a blocker,
+                # even if its owner binding is inconsistent. The conversation
+                # row is already owner-verified above; a mismatched lease is
+                # database-integrity uncertainty, not permission to delete.
                 lease = db.execute(
-                    "SELECT 1 FROM conversation_generation_leases "
-                    "WHERE conversation_id=? AND owner_id=?",
+                    "SELECT 1 FROM conversation_generation_leases WHERE conversation_id=?",
+                    (conversation_id,),
+                ).fetchone()
+                active_run = db.execute(
+                    """SELECT 1 FROM conversation_generation_runs
+                       WHERE conversation_id=? AND owner_id=? AND status='running'
+                       LIMIT 1""",
                     (conversation_id, owner),
                 ).fetchone()
-                if lease is not None:
+                if lease is not None or active_run is not None:
                     raise ConversationConflict("generation_active")
                 cursor = db.execute(
                     "DELETE FROM conversations WHERE conversation_id=? AND owner_id=?",
