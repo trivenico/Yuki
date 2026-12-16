@@ -56,6 +56,15 @@ class StrategyAdvisorTests(unittest.TestCase):
             "owner-b", task_type="research", min_samples=2,
         ))
 
+    def test_ratings_are_not_misclassified_as_strategy_execution(self):
+        for rating in (5, 5, 5):
+            self.service.record_user_feedback(
+                "owner-a", task_type="coding", outcome="success", rating=rating,
+            )
+        self.assertIsNone(self.service.strategy_recommendation(
+            "owner-a", task_type="coding", min_samples=2,
+        ))
+
     def test_invalid_minimum_evidence_is_rejected(self):
         with self.assertRaises(ValueError):
             self.service.strategy_recommendation(
