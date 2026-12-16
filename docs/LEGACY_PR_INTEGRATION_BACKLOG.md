@@ -5,6 +5,14 @@
 
 This is a review of the currently visible open-PR backlog and selected older PR chains. GitHub search returns at most 100 results per query; this document records the major capability clusters reviewed, not a claim that every historical PR has been exhaustively code-reviewed.
 
+### Skill rollback fail-closed correction — 2026-12-16
+
+- Review found that proposal-ledger status rollback does not revoke a registered manifest digest from `SkillApprovalStore`, remove a trusted instance from the registry, or stop an already-running invocation.
+- The HTTP rollback route now returns HTTP 409 `trusted_registry_rollback_not_configured` before parsing a request body or mutating proposal state.
+- Regression coverage approves a proposal, attempts rollback with a deliberately invalid body, asserts 409, and confirms the ledger remains approved.
+- Documentation now distinguishes proposal bookkeeping from deployment rollback. A real rollback must revoke the exact approved manifest digest, verify registry de-wiring and account for in-flight execution before reporting success.
+- No active skill is claimed to have been disabled by this correction.
+
 ### Authenticated proposal HTTP API — 2026-12-16
 
 - Added `api/skill_proposals.py` with owner-scoped submit/list/read/audit routes and operator-only review/rollback routes. The API resolves live sessions before dispatch and delegates all actor/permission checks to `AuthorizedSkillProposalService`.
