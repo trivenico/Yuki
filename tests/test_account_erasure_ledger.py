@@ -144,6 +144,10 @@ class AccountErasureLedgerTests(unittest.TestCase):
         )
         self.assertEqual(observed, [("worker-a", claim["lease_token"])])
         self.assertNotEqual(replacement["lease_token"], claim["lease_token"])
+        stage = self.ledger.get_request(
+            owner_id=self.owner, request_id=self.request["request_id"],
+        )["stages"][0]
+        self.assertEqual(stage["lease_fence_evidence_ref"], "supervisor-proof:42")
         with self.assertRaises(ErasureConflict):
             self.ledger.complete_stage(
                 owner_id=self.owner, request_id=self.request["request_id"],
@@ -151,6 +155,26 @@ class AccountErasureLedgerTests(unittest.TestCase):
                 lease_token=claim["lease_token"], adapter_version="v1",
                 evidence_ref="audit://stale",
             )
+
+    def test_expired_worker_cannot_mark_stage_failed(self):
+        claim = self.ledger.claim_stage(
+            owner_id=self.owner, request_id=self.request["request_id"],
+            stage_name=ERASURE_STAGES[0], worker_id="worker-a", lease_seconds=10,
+        )
+        with self.ledger._connect() as db:
+            db.execute(
+                "UPDATE account_erasure_stages SET lease_expires_at=0 WHERE request_id=? AND stage_name=?",
+                (self.request["request_id"], ERASURE_STAGES[0]),
+            )
+        with self.assertRaises(ErasureConflict):
+            self.ledger.fail_stage(
+                owner_id=self.owner, request_id=self.request["request_id"],
+                stage_name=ERASURE_STAGES[0], worker_id="worker-a",
+                lease_token=claim["lease_token"], reason_code="late_failure",
+            )
+        self.assertEqual(self.ledger.get_request(
+            owner_id=self.owner, request_id=self.request["request_id"],
+        )["stages"][0]["status"], "running")
 
     def test_failure_is_visible_and_retryable_but_not_success(self):
         claim = self._claim_first()
