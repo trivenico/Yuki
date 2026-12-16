@@ -5,6 +5,13 @@
 
 This is a review of the currently visible open-PR backlog and selected older PR chains. GitHub search returns at most 100 results per query; this document records the major capability clusters reviewed, not a claim that every historical PR has been exhaustively code-reviewed.
 
+### Digest-bound promotion preflight — 2026-12-16
+
+- Added `core/skill_proposal_promotion_gate.py` and focused tests. The gate requires an approved owner-scoped proposal, independent reviewer, unchanged base manifest digest, and re-reads artifact/evidence files to verify every digest before operator handoff.
+- Output explicitly keeps `registered=false`, `activated=false`, and `execution_permitted=false`; it does not install or activate code.
+- The cross-platform proposal workflow now compiles the promotion gate and runs its regression suite.
+- Caller authentication, operator roles, sandbox evaluation, manifest/permission validation, persistent skill registration, and invocation approval remain separate required controls.
+
 ### Evidence verifier follow-up — 2026-12-16
 
 - Added `core/skill_proposal_evidence.py` and focused tests. It performs bounded, read-only SHA-256 verification for proposal artifacts and evidence files under a configured root; rejects traversal, symlink components, non-regular files and oversized files. It does not execute or attest to the truth of evidence.
