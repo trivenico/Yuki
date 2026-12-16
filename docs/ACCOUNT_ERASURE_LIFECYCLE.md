@@ -3,6 +3,22 @@
 **Status:** design contract plus a durable stage ledger and nine narrowly composed local stages; not an account-deletion workflow.  
 **Release impact:** account deletion remains unavailable until every required adapter, authenticated API, recovery supervisor, backup lifecycle and acceptance test is implemented.
 
+## Private single-owner deployment boundary
+
+The local launcher is a private, single-owner installation. It enables
+`single_owner_mode` in the built-in authentication service, permits only the
+one-time initial administrator bootstrap, rejects all subsequent account
+signup, and fails closed if an existing authentication database contains more
+than one account (including disabled accounts). The launcher does not expose
+public signup or multi-user onboarding. Windows and OCI are enrolled devices
+under this same owner identity; device pairing and device revocation remain
+separate from human account creation.
+
+This is an application-level private deployment policy, not a reason to weaken
+authentication, session revocation, owner isolation, or device authorization.
+A legacy multi-account workspace must be reconciled deliberately; it must not
+be silently truncated or automatically merge identities.
+
 ## Why this is separate from conversation deletion
 
 The authenticated conversation DELETE endpoint removes one owner's conversation row and its linked relational history after checking active generation leases. It does not erase the owner's other data, external credentials, exports, logs, SQLite sidecars, or backups. The learning subsystem has a separate owner deletion primitive. These operations must not be presented as account-wide erasure.
