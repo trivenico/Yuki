@@ -198,8 +198,15 @@ class DeviceCapabilityGrantStore:
             )
         return True
 
-    def is_authorized(self, owner_id: str, device_id: str, capability: str) -> bool:
-        """Return true only for a current grant and an active device owned by owner_id."""
+    def is_authorized_in_transaction(
+        self, db: sqlite3.Connection, owner_id: str, device_id: str, capability: str,
+    ) -> bool:
+        """Check a grant using the caller's active SQLite transaction.
+
+        DeviceTaskQueue holds BEGIN IMMEDIATE while claiming/completing a task.
+        Reusing that connection makes grant revocation and task acceptance
+        serialize atomically, without a second connection waiting on itself.
+        """
         try:
             self._validate_identity(owner_id, "owner_id")
             self._validate_identity(device_id, "device_id")
@@ -208,21 +215,24 @@ class DeviceCapabilityGrantStore:
         if not isinstance(capability, str) or capability not in self.allowed_capabilities:
             return False
         now = _stamp(_now())
+        active = db.execute("""
+            SELECT 1 FROM paired_devices
+            WHERE owner_id=? AND device_id=? AND revoked_at IS NULL
+        """, (owner_id, device_id)).fetchone()
+        if active is None:
+            return False
+        grant = db.execute("""
+            SELECT 1 FROM device_capability_grants
+            WHERE owner_id=? AND device_id=? AND capability=?
+              AND revoked_at IS NULL AND expires_at>?
+            LIMIT 1
+        """, (owner_id, device_id, capability, now)).fetchone()
+        return grant is not None
+
+    def is_authorized(self, owner_id: str, device_id: str, capability: str) -> bool:
+        """Return true only for a current grant and an active device owned by owner_id."""
         with self._connect() as db:
-            db.execute("BEGIN IMMEDIATE")
-            active = db.execute("""
-                SELECT 1 FROM paired_devices
-                WHERE owner_id=? AND device_id=? AND revoked_at IS NULL
-            """, (owner_id, device_id)).fetchone()
-            if active is None:
-                return False
-            grant = db.execute("""
-                SELECT 1 FROM device_capability_grants
-                WHERE owner_id=? AND device_id=? AND capability=?
-                  AND revoked_at IS NULL AND expires_at>?
-                LIMIT 1
-            """, (owner_id, device_id, capability, now)).fetchone()
-            return grant is not None
+            return self.is_authorized_in_transaction(db, owner_id, device_id, capability)
 
     def list_grants(self, owner_id: str, *, include_revoked: bool = False) -> list[dict]:
         self._validate_identity(owner_id, "owner_id")
