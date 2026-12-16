@@ -66,5 +66,29 @@ class DeviceWorkspacePolicyTests(unittest.TestCase):
             resolve_selected_workspace_path(alias, "README.md", allowed_roots=[self.root])
 
 
+    def test_rejects_symlinked_ancestor_of_workspace_root(self):
+        alias_parent = Path(self.tmp.name) / "parent-alias"
+        try:
+            alias_parent.symlink_to(Path(self.tmp.name), target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlink creation unavailable on this runner")
+        aliased_root = alias_parent / "workspace"
+        with self.assertRaisesRegex(WorkspacePathDenied, "root_link"):
+            resolve_selected_workspace_path(
+                aliased_root, "README.md", allowed_roots=[self.root],
+            )
+
+    def test_rejects_symlinked_ancestor_in_approved_root(self):
+        alias_parent = Path(self.tmp.name) / "approved-parent-alias"
+        try:
+            alias_parent.symlink_to(Path(self.tmp.name), target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlink creation unavailable on this runner")
+        with self.assertRaisesRegex(WorkspacePathDenied, "not_approved"):
+            resolve_selected_workspace_path(
+                self.root, "README.md", allowed_roots=[alias_parent / "workspace"],
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
