@@ -64,6 +64,17 @@ class ControllerTests(unittest.TestCase):
         )
         self.controller = DesktopCompanionController(self.app, self.identity, self.sessions)
 
+    def test_account_backup_operations_fail_closed_without_erasure_service(self):
+        with patch("ui.desktop.controller.desktop_data_root", return_value=Path(self.temp.name) / ".yuki"):
+            with self.assertRaisesRegex(RuntimeError, "backup is blocked"):
+                self.controller.create_backup(Path(self.temp.name) / "backup.yukibak", "a sufficiently long passphrase")
+            with self.assertRaisesRegex(RuntimeError, "restore is blocked"):
+                self.controller.restore_backup(
+                    Path(self.temp.name) / "backup.yukibak",
+                    Path(self.temp.name) / "restore",
+                    "a sufficiently long passphrase",
+                )
+
     def test_restore_rejects_active_workspace_as_destination(self):
         workspace = Path(self.temp.name) / "workspace"
         workspace.mkdir()
