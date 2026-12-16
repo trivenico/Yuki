@@ -126,6 +126,22 @@ class SkillImprovementProposalStoreTests(unittest.TestCase):
             with self.subTest(kwargs=kwargs), self.assertRaises(SkillProposalError):
                 self.submit(**kwargs)
 
+    def test_owner_skill_version_is_unique(self):
+        self.submit()
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.submit(author_id="author-c")
+
+    def test_unhashable_decision_and_rationale_are_rejected_cleanly(self):
+        with self.assertRaises(SkillProposalError):
+            self.submit(rationale=["not", "a", "category"])
+        proposal = self.submit()
+        with self.assertRaises(SkillProposalError):
+            self.store.review(
+                owner_id="owner-a", proposal_id=proposal["proposal_id"],
+                reviewer_id="reviewer-b", decision=["approved"],
+                review_evidence_sha256="3" * 64,
+            )
+
     def test_audit_rows_are_immutable(self):
         proposal = self.submit()
         with sqlite3.connect(self.store.database) as db:
