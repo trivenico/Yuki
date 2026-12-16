@@ -315,5 +315,28 @@ class ConversationStoreTests(unittest.TestCase):
                     lease_token="expired-worker",
                 )
 
+    def test_delete_owner_conversations_is_atomic_and_owner_scoped(self):
+        first = self.store.create_conversation(owner_id=self.owner)
+        second = self.store.create_conversation(owner_id=self.owner)
+        other = self.store.create_conversation(owner_id="another-owner")
+        self.store.append_message(
+            owner_id=self.owner, conversation_id=first["conversation_id"],
+            role="user", content="private", idempotency_key="user:1",
+        )
+        self.assertEqual(self.store.delete_owner_conversations(owner_id=self.owner), 2)
+        self.assertEqual(self.store.list_conversations(owner_id=self.owner), [])
+        self.assertEqual(len(self.store.list_conversations(owner_id="another-owner")), 1)
+
+    def test_delete_owner_conversations_refuses_active_generation_without_partial_delete(self):
+        first = self.store.create_conversation(owner_id=self.owner)
+        second = self.store.create_conversation(owner_id=self.owner)
+        self.store.acquire_generation_lease(
+            owner_id=self.owner, conversation_id=second["conversation_id"],
+            lease_token="active-owner-delete", ttl_seconds=60,
+        )
+        with self.assertRaisesRegex(ConversationConflict, "active conversation generation"):
+            self.store.delete_owner_conversations(owner_id=self.owner)
+        self.assertEqual(len(self.store.list_conversations(owner_id=self.owner)), 2)
+
 if __name__ == "__main__":
     unittest.main()

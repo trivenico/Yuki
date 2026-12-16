@@ -65,6 +65,78 @@ class ConversationAPITests(unittest.TestCase):
             return status, data, response_headers
         return asyncio.run(run())
 
+    def test_learning_preference_feedback_requires_auth_and_explicit_consent(self):
+        from learning.service import OwnerLearningService
+
+        service = OwnerLearningService(Path(self.tempdir.name) / "learning")
+        self.app.learning_service = service
+        status, data, _ = self.request(
+            "POST", "/v1/learning/preferences",
+            {
+                "task_type": "coding", "preferred_strategy": "plan_first",
+                "rejected_strategy": "direct", "criterion": "accuracy",
+                "confirm": True,
+            },
+        )
+        self.assertEqual(status, 401)
+        status, data, _ = self.request(
+            "POST", "/v1/learning/preferences",
+            {
+                "task_type": "coding", "preferred_strategy": "plan_first",
+                "rejected_strategy": "direct", "criterion": "accuracy",
+                "confirm": True,
+            }, self.issued.token,
+        )
+        self.assertEqual(status, 403)
+        self.assertEqual(data["error"], "local_learning_consent_required")
+        service.set_consent(
+            self.user.user_id, local_learning=True,
+            model_training=False, confirm=True,
+        )
+        status, data, _ = self.request(
+            "POST", "/v1/learning/preferences",
+            {
+                "task_type": "coding", "preferred_strategy": "plan_first",
+                "rejected_strategy": "direct", "criterion": "accuracy",
+                "confirm": True,
+            }, self.issued.token,
+        )
+        self.assertEqual(status, 201)
+        self.assertEqual(data, {"recorded": True})
+        status, data, _ = self.request(
+            "GET", "/v1/learning/preferences", token=self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(data["total_comparisons"], 1)
+        self.assertFalse(data["contains_conversation_content"])
+        self.assertFalse(data["trains_models"])
+
+    def test_learning_preference_feedback_rejects_content_and_invalid_strategy_ids(self):
+        from learning.service import OwnerLearningService
+
+        service = OwnerLearningService(Path(self.tempdir.name) / "learning")
+        self.app.learning_service = service
+        service.set_consent(
+            self.user.user_id, local_learning=True,
+            model_training=False, confirm=True,
+        )
+        payload = {
+            "task_type": "coding", "preferred_strategy": "plan_first",
+            "rejected_strategy": "direct", "criterion": "accuracy",
+            "confirm": True,
+        }
+        payload["prompt"] = "private conversation text"
+        status, data, _ = self.request(
+            "POST", "/v1/learning/preferences", payload, self.issued.token,
+        )
+        self.assertEqual(status, 400)
+        payload.pop("prompt")
+        payload["preferred_strategy"] = "contains spaces and text"
+        status, data, _ = self.request(
+            "POST", "/v1/learning/preferences", payload, self.issued.token,
+        )
+        self.assertEqual(status, 400)
+
     def test_provider_catalog_requires_authentication_and_projects_safe_fields(self):
         self.app.provider_catalog = lambda: [{
             "name": "openai", "label": "OpenAI", "implemented": True,
@@ -370,6 +442,98 @@ class ConversationAPITests(unittest.TestCase):
         )
         self.assertEqual(status, 404)
         self.assertEqual(data, {"error": "not_found"})
+
+    def test_memory_clear_requires_auth_and_explicit_confirmation(self):
+        class MemoryStub:
+            def __init__(self):
+                self.owner_ids = []
+
+            def remember(self, user, text, *, category="note"):
+                return {}
+
+            def list(self, user, *, limit=50):
+                return []
+
+            def forget(self, user, memory_id):
+                return False
+
+            def clear(self, user):
+                self.owner_ids.append(user.user_id)
+                return 3
+
+        memory = MemoryStub()
+        self.app.memory_service = memory
+
+        status, data, _ = self.request(
+            "DELETE", "/v1/memory", {"confirm": True},
+        )
+        self.assertEqual(status, 401)
+
+        status, data, _ = self.request(
+            "DELETE", "/v1/memory", {}, self.issued.token,
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(data, {"error": "explicit_confirmation_required"})
+        self.assertEqual(memory.owner_ids, [])
+
+        status, data, _ = self.request(
+            "DELETE", "/v1/memory", {"confirm": True}, self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(data, {"deleted": True, "deleted_count": 3})
+        self.assertEqual(memory.owner_ids, [self.user.user_id])
+
+    def test_conversation_delete_requires_auth_confirmation_and_owner_scope(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        cid = conversation["conversation_id"]
+
+        status, data, _ = self.request("DELETE", f"/v1/conversations/{cid}", {"confirm": True})
+        self.assertEqual(status, 401)
+
+        status, data, _ = self.request(
+            "DELETE", f"/v1/conversations/{cid}", {}, self.issued.token,
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(data, {"error": "explicit_confirmation_required"})
+
+        status, data, _ = self.request(
+            "DELETE", f"/v1/conversations/{cid}", {"confirm": True}, self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(data, {"deleted": True})
+
+        status, data, _ = self.request(
+            "GET", f"/v1/conversations/{cid}/messages", token=self.issued.token,
+        )
+        self.assertEqual(status, 404)
+
+    def test_conversation_delete_is_owner_scoped_and_blocks_active_generation(self):
+        other = self.app.conversations.create(owner_id="another-owner")
+        other_id = other["conversation_id"]
+        status, data, _ = self.request(
+            "DELETE", f"/v1/conversations/{other_id}",
+            {"confirm": True}, self.issued.token,
+        )
+        self.assertEqual(status, 404)
+
+        own = self.app.conversations.create(owner_id=self.user.user_id)
+        own_id = own["conversation_id"]
+        lease_token = "active-generation-lease"
+        self.app.conversations.store.acquire_generation_lease(
+            owner_id=self.user.user_id, conversation_id=own_id,
+            lease_token=lease_token, ttl_seconds=60,
+        )
+        status, data, _ = self.request(
+            "DELETE", f"/v1/conversations/{own_id}",
+            {"confirm": True}, self.issued.token,
+        )
+        self.assertEqual(status, 409)
+        self.assertEqual(data, {"error": "conversation_generation_active"})
+        self.app.conversations.store.release_generation_lease(
+            owner_id=self.user.user_id, conversation_id=own_id,
+            lease_token=lease_token,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

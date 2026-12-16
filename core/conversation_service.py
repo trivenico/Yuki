@@ -130,6 +130,12 @@ class ConversationService:
             limit=limit, after_sequence=after_sequence,
         )
 
+    def delete(self, *, owner_id: str, conversation_id: str) -> bool:
+        """Permanently delete an owner-scoped conversation and dependent records."""
+        return self.store.delete_conversation(
+            owner_id=owner_id, conversation_id=conversation_id,
+        )
+
     def reply(self, *, owner_id: str, conversation_id: str, user_text: str, request_id: str, expected_version: int, tools: Sequence[dict[str, Any]], system_text: str | None = None, on_text_delta=None, cancellation_requested=None, execution_context: ToolExecutionContext | None = None) -> dict[str, Any]:
         if execution_context is not None and not isinstance(execution_context, ToolExecutionContext):
             raise TypeError("execution_context must be a trusted ToolExecutionContext.")

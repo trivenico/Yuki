@@ -43,6 +43,16 @@ This is a review of the currently visible open-PR backlog and selected older PR 
 
 This is a selective metadata and patch review of named capability families, not a claim that every historical PR has been exhaustively code-reviewed or that the MVP release gates have passed.
 
+## Intelligence and provider-routing recovery update — 2026-12-15
+
+- PR #1589 adds a read-only, model-independent intelligence status command and a research roadmap for AGI-oriented evaluation and isolated ASI research. It does not claim AGI/ASI.
+- The command is exposed through the existing `yuki_cli.py` parser; `main.py` remains the lightweight canonical dispatcher. Do not move service composition into `main.py`.
+- Added `providers/routing_policy.py` and `HybridProvider.generate_classified`: cloud use requires public data, an allowlisted task, explicit per-task consent, provider availability and capability coverage. Internal, confidential, restricted and unspecified data remain local; private work fails closed if local inference is unavailable.
+- The existing `HybridProvider.generate_for` allowlist path remains for compatibility. All call sites must be audited and migrated to the classified API before the legacy path can be considered safe for arbitrary user data. Do not pass private prompts to legacy cloud-allowlisted task names.
+- Focused tests were added for privacy classes, consent, capability mismatch, invalid inputs and fail-closed behavior. They have not been executed in this session. Exact-head CI must pass before merge.
+- The active dependency chain remains #1585 -> #1588 -> #1589, with #1587 providing production acceptance documentation on the #1585 integration base. PR #1589 is stacked on #1588; do not merge out of order.
+- This is an incremental policy foundation, not a completed dynamic model router. Hardware-aware model fit, measured quality/latency/cost, live health and task-specific capability manifests remain follow-up work.
+
 ## Production-readiness gate (release blocking)
 
 Yuki must not be called production-ready until each gate below has implementation evidence and a passing automated or operational check. A feature catalog entry is not evidence.
@@ -765,3 +775,359 @@ This marker is an internal ownership handoff signal, not a general-purpose resou
 - Recovered `automation/execution_evidence_stager.py` and its regression tests from PR #1428. It persists bounded immutable output in the existing workflow SQLite database, binds rows to owner/task, and exposes bytes only after the authoritative task-state callback reports success. Recovery listing uses a durable rotating cursor so bounded scans do not starve newer succeeded tasks. It is now lazily composed by `TaskRuntime` through `stage_execution_evidence`, `list_recoverable_execution_evidence`, and `get_execution_evidence`; task state is resolved from the owner-scoped durable workflow journal, and the same trusted authorization callback enforces dedicated stage/recover/list permissions. It is not yet wired into every specialist worker's output handoff or scheduler recovery loop; remaining work includes explicit audit-event semantics, lifecycle ownership, and end-to-end crash/restart worker integration tests.
 - Recovered the canonical successor-review manifest normalizer/digest and deterministic evidence verifier from PRs #1425/#1428, with focused contract tests. The verifier checks proposal/decision owner and mission binding, current live mission scope, exact acceptance criteria, evidence metadata, byte lengths, and SHA-256. It requires an owner-scoped `resolve_for_review` evidence-store implementation and trusted live-scope resolver. Those production adapters and the decision lifecycle are not yet composed in this branch, so this is a reusable verification boundary, not an enabled review workflow.
 - Neither recovered component grants task execution, approves successor work, or makes staged output trusted instructions. Staged output remains untrusted data; review approval must continue to bind exact immutable bytes and current owner/mission state.
+
+
+## Classified routing migration — interactive cloud command — 2026-12-15
+
+The integrated terminal's `/ask-cloud` call site has been migrated from the legacy
+allowlist-only `generate_for()` method to `generate_classified()` through a
+small testable boundary. The one-shot confirmation now explicitly states that
+the prompt must contain only public information and no personal, internal,
+confidential, restricted or otherwise private data. Cancellation sends no
+data; non-allowlisted tasks are rejected before confirmation. The classified
+route supplies the exact task, public classification, explicit consent and
+text capability requirement.
+
+Regression tests cover the approved public route, cancellation, allowlist
+rejection and non-Hybrid provider rejection. This is a targeted migration, not
+proof that every model call site is classified: the remaining call graph and
+provider adapters still require a source-wide audit, and caller-supplied
+classification is not content inspection or DLP. Run the exact PR-head CI
+before merge.
+
+
+## Specialist inference privacy migration — 2026-12-15
+
+A source audit found that `automation.specialist_worker.build_provider_specialist_handlers`
+used the legacy `generate_for(role, prompt)` path when present. Since role names
+can be configured in the hybrid cloud allowlist, specialist material could have
+been routed to cloud without a consent-bearing task context. This is now changed:
+providers exposing `generate_classified` receive `data_classification="unspecified"`
+and `cloud_consent=False`, which fails closed to local inference; other provider
+adapters use only their default `generate` method. The legacy `generate_for`
+method is no longer used by this specialist handler.
+
+A regression test configures every specialist role as cloud-allowlisted and
+asserts that research material still reaches only the local provider. This closes
+the specialist-handler path, not every provider path in the repository. A full
+call-site audit, exact-head CI, and DLP/consent architecture review remain
+required before any privacy-hardening claim.
+
+
+The hosted specialist composition adds an important proxy boundary: its selected
+provider proxy now forwards `generate_classified` when available and otherwise
+uses only the provider's default `generate` method. It never exposes or invokes
+legacy `generate_for`. This prevents the proxy from accidentally erasing the
+classified-routing contract and falling back to a cloud-allowlisted `general`
+task. A hosted-runtime regression test configures both `general` and all
+specialist roles as cloud-allowlisted and verifies specialist content remains
+local.
+
+
+## Historical PR reconciliation — learning, evolution, companion and runtime — 2026-12-15
+
+A targeted review of the older draft stacks found the following disposition.
+These are not instructions to merge the original branches; the consolidated
+runtime branch remains the integration target.
+
+| Historical PR | Capability | Current disposition |
+|---|---|---|
+| #1380 | Consent-aware experience ledger | The existing owner-scoped ledger is present; current branch hardens persisted-record validation. |
+| #1388 | Task outcome integration | The TaskRuntime hook is now composed by the local worker runtime through OwnerLearningService; outcomes are recorded after durable completion/failure and learning errors do not reverse task state. |
+| #1389 | Deterministic learning insights | The aggregate-only insight engine remains available through the owner learning service; thresholds and recommendations remain advisory. |
+| #1381 | Guarded capability evolution | Reviewed as a useful state-machine foundation. It still needs durable candidate storage, authenticated actor binding, trusted test/evaluation evidence, lifecycle API/CLI integration and end-to-end tests before production use. It must not apply code, train models, merge or deploy by itself. |
+| #1382 | JARVIS companion operating model | Product requirements reference; use as design input, not as evidence that cockpit or sensor capabilities are shipped. |
+| #1383–#1384 | Live cockpit and authorized task activity | Separate web UI/API stack. Reconcile against the current authenticated API and task summary contracts before porting; do not expose task payloads or worker internals. |
+| #1385–#1387 | Desktop wake-word lifecycle and safety tests | Separate opt-in voice stack. Preserve explicit enable/start semantics and ensure microphone remains closed on model initialization failure. |
+| #1491 | Shared local Brain runtime | Its runtime composition is already represented in the consolidated branch. |
+| #1492 and #1499 | 100 specialist profiles and intent routing | Already reconciled into the consolidated specialist catalog and Brain planner. Profiles are not 100 permanent autonomous processes. |
+| #1500 | Provider setup/readiness doctor | Provider readiness and setup diagnostics are already represented in the consolidated CLI/runtime. |
+| #1528 | Bounded planner initialization | Planner construction is already part of the current Brain runtime. |
+| #1556 and #1585 | Digest-bound evidence and approval-bound sandbox execution | Remain a separate security dependency lineage. Sandbox execution stays disabled until host isolation, rootless/user-namespace mapping, quotas, attestation, cross-platform behavior and independent security acceptance are complete. |
+| #1587–#1588 | Production acceptance docs and Knowledge Core workspace resolution | Keep bottom-up dependency ordering. Workspace resolution alone does not enable hosted Knowledge Search. |
+
+### Learning lifecycle integration in the consolidated branch
+
+- OwnerLearningService is now instantiated by build_local_worker_runtime
+  and injected into TaskRuntime.
+- YukiApplicationRuntime.learning_service exposes the same service instance.
+- The CLI learning status, enable, training-enable, training-disable, disable,
+  and delete commands manage explicit local-operator consent.
+- Pairwise preference records are owner-isolated and share the same consent policy.
+- Revoking either local-learning or model-training consent erases that owner's
+  experience and preference ledgers. Aggregates are hidden when local-learning
+  consent is disabled.
+- Experience and preference stores reject malformed persisted records before
+  summary or append. These signals are not automatically exported or trained.
+
+### Remaining gaps
+
+- The authenticated API now exposes owner-bound learning consent (`GET/PUT
+  /v1/learning/consent`), aggregate summaries, preference feedback, and explicit
+  signal deletion. Identity comes from the authenticated principal, not payload.
+- Account deletion, backup-retention expiry, and deletion propagation into
+  backups are still not demonstrated; do not claim account-wide erasure.
+- Preference capture is available as a service method but has no chat feedback UI.
+- Task outcomes currently use a fixed workflow / task_runtime_v1 label;
+  task-family attribution needs trusted task metadata.
+- There is no reviewed export, reward model, SFT/preference-optimization
+  pipeline, training scheduler, or model-promotion/rollback workflow.
+- The guarded evolution state machine is not durable or integrated with
+  candidate execution. No autonomous source modification or production
+  self-deployment is enabled.
+
+
+## Authenticated learning API follow-up — 2026-12-15
+
+Source inspection of the current PR head confirms that hosted learning consent
+is already owner-bound through the authenticated principal:
+
+- `GET/PUT /v1/learning/consent` reads and updates the session owner's two
+  separate consent flags; the write requires exact fields and `confirm: true`.
+- Model-training consent requires local-learning consent.
+- Revoking a previously enabled consent scope erases the owner's experience
+  and preference ledgers after consent has been revoked.
+- `DELETE /v1/learning` explicitly erases collected signals while leaving the
+  consent setting unchanged.
+- Preference feedback is available through authenticated GET/POST endpoints;
+  no chat feedback UI is present in this branch.
+
+The earlier backlog statement that hosted API consent was not yet bound to the
+authenticated owner is superseded by the current implementation. Account
+deletion integration, backup retention/deletion propagation, task-family
+attribution, and an end-user feedback UI remain open. Exact-head CI and security
+review are still required; this source audit does not establish production
+readiness.
+
+
+## Historical PR reconciliation update — 2026-12-16
+
+A focused follow-up review inspected the current metadata and descriptions for
+PRs #1588, #1585, #1584, #1555, #1527, #1389, #1376, #807, #742 and #452.
+This is a sampled review of high-value dependency chains, not an exhaustive
+review of every historical PR or patch.
+
+### Confirmed capability groups and integration state
+
+- **Knowledge Core (#1376, #1588):** schema v4, transactional generation
+  publication, authorized lexical retrieval, secure POSIX source verification,
+  and request-scoped tool context are present in the integration branch.
+  Workspace resolution remains a draft dependency. Hosted search must remain
+  disabled until authenticated workspace selection, private storage lifecycle,
+  trusted mount attestation, pinned parser verification and runtime composition
+  are complete. Exact-head quality CI currently exposes retrieval/search-adapter
+  test errors that require diagnosis before activation.
+- **Owner memory (#807):** consent-aware, owner-isolated authenticated memory
+  is a valuable historical integration source. The current branch has
+  owner-scoped memory and consent regression coverage, but account deletion,
+  backup retention and cross-store deletion propagation still need release
+  evidence.
+- **Learning (#1389):** deterministic aggregate insight analysis exists in
+  `learning/insight_engine.py` and is composed by `OwnerLearningService`.
+  The canonical CLI now exposes `python main.py learning insights`; output is
+  advisory only and does not train models, generate/activate skills or change
+  permissions. Local-learning consent remains required.
+- **Specialist control plane (#1555):** 100 profiles and hosted governance
+  foundations are composed through the application runtime. Profiles are not
+  100 running agents; activation, process supervision, leases, recovery,
+  heartbeats and deployment parity remain separate acceptance items.
+- **Skill invocation audit (#1527):** metadata-only invocation audit is
+  integrated with the persistent approval audit lineage; keep arguments,
+  prompts and outputs out of audit payloads.
+- **Approval-bound execution (#742):** historical durable approvals, exact
+  claim binding and lease-recovery design are useful sources. Production KMS,
+  authenticated approval composition, external commit fencing, supervisor
+  monitoring and multi-process recovery still require independent verification.
+- **Sandbox execution (#1585):** selectively ports #970/#973/#975 with exact
+  task binding, one-shot approval, idempotent submission and unknown-outcome
+  semantics. Keep disabled until isolated-host acceptance and security review.
+- **Collective knowledge evolution (#452):** human-reviewed proposal workflow
+  is a separate dependency chain (#449–#452). Preserve reviewer separation,
+  source-version checks and operator reconciliation after partial failure;
+  do not enable automatic ingestion or approval.
+
+### Current CI diagnosis
+
+At commit `fcb9659d268563f644f21cb5e93c7075acd104d8`, most security and
+integration workflows completed successfully. The quality-gate run has failed
+jobs for Python 3.10/Ubuntu and Python 3.12/Ubuntu; the Python 3.11/Ubuntu job
+was cancelled after the workflow began shutting down. Logs show errors in
+Knowledge Retrieval Repository tests, Knowledge Search adapter test loading,
+and Knowledge SQLite migration tests, but the captured logs end during runner
+shutdown and do not contain the full unittest tracebacks. These are not yet
+confirmed root causes. Other cross-platform jobs were cancelled after the
+failure; their cancellation is not proof of a code regression.
+
+### Immediate sequence
+
+1. Capture complete tracebacks and isolate the failing Knowledge Core tests on
+   the exact branch head; do not suppress or skip these tests.
+2. Re-run Python 3.10/3.11/3.12 quality gates and all cancelled cross-platform
+   jobs after fixes.
+3. Complete authenticated Knowledge Core workspace/runtime composition.
+4. Add account deletion and backup retention propagation for memory/learning.
+5. Add authenticated preference feedback UI and task-family outcome metadata.
+6. Reconcile the remaining old PR families, including upstream reuse/license
+   audit (#55), proactive alerts (#1112), desktop packaging, and device/worker
+   lease lifecycle changes.
+7. Keep PR dependencies bottom-up and all sandbox/autonomous execution disabled
+   until their explicit security gates pass.
+
+No production-readiness or AGI/ASI claim follows from this audit. All old PR
+chains must be reconciled by code, dependencies, license provenance and exact
+head CI—not merely by copying their descriptions.
+
+
+## Follow-up CI repair and historical capability review — 2026-12-16
+
+### Canonical launcher regression
+
+On the previous PR head `a98c88e6447f4efecdb0ec9456f5587c1955c8e6`, the
+canonical launcher workflow failed on Linux, macOS and Windows in the shared
+CLI command-routing test suite. The complete runner logs identify one stale
+assertion in `test_learning_cli_exposes_consent_lifecycle`: its expected
+subcommand set omitted the newly exposed `learning insights` command. The
+new insights behavior tests passed in the same run.
+
+Updated the expected CLI command inventory to include `insights` in commit
+`f43aadd654d651fc3641879e8ce1239e6bcb69a2`. GitHub Actions has been triggered
+again for that exact PR head; the canonical launcher, quality gates and
+dependent workflow checks were queued/pending at the time of this update.
+This is a targeted test-contract repair, not a claim that the new run passed.
+
+### Additional historical capability review
+
+- **Worker lifecycle and proactive alerts (#1099 / tracking issue #1112):**
+  the historical draft describes durable worker session fencing, bounded
+  supervision, authenticated operator health, owner-isolated alert history,
+  deduplicated/cooldown-gated observations, explicit notification outbox
+  dispatch, owner preferences, authenticated alert lifecycle operations,
+  task-event monitoring and a read-only operational intelligence view.
+  The boundaries are important: no worker starts implicitly, no notification
+  transport or scheduler is enabled by default, and alert observation does not
+  execute or retry tasks. Reconcile these capabilities against the current
+  specialist supervisor, task runtime and authenticated conversation runtime
+  before enabling any transport or background monitor. Tracking issue #1112
+  is referenced by PR #1099; it is not itself a pull request.
+- **Upstream reuse and licensing (#392, #394):** reviewed the merged PR
+  descriptions and patches. #392 selectively reuses OpenJarvis latency
+  distribution statistics with Apache-2.0 attribution and imports a bounded
+  Agent Skills Markdown metadata subset while retaining Yuki's high-risk
+  approval boundary. #394 bundles an adapted Hermes systematic-debugging
+  skill with MIT license and attribution, removes unsupported Hermes tool
+  calls, and verifies installation through Yuki's real parser/installer.
+  Preserve the source revision, license notices and opt-in/high-risk approval
+  model; do not import upstream runtime authority or execution semantics.
+
+The review remains targeted rather than exhaustive. PR #1589 remains draft and
+must not merge until its dependency chain is resolved, the latest exact-head
+CI completes successfully, and the full security/release review is accepted.
+
+
+## Owner memory erasure API — 2026-12-16
+
+- Added authenticated `DELETE /v1/memory` with an exact
+  `{"confirm": true}` request contract. The owner is always derived from the
+  authenticated session; no request-supplied owner identifier is accepted.
+- Added `OwnerMemoryService.clear(user)`, which delegates to the existing
+  encrypted owner-scoped store and returns the number of erased entries.
+- Added API regression coverage for unauthenticated requests, missing explicit
+  confirmation, and owner identity binding.
+- This operation erases entries from the active owner memory store. It does
+  **not** delete the user's account, remove encryption keys from OS keyrings,
+  erase conversation history, or propagate deletion to backups, snapshots,
+  exports, or other stores. Do not describe it as account-wide erasure.
+- Exact-head CI and review are required before relying on this endpoint in a
+  production deployment.
+
+
+## ASI research direction — 2026-12-16
+
+The project's long-term research ambition is now explicitly **ASI**, not AGI.
+The engineering roadmap is titled "Yuki Advanced Intelligence and ASI Research
+Roadmap". It retains the Levels of AGI framework only as a comparative
+measurement reference for capability, generality and autonomy—not as Yuki's
+target state or a claim of progress toward superintelligence.
+
+Near-term delivery remains grounded in testable assistant capabilities:
+consented learning, trustworthy memory, measured inference performance,
+evidence-based analysis and decisions, bounded problem solving, evaluated
+creativity, and measurable human benefit. ASI research remains isolated from
+production authority, requires independent review, and cannot grant additional
+permissions or autonomy based on model-generated claims or benchmark scores.
+
+
+## Owner-scoped conversation deletion — 2026-12-16
+
+- Added an authenticated `DELETE /v1/conversations/{conversation_id}` route.
+  It requires the exact `{"confirm": true}` body and derives ownership only
+  from the authenticated session.
+- Added a service/store deletion path using a single SQLite write transaction.
+  Foreign-key cascades remove messages, generation records and leases belonging
+  to that conversation.
+- Deletion is rejected with a conflict while an unexpired generation lease is
+  held, so active generation is not silently detached from its durable record.
+- Added API regressions for authentication, explicit confirmation, owner
+  isolation, successful deletion and active-generation conflict.
+- This is conversation-level deletion only. It does not delete an account,
+  other conversations, owner memory, learning records, OAuth credentials,
+  encryption keys, exports, snapshots or backups. SQLite WAL files and external
+  backup retention are not represented as erased by this endpoint.
+- GitHub Actions was triggered for commit
+  `bdced482bb15d0bd74503bf6c42748434b72b4b2`; all seven tracked workflows
+  were pending or queued at the first status check. No test pass is claimed.
+
+
+## Owner-wide storage erasure primitives — 2026-12-16
+
+- `ConversationStore.delete_owner_conversations(owner_id=...)` deletes all
+  conversations for one owner in a single SQLite transaction. It refuses the
+  operation before deleting anything if any unexpired generation lease exists.
+  Foreign-key cascades remove messages, generation runs and leases.
+- `SQLiteOAuthCredentialVault.delete_owner_credentials(owner_id=...)` removes
+  all OAuth credential rows for one owner in one SQLite transaction. It does
+  not revoke remote provider grants; remote revocation must use each provider's
+  supported disconnect flow before local credential deletion.
+- Tests were added for owner isolation, all-or-nothing active-generation
+  blocking, and owner-scoped OAuth deletion.
+- These are storage primitives, not an account-deletion workflow. No endpoint
+  composes them yet. Learning consent and ledgers, encrypted memory files and
+  OS keyring entries, account credentials, exports, WAL/checkpoints, snapshots
+  and backups remain separate lifecycle domains.
+- Do not call an account deleted until an authenticated, durable, retryable
+  lifecycle coordinator has completed or explicitly recorded every required
+  deletion/retention stage. Remote provider revocation and backup expiry must
+  be reported distinctly from local row deletion.
+
+
+## Owner-wide learning erasure primitive — 2026-12-16
+
+- Added `LearningConsentStore.delete(owner_id)` to remove only the selected owner's
+  hashed consent entry under the existing cross-process file lock and atomic
+  JSON replacement.
+- Added `OwnerLearningService.delete_owner(owner)` to erase that owner's
+  experience ledger, preference ledger and consent entry. The operation is
+  idempotent for an already-erased owner and does not modify another owner's
+  records or consent.
+- Added a service regression covering both learning ledgers, consent removal,
+  owner isolation and repeated deletion.
+- This is still a subsystem primitive, not an account-deletion transaction.
+  Authentication must be disabled/session-revoked first; memory, conversations,
+  OAuth credentials, keyring keys, remote provider grants, exports, snapshots,
+  WAL/checkpoints and backups require separately tracked lifecycle stages.
+- Exact-head CI is required; no local test execution or production readiness is
+  claimed.
+
+
+## Intelligence measurement foundation — 2026-12-16
+
+Added `intelligence/benchmark_catalog.py` and the read-only command
+`python main.py intelligence benchmarks`. The catalog defines nine capability
+dimensions with candidate metrics, evidence requirements, and explicit known
+measurement gaps. All dimensions remain unassessed with null scores; no AGI/ASI
+claim is made. CLI and catalog regression tests were added.
+
+This does not run a benchmark or call a provider. The existing evaluator still
+uses coarse keyword assertions and requires stronger semantic, generalization,
+memory, safety, performance, and human-review datasets before capability
+claims or model promotion can be considered.

@@ -80,6 +80,44 @@ class ExperienceStoreTests(unittest.TestCase):
         with self.assertRaises(ExperienceStoreError):
             self.store.summary()
 
+    def test_rejects_boolean_schema_version(self):
+        self.store.path.write_text(
+            '{"schema_version":true,"records":[]}', encoding="utf-8",
+        )
+        with self.assertRaises(ExperienceStoreError):
+            self.store.summary()
+
+    def test_rejects_malformed_persisted_record_before_append(self):
+        import json
+        self.store.path.write_text(json.dumps({
+            "schema_version": 1,
+            "records": [{
+                "task_type": [], "outcome": "success", "strategy_id": "safe",
+                "user_rating": None, "model_training_eligible": False,
+                "created_at": "2026-01-01T00:00:00+00:00",
+            }],
+        }), encoding="utf-8")
+        with self.assertRaises(ExperienceStoreError):
+            self.store.summary()
+        with self.assertRaises(ExperienceStoreError):
+            self.store.record(
+                task_type="coding", outcome="success", strategy_id="safe",
+                allow_local_learning=True,
+            )
+
+    def test_rejects_naive_persisted_timestamp(self):
+        import json
+        self.store.path.write_text(json.dumps({
+            "schema_version": 1,
+            "records": [{
+                "task_type": "coding", "outcome": "success", "strategy_id": "safe",
+                "user_rating": None, "model_training_eligible": False,
+                "created_at": "2026-01-01T00:00:00",
+            }],
+        }), encoding="utf-8")
+        with self.assertRaises(ExperienceStoreError):
+            self.store.summary()
+
     def test_delete_all_clears_records(self):
         self.store.record(
             task_type="writing", outcome="partial", strategy_id="draft_review",

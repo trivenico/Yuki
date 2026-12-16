@@ -52,6 +52,32 @@ class _SelectedProviderProxy:
         provider = self._current()
         return provider.generate(prompt)
 
+    def generate_classified(
+        self,
+        task: str,
+        prompt: str,
+        *,
+        data_classification: str,
+        cloud_consent: bool = False,
+        required_capabilities=("text",),
+    ) -> str:
+        """Preserve the selected provider's classified routing contract.
+
+        When a selected adapter lacks classified routing, use its default
+        generate method only; never fall back to the legacy task allowlist API.
+        """
+        provider = self._current()
+        classified = getattr(provider, "generate_classified", None)
+        if callable(classified):
+            return classified(
+                task,
+                prompt,
+                data_classification=data_classification,
+                cloud_consent=cloud_consent,
+                required_capabilities=required_capabilities,
+            )
+        return provider.generate(prompt)
+
 
 @dataclass(frozen=True)
 class HostedSpecialistRuntime:

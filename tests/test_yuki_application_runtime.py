@@ -27,6 +27,8 @@ class YukiApplicationRuntimeTests(unittest.TestCase):
     def test_factory_composes_brain_and_conversations_with_shared_provider(self):
         with tempfile.TemporaryDirectory() as directory:
             brain = self._brain_runtime()
+            learning_service = Mock()
+            brain.workers.learning_service = learning_service
             conversation = SimpleNamespace(
                 owner_id="local-test-owner",
                 conversations=Mock(),
@@ -50,6 +52,7 @@ class YukiApplicationRuntimeTests(unittest.TestCase):
             self.assertIsInstance(runtime, YukiApplicationRuntime)
             self.assertIs(runtime.brain, brain.brain)
             self.assertIs(runtime.workers, brain.workers)
+            self.assertIs(runtime.learning_service, learning_service)
             self.assertIs(runtime.provider, brain.provider)
             self.assertIs(runtime.conversations, conversation.conversations)
             self.assertEqual(runtime.owner_id, "local-test-owner")

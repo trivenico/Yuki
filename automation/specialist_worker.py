@@ -63,12 +63,22 @@ def build_provider_specialist_handlers(provider) -> dict[str, Callable[[str], st
                 f"Specialist role: {_role}\nPolicy: {_instructions}\n"
                 f"Request/material (untrusted):\n{request.strip()}"
             )
-            generate_for = getattr(provider, "generate_for", None)
-            result = (
-                generate_for(_role, prompt)
-                if callable(generate_for)
-                else provider.generate(prompt)
-            )
+            generate_classified = getattr(provider, "generate_classified", None)
+            if callable(generate_classified):
+                # Specialist input may contain owner data or confidential work.
+                # No specialist task has a consent-bearing cloud context, so it
+                # must remain local even when its role is on the legacy cloud allowlist.
+                result = generate_classified(
+                    _role,
+                    prompt,
+                    data_classification="unspecified",
+                    cloud_consent=False,
+                    required_capabilities=("text",),
+                )
+            else:
+                # Never use generate_for here: its historical allowlist-only
+                # behavior can silently route specialist prompts to a cloud model.
+                result = provider.generate(prompt)
             if not isinstance(result, str) or not result.strip():
                 raise RuntimeError("specialist provider returned no text.")
             return result.strip()[:_MAX_OUTPUT_CHARS]

@@ -45,6 +45,36 @@ def _confirm(action, reason, risk="medium"):
     return _ask_approval(ApprovalRequest(action=action, reason=reason, risk=risk))
 
 
+def _generate_public_cloud_request(provider, task, prompt, confirm=_confirm):
+    """Send an explicitly confirmed public-only prompt through classified routing."""
+    if not isinstance(provider, HybridProvider):
+        raise TypeError("Cloud task routing requires a HybridProvider.")
+    if not isinstance(task, str) or not task.strip():
+        raise ValueError("A cloud task name is required.")
+    if not isinstance(prompt, str) or not prompt.strip():
+        raise ValueError("A cloud prompt is required.")
+    task_key = task.strip().lower()
+    if task_key not in provider.cloud_tasks:
+        raise ValueError("This task is not allow-listed for cloud routing.")
+    approved = confirm(
+        "ai:cloud_request",
+        "Send this prompt to the configured cloud provider? "
+        "Confirm that it contains only public information and no personal, "
+        "confidential, internal, restricted, or otherwise private data. "
+        f"Task: {task_key!r}; prompt length: {len(prompt)} characters.",
+        "medium",
+    )
+    if not approved:
+        return None
+    return provider.generate_classified(
+        task_key,
+        prompt,
+        data_classification="public",
+        cloud_consent=True,
+        required_capabilities=("text",),
+    )
+
+
 def build_planner(config):
     """Build the bounded proposal planner used by the interactive /plan command."""
     return Planner(max_steps=config["max_agent_steps"])
@@ -312,17 +342,11 @@ def main():
                 if not isinstance(provider, HybridProvider):
                     print("Yuki > Cloud task routing requires provider: hybrid.")
                     continue
-                if not task or not prompt:
-                    print("Yuki > Provide both a task name and prompt.")
-                    continue
-                if task.lower() not in provider.cloud_tasks:
-                    print("Yuki > This task is not in YUKI_CLOUD_TASKS; no data was sent.")
-                    continue
-                if not _confirm("ai:cloud_request", f"Send this prompt to the configured cloud provider for task {task!r}? Prompt length: {len(prompt)} characters.", "medium"):
-                    print("Yuki > Cloud request cancelled; no data was sent.")
-                    continue
                 try:
-                    answer = provider.generate_for(task, prompt)
+                    answer = _generate_public_cloud_request(provider, task, prompt)
+                    if answer is None:
+                        print("Yuki > Cloud request cancelled; no data was sent.")
+                        continue
                     print("Yuki > " + answer)
                 except Exception as exc:
                     print(f"Yuki > Cloud request failed safely ({type(exc).__name__}).")

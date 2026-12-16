@@ -37,6 +37,39 @@ class TrustedEvaluationAdapter:
             raise TypeError("generate_with_timeout must be callable")
 
 
+class RegisteredCandidateAdapterResolver:
+    """Resolve only active owner-scoped candidates and verify adapter identity.
+
+    artifact_verifier is trusted server code and must verify the actual loaded
+    artifact bytes against candidate.artifact_digest. Adapter construction is
+    refused unless that verifier returns the literal boolean True.
+    """
+
+    def __init__(self, registry, adapter_factory, artifact_verifier):
+        from evaluation.candidate_registry import EvaluationCandidateRegistry
+        if not isinstance(registry, EvaluationCandidateRegistry):
+            raise TypeError("registry must be an EvaluationCandidateRegistry")
+        if not callable(adapter_factory):
+            raise TypeError("adapter_factory must be callable")
+        if not callable(artifact_verifier):
+            raise TypeError("artifact_verifier must be callable")
+        self.registry = registry
+        self.adapter_factory = adapter_factory
+        self.artifact_verifier = artifact_verifier
+
+    def __call__(self, owner_id: str, candidate_id: str) -> TrustedEvaluationAdapter:
+        candidate = self.registry.get(owner_id=owner_id, candidate_id=candidate_id)
+        verified = self.artifact_verifier(candidate)
+        if verified is not True:
+            raise RuntimeError("candidate artifact verification failed")
+        adapter = self.adapter_factory(candidate)
+        if not isinstance(adapter, TrustedEvaluationAdapter):
+            raise TypeError("adapter_factory must return a TrustedEvaluationAdapter")
+        if adapter.provider_id != candidate.provider_id or adapter.model_id != candidate.model_id:
+            raise ValueError("trusted adapter identity does not match registered candidate")
+        return adapter
+
+
 class EvaluationService:
     """Run a pinned benchmark using an owner-authorized, trusted model adapter."""
 

@@ -177,5 +177,16 @@ class OAuthCredentialVaultTests(unittest.TestCase):
             self.vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1")
 
 
+    def test_delete_owner_credentials_removes_only_matching_owner(self):
+        self.store(owner="owner-a", account="acct-1")
+        self.vault.store(
+            owner_id="owner-b", provider_id="upwork", account_id="acct-2",
+            access_token="access.token", refresh_token=None, expires_at=2000,
+            scopes=["profile"],
+        )
+        self.assertEqual(self.vault.delete_owner_credentials(owner_id="owner-a"), 1)
+        self.assertEqual(self.vault.list_accounts(owner_id="owner-a"), [])
+        self.assertEqual(len(self.vault.list_accounts(owner_id="owner-b")), 1)
+
 if __name__ == "__main__":
     unittest.main()

@@ -460,6 +460,65 @@ class ConversationStore:
             "started_at": row["started_at"], "updated_at": row["updated_at"],
         } for row in rows]
 
+    def delete_conversation(self, *, owner_id: str, conversation_id: str) -> bool:
+        """Permanently delete one owner's conversation and its dependent records.
+
+        An unexpired generation lease blocks deletion. This prevents deleting
+        storage while a worker still holds a valid generation fence; after the
+        row is removed, its lease can no longer be renewed.
+        """
+        owner = self._owner(owner_id)
+        if not isinstance(conversation_id, str) or not conversation_id.strip():
+            raise ValueError("conversation_id must be non-empty text.")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                row = db.execute(
+                    "SELECT 1 FROM conversations WHERE conversation_id=? AND owner_id=?",
+                    (conversation_id, owner),
+                ).fetchone()
+                if row is None:
+                    raise ConversationNotFound("conversation not found.")
+                active = db.execute(
+                    """SELECT 1 FROM conversation_generation_leases
+                       WHERE conversation_id=? AND owner_id=? AND expires_at>?""",
+                    (conversation_id, owner, time.time()),
+                ).fetchone()
+                if active is not None:
+                    raise ConversationConflict("conversation generation is active.")
+                cursor = db.execute(
+                    "DELETE FROM conversations WHERE conversation_id=? AND owner_id=?",
+                    (conversation_id, owner),
+                )
+                if cursor.rowcount != 1:
+                    raise ConversationNotFound("conversation not found.")
+                db.commit()
+                return True
+            except Exception:
+                db.rollback()
+                raise
+
+    def delete_owner_conversations(self, *, owner_id: str) -> int:
+        """Delete all conversations for one owner, or none while a live lease exists."""
+        owner = self._owner(owner_id)
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                active = db.execute(
+                    """SELECT 1 FROM conversation_generation_leases
+                       WHERE owner_id=? AND expires_at>? LIMIT 1""",
+                    (owner, time.time()),
+                ).fetchone()
+                if active is not None:
+                    raise ConversationConflict("owner has an active conversation generation.")
+                cursor = db.execute("DELETE FROM conversations WHERE owner_id=?", (owner,))
+                deleted = cursor.rowcount
+                db.commit()
+                return deleted
+            except Exception:
+                db.rollback()
+                raise
+
     def archive_conversation(self, *, owner_id: str, conversation_id: str) -> dict[str, Any]:
         owner = self._owner(owner_id)
         with self._connect() as db:

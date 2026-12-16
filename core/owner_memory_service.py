@@ -219,6 +219,10 @@ class OwnerMemoryService:
         # Deletion remains available after consent withdrawal.
         return self._store(self._owner_id(user)).delete(memory_id)
 
+    def clear(self, user: Any) -> int:
+        """Erase all encrypted memory entries for one authenticated owner."""
+        return self._store(self._owner_id(user)).clear()
+
     def context_for_owner(self, owner_id: str) -> MemoryContextAdapter:
         owner_id = self._validate_owner_id(owner_id)
         enabled = bool(self.consent.is_enabled(owner_id))

@@ -76,7 +76,10 @@ class YukiConversationAPI:
         self.memory_service = memory_service
         if learning_service is not None and not all(
             callable(getattr(learning_service, name, None))
-            for name in ("get_consent", "set_consent", "summary", "insights", "delete_all")
+            for name in (
+                "get_consent", "set_consent", "summary", "insights", "delete_all",
+                "record_preference", "preference_summary",
+            )
         ):
             raise TypeError("learning_service must expose consent, summary and deletion operations.")
         self.learning_service = learning_service
@@ -162,6 +165,23 @@ class YukiConversationAPI:
                     return await self._respond(send, 503, {"error": "memory_consent_unavailable"})
                 return await self._respond(send, 200, {"enabled": payload["enabled"]})
 
+            if path == "/v1/memory" and method == "DELETE":
+                if self.memory_service is None:
+                    return await self._respond(send, 503, {"error": "memory_unavailable"})
+                payload = await self._body(receive)
+                if set(payload) != {"confirm"} or payload.get("confirm") is not True:
+                    return await self._respond(send, 400, {"error": "explicit_confirmation_required"})
+                clear = getattr(self.memory_service, "clear", None)
+                if not callable(clear):
+                    return await self._respond(send, 503, {"error": "memory_erasure_unavailable"})
+                try:
+                    deleted = await asyncio.to_thread(clear, user)
+                except Exception:
+                    return await self._respond(send, 503, {"error": "memory_unavailable"})
+                return await self._respond(send, 200, {
+                    "deleted": True, "deleted_count": deleted,
+                })
+
             if path == "/v1/memory" and method in {"GET", "POST"}:
                 if self.memory_service is None:
                     return await self._respond(send, 503, {"error": "memory_unavailable"})
@@ -244,6 +264,54 @@ class YukiConversationAPI:
                 except Exception:
                     return await self._respond(send, 503, {"error": "learning_unavailable"})
                 return await self._respond(send, 200, summary)
+
+            if path == "/v1/learning/preferences" and method == "GET":
+                if self.learning_service is None:
+                    return await self._respond(send, 503, {"error": "learning_unavailable"})
+                try:
+                    summary = await asyncio.to_thread(
+                        self.learning_service.preference_summary, user
+                    )
+                except Exception:
+                    return await self._respond(send, 503, {"error": "learning_unavailable"})
+                return await self._respond(send, 200, summary)
+
+            if path == "/v1/learning/preferences" and method == "POST":
+                if self.learning_service is None:
+                    return await self._respond(send, 503, {"error": "learning_unavailable"})
+                payload = await self._body(receive)
+                expected = {
+                    "task_type", "preferred_strategy", "rejected_strategy",
+                    "criterion", "confirm",
+                }
+                if (set(payload) != expected or payload.get("confirm") is not True
+                        or any(not isinstance(payload.get(key), str)
+                               for key in ("task_type", "preferred_strategy",
+                                           "rejected_strategy", "criterion"))
+                        or any(len(payload[key]) > 64 for key in (
+                            "task_type", "preferred_strategy",
+                            "rejected_strategy", "criterion",
+                        ))):
+                    return await self._respond(send, 400, {
+                        "error": "explicit_preference_feedback_required"
+                    })
+                try:
+                    recorded = await asyncio.to_thread(
+                        self.learning_service.record_preference, user,
+                        task_type=payload["task_type"],
+                        preferred_strategy=payload["preferred_strategy"],
+                        rejected_strategy=payload["rejected_strategy"],
+                        criterion=payload["criterion"],
+                    )
+                except ValueError:
+                    return await self._respond(send, 400, {"error": "invalid_preference_feedback"})
+                except Exception:
+                    return await self._respond(send, 503, {"error": "learning_unavailable"})
+                if not recorded:
+                    return await self._respond(send, 403, {
+                        "error": "local_learning_consent_required"
+                    })
+                return await self._respond(send, 201, {"recorded": True})
 
             if path == "/v1/learning/insights" and method == "GET":
                 if self.learning_service is None:
@@ -343,6 +411,26 @@ class YukiConversationAPI:
                 )
                 return await self._respond(send, 201, conversation)
 
+
+            delete_match = re.fullmatch(r"/v1/conversations/([^/]+)", path)
+            if delete_match and method == "DELETE":
+                conversation_id = delete_match.group(1)
+                if not _CONVERSATION_ID.fullmatch(conversation_id):
+                    return await self._respond(send, 404, {"error": "not_found"})
+                payload = await self._body(receive)
+                if set(payload) != {"confirm"} or payload.get("confirm") is not True:
+                    return await self._respond(send, 400, {"error": "explicit_confirmation_required"})
+                try:
+                    deleted = await asyncio.to_thread(
+                        self.conversations.delete,
+                        owner_id=user.user_id,
+                        conversation_id=conversation_id,
+                    )
+                except ConversationConflict:
+                    return await self._respond(send, 409, {"error": "conversation_generation_active"})
+                except ConversationNotFound:
+                    return await self._respond(send, 404, {"error": "not_found"})
+                return await self._respond(send, 200, {"deleted": bool(deleted)})
 
             cancel_match = re.fullmatch(r"/v1/conversations/([^/]+)/messages/cancel", path)
             if cancel_match and method == "POST":
