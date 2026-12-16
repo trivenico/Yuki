@@ -133,6 +133,39 @@ class OAuthErasureServiceTests(unittest.TestCase):
         self.assertEqual(replay["remote_revocations_confirmed"], 1)
         self.assertEqual(len(self.revocations), 1)
 
+    def test_shared_work_fence_blocks_all_oauth_mutations(self):
+        self._store_account()
+        self._fence()
+        self._service(self._revoker)  # binds both stores to this exact ConversationStore
+        with self.assertRaisesRegex(PermissionError, "owner_work_fenced"):
+            self.registry.register(
+                owner_id=self.owner, provider_id="provider-a", account_id="new-account",
+                scopes=("profile:read",),
+            )
+        with self.assertRaisesRegex(PermissionError, "owner_work_fenced"):
+            self.registry.remove(
+                owner_id=self.owner, provider_id="provider-a", account_id="account-a",
+            )
+        with self.assertRaisesRegex(PermissionError, "owner_work_fenced"):
+            self.vault.store(
+                owner_id=self.owner, provider_id="provider-a", account_id="new-account",
+                access_token="new.access.token", refresh_token=None,
+                expires_at=2000, scopes=("profile:read",),
+            )
+        with self.assertRaisesRegex(PermissionError, "owner_work_fenced"):
+            self.vault.rotate(
+                owner_id=self.owner, provider_id="provider-a", account_id="account-a",
+                expected_version=1, expected_refresh_token="refresh.token.secret",
+                access_token="access.token.next", refresh_token="refresh.token.next",
+                expires_at=2500, scopes=("profile:read",),
+            )
+        with self.assertRaisesRegex(PermissionError, "owner_work_fenced"):
+            self.vault.disconnect(
+                owner_id=self.owner, provider_id="provider-a", account_id="account-a",
+            )
+        self.assertEqual(len(self.registry.list_for_owner(owner_id=self.owner)), 1)
+        self.assertEqual(len(self.vault.list_accounts(owner_id=self.owner)), 1)
+
     def test_missing_provider_adapter_keeps_tokens_and_connection_metadata(self):
         self._store_account()
         self._fence()

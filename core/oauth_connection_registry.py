@@ -209,18 +209,18 @@ class SQLiteOAuthConnectionRegistry:
             type(expected_generation) is not int or expected_generation < 1
         ):
             raise ValueError("expected_generation is invalid")
-        with self._connection() as db:
-            if expected_generation is None:
-                cursor = db.execute("""
-                    DELETE FROM oauth_connections WHERE owner_id=? AND provider_id=? AND account_id=?
-                """, (owner_id, provider_id, account_id))
-            else:
-                cursor = db.execute("""
-                    DELETE FROM oauth_connections
-                    WHERE owner_id=? AND provider_id=? AND account_id=? AND generation=?
-                """, (owner_id, provider_id, account_id, expected_generation))
-            return cursor.rowcount == 1
-
+        with self._owner_work_write_guard(owner_id):
+            with self._connection() as db:
+                if expected_generation is None:
+                    cursor = db.execute("""
+                        DELETE FROM oauth_connections WHERE owner_id=? AND provider_id=? AND account_id=?
+                    """, (owner_id, provider_id, account_id))
+                else:
+                    cursor = db.execute("""
+                        DELETE FROM oauth_connections
+                        WHERE owner_id=? AND provider_id=? AND account_id=? AND generation=?
+                    """, (owner_id, provider_id, account_id, expected_generation))
+                return cursor.rowcount == 1
 
     def delete_owner(self, *, owner_id: str, request_id: str) -> int:
         """Delete owner metadata only inside its exact in-progress erasure request."""

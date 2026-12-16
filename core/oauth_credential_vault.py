@@ -314,7 +314,7 @@ class SQLiteOAuthCredentialVault:
                     if db.in_transaction:
                         db.execute("ROLLBACK")
                     raise
-    
+
     def disconnect(
         self, *, owner_id: str, provider_id: str, account_id: str,
         expected_version: int | None = None,
@@ -324,25 +324,26 @@ class SQLiteOAuthCredentialVault:
         account = self._identifier(account_id, "account_id")
         if expected_version is not None and (type(expected_version) is not int or expected_version < 1):
             raise OAuthCredentialError("invalid_expected_version")
-        with self._connect() as db:
-            db.execute("BEGIN IMMEDIATE")
-            try:
-                if expected_version is None:
-                    cursor = db.execute(
-                        "DELETE FROM oauth_credentials WHERE owner_id=? AND provider_id=? AND account_id=?",
-                        (owner, provider, account),
-                    )
-                else:
-                    cursor = db.execute(
-                        "DELETE FROM oauth_credentials WHERE owner_id=? AND provider_id=? AND account_id=? AND version=?",
-                        (owner, provider, account, expected_version),
-                    )
-                db.execute("COMMIT")
-                return cursor.rowcount == 1
-            except Exception:
-                if db.in_transaction:
-                    db.execute("ROLLBACK")
-                raise
+        with self._owner_work_write_guard(owner):
+            with self._connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                try:
+                    if expected_version is None:
+                        cursor = db.execute(
+                            "DELETE FROM oauth_credentials WHERE owner_id=? AND provider_id=? AND account_id=?",
+                            (owner, provider, account),
+                        )
+                    else:
+                        cursor = db.execute(
+                            "DELETE FROM oauth_credentials WHERE owner_id=? AND provider_id=? AND account_id=? AND version=?",
+                            (owner, provider, account, expected_version),
+                        )
+                    db.execute("COMMIT")
+                    return cursor.rowcount == 1
+                except Exception:
+                    if db.in_transaction:
+                        db.execute("ROLLBACK")
+                    raise
 
     def list_accounts(self, *, owner_id: str, provider_id: str | None = None, limit: int | None = None) -> list[dict]:
         owner = self._identifier(owner_id, "owner_id")
