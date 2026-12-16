@@ -352,6 +352,37 @@ class DevicePairingService:
                              "grant_revoked", now),
                         )
                     grants_revoked += 1
+            remaining_devices = db.execute(
+                "SELECT COUNT(*) FROM paired_devices WHERE owner_id=? AND revoked_at IS NULL",
+                (owner_id,),
+            ).fetchone()[0]
+            remaining_challenges = db.execute(
+                "SELECT COUNT(*) FROM device_pairing_challenges WHERE owner_id=?",
+                (owner_id,),
+            ).fetchone()[0]
+            remaining_inference = 0
+            if has_jobs:
+                remaining_inference = db.execute(
+                    "SELECT COUNT(*) FROM inference_jobs j JOIN paired_devices d ON d.device_id=j.device_id "
+                    "WHERE d.owner_id=? AND j.status IN ('queued','running')",
+                    (owner_id,),
+                ).fetchone()[0]
+            remaining_tasks = 0
+            if has_tasks:
+                remaining_tasks = db.execute(
+                    "SELECT COUNT(*) FROM device_tasks WHERE owner_id=? AND status IN ('queued','running')",
+                    (owner_id,),
+                ).fetchone()[0]
+            remaining_grants = 0
+            if has_grants:
+                remaining_grants = db.execute(
+                    "SELECT COUNT(*) FROM device_capability_grants WHERE owner_id=? AND revoked_at IS NULL",
+                    (owner_id,),
+                ).fetchone()[0]
+            verified = not any((
+                remaining_devices, remaining_challenges, remaining_inference,
+                remaining_tasks, remaining_grants,
+            ))
             return {
                 "owner_id": owner_id,
                 "devices_revoked": revoked,
@@ -359,9 +390,14 @@ class DevicePairingService:
                 "device_tasks_cancelled": task_queued_cancelled,
                 "device_task_leases_fenced": task_running_fenced,
                 "capability_grants_revoked": grants_revoked,
+                "remaining_active_devices": remaining_devices,
+                "remaining_pairing_challenges": remaining_challenges,
+                "remaining_inference_jobs": remaining_inference,
+                "remaining_device_tasks": remaining_tasks,
+                "remaining_capability_grants": remaining_grants,
                 "pairing_disabled": True,
                 "tombstone_request_id": request_id,
-                "verified": True,
+                "verified": verified,
             }
 
 
