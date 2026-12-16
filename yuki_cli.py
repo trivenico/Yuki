@@ -116,6 +116,7 @@ def build_parser() -> argparse.ArgumentParser:
     intelligence = sub.add_parser("intelligence", help="Inspect model-independent intelligence foundations")
     intelligence_commands = intelligence.add_subparsers(dest="intelligence_command", required=True)
     intelligence_commands.add_parser("status", help="Show read-only intelligence, provider and resource status")
+    intelligence_commands.add_parser("benchmarks", help="Show unscored capability dimensions and evidence requirements")
 
     evaluation = sub.add_parser("evaluation", help="Inspect versioned Yuki capability benchmarks")
     evaluation_commands = evaluation.add_subparsers(dest="evaluation_command", required=True)
@@ -475,6 +476,15 @@ def run_cli(
             return 0
         except Exception as exc:
             output_fn(f"Yuki learning operation failed ({type(exc).__name__}).")
+            return 4
+
+    if args.command == "intelligence" and args.intelligence_command == "benchmarks":
+        try:
+            from intelligence.benchmark_catalog import build_capability_benchmark_catalog
+            _write_json(build_capability_benchmark_catalog(), output_fn)
+            return 0
+        except Exception as exc:
+            output_fn(f"Yuki intelligence benchmark catalog failed ({type(exc).__name__}).")
             return 4
 
     if args.command == "intelligence" and args.intelligence_command == "status":
