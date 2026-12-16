@@ -92,10 +92,12 @@ service API but are not yet collected by a chat feedback UI.
 
 `automation.learning_reconciliation.LearningReconciliationWorker` is a
 bounded, explicitly invoked worker wrapper around the durable TaskRuntime
-reconciler. A trusted host scheduler supplies the owner identifiers it has
-already authenticated; the worker does not enumerate accounts or infer owner
-identity. Each pass is limited by a maximum owner count and a per-owner event
-page size. Duplicate owner identifiers are collapsed within a pass.
+reconciler. A trusted host scheduler supplies owner identifiers, and the worker requires
+a separate owner-authorization callback that must return exact `True` for each
+owner before processing. TaskRuntime independently enforces the
+`learning:reconcile` permission, so the worker callback is not the sole policy
+gate. The worker does not enumerate accounts or infer owner identity. Each pass is limited by a maximum owner count and a per-owner event
+page size. Duplicate owner identifiers are collapsed within a pass, and the total input scan is bounded even when a supplied iterator repeats the same owner indefinitely.
 
 A reconciliation error aborts the pass and is surfaced to the supervisor so it
 can alert and decide when to retry. Per-owner compare-and-swap cursors and
