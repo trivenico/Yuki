@@ -143,7 +143,7 @@ class SQLiteOAuthConnectionRegistry:
         scopes = self._scopes(scopes)
         connected_at = int(self._clock())
         with self._owner_work_write_guard(owner_id):
-        with self._connection() as db:
+            with self._connection() as db:
                 db.execute("BEGIN IMMEDIATE")
                 try:
                     assert_owner_not_erasing(db, owner_id)
@@ -165,7 +165,7 @@ class SQLiteOAuthConnectionRegistry:
                     raise
             return OAuthConnectionRecord(provider_id, account_id, scopes, connected_at, generation)
     
-        def list_for_owner(self, *, owner_id, limit=100):
+    def list_for_owner(self, *, owner_id, limit=100):
         owner_id = self._identifier(owner_id, "owner_id")
         if type(limit) is not int or not 1 <= limit <= 1001:
             raise ValueError("limit is invalid")
