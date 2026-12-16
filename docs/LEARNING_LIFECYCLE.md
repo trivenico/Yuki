@@ -146,3 +146,16 @@ TaskRuntime's independent permission check. The API launcher does not yet
 compose an owner enumerator or start this supervisor. Multi-instance leader
 coordination and durable page scheduling remain prerequisites before automatic
 production operation.
+
+
+## Host-only reconciliation authorization
+
+TaskRuntime now requires a dedicated `learning_reconciliation_authorize(owner_id)`
+callback for ledger reconciliation. This is intentionally separate from the
+interactive task authorization callback: granting an owner permission to read,
+create, approve or manage tasks cannot grant background maintenance authority.
+The callback is supplied only by trusted host composition, must return exact
+`True`, and exceptions fail closed. The worker's owner authorizer remains an
+independent second check. In a private single-owner deployment, the host should
+bind this callback to the one configured owner identity and the local/cloud
+service lifecycle; do not expose it as a user-controlled API parameter.
