@@ -99,6 +99,28 @@ class LearningReconciliationWorkerTests(unittest.TestCase):
         with self.assertRaisesRegex(LearningReconciliationWorkerError, "owner_authorization_failed"):
             worker.run_once(["alice"])
 
+
+    def test_rejects_invalid_cursor_and_inconsistent_counts(self):
+        class Runtime:
+            def __init__(self, result):
+                self.result = result
+            def reconcile_learning_events(self, *, actor_id, limit):
+                return self.result
+
+        authorizer = lambda owner: owner == "alice"
+        bad_cursor = LearningReconciliationWorker(
+            Runtime({"scanned": 0, "recorded": 0, "skipped": 0, "last_event_id": -1}),
+            owner_authorizer=authorizer,
+        )
+        with self.assertRaisesRegex(LearningReconciliationWorkerError, "cursor_invalid"):
+            bad_cursor.run_once(["alice"])
+        inconsistent = LearningReconciliationWorker(
+            Runtime({"scanned": 1, "recorded": 1, "skipped": 1, "last_event_id": 3}),
+            owner_authorizer=authorizer,
+        )
+        with self.assertRaisesRegex(LearningReconciliationWorkerError, "counts_inconsistent"):
+            inconsistent.run_once(["alice"])
+
     def test_close_prevents_future_runs(self):
         class Runtime:
             def reconcile_learning_events(self, *, actor_id, limit):
