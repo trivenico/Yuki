@@ -9,7 +9,7 @@ from providers.model_artifact_verifier import (
     ModelArtifactVerificationError,
     verify_model_bundle,
 )
-from providers.model_manifest import validate_model_manifest
+from providers.model_manifest import ModelBundleManifest, validate_model_manifest
 
 
 def _write_bundle(root):
@@ -103,3 +103,36 @@ def test_rejects_hard_linked_artifact(tmp_path):
     # The manifest file itself now has a link count of two.
     with pytest.raises(ModelArtifactVerificationError, match="hard-linked"):
         verify_model_bundle(tmp_path, manifest, chunk_size=4096)
+
+
+
+def test_rejects_forged_noncanonical_manifest_dataclass(tmp_path):
+    valid = _write_bundle(tmp_path)
+    forged = ModelBundleManifest(
+        schema_version=1,
+        candidate_id=valid.candidate_id,
+        provider_id=valid.provider_id,
+        model_id=valid.model_id,
+        format=valid.format,
+        files=(("../escape.bin", 1, "a" * 64),),
+        total_bytes=1,
+        manifest_digest="0" * 64,
+    )
+    with pytest.raises(ModelArtifactVerificationError, match="failed validation"):
+        verify_model_bundle(tmp_path, forged, chunk_size=4096)
+
+
+def test_rejects_manifest_with_forged_derived_digest(tmp_path):
+    valid = _write_bundle(tmp_path)
+    forged = ModelBundleManifest(
+        schema_version=valid.schema_version,
+        candidate_id=valid.candidate_id,
+        provider_id=valid.provider_id,
+        model_id=valid.model_id,
+        format=valid.format,
+        files=valid.files,
+        total_bytes=valid.total_bytes + 1,
+        manifest_digest="0" * 64,
+    )
+    with pytest.raises(ModelArtifactVerificationError, match="not canonical"):
+        verify_model_bundle(tmp_path, forged, chunk_size=4096)
