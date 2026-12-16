@@ -59,6 +59,20 @@ ordinary model-list response is not a cryptographic attestation of loaded weight
 - Do not silently download weights, execute remote model code, or change the
   active production model during evaluation.
 
+## Verification foundation
+
+Yuki now provides `providers.inference_attestation.verify_inference_attestation`.
+It verifies an Ed25519-signed, exact-schema response against deployment-pinned
+public keys and caller-supplied expected values for the fresh nonce, server
+identity, process generation, candidate/provider/model, manifest digest and
+loaded artifact digest. It enforces a short validity window and rejects
+unknown keys, altered payloads, mismatches, expired/future attestations and
+unsupported fields. The verifier is intentionally stateless: the caller must
+issue cryptographically unpredictable single-use nonces, persist and consume
+them exactly once, and independently bind `process_generation` to the live
+supervisor process. It does not launch or supervise a server, issue challenges,
+prevent replay on its own, or prove that a compromised supervisor is honest.
+
 ## Current implementation boundary
 
 Yuki currently provides owner-scoped immutable candidate metadata,
@@ -69,8 +83,10 @@ verification uses directory-descriptor-relative no-follow opens; non-POSIX
 fallback has weaker race resistance. The artifact verifier report explicitly
 sets `loaded_model_attested=false`.
 
-Yuki does not yet implement publisher key provisioning/rotation/revocation,
-a trusted inference-server supervisor, server-side loaded-object attestation,
-nonce/replay protection, lifecycle invalidation, or runtime composition that
-enforces those checks. Local inference evaluation must remain disabled in
+Yuki does not yet implement publisher/supervisor key provisioning,
+rotation/revocation, a trusted inference-server supervisor, server-side
+loaded-object measurement, single-use nonce issuance/consumption, lifecycle
+invalidation, or runtime composition that enforces those checks. The new
+attestation verifier validates a supervisor-signed claim; no trusted supervisor
+or production loaded-object attestation source is included yet. Local inference evaluation must remain disabled in
 deployments that cannot independently establish loaded-artifact identity.
