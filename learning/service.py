@@ -146,6 +146,7 @@ class OwnerLearningService:
 
     def record_strategy_outcome(
         self, owner: Any, *, task_type: str, strategy_id: str, outcome: str,
+        source_event_id: str | None = None,
     ) -> bool:
         """Record a bounded strategy result after its task has committed."""
         owner_id = self._owner_id(owner)
@@ -156,6 +157,7 @@ class OwnerLearningService:
             return self.experience_store_for_owner(owner_id).record(
                 task_type=task_type, outcome=outcome, strategy_id=strategy_id,
                 allow_local_learning=local, allow_model_training=training,
+                source_event_id=source_event_id,
             )
 
     def strategy_recommendation(
