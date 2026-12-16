@@ -44,7 +44,9 @@ class YukiCliTests(unittest.TestCase):
     def test_device_agent_command_uses_outbound_client_without_provider_startup(self):
         output = []
         fake_client = Mock()
-        with patch("core.device_agent_client.DeviceAgentClient", return_value=fake_client) as factory:
+        with patch.dict("os.environ", {"YUKI_DEVICE_TOKEN": ""}), patch(
+            "core.device_agent_client.DeviceAgentClient", return_value=fake_client
+        ) as factory:
             code = run_cli(
                 ["device-agent", "--endpoint", "https://yuki.example", "--once"],
                 config_loader=lambda: (_ for _ in ()).throw(
