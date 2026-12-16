@@ -11,7 +11,6 @@ import json
 import os
 import platform
 import shutil
-import socket
 import ssl
 import sys
 import time
@@ -242,8 +241,6 @@ class DeviceAgentClient:
             except FileNotFoundError:
                 current = 0
             except (ValueError, OSError) as exc:
-                if isinstance(exc, RuntimeError):
-                    raise
                 raise RuntimeError("device sequence state is unreadable; refusing unsafe reset") from exc
             if not 0 <= current < 2**63 - 1:
                 raise RuntimeError("device sequence exhausted or invalid")
