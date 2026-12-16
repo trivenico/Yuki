@@ -990,3 +990,14 @@ Remaining limitations: issuer identity authentication, signing-key custody/rotat
 ### Guarded evolution lifecycle recovery — PR #1381 — 2026-12-15
 
 Restored automation/evolution_manager.py, tests/test_evolution_manager.py and docs/AUTONOMOUS_EVOLUTION_ARCHITECTURE.md from the historical draft after reviewing the implementation. This is an immutable-value state machine requiring test and evaluation digests, a human approver, distinct staged and rollback references, and explicit activation/rollback operator identities. It cannot execute generated code, install skills, modify model weights, run training, merge code or deploy. It is a governance primitive only; durable candidate storage, isolated validation/training jobs, evaluation orchestration, model/skill/code artifact registries and dashboard integration remain separate work.
+
+
+## Trusted built-in skill approval recovery — 2026-12-16
+
+- Selectively ported the trusted built-in invocation behavior from stale PR #1588 to clean-base PR #1592.
+- The actual `yuki.py` CLI runtime builder now passes the exact `registry.trusted_builtin_instances` mapping into `ApprovedSkillRuntime`.
+- Built-in trust is instance-bound. A replacement object with the same skill name does not inherit trusted status.
+- Low-risk built-ins that explicitly do not require approval retain their risk-based invocation behavior. High/critical or explicitly approval-requiring built-ins require a fresh one-shot authorization, consumed once before guarded dispatch.
+- Non-built-in registered skills still require persistent review; this change does not broaden third-party skill trust or permissions.
+- Added regression coverage for low-risk invocation, one-shot high-risk invocation, identity replacement, and durable worker/CLI fixtures.
+- PR #1592 is draft and CI has been queued on its exact head. No local test execution has been performed in this environment.
