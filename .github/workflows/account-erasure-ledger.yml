@@ -16,28 +16,20 @@ on:
       - "tests/test_owner_memory_erasure.py"
       - "tests/test_memory_consent_erasure.py"
       - "tests/test_auth.py"
+      - "knowledge/**"
+      - "tests/test_knowledge_erasure.py"
+      - "tests/test_knowledge_generation_repository.py"
+      - "tests/test_knowledge_sqlite_repository.py"
+      - "tests/test_knowledge_retrieval_repository.py"
       - "learning/**"
       - "tests/test_owner_learning_erasure.py"
       - "tests/test_learning_preference_integration.py"
       - "tests/test_preference_store.py"
       - "docs/LEARNING_LIFECYCLE.md"
+      - "docs/ACCOUNT_ERASURE_LIFECYCLE.md"
       - ".github/workflows/account-erasure-ledger.yml"
   pull_request:
     paths:
-      - "core/account_erasure_ledger.py"
-      - "core/account_erasure_coordinator.py"
-      - "core/auth.py"
-      - "core/conversation_store.py"
-      - "core/conversation_service.py"
-      - "core/owner_memory_service.py"
-      - "companion/memory.py"
-      - "core/sqlite_file_security.py"
-      - "tests/test_account_erasure_ledger.py"
-      - "tests/test_account_erasure_coordinator.py"
-      - "tests/test_owner_memory_erasure.py"
-      - "tests/test_memory_consent_erasure.py"
-      - "tests/test_auth.py"
-      - ".github/workflows/account-erasure-ledger.yml"
   workflow_dispatch:
 
 permissions:
@@ -55,7 +47,7 @@ jobs:
         os: [ubuntu-latest, windows-latest]
         python-version: ["3.10", "3.11", "3.12"]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -71,3 +63,7 @@ jobs:
           python -m unittest discover -s tests -p "test_owner_learning_erasure.py" -v
           python -m unittest discover -s tests -p "test_learning_preference_integration.py" -v
           python -m unittest discover -s tests -p "test_preference_store.py" -v
+          python -m unittest discover -s tests -p "test_knowledge_erasure.py" -v
+          python -m unittest discover -s tests -p "test_knowledge_generation_repository.py" -v
+          python -m unittest discover -s tests -p "test_knowledge_sqlite_repository.py" -v
+          python -m unittest discover -s tests -p "test_knowledge_retrieval_repository.py" -v

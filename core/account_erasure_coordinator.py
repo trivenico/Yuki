@@ -1,6 +1,6 @@
 """Narrow, fail-closed coordinator for explicitly implemented account-erasure stages.
 
-Only local sign-in/session revocation, conversation fencing/deletion, local owner-memory erasure, and consented local-learning erasure are registered here.
+Only local sign-in/session revocation, conversation fencing/deletion, local owner-memory erasure, consented local-learning erasure, and local Knowledge Core erasure are registered here.
 No user-facing API or automatic multi-stage runner is provided.
 """
 from __future__ import annotations
@@ -10,6 +10,7 @@ from core.auth import BuiltInAuthService
 from core.conversation_store import ConversationConflict, ConversationStore
 from core.owner_memory_service import OwnerMemoryService
 from learning.service import OwnerLearningService
+from knowledge.erasure import KnowledgeCoreErasureService, KnowledgeErasureError
 
 
 SESSION_REVOCATION_ADAPTER_VERSION = "builtin-auth-session-revocation-v1"
@@ -29,7 +30,8 @@ class AccountErasureCoordinator:
                  auth_service: BuiltInAuthService, *, worker_id: str,
                  conversation_store: ConversationStore | None = None,
                  owner_memory_service: OwnerMemoryService | None = None,
-                 learning_service: OwnerLearningService | None = None) -> None:
+                 learning_service: OwnerLearningService | None = None,
+                 knowledge_service: KnowledgeCoreErasureService | None = None) -> None:
         if not isinstance(ledger, AccountErasureLedger):
             raise TypeError("ledger_must_be_account_erasure_ledger")
         if not isinstance(auth_service, BuiltInAuthService):
@@ -51,11 +53,20 @@ class AccountErasureCoordinator:
             conversation_store is None or learning_service.work_fence_store is not conversation_store
         ):
             raise ValueError("learning_erasure_requires_same_trusted_conversation_fence_store")
+        if knowledge_service is not None and not isinstance(
+            knowledge_service, KnowledgeCoreErasureService
+        ):
+            raise TypeError("knowledge_service_must_be_knowledge_core_erasure_service")
+        if knowledge_service is not None and (
+            conversation_store is None or knowledge_service.work_fence_store is not conversation_store
+        ):
+            raise ValueError("knowledge_erasure_requires_same_trusted_conversation_fence_store")
         self.ledger = ledger
         self.auth_service = auth_service
         self.conversation_store = conversation_store
         self.owner_memory_service = owner_memory_service
         self.learning_service = learning_service
+        self.knowledge_service = knowledge_service
         self.worker_id = worker_id.strip()
 
     def run_session_revocation_stage(self, *, owner_id: str,
@@ -506,5 +517,113 @@ class AccountErasureCoordinator:
         return {
             "request_id": request_id, "stage_name": stage_name,
             "status": "completed", "request_status": completed["request_status"],
+            "evidence_ref": evidence_ref, "idempotent_replay": False,
+        }
+
+
+    def run_knowledge_stage(self, *, owner_id: str, request_id: str) -> dict:
+        """Erase indexed Knowledge Core data after the five earlier local stages."""
+        if self.knowledge_service is None or self.conversation_store is None:
+            raise RuntimeError("knowledge_erasure_adapter_unavailable")
+        stage_name = ERASURE_STAGES[5]
+        request = self.ledger.get_request(owner_id=owner_id, request_id=request_id)
+        stage = next(item for item in request["stages"] if item["stage_name"] == stage_name)
+        if stage["status"] == "completed":
+            return {
+                "request_id": request_id, "stage_name": stage_name,
+                "status": "completed", "evidence_ref": stage["evidence_ref"],
+                "idempotent_replay": True,
+            }
+        if stage["status"] == "blocked":
+            return {
+                "request_id": request_id, "stage_name": stage_name,
+                "status": "blocked", "reason_code": stage["reason_code"],
+            }
+        if not self.conversation_store.is_owner_work_fenced(
+            owner_id=owner_id, request_id=request_id,
+        ):
+            raise ErasureConflict("matching_owner_work_fence_required")
+
+        claim = self.ledger.claim_stage(
+            owner_id=owner_id, request_id=request_id,
+            stage_name=stage_name, worker_id=self.worker_id,
+        )
+        try:
+            outcome = self.knowledge_service.erase_owner(
+                owner_id, request_id=request_id,
+            )
+        except KnowledgeErasureError as exc:
+            blocked_codes = {
+                "matching_owner_work_fence_required",
+                "knowledge_schema_v4_required",
+                "knowledge_schema_integrity_failed",
+                "knowledge_erasure_tombstone_schema_invalid",
+                "knowledge_owner_already_erased",
+                "knowledge_records_reappeared_after_erasure",
+                "knowledge_owner_record_remains",
+                "knowledge_derived_record_remains",
+                "knowledge_foreign_key_verification_failed",
+                "knowledge_source_tombstone_verification_failed",
+                "knowledge_source_tombstone_conflict",
+                "knowledge_erasure_evidence_incomplete",
+                "knowledge_erasure_owner_tombstone_missing",
+            }
+            blocked = exc.code in blocked_codes
+            self.ledger.fail_stage(
+                owner_id=owner_id, request_id=request_id, stage_name=stage_name,
+                worker_id=self.worker_id, lease_token=claim["lease_token"],
+                reason_code="knowledge_operator_review_required" if blocked
+                    else "knowledge_erasure_adapter_error",
+                blocked=blocked,
+            )
+            if blocked:
+                return {
+                    "request_id": request_id, "stage_name": stage_name,
+                    "status": "blocked", "reason_code": "knowledge_operator_review_required",
+                }
+            raise
+        except Exception:
+            self.ledger.fail_stage(
+                owner_id=owner_id, request_id=request_id, stage_name=stage_name,
+                worker_id=self.worker_id, lease_token=claim["lease_token"],
+                reason_code="knowledge_erasure_adapter_error",
+            )
+            raise
+
+        evidence_ref = outcome.get("evidence_ref")
+        verified = (
+            outcome.get("verified") is True
+            and outcome.get("tombstone_persisted") is True
+            and outcome.get("scopes_pseudonymized") is True
+            and outcome.get("sources_deleted") is True
+            and outcome.get("derived_records_deleted") is True
+            and outcome.get("access_revoked") is True
+            and outcome.get("original_files_preserved") is True
+            and isinstance(evidence_ref, str)
+            and evidence_ref.startswith("owner-knowledge-erasure:")
+            and len(evidence_ref) <= 500
+        )
+        if not verified:
+            self.ledger.fail_stage(
+                owner_id=owner_id, request_id=request_id, stage_name=stage_name,
+                worker_id=self.worker_id, lease_token=claim["lease_token"],
+                reason_code="knowledge_erasure_unverified", blocked=True,
+            )
+            return {
+                "request_id": request_id, "stage_name": stage_name,
+                "status": "blocked", "reason_code": "knowledge_erasure_unverified",
+            }
+
+        completed = self.ledger.complete_stage(
+            owner_id=owner_id, request_id=request_id, stage_name=stage_name,
+            worker_id=self.worker_id, lease_token=claim["lease_token"],
+            adapter_version="knowledge-core-owner-erasure-v1",
+            evidence_ref=evidence_ref,
+        )
+        return {
+            "request_id": request_id, "stage_name": stage_name,
+            "status": "completed", "request_status": completed["request_status"],
+            "scope_count": outcome["scope_count"],
+            "source_count": outcome["source_count"],
             "evidence_ref": evidence_ref, "idempotent_replay": False,
         }

@@ -107,6 +107,7 @@ class KnowledgeAuthorizationManager:
         if role not in {"admin", "member"}:
             raise ValueError("new membership role must be admin or member")
         with self._transaction(actor=actor, session_token=session_token, workspace=workspace, action="membership.set", target=user):
+            assert_owner_not_erased(self._db, user)
             manager_role = self._require_manager(actor, workspace)
             if role == "admin" and manager_role != "owner":
                 raise KnowledgeAuthorizationManagementError("only_owner_can_promote_admin")
@@ -170,6 +171,7 @@ class KnowledgeAuthorizationManager:
         if action not in {"knowledge:read", "knowledge:ingest", "knowledge:manage"}:
             raise ValueError("unsupported knowledge action")
         with self._transaction(actor=actor, session_token=session_token, workspace=workspace, action="source_grant.set", target=f"{source}:{user}:{action}"):
+            assert_owner_not_erased(self._db, user)
             self._require_manager(actor, workspace)
             member = self._db.execute(
                 "SELECT 1 FROM knowledge_workspace_memberships "
