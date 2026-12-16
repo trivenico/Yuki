@@ -165,6 +165,23 @@ class YukiConversationAPI:
                     return await self._respond(send, 503, {"error": "memory_consent_unavailable"})
                 return await self._respond(send, 200, {"enabled": payload["enabled"]})
 
+            if path == "/v1/memory" and method == "DELETE":
+                if self.memory_service is None:
+                    return await self._respond(send, 503, {"error": "memory_unavailable"})
+                payload = await self._body(receive)
+                if set(payload) != {"confirm"} or payload.get("confirm") is not True:
+                    return await self._respond(send, 400, {"error": "explicit_confirmation_required"})
+                clear = getattr(self.memory_service, "clear", None)
+                if not callable(clear):
+                    return await self._respond(send, 503, {"error": "memory_erasure_unavailable"})
+                try:
+                    deleted = await asyncio.to_thread(clear, user)
+                except Exception:
+                    return await self._respond(send, 503, {"error": "memory_unavailable"})
+                return await self._respond(send, 200, {
+                    "deleted": True, "deleted_count": deleted,
+                })
+
             if path == "/v1/memory" and method in {"GET", "POST"}:
                 if self.memory_service is None:
                     return await self._respond(send, 503, {"error": "memory_unavailable"})
