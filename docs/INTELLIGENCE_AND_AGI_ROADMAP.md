@@ -397,3 +397,101 @@ promotion or broader permissions.
 
 This is a measurement contract and engineering scaffold—not an intelligence
 benchmark result, a scientific validation, or evidence of ASI.
+
+## Polyglot engineering and model-independent adaptation strategy — 2026-12-16
+
+Yuki may use multiple implementation languages, but every additional runtime
+must solve a measured problem and preserve one canonical application contract.
+The project must not become a collection of disconnected demos or require a
+custom foundation-model training program before the assistant is useful.
+
+### Language and runtime responsibilities
+
+| Technology | Intended responsibility | Adoption gate |
+|---|---|---|
+| Python | Canonical application orchestration, provider adapters, planning, memory policy, APIs, evaluation and ML experimentation | Default implementation unless profiling or deployment evidence justifies another runtime |
+| TypeScript | Web/desktop-facing application UI, typed client SDKs, operator console and realtime presentation | API schemas generated or validated against canonical server contracts |
+| Rust | Long-running device/worker components, secure parsers, high-concurrency services and performance-sensitive native libraries | Stable protocol, cross-platform builds, memory-safety review and Python binding/IPC contract |
+| C++ | Existing native inference/runtime integrations and specialized low-level libraries | Required by an upstream runtime or demonstrated native performance need; keep unsafe surface minimal |
+| CUDA C++ | GPU kernels, custom operators and memory/compute optimization on supported NVIDIA hardware | Profile proves a bottleneck; reference implementation, numerical parity tests and supported fallback exist |
+| Triton | Specialized GPU kernels and fused tensor operations | Benchmark against vendor/library baselines across supported shapes and hardware; no mandatory dependency for CPU/AMD/Apple users |
+| JAX | Research experiments, differentiable algorithms and offline training/evaluation prototypes | Reproducible experiment environment, pinned versions, dataset provenance and isolated compute budget |
+| Mojo / MAX | Optional accelerated inference or kernel experimentation as the ecosystem matures | Compatibility, licensing, operational support, reproducible benchmarks and a maintained fallback are demonstrated |
+
+The Python application remains the source of truth for authorization, owner
+scope, task state, audit, consent, approvals and model routing. Native modules
+must not independently grant permissions, access secrets, or bypass task policy.
+
+### Stable boundaries between languages
+
+1. Define versioned JSON/HTTP or protobuf contracts for cross-process APIs;
+   use typed schemas and compatibility tests rather than sharing mutable state.
+2. Use narrow Python extension interfaces only for in-process compute kernels;
+   avoid exposing Python objects or credentials to native code unnecessarily.
+3. Keep device agents on an authenticated outbound protocol with bounded,
+   typed task payloads. Do not introduce a general-purpose remote shell.
+4. Pass artifact IDs and content digests across services, not arbitrary
+   filesystem paths or mutable model directories.
+5. Apply request deadlines, cancellation, size limits, backpressure, structured
+   errors and trace IDs at every process boundary.
+6. Pin compiler/toolchain versions and publish reproducible build metadata,
+   SBOMs, signed release artifacts and platform-specific test evidence.
+7. Preserve a tested CPU/reference implementation for accelerated operations;
+   numerical drift and unsupported hardware must degrade safely.
+
+### Everyday learning without continual foundation-model training
+
+Yuki should become more useful from everyday conversations and tasks primarily
+through non-parametric, inspectable adaptation:
+
+- Retrieve only owner-authorized conversation context, approved memories and
+  Knowledge Core sources with provenance and freshness metadata.
+- Store explicit corrections and preference comparisons only under the
+  appropriate consent scope.
+- Record verified task outcomes and user-confirmed success criteria, not raw
+  conversation transcripts by default.
+- Adapt retrieval ranking, task templates, strategy selection and context
+  assembly using bounded, reversible configuration or owner-scoped signals.
+- Evaluate every proposed adaptation against a fixed regression suite and
+  compare it with a no-adaptation baseline.
+- Keep learned preferences advisory; they never override current instructions,
+  security policy, privacy classification or explicit user choices.
+- Provide inspection, correction, expiry, export and deletion paths for durable
+  user data, including downstream indexes and backup-retention workflows.
+
+This lets Yuki improve personalization and task selection without updating
+foundation-model weights. It does not make a frozen model learn new general
+knowledge or guarantee improved reasoning. New general capabilities still come
+from model/provider upgrades, verified tools and retrieval, or a separately
+reviewed offline model-development process.
+
+### Optional offline model-development track
+
+If future evidence justifies fine-tuning or preference optimization, it must be
+a separate research pipeline—not a side effect of chat or task completion.
+Require explicit model-training consent, approved minimized datasets,
+provenance and license review, secret/PII screening, train/validation/test
+separation, reproducible JAX/PyTorch experiments, independent safety and quality
+evaluation, model cards, human promotion approval and rollback. No production
+weight changes occur online, and revoking consent must trigger the documented
+retention/deletion process for eligible source data and derived datasets.
+
+### Implementation sequence
+
+1. Keep Python as the only required runtime while finishing production gates.
+2. Add TypeScript clients against the authenticated API contracts and test
+   authorization parity with the server.
+3. Complete the Windows companion/device protocol and OCI control-plane
+   integration before adding another native execution surface.
+4. Profile real workloads; add Rust or C++ only for measured service/runtime
+   bottlenecks and publish cross-platform compatibility tests.
+5. Add CUDA/Triton kernels only for measured GPU bottlenecks, with numerical
+   parity and CPU fallback tests.
+6. Use JAX for isolated research/evaluation experiments; promote no model or
+   learned artifact without human review.
+7. Reassess Mojo/MAX only when stable tooling and production support meet the
+   same release gates as other native dependencies.
+
+Success is measured by task completion quality, p50/p95 latency, throughput,
+resource consumption, portability, failure recovery and maintainability—not by
+the number of programming languages or agent profiles in the repository.
