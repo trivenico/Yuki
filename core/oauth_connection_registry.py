@@ -39,6 +39,7 @@ class SQLiteOAuthConnectionRegistry:
         self.database_path = prepare_private_sqlite_path(database_path)
         Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
         self._clock = clock
+        self._work_fence_store = None
         with self._connection() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("""
@@ -119,35 +120,52 @@ class SQLiteOAuthConnectionRegistry:
             raise ValueError("duplicate scopes")
         return tuple(sorted(values))
 
+    def bind_owner_work_fence_store(self, store) -> None:
+        """Bind the shared ConversationStore write fence before erasure use."""
+        if not callable(getattr(store, "owner_work_write_guard", None)):
+            raise ValueError("owner_work_fence_store_required")
+        if self._work_fence_store is not None and self._work_fence_store is not store:
+            raise ValueError("owner_work_fence_store_already_bound")
+        self._work_fence_store = store
+
+    @contextmanager
+    def _owner_work_write_guard(self, owner_id: str):
+        if self._work_fence_store is None:
+            yield
+            return
+        with self._work_fence_store.owner_work_write_guard(owner_id=owner_id):
+            yield
+
     def register(self, *, owner_id, provider_id, account_id, scopes):
         owner_id = self._identifier(owner_id, "owner_id")
         provider_id = self._identifier(provider_id, "provider_id")
         account_id = self._identifier(account_id, "account_id")
         scopes = self._scopes(scopes)
         connected_at = int(self._clock())
+        with self._owner_work_write_guard(owner_id):
         with self._connection() as db:
-            db.execute("BEGIN IMMEDIATE")
-            try:
-                assert_owner_not_erasing(db, owner_id)
-                db.execute("""
-                    INSERT INTO oauth_connections(owner_id, provider_id, account_id, scopes_json, connected_at)
-                    VALUES(?,?,?,?,?)
-                    ON CONFLICT(owner_id, provider_id, account_id) DO UPDATE SET
-                        scopes_json=excluded.scopes_json, connected_at=excluded.connected_at,
-                        generation=oauth_connections.generation+1
-                """, (owner_id, provider_id, account_id, json.dumps(scopes), connected_at))
-                generation = db.execute(
-                    "SELECT generation FROM oauth_connections WHERE owner_id=? AND provider_id=? AND account_id=?",
-                    (owner_id, provider_id, account_id),
-                ).fetchone()[0]
-                db.execute("COMMIT")
-            except Exception:
-                if db.in_transaction:
-                    db.execute("ROLLBACK")
-                raise
-        return OAuthConnectionRecord(provider_id, account_id, scopes, connected_at, generation)
-
-    def list_for_owner(self, *, owner_id, limit=100):
+                db.execute("BEGIN IMMEDIATE")
+                try:
+                    assert_owner_not_erasing(db, owner_id)
+                    db.execute("""
+                        INSERT INTO oauth_connections(owner_id, provider_id, account_id, scopes_json, connected_at)
+                        VALUES(?,?,?,?,?)
+                        ON CONFLICT(owner_id, provider_id, account_id) DO UPDATE SET
+                            scopes_json=excluded.scopes_json, connected_at=excluded.connected_at,
+                            generation=oauth_connections.generation+1
+                    """, (owner_id, provider_id, account_id, json.dumps(scopes), connected_at))
+                    generation = db.execute(
+                        "SELECT generation FROM oauth_connections WHERE owner_id=? AND provider_id=? AND account_id=?",
+                        (owner_id, provider_id, account_id),
+                    ).fetchone()[0]
+                    db.execute("COMMIT")
+                except Exception:
+                    if db.in_transaction:
+                        db.execute("ROLLBACK")
+                    raise
+            return OAuthConnectionRecord(provider_id, account_id, scopes, connected_at, generation)
+    
+        def list_for_owner(self, *, owner_id, limit=100):
         owner_id = self._identifier(owner_id, "owner_id")
         if type(limit) is not int or not 1 <= limit <= 1001:
             raise ValueError("limit is invalid")
