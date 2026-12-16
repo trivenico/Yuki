@@ -779,10 +779,22 @@ class AccountErasureCoordinator:
         except Exception:
             self.ledger.fail_stage(owner_id=owner_id, request_id=request_id, stage_name=stage_name, worker_id=self.worker_id, lease_token=claim["lease_token"], reason_code="device_credential_erasure_adapter_error")
             raise
-        if outcome.get("verified") is not True or outcome.get("pairing_disabled") is not True or outcome.get("tombstone_request_id") != request_id or type(outcome.get("devices_revoked")) is not int or type(outcome.get("inference_jobs_cancelled")) is not int:
+        count_fields = (
+            "devices_revoked", "inference_jobs_cancelled", "device_tasks_cancelled",
+            "device_task_leases_fenced", "capability_grants_revoked",
+        )
+        if (outcome.get("verified") is not True
+                or outcome.get("pairing_disabled") is not True
+                or outcome.get("tombstone_request_id") != request_id
+                or any(type(outcome.get(field)) is not int or outcome[field] < 0 for field in count_fields)):
             self.ledger.fail_stage(owner_id=owner_id, request_id=request_id, stage_name=stage_name, worker_id=self.worker_id, lease_token=claim["lease_token"], reason_code="device_credential_erasure_unverified", blocked=True)
             return {"request_id": request_id, "stage_name": stage_name, "status": "blocked", "reason_code": "device_credential_erasure_unverified"}
         import hashlib
         evidence_ref = "device-erasure:" + hashlib.sha256((owner_id + ":" + request_id).encode("utf-8")).hexdigest()
         completed = self.ledger.complete_stage(owner_id=owner_id, request_id=request_id, stage_name=stage_name, worker_id=self.worker_id, lease_token=claim["lease_token"], adapter_version=DEVICE_CREDENTIAL_ERASURE_ADAPTER_VERSION, evidence_ref=evidence_ref)
-        return {"request_id": request_id, "stage_name": stage_name, "status": "completed", "request_status": completed["request_status"], "devices_revoked": outcome["devices_revoked"], "inference_jobs_cancelled": outcome["inference_jobs_cancelled"], "evidence_ref": evidence_ref, "idempotent_replay": False}
+        return {
+            "request_id": request_id, "stage_name": stage_name,
+            "status": "completed", "request_status": completed["request_status"],
+            **{field: outcome[field] for field in count_fields},
+            "evidence_ref": evidence_ref, "idempotent_replay": False,
+        }
