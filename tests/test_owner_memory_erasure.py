@@ -74,6 +74,7 @@ class OwnerMemoryErasureTests(unittest.TestCase):
 
     def test_delete_is_owner_scoped_idempotent_and_blocks_recreation(self):
         self._fence()
+        stale_context = self.service.context_for_owner(self.owner)
         namespace = self._namespace()
         (namespace / "memory.enc.json").write_text("ciphertext", encoding="utf-8")
         (namespace / "memory.json").write_text("legacy plaintext", encoding="utf-8")
@@ -102,6 +103,18 @@ class OwnerMemoryErasureTests(unittest.TestCase):
             self.service.context_for_owner(self.owner).context_entries(query="private"),
             [],
         )
+        self.assertEqual(stale_context.context_entries(query="private"), [])
+        from types import SimpleNamespace
+        self.assertFalse(self.service.status(SimpleNamespace(user_id=self.owner))["enabled"])
+        with self.assertRaises(PermissionError):
+            self.service.set_enabled(SimpleNamespace(user_id=self.owner), True)
+
+        peer_service = OwnerMemoryService(
+            self.root, self.consent, keyring_module=self.keyring,
+            work_fence_store=self.fences,
+        )
+        with self.assertRaises(PermissionError):
+            peer_service.store_for_owner(self.owner).add("write from another process")
 
         replay = self.service.delete_owner(self.owner, request_id=self.request_id)
         self.assertEqual(replay["files_unlinked"], 0)
