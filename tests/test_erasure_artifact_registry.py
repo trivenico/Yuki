@@ -1,0 +1,129 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from core.erasure_artifact_registry import (
+    ErasureArtifactError,
+    ErasureArtifactRegistry,
+)
+
+
+class Fence:
+    def __init__(self):
+        self.allowed = set()
+
+    def is_owner_work_fenced(self, *, owner_id, request_id):
+        return (owner_id, request_id) in self.allowed
+
+
+class ErasureArtifactRegistryTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.fence = Fence()
+        self.fence.allowed.add(("owner-a", "erase-a"))
+        self.registry = ErasureArtifactRegistry(
+            Path(self.temp.name) / "artifacts.sqlite3",
+            work_fence_store=self.fence,
+            clock=lambda: 1000,
+        )
+
+    def test_missing_expected_destination_never_verifies(self):
+        result = self.registry.summary(
+            owner_id="owner-a", request_id="erase-a", categories={"backup"}
+        )
+        self.assertFalse(result["inventory_complete"])
+        self.assertFalse(result["verified"])
+
+    def test_complete_inventory_and_delete_receipt_verify(self):
+        self.registry.expect_destination(
+            owner_id="owner-a", request_id="erase-a",
+            destination_id="oci-backup", category="backup",
+        )
+        self.registry.register_destination(
+            owner_id="owner-a", request_id="erase-a",
+            destination_id="oci-backup", category="backup",
+            inventory_complete=True, inventory_evidence="scan-receipt-1",
+        )
+        artifact = self.registry.record_artifact(
+            owner_id="owner-a", request_id="erase-a",
+            destination_id="oci-backup", category="backup",
+            artifact_locator="object://private/owner-a/snapshot-1",
+        )
+        pending = self.registry.summary(
+            owner_id="owner-a", request_id="erase-a", categories={"backup"}
+        )
+        self.assertFalse(pending["verified"])
+        deleted = self.registry.acknowledge_deleted(
+            owner_id="owner-a", request_id="erase-a",
+            destination_id="oci-backup", artifact_digest=artifact["artifact_digest"],
+            evidence="provider-delete-receipt-1",
+        )
+        self.assertFalse(deleted["idempotent_replay"])
+        replay = self.registry.acknowledge_deleted(
+            owner_id="owner-a", request_id="erase-a",
+            destination_id="oci-backup", artifact_digest=artifact["artifact_digest"],
+            evidence="provider-delete-receipt-1",
+        )
+        self.assertTrue(replay["idempotent_replay"])
+        self.assertTrue(self.registry.summary(
+            owner_id="owner-a", request_id="erase-a", categories={"backup"}
+        )["verified"])
+
+    def test_incomplete_inventory_and_unexpected_artifact_fail_closed(self):
+        self.registry.expect_destination(
+            owner_id="owner-a", request_id="erase-a",
+            destination_id="replica-1", category="replica",
+        )
+        self.registry.register_destination(
+            owner_id="owner-a", request_id="erase-a",
+            destination_id="replica-1", category="replica",
+            inventory_complete=False, inventory_evidence="partial-scan",
+        )
+        with self.assertRaisesRegex(ErasureArtifactError, "destination_not_registered"):
+            self.registry.record_artifact(
+                owner_id="owner-a", request_id="erase-a",
+                destination_id="unknown", category="replica",
+                artifact_locator="replica://owner-a/item",
+            )
+        self.assertFalse(self.registry.summary(
+            owner_id="owner-a", request_id="erase-a", categories={"replica"}
+        )["verified"])
+
+    def test_legal_hold_blocks_delete_until_retention_expiry(self):
+        self.registry.expect_destination(
+            owner_id="owner-a", request_id="erase-a",
+            destination_id="audit-logs", category="log",
+        )
+        self.registry.register_destination(
+            owner_id="owner-a", request_id="erase-a",
+            destination_id="audit-logs", category="log",
+            inventory_complete=True, inventory_evidence="audit-scan",
+        )
+        artifact = self.registry.record_artifact(
+            owner_id="owner-a", request_id="erase-a",
+            destination_id="audit-logs", category="log",
+            artifact_locator="log://owner-a/event-1",
+            legal_hold_ref="hold-2026", retention_until=2000,
+        )
+        with self.assertRaisesRegex(ErasureArtifactError, "legal_hold_prevents"):
+            self.registry.acknowledge_deleted(
+                owner_id="owner-a", request_id="erase-a",
+                destination_id="audit-logs", artifact_digest=artifact["artifact_digest"],
+                evidence="premature-delete",
+            )
+        self.assertFalse(self.registry.summary(
+            owner_id="owner-a", request_id="erase-a", categories={"log"}
+        )["verified"])
+
+    def test_writes_require_matching_owner_fence(self):
+        self.fence.allowed.clear()
+        with self.assertRaisesRegex(PermissionError, "matching_owner_work_fence_required"):
+            self.registry.expect_destination(
+                owner_id="owner-a", request_id="erase-a",
+                destination_id="oci-backup", category="backup",
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
