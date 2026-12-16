@@ -392,7 +392,7 @@ class TaskRuntime:
         }
 
     def reconcile_learning_events(
-        self, *, actor_id: str, after_event_id: int = 0, limit: int = 100,
+        self, *, actor_id: str, limit: int = 100,
     ) -> dict[str, int]:
         """Replay bounded owner-scoped terminal events into the opt-in learning ledger.
 
@@ -401,18 +401,17 @@ class TaskRuntime:
         Persist the returned cursor only after this page has been processed.
         """
         actor = self._actor(actor_id)
-        if type(after_event_id) is not int or after_event_id < 0:
-            raise ValueError("after_event_id must be a non-negative integer.")
         if type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError("limit must be an integer from 1 to 100.")
         if self.learning_service is None:
             return {"scanned": 0, "recorded": 0, "skipped": 0,
-                    "last_event_id": after_event_id}
+                    "last_event_id": self.store.get_learning_reconciliation_cursor(actor)}
+        cursor = self.store.get_learning_reconciliation_cursor(actor)
         events = self.store.list_owner_task_events(
-            actor, after_event_id=after_event_id, limit=limit,
+            actor, after_event_id=cursor, limit=limit,
         )
         recorded = skipped = 0
-        last_event_id = after_event_id
+        last_event_id = cursor
         for event in events:
             last_event_id = event.event_id
             if event.kind not in {"task.completed", "task.failed", "task.feedback"}:
@@ -478,6 +477,10 @@ class TaskRuntime:
                 # Do not advance a durable caller cursor past an event that
                 # failed unexpectedly; retrying this page is idempotent.
                 raise
+        if events:
+            self.store.advance_learning_reconciliation_cursor(
+                actor, expected_event_id=cursor, next_event_id=last_event_id,
+            )
         return {
             "scanned": len(events), "recorded": recorded, "skipped": skipped,
             "last_event_id": last_event_id,
