@@ -157,3 +157,22 @@ class SQLiteOAuthConnectionRegistry:
                     WHERE owner_id=? AND provider_id=? AND account_id=? AND generation=?
                 """, (owner_id, provider_id, account_id, expected_generation))
             return cursor.rowcount == 1
+
+
+    def delete_owner(self, *, owner_id: str) -> int:
+        """Delete all local non-secret connection metadata for one owner."""
+        owner = self._identifier(owner_id, "owner_id")
+        with self._connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                cursor = db.execute(
+                    "DELETE FROM oauth_connections WHERE owner_id=?",
+                    (owner,),
+                )
+                deleted = cursor.rowcount
+                db.execute("COMMIT")
+                return deleted
+            except Exception:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
