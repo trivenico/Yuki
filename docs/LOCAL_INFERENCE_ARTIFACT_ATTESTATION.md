@@ -89,6 +89,10 @@ Yuki provides:
 - `verify_and_consume_inference_attestation`, which verifies the signed
   response before consuming the persisted challenge. Failed signatures and
   identity mismatches do not consume a valid challenge.
+- Atomic pending-challenge invalidation by exact process generation, server,
+  or candidate through `invalidate_process`, `invalidate_server`, and
+  `invalidate_candidate`. The trusted supervisor/revocation coordinator must
+  invoke these methods; the store does not observe lifecycle changes itself.
 
 The challenge store uses Yuki's existing private SQLite path preparation,
 WAL mode, full synchronous commits, a bounded pending-challenge count and
