@@ -62,7 +62,7 @@ class DeviceCapabilityRuntimeTests(unittest.TestCase):
             pairing = DevicePairingService(database)
             grants = DeviceCapabilityGrantStore(database, pairing)
             queue = DeviceTaskQueue(database, pairing)
-            with self.assertRaisesRegex(ValueError, "same capability grant store"):
+            with self.assertRaisesRegex(ValueError, "must use the configured capability grant store"):
                 build_conversation_runtime(
                     {"storage_backend": "sqlite", "workspace": directory},
                     auth_service=auth,
