@@ -1,0 +1,429 @@
+"""Durable, owner-bound account-erasure request and stage ledger.
+
+This module deliberately orchestrates metadata only. It does not delete data,
+revoke remote credentials, purge backups, or claim account erasure complete.
+Those effects require separately reviewed, least-privilege adapters.
+"""
+from __future__ import annotations
+
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+import secrets
+import sqlite3
+import time
+from typing import Callable
+
+from core.sqlite_file_security import prepare_private_sqlite_path
+
+
+ERASURE_STAGES = (
+    "session_revocation",
+    "active_work_fence",
+    "conversations",
+    "memory",
+    "learning",
+    "knowledge",
+    "credentials",
+    "encryption_keys",
+    "exports",
+    "logs_and_audit",
+    "backups_and_replicas",
+    "final_verification",
+)
+MAX_OWNER_ID = 200
+MAX_KEY_LENGTH = 200
+MAX_POLICY_VERSION = 80
+MAX_ACTOR_ID = 200
+MAX_EVIDENCE_REF = 500
+MAX_ADAPTER_VERSION = 100
+MAX_REASON_CODE = 100
+
+
+class ErasureError(RuntimeError):
+    """Base account-erasure ledger error."""
+
+
+class ErasureNotFound(ErasureError):
+    """Request or stage is absent or not owned by the caller."""
+
+
+class ErasureConflict(ErasureError):
+    """A state transition, lease, or ordering invariant was violated."""
+
+
+class ErasureValidationError(ValueError):
+    """Input is malformed or exceeds a documented bound."""
+
+
+def _text(value: str, name: str, maximum: int) -> str:
+    if not isinstance(value, str) or not value.strip() or len(value.strip()) > maximum:
+        raise ErasureValidationError(f"{name}_invalid")
+    return value.strip()
+
+
+def _utcnow() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+class AccountErasureLedger:
+    """SQLite ledger for idempotent requests and fenced stage execution.
+
+    Owner identity must be derived by the authenticated application boundary.
+    The ledger accepts that identity but never authenticates callers itself.
+    """
+
+    def __init__(self, database_path: str | Path):
+        if not isinstance(database_path, (str, Path)) or not str(database_path).strip():
+            raise ErasureValidationError("database_path_required")
+        self.database_path = prepare_private_sqlite_path(database_path)
+        with self._connect() as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS account_erasure_requests (
+                    request_id TEXT PRIMARY KEY,
+                    owner_id TEXT NOT NULL,
+                    idempotency_key TEXT NOT NULL,
+                    actor_id TEXT NOT NULL,
+                    policy_version TEXT NOT NULL,
+                    status TEXT NOT NULL CHECK(status IN
+                        ('accepted','in_progress','partially_blocked','failed','completed')),
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE(owner_id, idempotency_key)
+                );
+                CREATE INDEX IF NOT EXISTS idx_erasure_owner_created
+                    ON account_erasure_requests(owner_id, created_at DESC);
+                CREATE TABLE IF NOT EXISTS account_erasure_stages (
+                    request_id TEXT NOT NULL REFERENCES account_erasure_requests(request_id) ON DELETE CASCADE,
+                    stage_name TEXT NOT NULL,
+                    ordinal INTEGER NOT NULL,
+                    status TEXT NOT NULL CHECK(status IN
+                        ('pending','running','completed','blocked','failed')),
+                    attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts >= 0),
+                    adapter_version TEXT,
+                    evidence_ref TEXT,
+                    reason_code TEXT,
+                    started_at TEXT,
+                    finished_at TEXT,
+                    lease_owner TEXT,
+                    lease_token TEXT,
+                    lease_expires_at REAL,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY(request_id, stage_name),
+                    UNIQUE(request_id, ordinal)
+                );
+                CREATE INDEX IF NOT EXISTS idx_erasure_stage_claim
+                    ON account_erasure_stages(request_id, ordinal, status);
+            """)
+
+    @contextmanager
+    def _connect(self):
+        db = sqlite3.connect(self.database_path, timeout=10, isolation_level=None)
+        try:
+            db.row_factory = sqlite3.Row
+            db.execute("PRAGMA foreign_keys=ON")
+            db.execute("PRAGMA busy_timeout=10000")
+            yield db
+        finally:
+            db.close()
+
+    @staticmethod
+    def _owner(owner_id: str) -> str:
+        return _text(owner_id, "owner_id", MAX_OWNER_ID)
+
+    @staticmethod
+    def _request(row: sqlite3.Row) -> dict:
+        return {
+            "request_id": row["request_id"],
+            "status": row["status"],
+            "policy_version": row["policy_version"],
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+        }
+
+    def create_request(
+        self, *, owner_id: str, idempotency_key: str, actor_id: str,
+        policy_version: str,
+    ) -> dict:
+        """Create one owner request; repeated keys return the original request."""
+        owner = self._owner(owner_id)
+        key = _text(idempotency_key, "idempotency_key", MAX_KEY_LENGTH)
+        actor = _text(actor_id, "actor_id", MAX_ACTOR_ID)
+        policy = _text(policy_version, "policy_version", MAX_POLICY_VERSION)
+        now = _utcnow()
+        request_id = secrets.token_urlsafe(24)
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                existing = db.execute(
+                    "SELECT * FROM account_erasure_requests WHERE owner_id=? AND idempotency_key=?",
+                    (owner, key),
+                ).fetchone()
+                if existing is not None:
+                    # Replays must not mutate the frozen actor or policy snapshot.
+                    if existing["actor_id"] != actor:
+                        raise ErasureConflict("idempotency_key_actor_mismatch")
+                    db.commit()
+                    return self._request(existing)
+                db.execute(
+                    """INSERT INTO account_erasure_requests
+                       (request_id, owner_id, idempotency_key, actor_id, policy_version,
+                        status, created_at, updated_at)
+                       VALUES (?, ?, ?, ?, ?, 'accepted', ?, ?)""",
+                    (request_id, owner, key, actor, policy, now, now),
+                )
+                db.executemany(
+                    """INSERT INTO account_erasure_stages
+                       (request_id, stage_name, ordinal, status, updated_at)
+                       VALUES (?, ?, ?, 'pending', ?)""",
+                    [(request_id, name, index, now)
+                     for index, name in enumerate(ERASURE_STAGES)],
+                )
+                row = db.execute(
+                    "SELECT * FROM account_erasure_requests WHERE request_id=?", (request_id,)
+                ).fetchone()
+                db.commit()
+                return self._request(row)
+            except Exception:
+                db.rollback()
+                raise
+
+    def get_request(self, *, owner_id: str, request_id: str) -> dict:
+        owner = self._owner(owner_id)
+        request_id = _text(request_id, "request_id", 100)
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT * FROM account_erasure_requests WHERE request_id=? AND owner_id=?",
+                (request_id, owner),
+            ).fetchone()
+            if row is None:
+                raise ErasureNotFound("erasure_request_not_found")
+            stages = db.execute(
+                """SELECT stage_name, status, attempts, adapter_version, evidence_ref,
+                          reason_code, started_at, finished_at, updated_at
+                   FROM account_erasure_stages WHERE request_id=? ORDER BY ordinal""",
+                (request_id,),
+            ).fetchall()
+        result = self._request(row)
+        result["stages"] = [dict(stage) for stage in stages]
+        return result
+
+    def claim_stage(
+        self, *, owner_id: str, request_id: str, stage_name: str,
+        worker_id: str, lease_seconds: int = 120,
+    ) -> dict:
+        """Claim only the next stage; running leases are never stolen by expiry."""
+        owner = self._owner(owner_id)
+        request_id = _text(request_id, "request_id", 100)
+        stage_name = _text(stage_name, "stage_name", 80)
+        worker = _text(worker_id, "worker_id", MAX_ACTOR_ID)
+        if stage_name not in ERASURE_STAGES:
+            raise ErasureValidationError("unknown_erasure_stage")
+        if type(lease_seconds) is not int or not 10 <= lease_seconds <= 900:
+            raise ErasureValidationError("lease_seconds_invalid")
+        now = time.time()
+        token = secrets.token_urlsafe(32)
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                request = db.execute(
+                    "SELECT status FROM account_erasure_requests WHERE request_id=? AND owner_id=?",
+                    (request_id, owner),
+                ).fetchone()
+                if request is None:
+                    raise ErasureNotFound("erasure_request_not_found")
+                if request["status"] == "completed":
+                    raise ErasureConflict("erasure_request_already_completed")
+                target = db.execute(
+                    "SELECT * FROM account_erasure_stages WHERE request_id=? AND stage_name=?",
+                    (request_id, stage_name),
+                ).fetchone()
+                if target is None:
+                    raise ErasureNotFound("erasure_stage_not_found")
+                earlier = db.execute(
+                    """SELECT stage_name FROM account_erasure_stages
+                       WHERE request_id=? AND ordinal<? AND status!='completed'
+                       ORDER BY ordinal LIMIT 1""",
+                    (request_id, target["ordinal"]),
+                ).fetchone()
+                if earlier is not None:
+                    raise ErasureConflict("prior_erasure_stage_incomplete")
+                if target["status"] == "running":
+                    raise ErasureConflict("stage_lease_requires_explicit_worker_fence")
+                if target["status"] in {"completed", "blocked"}:
+                    raise ErasureConflict("stage_not_claimable")
+                db.execute(
+                    """UPDATE account_erasure_stages
+                       SET status='running', attempts=attempts+1, lease_owner=?,
+                           lease_token=?, lease_expires_at=?, started_at=?, finished_at=NULL,
+                           reason_code=NULL, updated_at=?
+                       WHERE request_id=? AND stage_name=? AND status IN ('pending','failed')""",
+                    (worker, token, now + lease_seconds, _utcnow(), _utcnow(),
+                     request_id, stage_name),
+                )
+                db.execute(
+                    """UPDATE account_erasure_requests
+                       SET status='in_progress', updated_at=? WHERE request_id=? AND owner_id=?""",
+                    (_utcnow(), request_id, owner),
+                )
+                db.commit()
+                return {
+                    "request_id": request_id, "stage_name": stage_name,
+                    "worker_id": worker, "lease_token": token,
+                    "lease_expires_at": now + lease_seconds,
+                }
+            except Exception:
+                db.rollback()
+                raise
+
+    def reclaim_expired_stage(
+        self, *, owner_id: str, request_id: str, stage_name: str,
+        new_worker_id: str, worker_fence: Callable[[str, str], str],
+        lease_seconds: int = 120,
+    ) -> dict:
+        """Reclaim only after an external supervisor proves the old worker stopped.
+
+        worker_fence(old_worker_id, old_lease_token) must return a non-empty,
+        non-secret evidence reference. The database state is rechecked under
+        BEGIN IMMEDIATE after the external proof to prevent stale-proof races.
+        """
+        owner = self._owner(owner_id)
+        request_id = _text(request_id, "request_id", 100)
+        stage_name = _text(stage_name, "stage_name", 80)
+        new_worker = _text(new_worker_id, "worker_id", MAX_ACTOR_ID)
+        if not callable(worker_fence):
+            raise ErasureValidationError("worker_fence_required")
+        if type(lease_seconds) is not int or not 10 <= lease_seconds <= 900:
+            raise ErasureValidationError("lease_seconds_invalid")
+        with self._connect() as db:
+            row = db.execute(
+                """SELECT s.lease_owner, s.lease_token, s.lease_expires_at
+                   FROM account_erasure_stages s
+                   JOIN account_erasure_requests r ON r.request_id=s.request_id
+                   WHERE s.request_id=? AND s.stage_name=? AND r.owner_id=?
+                     AND s.status='running'""",
+                (request_id, stage_name, owner),
+            ).fetchone()
+        if row is None or row["lease_expires_at"] is None or row["lease_expires_at"] > time.time():
+            raise ErasureConflict("stage_not_expired_or_not_running")
+        proof_ref = worker_fence(row["lease_owner"], row["lease_token"])
+        proof_ref = _text(proof_ref, "worker_fence_evidence_ref", MAX_EVIDENCE_REF)
+        now = time.time()
+        token = secrets.token_urlsafe(32)
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                current = db.execute(
+                    """SELECT s.*, r.status AS request_status
+                       FROM account_erasure_stages s
+                       JOIN account_erasure_requests r ON r.request_id=s.request_id
+                       WHERE s.request_id=? AND s.stage_name=? AND r.owner_id=?""",
+                    (request_id, stage_name, owner),
+                ).fetchone()
+                if (current is None or current["status"] != "running"
+                        or current["lease_token"] != row["lease_token"]
+                        or current["lease_owner"] != row["lease_owner"]
+                        or current["lease_expires_at"] is None
+                        or current["lease_expires_at"] > now):
+                    raise ErasureConflict("stage_lease_changed_during_fencing")
+                db.execute(
+                    """UPDATE account_erasure_stages
+                       SET status='running', attempts=attempts+1, lease_owner=?,
+                           lease_token=?, lease_expires_at=?, started_at=?, updated_at=?,
+                           reason_code=NULL
+                       WHERE request_id=? AND stage_name=?""",
+                    (new_worker, token, now + lease_seconds, _utcnow(), _utcnow(),
+                     request_id, stage_name),
+                )
+                db.commit()
+                return {
+                    "request_id": request_id, "stage_name": stage_name,
+                    "worker_id": new_worker, "lease_token": token,
+                    "lease_expires_at": now + lease_seconds,
+                    "prior_worker_fence_evidence_ref": proof_ref,
+                }
+            except Exception:
+                db.rollback()
+                raise
+
+    def complete_stage(
+        self, *, owner_id: str, request_id: str, stage_name: str,
+        worker_id: str, lease_token: str, adapter_version: str, evidence_ref: str,
+    ) -> dict:
+        """Complete a stage only with its current lease and non-secret evidence."""
+        owner = self._owner(owner_id)
+        request_id = _text(request_id, "request_id", 100)
+        stage_name = _text(stage_name, "stage_name", 80)
+        worker = _text(worker_id, "worker_id", MAX_ACTOR_ID)
+        token = _text(lease_token, "lease_token", 200)
+        version = _text(adapter_version, "adapter_version", MAX_ADAPTER_VERSION)
+        evidence = _text(evidence_ref, "evidence_ref", MAX_EVIDENCE_REF)
+        now = time.time()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                cursor = db.execute(
+                    """UPDATE account_erasure_stages SET status='completed',
+                       adapter_version=?, evidence_ref=?, finished_at=?, updated_at=?,
+                       lease_owner=NULL, lease_token=NULL, lease_expires_at=NULL
+                       WHERE request_id=? AND stage_name=? AND status='running'
+                         AND lease_owner=? AND lease_token=? AND lease_expires_at>?""",
+                    (version, evidence, _utcnow(), _utcnow(), request_id, stage_name,
+                     worker, token, now),
+                )
+                if cursor.rowcount != 1:
+                    raise ErasureConflict("stage_lease_not_owned_or_expired")
+                pending = db.execute(
+                    """SELECT 1 FROM account_erasure_stages
+                       WHERE request_id=? AND status!='completed' LIMIT 1""",
+                    (request_id,),
+                ).fetchone()
+                status = "completed" if pending is None else "in_progress"
+                db.execute(
+                    """UPDATE account_erasure_requests SET status=?, updated_at=?
+                       WHERE request_id=? AND owner_id=?""",
+                    (status, _utcnow(), request_id, owner),
+                )
+                db.commit()
+                return {"stage_name": stage_name, "status": "completed", "request_status": status}
+            except Exception:
+                db.rollback()
+                raise
+
+    def fail_stage(
+        self, *, owner_id: str, request_id: str, stage_name: str,
+        worker_id: str, lease_token: str, reason_code: str, blocked: bool = False,
+    ) -> dict:
+        """Record a bounded non-secret failure; never compensate prior deletions."""
+        owner = self._owner(owner_id)
+        request_id = _text(request_id, "request_id", 100)
+        stage_name = _text(stage_name, "stage_name", 80)
+        worker = _text(worker_id, "worker_id", MAX_ACTOR_ID)
+        token = _text(lease_token, "lease_token", 200)
+        reason = _text(reason_code, "reason_code", MAX_REASON_CODE)
+        status = "blocked" if blocked else "failed"
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                cursor = db.execute(
+                    """UPDATE account_erasure_stages SET status=?, reason_code=?,
+                       finished_at=?, updated_at=?, lease_owner=NULL, lease_token=NULL,
+                       lease_expires_at=NULL
+                       WHERE request_id=? AND stage_name=? AND status='running'
+                         AND lease_owner=? AND lease_token=?""",
+                    (status, reason, _utcnow(), _utcnow(), request_id, stage_name, worker, token),
+                )
+                if cursor.rowcount != 1:
+                    raise ErasureConflict("stage_lease_not_owned")
+                request_status = "partially_blocked" if blocked else "failed"
+                db.execute(
+                    """UPDATE account_erasure_requests SET status=?, updated_at=?
+                       WHERE request_id=? AND owner_id=?""",
+                    (request_status, _utcnow(), request_id, owner),
+                )
+                db.commit()
+                return {"stage_name": stage_name, "status": status, "request_status": request_status}
+            except Exception:
+                db.rollback()
+                raise
