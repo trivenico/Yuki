@@ -1,7 +1,8 @@
 """Authenticated owner-scoped account-erasure request/status API.
 
-This API records requests; it does not execute deletion stages. A request is
-never represented as completed until separately verified stage adapters do so.
+This API records requests and performs only the first local sign-in/session
+revocation stage. Remaining deletion stages require separately verified
+adapters; a request is never represented as completed prematurely.
 """
 from __future__ import annotations
 
