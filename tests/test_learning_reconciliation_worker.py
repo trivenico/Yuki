@@ -1,0 +1,71 @@
+"""Regression tests for the bounded learning reconciliation worker."""
+from __future__ import annotations
+
+import unittest
+
+from automation.learning_reconciliation import (
+    LearningReconciliationWorker,
+    LearningReconciliationWorkerError,
+)
+
+
+class LearningReconciliationWorkerTests(unittest.TestCase):
+    def test_runs_once_for_unique_explicit_owners(self):
+        class Runtime:
+            def __init__(self):
+                self.calls = []
+            def reconcile_learning_events(self, *, actor_id, limit):
+                self.calls.append((actor_id, limit))
+                return {"scanned": 2, "recorded": 1, "skipped": 1, "last_event_id": 8}
+
+        runtime = Runtime()
+        worker = LearningReconciliationWorker(runtime)
+        result = worker.run_once(["alice", "alice", "bob"], batch_size=10)
+        self.assertEqual(result, {"owners": 2, "scanned": 4, "recorded": 2, "skipped": 2})
+        self.assertEqual(runtime.calls, [("alice", 10), ("bob", 10)])
+
+    def test_rejects_unbounded_owner_batches_and_invalid_inputs(self):
+        class Runtime:
+            def reconcile_learning_events(self, *, actor_id, limit):
+                return {"scanned": 0, "recorded": 0, "skipped": 0, "last_event_id": 0}
+
+        worker = LearningReconciliationWorker(Runtime(), max_owners_per_run=1)
+        with self.assertRaisesRegex(LearningReconciliationWorkerError, "owner_batch_limit"):
+            worker.run_once(["alice", "bob"])
+        with self.assertRaises(ValueError):
+            worker.run_once(["alice"], batch_size=101)
+        with self.assertRaises(TypeError):
+            worker.run_once("alice")
+
+    def test_failure_propagates_as_supervisor_visible_error(self):
+        class Runtime:
+            def reconcile_learning_events(self, *, actor_id, limit):
+                raise OSError("ledger unavailable")
+
+        worker = LearningReconciliationWorker(Runtime())
+        with self.assertRaisesRegex(LearningReconciliationWorkerError, "owner_reconciliation_failed"):
+            worker.run_once(["alice"])
+
+    def test_invalid_worker_result_fails_closed(self):
+        class Runtime:
+            def reconcile_learning_events(self, *, actor_id, limit):
+                return {"scanned": -1, "recorded": 0, "skipped": 0, "last_event_id": 0}
+
+        worker = LearningReconciliationWorker(Runtime())
+        with self.assertRaisesRegex(LearningReconciliationWorkerError, "count_invalid"):
+            worker.run_once(["alice"])
+
+    def test_close_prevents_future_runs(self):
+        class Runtime:
+            def reconcile_learning_events(self, *, actor_id, limit):
+                return {"scanned": 0, "recorded": 0, "skipped": 0, "last_event_id": 0}
+
+        worker = LearningReconciliationWorker(Runtime())
+        worker.close()
+        self.assertTrue(worker.closed)
+        with self.assertRaisesRegex(LearningReconciliationWorkerError, "worker_closed"):
+            worker.run_once(["alice"])
+
+
+if __name__ == "__main__":
+    unittest.main()
