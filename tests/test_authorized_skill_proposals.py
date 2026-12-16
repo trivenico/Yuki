@@ -94,13 +94,18 @@ class AuthorizedSkillProposalServiceTests(unittest.TestCase):
         self.assertFalse(result["activated"])
         self.assertFalse(result["execution_permitted"])
 
-    def test_author_cannot_review_own_proposal_even_if_role_is_elevated(self):
-        # A user's identity remains the author even if its role changes later;
-        # the ledger's reviewer-separation rule remains authoritative.
-        with self.assertRaises(SkillProposalAuthorizationError):
+    def test_admin_cannot_review_own_proposal(self):
+        admin_proposal = self.service.submit(
+            self.admin_session.token,
+            skill_name="admin_helper", base_manifest_sha256=self.base_digest,
+            proposed_artifact_sha256=hashlib.sha256(b"admin candidate").hexdigest(),
+            version=1, rationale="reliability",
+            evidence=[{"kind": "test", "sha256": self.evidence_digest}],
+        )
+        with self.assertRaisesRegex(SkillProposalAuthorizationError, "independent_reviewer"):
             self.service.review(
-                self.author_session.token, owner_id=self.proposal["owner_id"],
-                proposal_id=self.proposal["proposal_id"], decision="approved",
+                self.admin_session.token, owner_id=admin_proposal["owner_id"],
+                proposal_id=admin_proposal["proposal_id"], decision="approved",
                 review_evidence_sha256="4" * 64,
             )
 
