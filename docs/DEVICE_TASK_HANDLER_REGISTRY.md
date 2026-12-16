@@ -49,8 +49,9 @@ a task with an unknown side-effect outcome. Task payloads must not contain
 existing paths inside an explicitly selected and approved workspace root. It
 rejects absolute paths, traversal segments, Windows drive/alternate-stream
 syntax, missing targets, unapproved roots, and existing symlink/reparse-point
-components. Focused tests cover POSIX and Windows-style traversal strings and
-symlink cases where the runner permits symlink creation.
+components, including symlinked ancestors of both the selected root and the
+approved-root entry. Focused tests cover POSIX and Windows-style traversal
+strings and symlink cases where the runner permits symlink creation.
 
 This helper is **not sufficient to authorize production file operations**.
 A path can be replaced between validation and use (TOCTOU), and checking a
