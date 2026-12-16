@@ -39,6 +39,7 @@ class SQLiteOAuthConnectionRegistry:
         self.database_path = prepare_private_sqlite_path(database_path)
         Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
         self._clock = clock
+        self._work_fence_store = None
         with self._connection() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("""
@@ -119,6 +120,24 @@ class SQLiteOAuthConnectionRegistry:
             raise ValueError("duplicate scopes")
         return tuple(sorted(values))
 
+    def bind_owner_work_fence_store(self, store) -> None:
+        """Bind the durable account work fence before enabling OAuth erasure."""
+        if not callable(getattr(store, "is_owner_work_fenced", None)):
+            raise ValueError("owner_work_fence_store_required")
+        if self._work_fence_store is not None and self._work_fence_store is not store:
+            raise ValueError("owner_work_fence_store_already_bound")
+        self._work_fence_store = store
+
+    def _assert_owner_not_work_fenced(self, owner_id: str) -> None:
+        if self._work_fence_store is None:
+            return
+        try:
+            fenced = self._work_fence_store.is_owner_work_fenced(owner_id=owner_id)
+        except Exception as exc:
+            raise PermissionError("oauth_owner_work_fence_unavailable") from exc
+        if fenced is not False:
+            raise PermissionError("oauth_owner_work_fenced")
+
     def register(self, *, owner_id, provider_id, account_id, scopes):
         owner_id = self._identifier(owner_id, "owner_id")
         provider_id = self._identifier(provider_id, "provider_id")
@@ -128,6 +147,7 @@ class SQLiteOAuthConnectionRegistry:
         with self._connection() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
+                self._assert_owner_not_work_fenced(owner_id)
                 assert_owner_not_erasing(db, owner_id)
                 db.execute("""
                     INSERT INTO oauth_connections(owner_id, provider_id, account_id, scopes_json, connected_at)
