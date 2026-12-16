@@ -85,7 +85,7 @@ class OwnerLearningService:
     def preference_store_for_owner(self, owner_id: str) -> PreferenceStore:
         return PreferenceStore(self._owner_namespace(owner_id) / "preferences.json")
 
-    def record_task_outcome(self, owner_id: str, outcome: str) -> bool:
+    def record_task_outcome(self, owner_id: str, outcome: str, *, source_event_id: str | None = None) -> bool:
         owner_id = self._owner_id(owner_id)
         with file_lock(self._owner_namespace(owner_id) / ".lifecycle"):
             local, training = self.consent_for_owner(owner_id)
@@ -95,11 +95,12 @@ class OwnerLearningService:
                 task_type="workflow", outcome=outcome,
                 strategy_id="task_runtime_v1",
                 allow_local_learning=local,
-                allow_model_training=training,
+                allow_model_training=training, source_event_id=source_event_id,
             )
 
     def record_user_feedback(
         self, owner: Any, *, task_type: str, outcome: str, rating: int,
+        source_event_id: str | None = None,
     ) -> bool:
         """Record an explicit, content-free human rating under owner consent."""
         owner_id = self._owner_id(owner)
@@ -112,7 +113,7 @@ class OwnerLearningService:
                 strategy_id="user_feedback_v1",
                 allow_local_learning=True,
                 allow_model_training=training,
-                user_rating=rating,
+                user_rating=rating, source_event_id=source_event_id,
             )
 
     def summary(self, owner: Any) -> dict[str, Any]:
