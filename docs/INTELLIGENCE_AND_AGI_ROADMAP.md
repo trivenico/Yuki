@@ -495,3 +495,43 @@ retention/deletion process for eligible source data and derived datasets.
 Success is measured by task completion quality, p50/p95 latency, throughput,
 resource consumption, portability, failure recovery and maintainability—not by
 the number of programming languages or agent profiles in the repository.
+
+
+## Private single-owner deployment and adaptive intelligence boundary — 2026-12-16
+
+Yuki's intended deployment is a private assistant for one human owner. Human
+account signup is disabled in the canonical launcher; initial administrator
+bootstrap is one-time, and startup rejects a legacy workspace containing more
+than one account. Enrolled Windows and OCI machines are device principals, not
+additional human users. Device pairing and revocation remain separate from
+human authentication. Private single-owner operation does not remove owner
+scoping, consent, authentication, audit, encryption, backup, deletion or
+recovery requirements.
+
+The learning reconciliation supervisor is opt-in and remains disabled by
+default. Its SQLite maintenance lease is a single-host duplicate-start guard.
+The lease database is separate from the workflow cursor and experience ledger;
+therefore its generation is not atomically enforced by the learning-write and
+cursor-advance transactions. A lease validity read is not a write fence. Do
+not enable this supervisor across multiple application processes or hosts, and
+do not describe the current mechanism as distributed leader election or
+multi-instance-safe. A future implementation must either colocate lease,
+cursor and learning-signal state under a transactionally fenced persistence
+boundary or introduce a durable outbox/consumer design with equivalent
+revocation and replay guarantees. It must include stale-holder race tests.
+
+The exact PR #1595 head at this update is
+`a15b81208451247f0b872444c02eee1c8258e18c`. The pull request is open, draft
+and unmerged. Its exact-head GitHub Actions runs were observed queued or
+pending; no green CI result is claimed. The next release gate is a complete
+exact-head cross-platform CI pass, independent security review and verified
+fresh-install/backup/restore behavior—not merely a mergeable PR state.
+
+Everyday adaptation is deliberately model-independent: consented explicit
+preferences, approved memory retrieval, verified outcomes, source-event
+idempotency, and evaluated reversible strategy recommendations. These
+mechanisms can improve personalization and task execution without continual
+base-model training. They do not teach a frozen model new general knowledge,
+prove autonomous general intelligence, or establish AGI/ASI. Any future model
+training remains an isolated, consented, reproducible and human-reviewed
+research process.
