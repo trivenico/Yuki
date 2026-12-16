@@ -146,6 +146,29 @@ API/CLI composition must supply authenticated owner identity and enforce
 reviewer/operator roles before calling mutation methods. It must not expose
 these methods directly to an untrusted model planner.
 
+
+## Immutable content-addressed artifact staging
+
+`ImmutableSkillArtifactStore` is the trusted in-process ingestion boundary for
+candidate bytes. It accepts bounded byte strings from an operator-controlled
+caller, computes SHA-256, and writes to a private content-addressed directory
+using exclusive creation. Repeated ingestion of identical bytes is idempotent;
+existing content is re-read and re-hashed rather than overwritten. Reads reject
+invalid identifiers, symlinks, non-regular files, oversized content, and
+digest mismatches. The artifact identifier is the SHA-256 digest.
+
+The promotion preflight can now consume an `artifact_id` from this store and
+verify it against the proposal's reviewed digest. This is the preferred
+operator handoff; mutable relative paths remain only as a compatibility path
+for existing tests and development workflows. Production promotion must
+require an immutable artifact identifier and should remove the compatibility
+path after callers migrate.
+
+The store does not accept HTTP uploads, execute or parse candidate code,
+validate manifests, or provide an OS sandbox. Its root must be writable only
+by the trusted Yuki service/operator account. Evidence reports still use the
+separate bounded verifier and require an immutable evidence-store follow-up.
+
 ## Validation
 
 The proposal safety workflow runs the focused tests on Linux and Windows with
