@@ -6,6 +6,10 @@ on:
       - "learning/**"
       - "automation/task_runtime.py"
       - "automation/workflow_store.py"
+      - "automation/learning_reconciliation.py"
+      - "tests/test_workflow_store.py"
+      - "tests/test_learning_reconciliation_worker.py"
+      - "automation/workflow_store.py"
       - "automation/hosted_specialist_runtime.py"
       - "automation/specialist_worker.py"
       - "ui/desktop/launch.py"
@@ -67,9 +71,11 @@ jobs:
       - name: Validate dependency consistency
         run: python -m pip check
       - name: Compile learning and task runtime
-        run: python -m compileall -q learning automation/task_runtime.py automation/workflow_store.py automation/specialist_worker.py api/conversations.py api/runtime.py ui/desktop/launch.py
+        run: python -m compileall -q learning automation/task_runtime.py automation/workflow_store.py automation/learning_reconciliation.py automation/specialist_worker.py api/conversations.py api/runtime.py ui/desktop/launch.py
       - name: Test consent store, owner isolation and ledger
         run: python -m unittest discover -s tests -p "test_learning_*.py" -v
+      - name: Test bounded learning reconciliation worker
+        run: python -m unittest discover -s tests -p "test_learning_reconciliation_worker.py" -v
       - name: Test task outcome integration
         run: python -m unittest discover -s tests -p "test_task_runtime_learning.py" -v
       - name: Test task runtime regressions
