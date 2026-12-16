@@ -5,6 +5,13 @@
 
 This is a review of the currently visible open-PR backlog and selected older PR chains. GitHub search returns at most 100 results per query; this document records the major capability clusters reviewed, not a claim that every historical PR has been exhaustively code-reviewed.
 
+## Skill improvement governance addition — 2026-12-16
+
+- Added `core/skill_improvement_proposals.py`, a private SQLite ledger for owner-scoped, versioned skill improvement proposals. It stores exact base/proposed artifact digests, bounded rationale categories, evidence digests, author/reviewer identities and lifecycle state; no skill source or conversation/task content is stored.
+- Proposals require independent review (author cannot approve own work), append-only audit events, owner-scoped reads, and unique versions per owner/skill. Approved proposals can be marked rolled back with evidence.
+- This is a proposal and review ledger only. It does not run tests, import code, modify manifests, activate skills, or grant execution permission. Production promotion must remain a separate trusted service that authenticates actors, verifies artifact digests, performs isolated evaluation, and uses the existing persistent manifest approval and invocation gates.
+- Focused Linux/Windows Python 3.11/3.12 CI was added in `.github/workflows/skill-improvement-proposals.yml`. Exact-head CI must pass before considering this branch for merge.
+
 ## Latest recovery update — 2026-12-14
 
 - Active working branch: `integration/approval-bound-sandbox-execution-foundation`, PR #1585, stacked on PR #1584 / #1583 and the digest-bound sandbox evidence branch. Keep the chain bottom-up; do not merge the top PR independently.
