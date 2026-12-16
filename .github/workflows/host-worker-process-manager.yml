@@ -21,6 +21,8 @@ on:
       - 'core/device_agent_client.py'
       - 'core/device_task_queue.py'
       - 'core/device_task_handlers.py'
+      - 'core/device_workspace_policy.py'
+      - 'tests/test_device_workspace_policy.py'
       - 'docs/DEVICE_TASK_HANDLER_REGISTRY.md'
       - 'tests/test_device_task_handlers.py'
       - 'core/device_capability_grants.py'
@@ -62,6 +64,8 @@ on:
       - 'core/device_agent_client.py'
       - 'core/device_task_queue.py'
       - 'core/device_task_handlers.py'
+      - 'core/device_workspace_policy.py'
+      - 'tests/test_device_workspace_policy.py'
       - 'docs/DEVICE_TASK_HANDLER_REGISTRY.md'
       - 'tests/test_device_task_handlers.py'
       - 'core/device_capability_grants.py'
@@ -108,6 +112,7 @@ jobs:
           python -m unittest discover -s tests -p 'test_device_agent_client.py' -v
           python -m unittest discover -s tests -p 'test_device_task_queue.py' -v
           python -m unittest discover -s tests -p 'test_device_task_handlers.py' -v
+          python -m unittest discover -s tests -p 'test_device_workspace_policy.py' -v
           python -m unittest discover -s tests -p 'test_device_capability_grants.py' -v
           python -m unittest discover -s tests -p 'test_device_capabilities_api.py' -v
           python -m unittest discover -s tests -p 'test_device_capabilities_runtime.py' -v
