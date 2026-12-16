@@ -51,7 +51,7 @@ class LearningReconciliationWorkerTests(unittest.TestCase):
             def reconcile_learning_events(self, *, actor_id, limit):
                 return {"scanned": -1, "recorded": 0, "skipped": 0, "last_event_id": 0}
 
-        worker = LearningReconciliationWorker(Runtime())
+        worker = LearningReconciliationWorker(Runtime(), owner_authorizer=lambda owner: owner == "alice")
         with self.assertRaisesRegex(LearningReconciliationWorkerError, "count_invalid"):
             worker.run_once(["alice"])
 
@@ -74,12 +74,37 @@ class LearningReconciliationWorkerTests(unittest.TestCase):
             worker.run_once(["bob"])
         self.assertEqual(runtime.calls, 0)
 
+
+    def test_duplicate_owner_input_is_bounded(self):
+        class Runtime:
+            def reconcile_learning_events(self, *, actor_id, limit):
+                return {"scanned": 0, "recorded": 0, "skipped": 0, "last_event_id": 0}
+
+        worker = LearningReconciliationWorker(
+            Runtime(), owner_authorizer=lambda owner: owner == "alice",
+            max_owners_per_run=1,
+        )
+        with self.assertRaisesRegex(LearningReconciliationWorkerError, "input_scan_limit"):
+            worker.run_once(("alice" for _ in range(100)))
+
+    def test_authorizer_exception_fails_closed(self):
+        class Runtime:
+            def reconcile_learning_events(self, *, actor_id, limit):
+                raise AssertionError("must not be called")
+
+        def broken_authorizer(owner):
+            raise OSError("identity service unavailable")
+
+        worker = LearningReconciliationWorker(Runtime(), owner_authorizer=broken_authorizer)
+        with self.assertRaisesRegex(LearningReconciliationWorkerError, "owner_authorization_failed"):
+            worker.run_once(["alice"])
+
     def test_close_prevents_future_runs(self):
         class Runtime:
             def reconcile_learning_events(self, *, actor_id, limit):
                 return {"scanned": 0, "recorded": 0, "skipped": 0, "last_event_id": 0}
 
-        worker = LearningReconciliationWorker(Runtime())
+        worker = LearningReconciliationWorker(Runtime(), owner_authorizer=lambda owner: owner == "alice")
         worker.close()
         self.assertTrue(worker.closed)
         with self.assertRaisesRegex(LearningReconciliationWorkerError, "worker_closed"):
