@@ -92,7 +92,11 @@ class InferenceChallengeStore:
 
     @staticmethod
     def _token(value: Any, field: str) -> str:
-        if not isinstance(value, str) or not _TOKEN.fullmatch(value):
+        if (
+            not isinstance(value, str)
+            or not _TOKEN.fullmatch(value)
+            or any(part in {".", ".."} for part in value.split("/"))
+        ):
             raise ValueError(f"{field} must be a bounded identifier")
         return value
 
