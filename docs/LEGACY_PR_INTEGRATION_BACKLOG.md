@@ -1048,3 +1048,20 @@ Everyday adaptation should use consented owner-scoped memories, explicit correct
 
 Yuki remains **NOT READY for production**. The immediate usable-MVP target is still Gate A: one provider end-to-end, shared CLI/desktop service layer, fresh-install acceptance, durable task recovery, backup/restore, and exact-head cross-platform CI. Gate B sandbox/security and Gate C always-available companion work remain separate milestones. No production date or AGI/ASI status is inferred from this PR inventory.
 
+
+### Follow-up implementation — trusted skill artifact staging — 2026-12-16
+
+PR #1592's skill-governance branch now includes `core/skill_artifact_store.py`
+and focused tests. The store ingests bounded bytes through a trusted in-process
+boundary, writes private SHA-256 content-addressed objects with exclusive
+creation, supports idempotent duplicate staging, and re-hashes every read to
+detect tampering. The promotion preflight now requires an immutable artifact
+identifier by default; mutable path verification is available only through an
+explicit development/test compatibility option. Linux/Windows CI coverage was
+added for staging, digest checks, symlink rejection, bounds and concurrent
+duplicate writes.
+
+This is not yet a sandbox, manifest validator, registry promotion, or runtime
+revocation mechanism. Evidence artifacts still use the older path-based verifier.
+The PR remains draft and unmerged. Exact-head Actions have not yet produced a
+green result; no local test execution is claimed.
