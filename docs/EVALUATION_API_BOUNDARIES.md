@@ -23,12 +23,16 @@ candidate-governance, semantic-evaluation, or model-promotion system.
   literal `True`, constructs the trusted adapter, and checks that its
   provider/model identity matches the registry record. Pass this resolver as
   `EvaluationService.adapter_for_candidate`.
-- `FileArtifactVerifier` provides a bounded local single-file verifier:
-  it streams SHA-256 over the opened regular file, rejects symlinks and paths
-  outside a configured artifact root, checks file identity/size during open,
-  and enforces a maximum byte count. Deployment code supplies the trusted
-  candidate-to-path mapping. Multi-file model bundles need a separately
-  specified canonical manifest verifier; they are not accepted by this helper.
+- `FileArtifactVerifier` remains the bounded single-file verifier for the
+  existing evaluation-candidate path. Separately, `providers.model_manifest`
+  validates canonical multi-file model bundle metadata and
+  `providers.model_artifact_verifier.verify_model_bundle` streams SHA-256 over
+  every listed file beneath a trusted root. On supported POSIX systems it
+  walks from an opened root using directory descriptors and no-follow opens;
+  it rejects symlinks, hard links, non-regular files, size mismatches and
+  digest mismatches. Deployment code must supply and protect the trusted
+  artifact root and candidate-to-manifest mapping. The portable fallback does
+  not claim equivalent race resistance.
 - The verifier does not itself load model files or guarantee that a provider
   later loads the same bytes. Current Ollama, llama.cpp, and Unsloth-compatible
   adapters are clients of separately managed loopback inference servers; they
@@ -76,11 +80,12 @@ candidate-governance, semantic-evaluation, or model-promotion system.
 1. Bind registry ownership to the deployment's authenticated owner/workspace
    policy and restrict candidate registration to trusted operator workflows.
 2. Implement and compose the local inference attestation contract in
-   `docs/LOCAL_INFERENCE_ARTIFACT_ATTESTATION.md`: canonical multi-file
-   manifests, trusted server supervision, authenticated loaded-object
-   attestation, nonce/replay protection, lifecycle invalidation, and a
-   fail-closed evaluation gate. The current HTTP client adapters cannot prove
-   loaded weight identity by themselves.
+   `docs/LOCAL_INFERENCE_ARTIFACT_ATTESTATION.md`: trusted server supervision, authenticated loaded-object attestation,
+   nonce/replay protection, lifecycle invalidation, and a fail-closed
+   evaluation gate. Canonical multi-file manifest validation and local file
+   verification now exist as foundations, but do not prove loaded-weight
+   identity. The current HTTP client adapters cannot prove loaded weight
+   identity by themselves.
 3. Add independently reviewed benchmark suites with dataset provenance,
    licensing, train/validation/test separation, leakage controls, semantic
    grading protocols, safety cases, and human-reviewed adjudication.
