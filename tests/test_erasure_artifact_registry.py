@@ -25,6 +25,8 @@ class ErasureArtifactRegistryTests(unittest.TestCase):
         self.registry = ErasureArtifactRegistry(
             Path(self.temp.name) / "artifacts.sqlite3",
             work_fence_store=self.fence,
+            inventory_verifier=lambda *args: True,
+            deletion_receipt_verifier=lambda *args: True,
             clock=lambda: 1000,
         )
 
