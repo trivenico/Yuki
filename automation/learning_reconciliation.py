@@ -84,6 +84,11 @@ class LearningReconciliationWorker:
                 if type(value) is not int or value < 0 or value > batch_size:
                     raise LearningReconciliationWorkerError("reconciliation_count_invalid")
                 totals[key] += value
+            last_event_id = result["last_event_id"]
+            if type(last_event_id) is not int or last_event_id < 0:
+                raise LearningReconciliationWorkerError("reconciliation_cursor_invalid")
+            if result["recorded"] + result["skipped"] > result["scanned"]:
+                raise LearningReconciliationWorkerError("reconciliation_counts_inconsistent")
             totals["owners"] += 1
         return totals
 
