@@ -3,9 +3,9 @@ name: Skill improvement proposal safety
 on:
   pull_request:
     paths:
-      - "core/skill_improvement_proposals.py"
+      - "core/skill_improvement_proposals.py"\n      - "core/skill_proposal_evidence.py"
       - "core/sqlite_file_security.py"
-      - "tests/test_skill_improvement_proposals.py"
+      - "tests/test_skill_improvement_proposals.py"\n      - "tests/test_skill_proposal_evidence.py"
       - ".github/workflows/skill-improvement-proposals.yml"
   push:
     paths:
