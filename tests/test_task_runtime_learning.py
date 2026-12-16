@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 from automation.task_runtime import TaskRuntime
-from automation.workflow_store import WorkflowRunStore
+from automation.workflow_store import WorkflowRunStore, WorkflowTransitionError
 from learning.service import OwnerLearningService
 
 
@@ -171,6 +171,50 @@ class TaskRuntimeLearningTests(unittest.TestCase):
                 actor_id="alice", idempotency_key="strategy-conflict",
                 name="workflow", steps=self.steps,
                 learning_task_type="coding", learning_strategy_id="direct_edit",
+            )
+
+    def test_explicit_feedback_is_owner_bound_terminal_and_single_use(self):
+        self.learning.set_consent(
+            "alice", local_learning=True, model_training=False, confirm=True,
+        )
+        task = self.runtime.enqueue(
+            actor_id="alice", idempotency_key="feedback-task",
+            name="coding-workflow", steps=self.steps,
+            learning_task_type="coding", learning_strategy_id="plan_first",
+        )
+        claimed = self.store.claim_next(worker_id="worker-a", owner_id="alice")
+        completed = self.runtime.complete(
+            actor_id="alice", task_id=task.task_id,
+            expected_version=claimed.version,
+            expected_lease_generation=claimed.lease_generation,
+            worker_id="worker-a", result={"ok": True}, learning_owner_id="alice",
+        )
+        feedback = self.runtime.submit_feedback(
+            actor_id="alice", task_id=task.task_id, rating=2, corrected=True,
+        )
+        self.assertTrue(feedback["learning_recorded"])
+        self.assertEqual(feedback["strategy_id"], "plan_first")
+        summary = self.learning.summary("alice")
+        self.assertEqual(summary["by_outcome"]["user_corrected"], 1)
+        events = self.store.list_task_events(task.task_id)
+        feedback_events = [event for event in events if event.kind == "task.feedback"]
+        self.assertEqual(len(feedback_events), 1)
+        self.assertEqual(feedback_events[0].payload, {"rating": 2, "corrected": True})
+        from automation.workflow_store import WorkflowConflict
+        with self.assertRaises(WorkflowConflict):
+            self.runtime.submit_feedback(
+                actor_id="alice", task_id=task.task_id, rating=5,
+            )
+
+    def test_feedback_requires_owner_and_terminal_task(self):
+        task, claimed = self._enqueue_and_claim("feedback-running")
+        with self.assertRaises(WorkflowTransitionError):
+            self.runtime.submit_feedback(
+                actor_id="alice", task_id=task.task_id, rating=5,
+            )
+        with self.assertRaises((KeyError, PermissionError)):
+            self.runtime.submit_feedback(
+                actor_id="bob", task_id=task.task_id, rating=5,
             )
 
     def test_strategy_outcomes_remain_owner_scoped(self):
