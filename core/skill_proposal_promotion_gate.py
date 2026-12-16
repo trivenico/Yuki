@@ -10,6 +10,7 @@ from typing import Any
 
 from core.skill_improvement_proposals import SkillImprovementProposalStore
 from core.skill_proposal_evidence import SkillProposalEvidenceVerifier, SkillProposalEvidenceError
+from core.skill_artifact_store import ImmutableSkillArtifactStore, SkillArtifactStoreError
 
 
 class SkillProposalPromotionError(ValueError):
@@ -23,14 +24,16 @@ class SkillProposalPromotionGate:
         self,
         store: SkillImprovementProposalStore,
         verifier: SkillProposalEvidenceVerifier,
+        artifact_store: ImmutableSkillArtifactStore | None = None,
     ):
         self.store = store
         self.verifier = verifier
+        self.artifact_store = artifact_store
 
     def verify(
         self, *, owner_id: str, proposal_id: str,
-        current_base_manifest_sha256: str, artifact_relative_path: str,
-        evidence_relative_paths: list[str],
+        current_base_manifest_sha256: str, evidence_relative_paths: list[str],
+        artifact_id: str | None = None, artifact_relative_path: str | None = None,
     ) -> dict[str, Any]:
         proposal = self.store.get(owner_id=owner_id, proposal_id=proposal_id)
         if proposal is None:
@@ -44,12 +47,22 @@ class SkillProposalPromotionGate:
         if not isinstance(evidence_relative_paths, list) or len(evidence_relative_paths) != len(proposal["evidence"]):
             raise SkillProposalPromotionError("evidence_path_count_mismatch")
         try:
-            artifact_digest = self.verifier.verify_artifact(artifact_relative_path)
+            if artifact_id is not None:
+                if self.artifact_store is None:
+                    raise SkillProposalPromotionError("immutable_artifact_store_not_configured")
+                artifact_bytes = self.artifact_store.read(artifact_id)
+                artifact_digest = hashlib.sha256(artifact_bytes).hexdigest()
+            elif artifact_relative_path is not None:
+                # Compatibility-only path: production promotion must use an
+                # immutable artifact_id rather than mutable filesystem paths.
+                artifact_digest = self.verifier.verify_artifact(artifact_relative_path)
+            else:
+                raise SkillProposalPromotionError("immutable_artifact_id_required")
             verified_evidence = [
                 self.verifier.verify_evidence(kind=item["kind"], relative_path=path)
                 for item, path in zip(proposal["evidence"], evidence_relative_paths)
             ]
-        except (SkillProposalEvidenceError, ValueError) as exc:
+        except (SkillProposalEvidenceError, SkillArtifactStoreError, ValueError) as exc:
             raise SkillProposalPromotionError("artifact_or_evidence_verification_failed") from exc
         if artifact_digest != proposal["proposed_artifact_sha256"]:
             raise SkillProposalPromotionError("proposed_artifact_digest_mismatch")
