@@ -26,6 +26,7 @@ from core.conversation_application_runtime import (
 )
 from core.resource_lifecycle import ResourceLifecycle, ResourceShutdownError
 from core.device_pairing import DevicePairingService
+from core.device_agent import DeviceAgentService
 from core.income_opportunities import SQLiteIncomeOpportunityStore
 from core.inference_jobs import InferenceJobService
 from core.oauth_connection_registry import SQLiteOAuthConnectionRegistry
@@ -118,6 +119,7 @@ def build_conversation_runtime(
     provider_catalog: Callable[[], list[dict[str, Any]]] | None = None,
     provider_selector: Callable[[str], dict[str, Any]] | None = None,
     device_pairing: DevicePairingService | None = None,
+    device_agent: DeviceAgentService | None = None,
     inference_jobs: InferenceJobService | None = None,
     income_opportunities: SQLiteIncomeOpportunityStore | None = None,
     oauth_connections: SQLiteOAuthConnectionRegistry | None = None,
@@ -150,6 +152,10 @@ def build_conversation_runtime(
         raise ValueError("device_pairing and inference_jobs must be configured together")
     if device_pairing is not None and inference_jobs.pairing is not device_pairing:
         raise ValueError("inference_jobs must use the configured device_pairing service")
+    if device_agent is not None and not isinstance(device_agent, DeviceAgentService):
+        raise TypeError("device_agent must be a DeviceAgentService")
+    if device_agent is not None and (device_pairing is None or device_agent.pairing is not device_pairing):
+        raise ValueError("device_agent must use the configured device_pairing service")
     if income_opportunities is not None and not isinstance(
         income_opportunities, SQLiteIncomeOpportunityStore
     ):
@@ -245,7 +251,7 @@ def build_conversation_runtime(
         if evaluation_service is not None:
             app = AuthenticatedEvaluationAPI(app, auth_service, evaluation_service)
         if device_pairing is not None:
-            app = AuthenticatedInferenceAPI(app, auth_service, device_pairing, inference_jobs)
+            app = AuthenticatedInferenceAPI(app, auth_service, device_pairing, inference_jobs, device_agent=device_agent)
         if income_opportunities is not None:
             app = AuthenticatedIncomeOpportunityAPI(app, auth_service, income_opportunities)
         if oauth_connections is not None:
