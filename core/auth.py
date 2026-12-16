@@ -355,6 +355,32 @@ class BuiltInAuthService:
                 "SELECT user_id,username,role,authorization_version FROM auth_users ORDER BY username COLLATE NOCASE"
             ).fetchall()]
 
+    def list_active_user_ids(self, *, after_user_id: str | None = None, limit: int = 100):
+        """Return a bounded page of enabled owner IDs for trusted host maintenance.
+
+        This deliberately returns identifiers only (no usernames or roles).
+        Callers must still apply their own per-owner authorization before work.
+        """
+        if type(limit) is not int or not 1 <= limit <= 1000:
+            raise ValueError("limit_must_be_between_1_and_1000")
+        if after_user_id is not None and (
+            not isinstance(after_user_id, str) or not after_user_id
+            or len(after_user_id) > 256 or "\\x00" in after_user_id
+        ):
+            raise ValueError("after_user_id_invalid")
+        with self._connect() as db:
+            if after_user_id is None:
+                rows = db.execute(
+                    "SELECT user_id FROM auth_users WHERE disabled=0 ORDER BY user_id LIMIT ?",
+                    (limit,),
+                ).fetchall()
+            else:
+                rows = db.execute(
+                    "SELECT user_id FROM auth_users WHERE disabled=0 AND user_id>? ORDER BY user_id LIMIT ?",
+                    (after_user_id, limit),
+                ).fetchall()
+        return tuple(row["user_id"] for row in rows)
+
 
 class _Connection:
     def __init__(self, connection):
