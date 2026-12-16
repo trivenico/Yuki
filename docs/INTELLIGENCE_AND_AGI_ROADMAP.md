@@ -1,4 +1,4 @@
-# Yuki Intelligence, AGI Research and ASI Research Roadmap
+# Yuki Advanced Intelligence and ASI Research Roadmap
 
 **Status:** research and engineering roadmap; not an AGI/ASI claim.
 
@@ -21,10 +21,11 @@ limitations rather than self-certify.
 
 ## Research basis
 
-The Google DeepMind / ICML 2024 *Levels of AGI* framework recommends separating
-capability performance, capability generality, and autonomy. It also emphasizes
-ecologically valid benchmarks and careful human-AI interaction. This is a better
-engineering foundation than one aggregate intelligence score.
+The Google DeepMind / ICML 2024 *Levels of AGI* framework is useful as a
+comparative measurement reference: it separates capability performance,
+generality, and autonomy and emphasizes ecologically valid benchmarks. Yuki's
+long-term research ambition is ASI, but these measurement dimensions do not
+establish a path to or evidence of superintelligence.
 
 Reference: https://proceedings.mlr.press/v235/morris24b.html
 
@@ -82,7 +83,7 @@ References:
   training pipeline with data review, reproducible runs, model cards, and rollback.
 - No online self-modification of production weights.
 
-### D. AGI-oriented evaluation
+### D. Advanced capability evaluation
 
 Evaluate separate cognitive/task domains such as language, quantitative reasoning,
 coding, planning, tool use, memory, perception, and novel-task adaptation. Report:
@@ -119,7 +120,7 @@ appropriate, hardware, latency/cost, failures, and safety outcomes. Scores must
 not be combined into a self-awarded AGI/ASI label. A benchmark improvement is not
 permission to expand autonomy.
 
-### E. ASI research track
+### E. ASI research track — long-term ambition
 
 ASI research is exploratory and should remain isolated from production authority.
 Candidate research areas include scalable oversight, robust evaluation under
@@ -174,9 +175,10 @@ enable cloud routing, or classify Yuki as AGI/ASI.
 
 ## Advanced assistant capability program — engineering work packages
 
-This section translates the requested ASI-inspired qualities into concrete,
-bounded engineering work. These work packages improve usefulness and reliability;
-they do not imply that ASI is achievable by this plan or that Yuki has it.
+This section translates the requested advanced-assistant qualities into concrete,
+bounded engineering work in service of Yuki's long-term ASI research ambition.
+These work packages improve usefulness and reliability; they do not establish
+that ASI is achievable by this plan or that Yuki has it.
 
 ### 1. Advanced learning and adaptation
 
