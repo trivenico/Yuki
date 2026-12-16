@@ -23,6 +23,7 @@ on:
       - 'core/device_capability_grants.py'
       - 'tests/test_device_capability_grants.py'
       - 'tests/test_device_capabilities_api.py'
+      - 'tests/test_device_capabilities_runtime.py'
       - 'docs/DEVICE_CAPABILITY_GRANTS.md'
       - 'tests/test_device_agent.py'
       - 'tests/test_device_agent_api.py'
