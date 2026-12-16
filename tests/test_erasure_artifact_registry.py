@@ -28,6 +28,7 @@ class ErasureArtifactRegistryTests(unittest.TestCase):
             inventory_verifier=lambda *args: True,
             deletion_receipt_verifier=lambda *args: True,
             destination_fence_verifier=lambda *args: True,
+            destination_fence_status_verifier=lambda *args: True,
             clock=lambda: 1000,
         )
 
@@ -160,6 +161,7 @@ class ErasureArtifactRegistryTests(unittest.TestCase):
             inventory_verifier=lambda *args: False,
             deletion_receipt_verifier=lambda *args: False,
             destination_fence_verifier=lambda *args: True,
+            destination_fence_status_verifier=lambda *args: True,
             clock=lambda: 1000,
         )
         registry.expect_destination(
@@ -179,6 +181,7 @@ class ErasureArtifactRegistryTests(unittest.TestCase):
             inventory_verifier=lambda *args: True,
             deletion_receipt_verifier=lambda *args: False,
             destination_fence_verifier=lambda *args: True,
+            destination_fence_status_verifier=lambda *args: True,
             clock=lambda: 1000,
         )
         receipt_registry.expect_destination(
@@ -191,6 +194,7 @@ class ErasureArtifactRegistryTests(unittest.TestCase):
             inventory_verifier=lambda *args: True,
             deletion_receipt_verifier=lambda *args: True,
             destination_fence_verifier=lambda *args: False,
+            destination_fence_status_verifier=lambda *args: True,
             clock=lambda: 1000,
         )
         unfenced_registry.expect_destination(
@@ -265,6 +269,66 @@ class ErasureArtifactRegistryTests(unittest.TestCase):
                 owner_id="owner-a", request_id="erase-a",
                 destination_id="oci-backup", category="backup",
             )
+
+
+    def test_inventory_verification_requires_write_fence_to_remain_active(self):
+        active = {"value": True}
+        registry = ErasureArtifactRegistry(
+            Path(self.temp.name) / "fence-lifecycle.sqlite3",
+            work_fence_store=self.fence,
+            inventory_verifier=lambda *args: True,
+            deletion_receipt_verifier=lambda *args: True,
+            destination_fence_verifier=lambda *args: True,
+            destination_fence_status_verifier=lambda *args: active["value"],
+            clock=lambda: 1000,
+        )
+        registry.expect_destination(
+            owner_id="owner-a", request_id="erase-a",
+            destination_id="oci-backup", category="backup",
+        )
+        registry.register_destination(
+            owner_id="owner-a", request_id="erase-a",
+            destination_id="oci-backup", category="backup",
+            inventory_complete=True, inventory_evidence="scan-receipt",
+            writer_fence_evidence="durable-writer-fence",
+        )
+        self.assertTrue(registry.summary(
+            owner_id="owner-a", request_id="erase-a", categories={"backup"}
+        )["inventory_complete"])
+        active["value"] = False
+        invalidated = registry.summary(
+            owner_id="owner-a", request_id="erase-a", categories={"backup"}
+        )
+        self.assertFalse(invalidated["inventory_complete"])
+        self.assertEqual(invalidated["destinations_incomplete"], 1)
+        self.assertFalse(invalidated["verified"])
+
+    def test_write_fence_status_verifier_exceptions_fail_closed(self):
+        def unavailable(*args):
+            raise RuntimeError("provider unavailable")
+
+        registry = ErasureArtifactRegistry(
+            Path(self.temp.name) / "fence-status-error.sqlite3",
+            work_fence_store=self.fence,
+            inventory_verifier=lambda *args: True,
+            deletion_receipt_verifier=lambda *args: True,
+            destination_fence_verifier=lambda *args: True,
+            destination_fence_status_verifier=unavailable,
+            clock=lambda: 1000,
+        )
+        registry.expect_destination(
+            owner_id="owner-a", request_id="erase-a",
+            destination_id="replica-2", category="replica",
+        )
+        registry.register_destination(
+            owner_id="owner-a", request_id="erase-a",
+            destination_id="replica-2", category="replica",
+            inventory_complete=True, inventory_evidence="scan",
+            writer_fence_evidence="writer-fence",
+        )
+        self.assertFalse(registry.summary(
+            owner_id="owner-a", request_id="erase-a", categories={"replica"}
+        )["verified"])
 
 
 if __name__ == "__main__":
