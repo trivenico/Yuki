@@ -267,6 +267,50 @@ class InferenceChallengeStore:
         finally:
             db.close()
 
+    def _invalidate_pending(self, predicate: str, values: tuple[str, ...]) -> int:
+        """Atomically delete pending challenges matching a fixed internal predicate."""
+        if predicate not in {"server_id", "candidate_id", "server_process"}:
+            raise ValueError("unsupported challenge invalidation predicate")
+        db = self._connect()
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            if predicate == "server_process":
+                cursor = db.execute(
+                    "DELETE FROM inference_challenges "
+                    "WHERE server_id=? AND process_generation=? AND consumed_at IS NULL",
+                    values,
+                )
+            else:
+                cursor = db.execute(
+                    f"DELETE FROM inference_challenges WHERE {predicate}=? AND consumed_at IS NULL",
+                    values,
+                )
+            removed = int(cursor.rowcount)
+            db.commit()
+            return removed
+        except Exception:
+            if db.in_transaction:
+                db.rollback()
+            raise
+        finally:
+            db.close()
+
+    def invalidate_server(self, server_id: str) -> int:
+        """Invalidate all outstanding challenges when a server restarts or shuts down."""
+        server = self._token(server_id, "server_id")
+        return self._invalidate_pending("server_id", (server,))
+
+    def invalidate_process(self, *, server_id: str, process_generation: str) -> int:
+        """Invalidate outstanding challenges for one exact server process generation."""
+        server = self._token(server_id, "server_id")
+        generation = self._token(process_generation, "process_generation")
+        return self._invalidate_pending("server_process", (server, generation))
+
+    def invalidate_candidate(self, candidate_id: str) -> int:
+        """Invalidate outstanding challenges after a candidate is revoked or replaced."""
+        candidate = self._token(candidate_id, "candidate_id")
+        return self._invalidate_pending("candidate_id", (candidate,))
+
     def pending_count(self, *, now: int | None = None) -> int:
         current = self._now(__import__("time").time_ns() // 1_000_000_000 if now is None else now)
         with self._connect() as db:
