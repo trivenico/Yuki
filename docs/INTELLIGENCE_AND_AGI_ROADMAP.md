@@ -343,11 +343,19 @@ promotion. It deliberately does not run benchmarks until a trusted candidate
 adapter registry, authenticated owner authorization, explicit operator
 confirmation, and production lifecycle controls are composed.
 
-The next integration work is to connect the existing trusted EvaluationService
-to a server-owned candidate registry and authenticated evaluation API, bind
-owner identity to the session principal, and add independently reviewed
-semantic, generalization, safety, memory, latency/resource, and human-benefit
-benchmarks. Do not treat the smoke suite as proof of reasoning quality or AGI/ASI.
+The hosted runtime now optionally composes `AuthenticatedEvaluationAPI` when
+an `EvaluationService` is injected. Its POST/GET routes derive owner identity
+from the bearer session and prevent clients from submitting provider identity,
+model identity, or reports. This is authenticated execution, but it is not yet
+a complete candidate-governance system: `adapter_for_candidate` remains a
+server-supplied resolver callback rather than a concrete durable candidate
+registry. See `docs/EVALUATION_API_BOUNDARIES.md` for exact route behavior,
+trust boundaries, deployment gates, and current limitations.
+
+The next integration work is to implement the server-owned candidate registry
+and add independently reviewed semantic, generalization, safety, memory,
+latency/resource, and human-benefit benchmarks. Do not treat the smoke suite
+as proof of reasoning quality or AGI/ASI.
 
 
 ## Capability benchmark catalog implementation — 2026-12-16
