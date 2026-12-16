@@ -563,7 +563,7 @@ def restore_encrypted_backup(
                     rel = _safe_archive_path(rel).as_posix()
                 except BackupError as exc:
                     raise BackupError("Backup manifest contains an unsafe path.") from exc
-                if schema_version == 2 and not rel.startswith((".yuki/", "workspace/")):
+                if schema_version in {2, 3} and not rel.startswith((".yuki/", "workspace/")):
                     raise BackupError("Backup manifest contains a path outside the Yuki profile package.")
                 expected_path = rel
                 if schema_version == 1 and not rel.startswith(("workspace/", ".yuki/")):
