@@ -49,6 +49,9 @@ class AuthenticatedSkillProposalAPI:
         token = self._bearer(scope)
         if token is None:
             return await self._respond(send, 401, {"error": "authentication_required"})
+        user = await asyncio.to_thread(self.service.auth.resolve_session, token)
+        if user is None:
+            return await self._respond(send, 401, {"error": "authentication_required"})
         method = scope.get("method", "GET").upper()
         try:
             if path == _PREFIX:
