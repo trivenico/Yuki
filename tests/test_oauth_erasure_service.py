@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import tempfile
 import unittest
+from threading import Event, Thread
 from pathlib import Path
 from unittest.mock import patch
 
@@ -282,6 +283,48 @@ class OAuthErasureServiceTests(unittest.TestCase):
             )["stages"][6]
             self.assertEqual(stage["status"], "completed")
             self.assertEqual(stage["adapter_version"], "oauth-credential-erasure-v1")
+
+    def test_owner_write_guard_serializes_inflight_write_against_erasure_fence(self):
+        entered = Event()
+        release = Event()
+        fence_finished = Event()
+        failures = []
+
+        def writer():
+            try:
+                with self.fence.owner_work_write_guard(owner_id=self.owner):
+                    entered.set()
+                    if not release.wait(5):
+                        raise TimeoutError("test_writer_release_timeout")
+            except Exception as exc:
+                failures.append(exc)
+
+        def fence():
+            try:
+                self.fence.fence_owner_work(
+                    owner_id=self.owner, request_id=self.request_id,
+                )
+                fence_finished.set()
+            except Exception as exc:
+                failures.append(exc)
+
+        writer_thread = Thread(target=writer, daemon=True)
+        writer_thread.start()
+        self.assertTrue(entered.wait(2), "writer did not acquire owner guard")
+        fence_thread = Thread(target=fence, daemon=True)
+        fence_thread.start()
+        self.assertFalse(
+            fence_finished.wait(0.1),
+            "erasure fence must wait for the already-guarded write",
+        )
+        release.set()
+        writer_thread.join(3)
+        fence_thread.join(3)
+        self.assertFalse(writer_thread.is_alive())
+        self.assertFalse(fence_thread.is_alive())
+        self.assertEqual(failures, [])
+        self.assertTrue(fence_finished.is_set())
+        self.assertTrue(self.fence.is_owner_work_fenced(owner_id=self.owner))
 
     def test_durable_work_fence_blocks_oauth_writes_before_local_tombstones(self):
         service = self._service(self._revoker)
