@@ -62,6 +62,21 @@ class DeviceTaskQueueTests(unittest.TestCase):
         claimed = self.queue.claim_next(self.device_a.token)
         self.assertEqual(claimed.task_id, task.task_id)
 
+    def test_any_approved_lease_is_fenced_to_device_and_requeued_on_revoke(self):
+        task = self._create(target_mode="any_approved", device_id=None,
+                            idempotency_key="request-shared-0001")
+        claimed = self.queue.claim_next(self.device_a.token)
+        self.assertEqual(claimed.task_id, task.task_id)
+        self.assertTrue(self.pairing.revoke_device("owner-a", self.device_a.device.device_id))
+        self.assertEqual(self.queue.get_task("owner-a", task.task_id).status, "queued")
+        with self.assertRaises(PermissionError):
+            self.queue.complete_task(
+                self.device_a.token, task.task_id, lease_token=claimed.lease_token,
+                result={"stale": True},
+            )
+        claimed_by_b = self.queue.claim_next(self.device_b.token)
+        self.assertIsNone(claimed_by_b)
+
     def test_capability_is_deny_by_default(self):
         queue = DeviceTaskQueue(self.database, self.pairing)
         task = self._create(idempotency_key="request-00000004")
