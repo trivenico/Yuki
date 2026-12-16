@@ -8,6 +8,7 @@ signed response with providers.inference_attestation.
 """
 from __future__ import annotations
 
+from contextlib import closing
 from dataclasses import dataclass
 import hashlib
 import re
@@ -57,7 +58,7 @@ class InferenceChallengeStore:
             raise ValueError("max_pending must be an integer between 1 and 1000000")
         self.database_path = prepare_private_sqlite_path(database_path)
         self.max_pending = max_pending
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("PRAGMA synchronous=FULL")
             db.execute("""
