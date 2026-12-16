@@ -7,7 +7,10 @@ from evaluation.benchmark_registry import BenchmarkDefinition, BenchmarkRegistry
 from evaluation.candidate_registry import EvaluationCandidateRegistry
 from evaluation.model_eval import EvalCase
 from evaluation.run_store import EvaluationRunStore
-from evaluation.service import (\n    EvaluationService, RegisteredCandidateAdapterResolver, TrustedEvaluationAdapter,\n)\n
+from evaluation.service import (
+    EvaluationService, RegisteredCandidateAdapterResolver, TrustedEvaluationAdapter,
+)
+
 
 class EvaluationCandidateRegistryTests(unittest.TestCase):
     def setUp(self):
