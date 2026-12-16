@@ -343,6 +343,36 @@ class ConversationStoreTests(unittest.TestCase):
             owner_id=self.owner, conversation_id=conversation_id,
         ), [])
 
+    def test_delete_conversation_blocks_running_generation_without_lease_row(self):
+        conversation_id = self.conversation["conversation_id"]
+        self.store.append_message(
+            owner_id=self.owner, conversation_id=conversation_id,
+            role="user", content="pending generation", idempotency_key="pending-generation",
+            expected_version=0, generation_request_id="pending-generation",
+        )
+        with self.assertRaisesRegex(ConversationConflict, "generation_active"):
+            self.store.delete_conversation(owner_id=self.owner, conversation_id=conversation_id)
+        self.assertIsNotNone(self.store.get_conversation(
+            owner_id=self.owner, conversation_id=conversation_id,
+        ))
+
+    def test_delete_conversation_blocks_mismatched_lease_owner(self):
+        conversation_id = self.conversation["conversation_id"]
+        self.store.acquire_generation_lease(
+            owner_id=self.owner, conversation_id=conversation_id,
+            lease_token="integrity-check-lease",
+        )
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE conversation_generation_leases SET owner_id=? WHERE conversation_id=?",
+                (self.other_owner, conversation_id),
+            )
+        with self.assertRaisesRegex(ConversationConflict, "generation_active"):
+            self.store.delete_conversation(owner_id=self.owner, conversation_id=conversation_id)
+        self.assertIsNotNone(self.store.get_conversation(
+            owner_id=self.owner, conversation_id=conversation_id,
+        ))
+
     def test_delete_conversation_is_owner_scoped(self):
         conversation_id = self.conversation["conversation_id"]
         with self.assertRaises(ConversationNotFound):
