@@ -6,6 +6,7 @@ never represented as completed until separately verified stage adapters do so.
 from __future__ import annotations
 
 import json
+import asyncio
 from typing import Any
 
 from core.account_erasure_ledger import AccountErasureLedger
@@ -46,36 +47,74 @@ class AuthenticatedAccountErasureAPI:
             return await self._respond(send, 401, {"error": "authentication_required"})
         try:
             if path == "/v1/account/erasure/status":
-                tombstoned = await __import__("asyncio").to_thread(
+                tombstoned = await asyncio.to_thread(
                     self.ledger.is_owner_erasure_tombstoned, owner_id=user.user_id,
                 )
-                requests = await __import__("asyncio").to_thread(
+                requests = await asyncio.to_thread(
                     self.ledger.list_owner_requests, owner_id=user.user_id, limit=20,
                 )
                 return await self._respond(send, 200, {
                     "erasure_requested": tombstoned,
                     "account_access": "blocked" if tombstoned else "active",
                     "requests": requests,
-                    "deletion_complete": any(item["status"] == "completed" for item in requests),
+                    "deletion_complete": bool(requests and requests[0]["status"] == "completed"),
                 })
-            payload = await self._body(receive)
+            try:
+                payload = await self._body(receive)
+            except (ValueError, UnicodeDecodeError, json.JSONDecodeError):
+                return await self._respond(send, 400, {"error": "invalid_request"})
             if (set(payload) != {"confirm", "idempotency_key"}
                     or payload.get("confirm") is not True
                     or not isinstance(payload.get("idempotency_key"), str)
                     or not payload["idempotency_key"].strip()
-                    or len(payload["idempotency_key"]) > 200):
+                    or len(payload["idempotency_key"]) > 200
+                    or any(ord(char) < 32 for char in payload["idempotency_key"])):
                 return await self._respond(send, 400, {"error": "explicit_confirmation_required"})
-            request = await __import__("asyncio").to_thread(
+            request = await asyncio.to_thread(
                 self.ledger.create_request,
                 owner_id=user.user_id,
                 idempotency_key=payload["idempotency_key"],
                 actor_id=user.user_id,
                 policy_version=_POLICY_VERSION,
             )
+            first_stage = await asyncio.to_thread(
+                self.ledger.get_stage, owner_id=user.user_id,
+                request_id=request["request_id"], stage_name="session_revocation",
+            )
+            if first_stage["status"] == "pending":
+                claim = await asyncio.to_thread(
+                    self.ledger.claim_stage,
+                    owner_id=user.user_id, request_id=request["request_id"],
+                    stage_name="session_revocation", worker_id="trusted-api-erasure-intake",
+                )
+                receipt = await asyncio.to_thread(
+                    self.auth.disable_and_revoke_sessions_for_erasure,
+                    user.user_id, request["request_id"],
+                )
+                if not receipt.get("verified") or not receipt.get("evidence_ref"):
+                    await asyncio.to_thread(
+                        self.ledger.fail_stage,
+                        owner_id=user.user_id, request_id=request["request_id"],
+                        stage_name="session_revocation", worker_id="trusted-api-erasure-intake",
+                        lease_token=claim["lease_token"], reason_code="session_revocation_unverified",
+                    )
+                    return await self._respond(send, 503, {"error": "account_erasure_temporarily_unavailable"})
+                await asyncio.to_thread(
+                    self.ledger.complete_stage,
+                    owner_id=user.user_id, request_id=request["request_id"],
+                    stage_name="session_revocation", worker_id="trusted-api-erasure-intake",
+                    lease_token=claim["lease_token"], adapter_version="builtin-auth-session-revocation-v1",
+                    evidence_ref=receipt["evidence_ref"],
+                )
+            elif first_stage["status"] != "completed":
+                return await self._respond(send, 503, {"error": "account_erasure_requires_operator_recovery"})
+            request = await asyncio.to_thread(
+                self.ledger.get_request, owner_id=user.user_id, request_id=request["request_id"],
+            )
             return await self._respond(send, 202, {
                 "request": request,
                 "deletion_complete": request["status"] == "completed",
-                "message": "Request recorded. Deletion is pending verified erasure stages.",
+                "message": "Request recorded. Local sign-in and sessions are revoked; remaining deletion stages are pending.",
             })
         except Exception:
             return await self._respond(send, 503, {"error": "account_erasure_temporarily_unavailable"})
@@ -91,7 +130,7 @@ class AuthenticatedAccountErasureAPI:
                 or len(token) > 256 or any(ch.isspace() for ch in token)):
             return None
         try:
-            return await __import__("asyncio").to_thread(self.auth.resolve_session, token)
+            return await asyncio.to_thread(self.auth.resolve_session, token)
         except Exception:
             return None
 
