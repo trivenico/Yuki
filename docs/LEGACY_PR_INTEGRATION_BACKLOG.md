@@ -1,9 +1,20 @@
 # Legacy PR integration backlog
 
-**Audit snapshot:** 2026-12-13  
+**Audit snapshot:** 2026-12-16  
 **Purpose:** Preserve the existing Yuki capability backlog, identify dependency order, and prevent duplicate implementations while the local MVP is integrated through `main.py`.
 
 This is a review of the currently visible open-PR backlog and selected older PR chains. GitHub search returns at most 100 results per query; this document records the major capability clusters reviewed, not a claim that every historical PR has been exhaustively code-reviewed.
+
+## Latest recovery update — 2026-12-16
+
+- The 16 December recovery pass checked the active specialist-worker chain (#1534–#1537), consent-aware learning (#1595), Brain/runtime and intelligence roadmap (#1577), release evidence gate (#1591), trusted skill dispatch (#1592), ASI research assessment (#1593), classified routing (#1594), Knowledge Core workspace resolution (#1588/#1590), and owner/account erasure work (#1597–#1600). These remain draft PRs; open or mergeable metadata is not proof of passing CI or safe integration.
+- PR #1537 now includes a bounded owner-scoped device task queue, authenticated owner/device task routes, outbound heartbeat client, device pairing/revocation hardening, and persistent capability-grant storage. The queue remains deny-by-default in the default launcher. A transaction-aware grant check was added so task claim/completion can query grants on the queue's active SQLite transaction; this avoids a second SQLite writer blocking inside the queue transaction. A regression test covers grant, claim, revoke and rejected completion. The grant store is still not composed into the launcher and no grant-management API is exposed: first complete reviewed versioned task manifests, restricted Windows handlers, owner approval UX, and end-to-end security tests.
+- PR #1537's workflow now explicitly watches and runs device capability-grant source/tests on PR and push events. Its latest exact-head workflows were queued at the time of this audit. The branch has a stacked-base divergence; reconcile the one provider-health base commit and verify exact-head CI before merge. Do not force-push or merge the top of the chain independently.
+- PR #1595 adds consent-gated owner preference/outcome ledgers, per-owner cross-process lifecycle locking, and summary-read serialization. The latest reliability test no longer uses a fixed sleep: it holds the writer inside the lifecycle lock and synchronizes revocation through events. Latest head at this audit is `e1999ea1893941a5289c444f49bd36c930749cf9`; exact-head workflows are pending/queued, not green. Learning is structured signal capture and preference adaptation, not automatic foundation-model weight training.
+- PR #1577 includes the model-independent intelligence roadmap, mathematical foundations, compute/learning architecture, and a bounded dependency-free CPU cosine-similarity reference backend. Do not connect that backend to Knowledge Core until persisted embeddings, strict owner/workspace candidate filtering, source provenance, and held-out retrieval benchmarks exist. It is not semantic retrieval by itself.
+- PR #1590 is the preferred current-base Knowledge Core workspace-resolution candidate. PR #1588 is substantially behind and diverged (27 commits ahead / 242 behind its base at this snapshot); compare and selectively port any unique security fixes rather than merging it wholesale.
+- Older device PRs #531, #538, #604 and #1091 remain open drafts on different historical bases. Reconcile pairing/heartbeat, remote inference, resource reservations and no-replay lease behavior file-by-file against #1537; do not merge their old branches as a bundle.
+- Exact-head CI for PR #1595 and PR #1537 was pending/queued at this audit. No local test execution was available through the GitHub-only workflow. Production readiness remains blocked by the release gate; do not infer a completion percentage or claim ASI/AGI capability.
 
 ## Latest recovery update — 2026-12-14
 
