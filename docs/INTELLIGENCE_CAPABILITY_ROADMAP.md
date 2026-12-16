@@ -54,6 +54,15 @@ Memory should be separated into:
 
 Every memory record needs an owner boundary, source, creation/update time, confidence or review status, retention policy and deletion path. Retrieval must not turn untrusted documents into instructions. Account deletion must propagate through derived indexes, exports, encryption keys and backups before it can be called complete.
 
+## Mathematical foundations
+
+Linear algebra, probability and optimization are planned as measurable engineering foundations—not as a shortcut to AGI/ASI. The detailed implementation and evaluation plan is in [MATHEMATICAL_FOUNDATIONS.md](MATHEMATICAL_FOUNDATIONS.md).
+
+- **Linear algebra:** versioned vector spaces, semantic retrieval/ranking, strict owner/workspace filtering and retrieval benchmarks.
+- **Probability:** calibrated task-specific confidence, evidence provenance, uncertainty tracking and safe abstention.
+- **Optimization:** constrained planning and scheduling for cost, latency and resource budgets, with authorization and safety constraints treated as hard constraints.
+- **Evaluation:** held-out benchmarks, reproducible baselines, calibration/quality metrics, performance profiling and human-reviewed promotion.
+
 ## Guardrails for self-improvement
 
 - No autonomous production code edits, deployment, permission escalation or credential access.
