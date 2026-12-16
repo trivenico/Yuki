@@ -132,6 +132,33 @@ class ErasureArtifactRegistryTests(unittest.TestCase):
                 destination_id="backup-2", category="backup",
                 inventory_complete=True, inventory_evidence="forged-scan",
             )
+        receipt_registry = ErasureArtifactRegistry(
+            Path(self.temp.name) / "receipt-reject.sqlite3",
+            work_fence_store=self.fence,
+            inventory_verifier=lambda *args: True,
+            deletion_receipt_verifier=lambda *args: False,
+            clock=lambda: 1000,
+        )
+        receipt_registry.expect_destination(
+            owner_id="owner-a", request_id="erase-a",
+            destination_id="backup-3", category="backup",
+        )
+        receipt_registry.register_destination(
+            owner_id="owner-a", request_id="erase-a",
+            destination_id="backup-3", category="backup",
+            inventory_complete=True, inventory_evidence="valid-scan",
+        )
+        artifact = receipt_registry.record_artifact(
+            owner_id="owner-a", request_id="erase-a",
+            destination_id="backup-3", category="backup",
+            artifact_locator="backup://owner-a/snapshot-2",
+        )
+        with self.assertRaisesRegex(ErasureArtifactError, "deletion_receipt_unverified"):
+            receipt_registry.acknowledge_deleted(
+                owner_id="owner-a", request_id="erase-a",
+                destination_id="backup-3", artifact_digest=artifact["artifact_digest"],
+                evidence="forged-delete-receipt",
+            )
 
     def test_writes_require_matching_owner_fence(self):
         self.fence.allowed.clear()
