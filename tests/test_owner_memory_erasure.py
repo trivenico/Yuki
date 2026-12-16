@@ -17,6 +17,9 @@ class Consent:
     def set_enabled(self, owner_id, enabled):
         self.enabled[owner_id] = enabled
 
+    def delete_owner(self, owner_id):
+        return self.enabled.pop(owner_id, None) is not None
+
 
 class Keyring:
     def __init__(self, values=None):
