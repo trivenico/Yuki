@@ -14,6 +14,7 @@ on:
       - 'tests/test_worker_supervisor_service.py'
       - 'api/runtime.py'
       - 'api/device_tasks.py'
+      - 'api/device_capabilities.py'
       - 'api/launcher.py'
       - 'tests/test_api_runtime.py'
       - 'core/device_agent.py'
@@ -21,6 +22,7 @@ on:
       - 'core/device_task_queue.py'
       - 'core/device_capability_grants.py'
       - 'tests/test_device_capability_grants.py'
+      - 'tests/test_device_capabilities_api.py'
       - 'docs/DEVICE_CAPABILITY_GRANTS.md'
       - 'tests/test_device_agent.py'
       - 'tests/test_device_agent_api.py'
@@ -96,6 +98,7 @@ jobs:
           python -m unittest discover -s tests -p 'test_device_agent_client.py' -v
           python -m unittest discover -s tests -p 'test_device_task_queue.py' -v
           python -m unittest discover -s tests -p 'test_device_capability_grants.py' -v
+          python -m unittest discover -s tests -p 'test_device_capabilities_api.py' -v
           python -m unittest discover -s tests -p 'test_device_tasks_api.py' -v
           python -m unittest discover -s tests -p 'test_device_tasks_runtime.py' -v
           python -m unittest discover -s tests -p 'test_yuki_cli.py' -v
