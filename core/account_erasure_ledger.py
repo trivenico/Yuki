@@ -86,6 +86,7 @@ class AccountErasureLedger:
                     request_id TEXT PRIMARY KEY,
                     owner_id TEXT NOT NULL,
                     idempotency_key TEXT NOT NULL,
+                    recovery_token_hash TEXT,
                     actor_id TEXT NOT NULL,
                     policy_version TEXT NOT NULL,
                     status TEXT NOT NULL CHECK(status IN
@@ -126,6 +127,17 @@ class AccountErasureLedger:
                 db.execute(
                     "ALTER TABLE account_erasure_stages ADD COLUMN lease_fence_evidence_ref TEXT"
                 )
+            request_columns = {row["name"] for row in db.execute(
+                "PRAGMA table_info(account_erasure_requests)"
+            ).fetchall()}
+            if "recovery_token_hash" not in request_columns:
+                db.execute(
+                    "ALTER TABLE account_erasure_requests ADD COLUMN recovery_token_hash TEXT"
+                )
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_erasure_recovery_token "
+                "ON account_erasure_requests(recovery_token_hash)"
+            )
 
     @contextmanager
     def _connect(self):
@@ -154,13 +166,18 @@ class AccountErasureLedger:
 
     def create_request(
         self, *, owner_id: str, idempotency_key: str, actor_id: str,
-        policy_version: str,
+        policy_version: str, recovery_token_hash: str | None = None,
     ) -> dict:
         """Create one owner request; repeated keys return the original request."""
         owner = self._owner(owner_id)
         key = _text(idempotency_key, "idempotency_key", MAX_KEY_LENGTH)
         actor = _text(actor_id, "actor_id", MAX_ACTOR_ID)
         policy = _text(policy_version, "policy_version", MAX_POLICY_VERSION)
+        recovery_hash = None
+        if recovery_token_hash is not None:
+            recovery_hash = _text(recovery_token_hash, "recovery_token_hash", 64)
+            if len(recovery_hash) != 64 or any(ch not in "0123456789abcdef" for ch in recovery_hash):
+                raise ErasureValidationError("recovery_token_hash_invalid")
         now = _utcnow()
         request_id = secrets.token_urlsafe(24)
         with self._connect() as db:
@@ -174,14 +191,16 @@ class AccountErasureLedger:
                     # Replays must not mutate the frozen actor or policy snapshot.
                     if existing["actor_id"] != actor:
                         raise ErasureConflict("idempotency_key_actor_mismatch")
+                    if existing["recovery_token_hash"] != recovery_hash:
+                        raise ErasureConflict("idempotency_key_recovery_token_mismatch")
                     db.commit()
                     return self._request(existing)
                 db.execute(
                     """INSERT INTO account_erasure_requests
-                       (request_id, owner_id, idempotency_key, actor_id, policy_version,
-                        status, created_at, updated_at)
-                       VALUES (?, ?, ?, ?, ?, 'accepted', ?, ?)""",
-                    (request_id, owner, key, actor, policy, now, now),
+                       (request_id, owner_id, idempotency_key, recovery_token_hash,
+                        actor_id, policy_version, status, created_at, updated_at)
+                       VALUES (?, ?, ?, ?, ?, ?, 'accepted', ?, ?)""",
+                    (request_id, owner, key, recovery_hash, actor, policy, now, now),
                 )
                 db.executemany(
                     """INSERT INTO account_erasure_stages
@@ -198,6 +217,22 @@ class AccountErasureLedger:
             except Exception:
                 db.rollback()
                 raise
+
+    def list_recovery_requests(self, *, recovery_token_hash: str, limit: int = 20) -> list[dict]:
+        """Resolve bounded erasure status using only a client-held recovery-token digest."""
+        digest = _text(recovery_token_hash, "recovery_token_hash", 64)
+        if len(digest) != 64 or any(ch not in "0123456789abcdef" for ch in digest):
+            raise ErasureValidationError("recovery_token_hash_invalid")
+        if type(limit) is not int or not 1 <= limit <= 20:
+            raise ErasureValidationError("request_limit_invalid")
+        with self._connect() as db:
+            rows = db.execute(
+                """SELECT request_id, status, policy_version, created_at, updated_at
+                   FROM account_erasure_requests WHERE recovery_token_hash=?
+                   ORDER BY updated_at DESC, created_at DESC, request_id DESC LIMIT ?""",
+                (digest, limit),
+            ).fetchall()
+        return [self._request(row) for row in rows]
 
     def list_owner_requests(self, *, owner_id: str, limit: int = 20) -> list[dict]:
         """Return bounded, owner-scoped request summaries without exposing stage secrets."""
