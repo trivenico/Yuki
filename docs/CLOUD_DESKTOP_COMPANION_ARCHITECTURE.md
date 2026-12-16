@@ -145,6 +145,20 @@ A new internal `DeviceTaskQueue` foundation has now been added on the integratio
 
 These are useful foundations, but they do not yet establish the complete cloud-connected Windows desktop agent described above. In particular, do not claim that a Windows device can already execute general cloud-assigned local tasks, that desktop conversations already share the OCI canonical session, or that a production desktop installer and OCI 24/7 service are ready. Remaining implementation includes persistent cloud-backed desktop session integration, persistent capability grants and versioned manifests, outbound reconnecting task transport, local task executor and workspace approval UX, authenticated task-queue API composition, device-target-aware routing integration, OCI deployment composition, service hardening and end-to-end security/acceptance tests. The heartbeat/presence API currently reports bounded hardware/OS metadata only; it does not authorize or execute device capabilities.
 
+## Developer preview: Windows heartbeat client
+
+The current integration branch exposes a metadata-only heartbeat endpoint and a cross-platform client entry point:
+
+```powershell
+$env:YUKI_DEVICE_ENDPOINT = "https://YOUR_YUKI_OCI_HOST"
+$env:YUKI_DEVICE_TOKEN = "<one-time paired device token>"
+yuki-device-agent --once
+```
+
+Omit `--once` to send periodic heartbeat updates (default interval 30 seconds). The client requires HTTPS except for explicit loopback development, rejects redirects, bounds response bodies, and persists a monotonic sequence under a cross-process file lock with atomic replacement. Its hardware inventory is bounded metadata only; it does not upload files or execute tasks. The environment-variable token setup is a developer-preview bootstrap, not the final Windows credential-storage design. Use a dedicated Windows credential-store adapter before unattended production deployment. Do not expose the token in shell history or logs.
+
+This command currently establishes device presence only. It does not start the remote inference worker, execute general device tasks, or establish cloud-backed desktop conversations.
+
 ## Non-goals and safety boundaries
 
 - No unrestricted remote shell or silent remote control of the Windows desktop.
