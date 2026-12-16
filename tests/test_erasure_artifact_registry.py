@@ -162,18 +162,28 @@ class ErasureArtifactRegistryTests(unittest.TestCase):
             destination_fence_verifier=lambda *args: True,
             clock=lambda: 1000,
         )
+        registry.expect_destination(
+            owner_id="owner-a", request_id="erase-a",
+            destination_id="backup-2", category="backup",
+        )
         with self.assertRaisesRegex(ErasureArtifactError, "inventory_evidence_unverified"):
             registry.register_destination(
                 owner_id="owner-a", request_id="erase-a",
                 destination_id="backup-2", category="backup",
                 inventory_complete=True, inventory_evidence="forged-scan",
+                writer_fence_evidence="writer-fence-forged",
             )
         receipt_registry = ErasureArtifactRegistry(
             Path(self.temp.name) / "receipt-reject.sqlite3",
             work_fence_store=self.fence,
             inventory_verifier=lambda *args: True,
             deletion_receipt_verifier=lambda *args: False,
+            destination_fence_verifier=lambda *args: True,
             clock=lambda: 1000,
+        )
+        receipt_registry.expect_destination(
+            owner_id="owner-a", request_id="erase-a",
+            destination_id="backup-3", category="backup",
         )
         receipt_registry.expect_destination(
             owner_id="owner-a", request_id="erase-a",
@@ -223,7 +233,6 @@ class ErasureArtifactRegistryTests(unittest.TestCase):
             owner_id="owner-a", request_id="erase-a",
             destination_id="required-replica", category="replica",
             inventory_complete=True, inventory_evidence="replica-scan",
-            writer_fence_evidence="writer-fence-replica",
             writer_fence_evidence="writer-fence-replica",
         )
         with self.assertRaisesRegex(ValueError, "every_discovered_artifact_must_be_required"):
