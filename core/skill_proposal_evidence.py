@@ -9,13 +9,10 @@ from __future__ import annotations
 import hashlib
 import os
 from pathlib import Path
-import re
 import stat
-from typing import Any
 
 from core.skill_improvement_proposals import SkillProposalError
 
-_SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _MAX_ARTIFACT_BYTES = 2 * 1024 * 1024
 _MAX_EVIDENCE_BYTES = 16 * 1024 * 1024
 _MAX_RELATIVE_PATH = 512
