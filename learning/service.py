@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from core.portable_paths import ensure_private_directory
+from core.json_file_store import file_lock
 from learning.consent import LearningConsentStore
 from learning.experience_store import ExperienceStore
 from learning.preference_store import PreferenceStore
@@ -51,15 +52,19 @@ class OwnerLearningService:
         model_training: bool, confirm: bool,
     ) -> dict[str, bool]:
         owner_id = self._owner_id(owner)
-        previous = self.consent_for_owner(owner_id)
-        local, training = self.consent_store.set(
-            owner_id, local_learning=local_learning,
-            model_training=model_training, confirm=confirm,
-        )
-        if ((previous[0] and not local_learning)
-                or (previous[1] and not model_training)):
-            # Revoke first so subsequent writes are denied even if erasure fails.
-            self.delete_all(owner_id)
+        # Serialize consent transitions with every learning write for this owner.
+        # Without this lifecycle lock, a writer could pass its consent check,
+        # race with revocation + erasure, and recreate a signal after deletion.
+        with file_lock(self._owner_namespace(owner_id) / ".lifecycle"):
+            previous = self.consent_for_owner(owner_id)
+            local, training = self.consent_store.set(
+                owner_id, local_learning=local_learning,
+                model_training=model_training, confirm=confirm,
+            )
+            if ((previous[0] and not local_learning)
+                    or (previous[1] and not model_training)):
+                # Revoke first so subsequent writes are denied even if erasure fails.
+                self._delete_all_unlocked(owner_id)
         return {"local_learning": local, "model_training": training}
 
     def _owner_namespace(self, owner_id: str) -> Path:
@@ -81,31 +86,34 @@ class OwnerLearningService:
         return PreferenceStore(self._owner_namespace(owner_id) / "preferences.json")
 
     def record_task_outcome(self, owner_id: str, outcome: str) -> bool:
-        local, training = self.consent_for_owner(owner_id)
-        if not local:
-            return False
-        return self.experience_store_for_owner(owner_id).record(
-            task_type="workflow", outcome=outcome,
-            strategy_id="task_runtime_v1",
-            allow_local_learning=local,
-            allow_model_training=training,
-        )
+        owner_id = self._owner_id(owner_id)
+        with file_lock(self._owner_namespace(owner_id) / ".lifecycle"):
+            local, training = self.consent_for_owner(owner_id)
+            if not local:
+                return False
+            return self.experience_store_for_owner(owner_id).record(
+                task_type="workflow", outcome=outcome,
+                strategy_id="task_runtime_v1",
+                allow_local_learning=local,
+                allow_model_training=training,
+            )
 
     def record_user_feedback(
         self, owner: Any, *, task_type: str, outcome: str, rating: int,
     ) -> bool:
         """Record an explicit, content-free human rating under owner consent."""
         owner_id = self._owner_id(owner)
-        local, training = self.consent_for_owner(owner_id)
-        if not local:
-            return False
-        return self.experience_store_for_owner(owner_id).record(
-            task_type=task_type, outcome=outcome,
-            strategy_id="user_feedback_v1",
-            allow_local_learning=True,
-            allow_model_training=training,
-            user_rating=rating,
-        )
+        with file_lock(self._owner_namespace(owner_id) / ".lifecycle"):
+            local, training = self.consent_for_owner(owner_id)
+            if not local:
+                return False
+            return self.experience_store_for_owner(owner_id).record(
+                task_type=task_type, outcome=outcome,
+                strategy_id="user_feedback_v1",
+                allow_local_learning=True,
+                allow_model_training=training,
+                user_rating=rating,
+            )
 
     def summary(self, owner: Any) -> dict[str, Any]:
         owner_id = self._owner_id(owner)
@@ -123,14 +131,15 @@ class OwnerLearningService:
         self, owner_id: str, *, task_type: str, preferred_strategy: str,
         rejected_strategy: str, criterion: str = "other",
     ) -> bool:
-        local, training = self.consent_for_owner(owner_id)
-        if not local:
-            return False
-        return self.preference_store_for_owner(owner_id).record(
-            task_type=task_type, preferred_strategy=preferred_strategy,
-            rejected_strategy=rejected_strategy, criterion=criterion,
-            allow_local_learning=local, allow_model_training=training,
-        )
+        with file_lock(self._owner_namespace(owner_id) / ".lifecycle"):
+            local, training = self.consent_for_owner(owner_id)
+            if not local:
+                return False
+            return self.preference_store_for_owner(owner_id).record(
+                task_type=task_type, preferred_strategy=preferred_strategy,
+                rejected_strategy=rejected_strategy, criterion=criterion,
+                allow_local_learning=local, allow_model_training=training,
+            )
 
     def preference_summary(self, owner: Any) -> dict[str, Any]:
         owner_id = self._owner_id(owner)
@@ -164,13 +173,18 @@ class OwnerLearningService:
             for item in insights
         ]
 
-    def delete_all(self, owner: Any) -> None:
-        owner_id = self._owner_id(owner)
+    def _delete_all_unlocked(self, owner_id: str) -> None:
         self.experience_store_for_owner(owner_id).delete_all()
         self.preference_store_for_owner(owner_id).delete_all()
+
+    def delete_all(self, owner: Any) -> None:
+        owner_id = self._owner_id(owner)
+        with file_lock(self._owner_namespace(owner_id) / ".lifecycle"):
+            self._delete_all_unlocked(owner_id)
 
     def delete_owner(self, owner: Any) -> None:
         """Erase one owner's learning signals and consent; not account-wide deletion."""
         owner_id = self._owner_id(owner)
-        self.delete_all(owner_id)
-        self.consent_store.delete(owner_id)
+        with file_lock(self._owner_namespace(owner_id) / ".lifecycle"):
+            self._delete_all_unlocked(owner_id)
+            self.consent_store.delete(owner_id)
