@@ -9,6 +9,8 @@ from threading import Event, Lock, Thread
 from time import time
 from typing import Any, Callable, Iterable
 
+from automation.maintenance_lease import MaintenanceLease, SQLiteMaintenanceLeaseStore
+
 from automation.learning_reconciliation import (
     LearningReconciliationWorker,
     LearningReconciliationWorkerError,
@@ -31,6 +33,10 @@ class LearningReconciliationSupervisor:
         max_backoff_seconds: float = 900.0,
         batch_size: int = 100,
         thread_factory: Callable[..., Thread] = Thread,
+        lease_store: SQLiteMaintenanceLeaseStore | None = None,
+        lease_name: str = "learning-reconciliation",
+        holder_id: str | None = None,
+        lease_ttl_seconds: float = 900.0,
     ) -> None:
         if not isinstance(worker, LearningReconciliationWorker):
             raise TypeError("learning_reconciliation_worker_required")
@@ -44,6 +50,22 @@ class LearningReconciliationSupervisor:
             raise ValueError("batch_size_out_of_range")
         if not callable(thread_factory):
             raise TypeError("thread_factory_must_be_callable")
+        if lease_store is not None and not isinstance(lease_store, SQLiteMaintenanceLeaseStore):
+            raise TypeError("lease_store_must_be_sqlite_maintenance_lease_store")
+        if not isinstance(lease_name, str) or not lease_name.strip() or len(lease_name) > 120:
+            raise ValueError("lease_name_invalid")
+        if lease_store is not None and holder_id is None:
+            holder_id = lease_store.new_holder_id()
+        if lease_store is not None and (not isinstance(holder_id, str) or not holder_id):
+            raise ValueError("lease_holder_required")
+        if isinstance(lease_ttl_seconds, bool) or not isinstance(lease_ttl_seconds, (int, float)) or not 5 <= lease_ttl_seconds <= 86400:
+            raise ValueError("lease_ttl_out_of_range")
+        self._lease_store = lease_store
+        self._lease_name = lease_name
+        self._holder_id = holder_id
+        self._lease_ttl = float(lease_ttl_seconds)
+        self._lease: MaintenanceLease | None = None
+        self._lease_contentions = 0
         self._worker = worker
         self._owner_source = owner_source
         self._interval = float(interval_seconds)
@@ -84,6 +106,21 @@ class LearningReconciliationSupervisor:
     def _run(self) -> None:
         while not self._stop.is_set():
             try:
+                if self._lease_store is not None:
+                    if self._lease is None:
+                        self._lease = self._lease_store.try_acquire(
+                            self._lease_name, self._holder_id, ttl_seconds=self._lease_ttl,
+                        )
+                    else:
+                        self._lease = self._lease_store.renew(
+                            self._lease, ttl_seconds=self._lease_ttl,
+                        )
+                    if self._lease is None:
+                        with self._lock:
+                            self._lease_contentions += 1
+                            self._last_error_code = "maintenance_lease_held_by_another_process"
+                        self._stop.wait(self._interval)
+                        continue
                 owners = self._owner_source()
                 result = self._worker.run_once(owners, batch_size=self._batch_size)
                 with self._lock:
@@ -122,6 +159,9 @@ class LearningReconciliationSupervisor:
                 "last_failure_at": self._last_failure_at,
                 "last_error_code": self._last_error_code,
                 "totals": dict(self._totals),
+                "lease_enabled": self._lease_store is not None,
+                "lease_contentions": self._lease_contentions,
+                "lease_generation": self._lease.generation if self._lease is not None else None,
             }
 
     def stop(self, *, timeout_seconds: float = 10.0) -> None:
@@ -142,6 +182,10 @@ class LearningReconciliationSupervisor:
             self._closed = True
             self._worker.close()
             self._thread = None
+            lease = self._lease
+            self._lease = None
+        if lease is not None and self._lease_store is not None:
+            self._lease_store.release(lease)
 
     def close(self) -> None:
         self.stop()
