@@ -213,6 +213,24 @@ class AccountErasureLedger:
             ).fetchall()
         return [self._request(row) for row in rows]
 
+    def get_stage(self, *, owner_id: str, request_id: str, stage_name: str) -> dict:
+        """Return a sanitized owner-scoped stage status for retry-safe orchestration."""
+        owner = self._owner(owner_id)
+        request = _text(request_id, "request_id", 100)
+        stage = _text(stage_name, "stage_name", 80)
+        with self._connect() as db:
+            row = db.execute(
+                """SELECT s.stage_name, s.status, s.attempts, s.adapter_version,
+                          s.evidence_ref, s.reason_code, s.updated_at
+                   FROM account_erasure_stages s
+                   JOIN account_erasure_requests r ON r.request_id=s.request_id
+                   WHERE r.owner_id=? AND r.request_id=? AND s.stage_name=?""",
+                (owner, request, stage),
+            ).fetchone()
+        if row is None:
+            raise ErasureNotFound("erasure_stage_not_found")
+        return dict(row)
+
     def get_request(self, *, owner_id: str, request_id: str) -> dict:
         owner = self._owner(owner_id)
         request_id = _text(request_id, "request_id", 100)
