@@ -498,6 +498,27 @@ class ConversationStore:
                 db.rollback()
                 raise
 
+    def delete_owner_conversations(self, *, owner_id: str) -> int:
+        """Delete all conversations for one owner, or none while a live lease exists."""
+        owner = self._owner(owner_id)
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                active = db.execute(
+                    """SELECT 1 FROM conversation_generation_leases
+                       WHERE owner_id=? AND expires_at>? LIMIT 1""",
+                    (owner, time.time()),
+                ).fetchone()
+                if active is not None:
+                    raise ConversationConflict("owner has an active conversation generation.")
+                cursor = db.execute("DELETE FROM conversations WHERE owner_id=?", (owner,))
+                deleted = cursor.rowcount
+                db.commit()
+                return deleted
+            except Exception:
+                db.rollback()
+                raise
+
     def archive_conversation(self, *, owner_id: str, conversation_id: str) -> dict[str, Any]:
         owner = self._owner(owner_id)
         with self._connect() as db:
