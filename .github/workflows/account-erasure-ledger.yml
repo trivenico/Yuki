@@ -29,7 +29,6 @@ on:
       - "docs/ACCOUNT_ERASURE_LIFECYCLE.md"
       - ".github/workflows/account-erasure-ledger.yml"
   pull_request:
-    paths:
   workflow_dispatch:
 
 permissions:
