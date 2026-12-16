@@ -31,7 +31,10 @@ class AuthenticatedDeviceCapabilityAPI:
         return getattr(self.app, name)
 
     async def __call__(self, scope, receive, send):
-        if scope.get("type") != "http" or not scope.get("path", "").startswith(_PREFIX):
+        path = scope.get("path", "")
+        if scope.get("type") != "http" or not (
+            path == _PREFIX or path.startswith(_PREFIX + "/")
+        ):
             await self.app(scope, receive, send)
             return
         token = self._bearer(scope)
@@ -94,7 +97,10 @@ class AuthenticatedDeviceCapabilityAPI:
                    if isinstance(key, bytes) and isinstance(value, bytes)}
         raw = headers.get(b"authorization", b"").decode("latin-1")
         scheme, separator, token = raw.partition(" ")
-        if not separator or scheme.lower() != "bearer" or not token or len(token) > 256:
+        if (
+            not separator or scheme.lower() != "bearer" or not token
+            or len(token) > 256 or any(character.isspace() for character in token)
+        ):
             return None
         return token
 
@@ -112,7 +118,22 @@ class AuthenticatedDeviceCapabilityAPI:
                 raise ValueError("request body too large")
             if not event.get("more_body", False):
                 break
-        value = json.loads(chunks.decode("utf-8") or "{}")
+        def unique_object(pairs):
+            value = {}
+            for key, item in pairs:
+                if key in value:
+                    raise ValueError("duplicate JSON object key")
+                value[key] = item
+            return value
+
+        def reject_constant(value):
+            raise ValueError("non-standard JSON constant")
+
+        value = json.loads(
+            chunks.decode("utf-8") or "{}",
+            object_pairs_hook=unique_object,
+            parse_constant=reject_constant,
+        )
         if not isinstance(value, dict):
             raise ValueError("request body must be an object")
         return value
