@@ -5,6 +5,7 @@ on:
     paths:
       - "core/account_erasure_ledger.py"
       - "core/account_erasure_coordinator.py"
+      - "core/device_pairing.py"
       - "core/auth.py"
       - "core/conversation_store.py"
       - "core/conversation_service.py"
@@ -16,6 +17,7 @@ on:
       - "knowledge/**"
       - "tests/test_account_erasure_ledger.py"
       - "tests/test_account_erasure_coordinator.py"
+      - "tests/test_device_pairing_erasure.py"
       - "tests/test_owner_memory_erasure.py"
       - "tests/test_memory_consent_erasure.py"
       - "tests/test_auth.py"
@@ -29,6 +31,7 @@ on:
       - "tests/test_oauth_connection_registry.py"
       - "tests/test_oauth_credential_vault.py"
       - "tests/test_oauth_erasure_service.py"
+      - "tests/test_device_pairing_erasure.py"
       - "docs/ACCOUNT_ERASURE_LIFECYCLE.md"
       - "docs/LEARNING_LIFECYCLE.md"
       - "docs/OAUTH_OWNER_ERASURE.md"
@@ -88,10 +91,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - name: Test seven-stage erasure and cross-process OAuth fence adapters
+      - name: Test eight-stage erasure and cross-process privacy fence adapters
         run: |
           python -m unittest discover -s tests -p "test_account_erasure_ledger.py" -v
           python -m unittest discover -s tests -p "test_account_erasure_coordinator.py" -v
+          python -m unittest discover -s tests -p "test_device_pairing_erasure.py" -v
           python -m unittest discover -s tests -p "test_owner_memory_erasure.py" -v
           python -m unittest discover -s tests -p "test_memory_consent_erasure.py" -v
           python -m unittest discover -s tests -p "test_auth.py" -v
