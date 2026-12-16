@@ -208,7 +208,7 @@ class AccountErasureLedger:
             rows = db.execute(
                 """SELECT request_id, status, policy_version, created_at, updated_at
                    FROM account_erasure_requests WHERE owner_id=?
-                   ORDER BY created_at DESC, request_id DESC LIMIT ?""",
+                   ORDER BY updated_at DESC, created_at DESC, request_id DESC LIMIT ?""",
                 (owner, limit),
             ).fetchall()
         return [self._request(row) for row in rows]
