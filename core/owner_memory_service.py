@@ -239,21 +239,46 @@ class OwnerMemoryService:
         operations. This primitive disables model-context consent, removes the
         per-owner OS keyring key (making surviving ciphertext undecryptable),
         then unlinks only the two known owner-namespace files. It deliberately
-        does not touch the shared legacy file, consent records for other owners,
-        backups, exports, logs, or other subsystems.
+        does not touch the shared legacy file, other owners, backups, exports,
+        logs, or other subsystems.
         """
         owner = self._validate_owner_id(owner_id)
         if owner_fenced is not True:
             raise PermissionError("owner_memory_erasure_requires_active_work_fence")
 
-        # Revoke model-context use before touching stored material. A failure
-        # here leaves the data intact and prevents a misleading success result.
+        # Revoke model-context use before touching stored material.
         self.consent.set_enabled(owner, False)
 
         key = hashlib.sha256(owner.encode("utf-8")).hexdigest()
         namespace = self.root / key
         if namespace.is_symlink():
             raise RuntimeError("owner_memory_namespace_unsafe")
+
+        # Preflight the entire namespace before destroying its key. Unknown or
+        # unsafe files require operator review rather than partial deletion.
+        children = []
+        if namespace.exists():
+            if not namespace.is_dir():
+                raise RuntimeError("owner_memory_namespace_unsafe")
+            info = namespace.stat()
+            if os.name == "posix" and (
+                info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077
+            ):
+                raise RuntimeError("owner_memory_namespace_permissions_unsafe")
+            try:
+                children = list(namespace.iterdir())
+            except OSError as exc:
+                raise RuntimeError("owner_memory_namespace_unreadable") from exc
+            allowed = {"memory.enc.json", "memory.json"}
+            if any(child.name not in allowed for child in children):
+                raise RuntimeError("owner_memory_namespace_contains_unmanaged_files")
+            for child in children:
+                try:
+                    child_info = child.lstat()
+                except FileNotFoundError:
+                    continue
+                if not stat.S_ISREG(child_info.st_mode) or child_info.st_nlink != 1:
+                    raise RuntimeError("owner_memory_file_unsafe")
 
         keyring = self._keyring()
         account = "owner-" + key
@@ -267,32 +292,16 @@ class OwnerMemoryService:
             raise RuntimeError("owner_memory_key_deletion_failed") from exc
 
         deleted_files = 0
-        if namespace.exists():
-            if not namespace.is_dir():
-                raise RuntimeError("owner_memory_namespace_unsafe")
-            info = namespace.stat()
-            if os.name == "posix" and (
-                info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077
-            ):
-                raise RuntimeError("owner_memory_namespace_permissions_unsafe")
-
-            allowed = {"memory.enc.json", "memory.json"}
+        for child in children:
             try:
-                children = list(namespace.iterdir())
-            except OSError as exc:
-                raise RuntimeError("owner_memory_namespace_unreadable") from exc
-            if any(child.name not in allowed for child in children):
-                raise RuntimeError("owner_memory_namespace_contains_unmanaged_files")
-
-            for child in children:
-                try:
-                    child_info = child.lstat()
-                except FileNotFoundError:
-                    continue
-                if not stat.S_ISREG(child_info.st_mode) or child_info.st_nlink != 1:
-                    raise RuntimeError("owner_memory_file_unsafe")
-                child.unlink()
-                deleted_files += 1
+                child_info = child.lstat()
+            except FileNotFoundError:
+                continue
+            if not stat.S_ISREG(child_info.st_mode) or child_info.st_nlink != 1:
+                raise RuntimeError("owner_memory_file_unsafe")
+            child.unlink()
+            deleted_files += 1
+        if namespace.exists():
             try:
                 namespace.rmdir()
             except OSError as exc:
