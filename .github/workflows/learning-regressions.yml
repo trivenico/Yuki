@@ -29,6 +29,10 @@ on:
     paths:
       - "learning/**"
       - "automation/task_runtime.py"
+      - "automation/workflow_store.py"
+      - "automation/learning_reconciliation.py"
+      - "tests/test_workflow_store.py"
+      - "tests/test_learning_reconciliation_worker.py"
       - "automation/hosted_specialist_runtime.py"
       - "automation/specialist_worker.py"
       - "ui/desktop/launch.py"
