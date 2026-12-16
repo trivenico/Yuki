@@ -1,6 +1,6 @@
 # Account-wide erasure lifecycle
 
-**Status:** design contract plus an initial durable stage-ledger primitive; not an executable deletion workflow.  
+**Status:** design contract plus a durable stage ledger and one narrowly composed local-authentication stage; not an account-deletion workflow.  
 **Release impact:** account deletion remains unavailable until every required adapter, authenticated API, recovery supervisor, backup lifecycle and acceptance test is implemented.
 
 ## Why this is separate from conversation deletion
@@ -40,48 +40,23 @@ An account-erasure request must be authenticated, re-authorized against the live
 9. **Retention exceptions:** legal holds and security/audit retention must be represented as explicit policy outcomes and disclosed; they must not be silently labelled erased.
 10. **Least privilege:** each adapter receives only its subsystem-scoped deletion capability. The coordinator itself must not receive unrestricted filesystem or cloud credentials.
 
-## Required implementation sequence
+## Implemented milestone: durable ledger and local session-revocation adapter
 
-1. Inventory every persistent store, table, vector index, file tree, cache, credential vault, export location, replica and backup class on the active runtime branch.
-2. Add owner-scoped deletion primitives to each store with transaction, lease and cross-owner isolation tests.
-3. Define typed adapter protocols and an append-only durable stage ledger with lease fencing and restart recovery.
-4. Add an authenticated request/status API. Derive owner identity from the authenticated principal; do not accept owner IDs from clients.
-5. Add integration tests that inject failures after every stage, restart the coordinator, and prove retries converge without crossing owner boundaries.
-6. Add backup/restore tests proving deletion tombstones are replayed before restored data is served.
-7. Obtain independent privacy/security review before enabling the endpoint in any deployment.
+The account-erasure branch includes:
 
-## Initial implementation milestone — durable stage ledger
+- core.account_erasure_ledger.AccountErasureLedger: owner-bound idempotent requests, immutable actor/policy snapshots, ordered stages, leases, explicit worker-fence proof for expired-lease reclaim, bounded reason codes and evidence-backed completion.
+- BuiltInAuthService.disable_and_revoke_sessions_for_erasure(owner_id, request_id): disables local sign-in and revokes every unrevoked local session in one transaction, verifies zero unrevoked session rows remain, and emits a stable non-secret audit reference. It does not revoke external identity-provider sessions, device credentials or OAuth grants.
+- core.account_erasure_coordinator.AccountErasureCoordinator: trusted worker composition for exactly one stage, session_revocation. It verifies the auth adapter's disabled state, zero remaining sessions and evidence prefix before completing the ledger stage. Unknown owners and unverifiable results are blocked; exceptions are recorded with a bounded generic reason. A completed stage replay returns its existing evidence without rerunning the adapter.
 
-The existing account-erasure branch now includes `core.account_erasure_ledger.AccountErasureLedger` and focused tests. This is a control-plane primitive only; it performs no deletion side effects and is not composed into the application runtime.
+The coordinator does not expose an HTTP endpoint, accept a worker identity from the caller, start a background worker, or iterate over later stages. Active-work, conversation, memory, learning, Knowledge Core, credential, key, export, log, backup and replica stages remain unimplemented and unregistered. A crash after local revocation but before ledger completion requires supervisor-fenced recovery; lease expiry alone does not permit retry.
 
-Implemented ledger behavior:
+## Remaining implementation blockers
 
-- Creates owner-bound requests with a unique per-owner idempotency key and freezes the actor and policy-version snapshot.
-- Adds `BuiltInAuthService.disable_and_revoke_sessions_for_erasure(owner_id, request_id)` as the first narrow local-store primitive: it disables local sign-in and revokes every unrevoked local session in one transaction, verifies zero unrevoked session rows remain, records a stable non-secret audit evidence reference per erasure request, is idempotent, and leaves other owners' sessions untouched. It does not revoke external identity-provider sessions, device credentials or OAuth grants.
-- Persists the ordered mandatory stages from session revocation through final verification.
-- Allows a worker to claim only the next stage after all prior stages are completed.
-- Requires the current worker identity, lease token, adapter version and a non-secret evidence reference to complete a stage.
-- Records bounded failure/blocked reason codes; prior completed stages are never rolled back.
-- Does not steal an expired running lease. Reclaim requires an injected trusted supervisor callback that proves the previous worker stopped; the row and old lease token are rechecked transactionally after that proof.
-- Marks the request completed only when every mandatory stage is completed with evidence.
-
-Not implemented by this milestone:
-
-- Authenticated request/status API or live-account reauthorization.
-- Trusted process supervisor / worker-fence adapter; the callback is an explicit trust boundary and is not yet composed.
-- Active-work, conversation, memory, learning, Knowledge Core, credential, key, export, log, backup or replica deletion adapters. The local authentication service now exposes a session-revocation primitive, but it is not yet wired to an account-erasure stage adapter or API.
-- Account-wide deletion tombstones, backup expiry, restore-time replay, signed completion receipts or privacy/security review.
-- Production activation. The ledger must remain unreachable from user-facing account deletion until these controls exist.
-
-The ledger's evidence references and reason codes are metadata only. Adapters must never place tokens, prompts, file contents or other user data in the stage ledger.
-
-## Current known implementation boundaries
-
-- PR #1597 adds owner-scoped deletion of one conversation and refuses deletion while an active generation lease exists. It is not account-wide erasure.
-- PR #1595 adds owner-scoped learning-ledger deletion and consent revocation. It does not delete conversations, memories, credentials, keys, exports or backups.
-- The current Knowledge Core foundation is not fully wired into hosted runtime authorization and workspace lifecycle.
-- OAuth credential and connection-registry lifecycle protections exist in the active integration lineage, but an account-wide adapter and remote grant revocation workflow have not been demonstrated.
-- No authenticated account-erasure API or executable orchestration coordinator is implemented. The new ledger is a persistence primitive only; no deletion adapters, backup purge workflow, or account-wide completion proof exists.
+- Authenticated request/status API and live-account reauthorization.
+- Trusted process supervisor / worker-fence adapter and crash-recovery composition.
+- Active-work fence, then conversation, memory, learning, Knowledge Core, credential, key, export, log, backup and replica adapters.
+- Account-wide deletion tombstones, backup expiry, restore-time replay, signed completion receipts and privacy/security review.
+- Production activation. The feature must remain unreachable from user-facing account deletion until these controls exist.
 
 ## Acceptance criteria
 
