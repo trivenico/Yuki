@@ -373,6 +373,31 @@ class ConversationStore:
                 db.rollback()
                 raise
 
+    @contextmanager
+    def owner_work_write_guard(self, *, owner_id: str):
+        """Serialize an external owner-scoped write against account erasure fencing.
+
+        The IMMEDIATE transaction is held for the caller's bounded write. Thus
+        either the write commits before the erasure fence, or the fence commits
+        first and the write is rejected. Callers must not perform network I/O
+        while holding this guard.
+        """
+        owner = self._owner(owner_id)
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                fenced = db.execute(
+                    "SELECT 1 FROM owner_work_fences WHERE owner_id=?", (owner,)
+                ).fetchone()
+                if fenced is not None:
+                    raise PermissionError("owner_work_fenced")
+                yield
+                db.execute("COMMIT")
+            except Exception:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
+
     def is_owner_work_fenced(self, *, owner_id: str, request_id: str | None = None) -> bool:
         owner = self._owner(owner_id)
         with self._connect() as db:
