@@ -122,6 +122,7 @@ class AccountErasureCoordinatorTests(unittest.TestCase):
             owner_id=self.owner.user_id, conversation_id=cid,
             lease_token="existing-generation-lease", ttl_seconds=120,
         )
+        peer_store = ConversationStore(str(Path(self.tempdir.name) / "conversations.sqlite3"))
         coordinator = AccountErasureCoordinator(
             self.ledger, self.auth, worker_id="trusted-erasure-worker",
             conversation_store=store,
@@ -132,13 +133,13 @@ class AccountErasureCoordinatorTests(unittest.TestCase):
         self.assertEqual(draining["status"], "draining")
         self.assertEqual(draining["active_generation_leases"], 1)
         self.assertTrue(draining["new_work_blocked"])
-        self.assertTrue(store.is_owner_work_fenced(owner_id=self.owner.user_id))
+        self.assertTrue(peer_store.is_owner_work_fenced(owner_id=self.owner.user_id))
         with self.assertRaises(ConversationConflict):
-            store.acquire_generation_lease(
+            peer_store.acquire_generation_lease(
                 owner_id=self.owner.user_id, conversation_id=cid,
                 lease_token="new-generation-lease", ttl_seconds=120,
             )
-        self.assertIsNone(store.renew_generation_lease(
+        self.assertIsNone(peer_store.renew_generation_lease(
             owner_id=self.owner.user_id, conversation_id=cid,
             lease_token="existing-generation-lease", ttl_seconds=120,
         ))
@@ -163,7 +164,7 @@ class AccountErasureCoordinatorTests(unittest.TestCase):
                 owner_id=self.owner.user_id, request_id=self.request["request_id"],
             )
 
-    def test_only_session_revocation_is_executable(self):
+    def test_active_work_stage_cannot_be_claimed_before_session_revocation(self):
         with self.assertRaises(ErasureConflict):
             self.ledger.claim_stage(
                 owner_id=self.owner.user_id, request_id=self.request["request_id"],

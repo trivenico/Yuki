@@ -1,6 +1,6 @@
 """Narrow, fail-closed coordinator for the first account-erasure stage.
 
-Only local sign-in disablement and local session revocation are registered here.
+Only local sign-in/session revocation and the durable conversation-generation fence are registered here.
 No user-facing API or automatic multi-stage runner is provided.
 """
 from __future__ import annotations
@@ -16,7 +16,7 @@ _SESSION_EVIDENCE_PREFIX = "auth-session-revocation:"
 
 
 class AccountErasureCoordinator:
-    """Execute exactly one explicitly requested, locally supported stage.
+    """Execute only explicitly requested stages with locally implemented adapters.
 
     worker_id must be injected by trusted application/supervisor composition,
     never accepted from an HTTP request body or an end-user supplied payload.
