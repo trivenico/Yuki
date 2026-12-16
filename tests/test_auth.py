@@ -42,7 +42,7 @@ class BuiltInAuthServiceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.auth.list_active_user_ids(limit=0)
         with self.assertRaises(ValueError):
-            self.auth.list_active_user_ids(after_user_id="bad\\x00cursor")
+            self.auth.list_active_user_ids(after_user_id="bad\x00cursor")
 
     def test_first_admin_bootstrap_is_one_time_and_signup_is_least_privilege(self):
         admin = self.auth.bootstrap_admin("root.user", "Correct horse battery staple 9!")
