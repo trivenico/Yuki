@@ -84,11 +84,14 @@ class TaskRuntime:
         authorization_gateway: AuthorizationGateway | None = None,
         principal_for_actor: Callable[[str], Principal] | None = None,
         policy_revision: str | None = None,
+        learning_reconciliation_authorize: Callable[[str], bool] | None = None,
     ):
         if not isinstance(store, WorkflowRunStore):
             raise TypeError("store must be a WorkflowRunStore.")
         if authorize is not None and not callable(authorize):
             raise TypeError("authorize must be callable.")
+        if learning_reconciliation_authorize is not None and not callable(learning_reconciliation_authorize):
+            raise TypeError("learning_reconciliation_authorize must be callable.")
         if authorization_gateway is not None and not isinstance(authorization_gateway, AuthorizationGateway):
             raise TypeError("authorization_gateway must be an AuthorizationGateway.")
         if (authorization_gateway is None) != (principal_for_actor is None):
@@ -134,6 +137,9 @@ class TaskRuntime:
             raise TypeError("credential_clock must be callable.")
         self.store = store
         self.authorize = authorize
+        # Separate trusted host-maintenance authority; never inferred from an
+        # end-user task permission or a caller-supplied actor string.
+        self.learning_reconciliation_authorize = learning_reconciliation_authorize
         self.authorization_gateway = authorization_gateway
         self.principal_for_actor = principal_for_actor
         self.policy_revision = policy_revision
@@ -401,7 +407,17 @@ class TaskRuntime:
         Advance the durable cursor only after every event in this page is handled.
         """
         actor = self._actor(actor_id)
-        if not self._allowed(actor, "learning:reconcile", ""):
+        # Reconciliation is a host maintenance operation, not an interactive
+        # user action. A trusted composition must explicitly authorize this
+        # owner; normal task permissions cannot grant this capability.
+        try:
+            maintenance_allowed = (
+                self.learning_reconciliation_authorize is not None
+                and self.learning_reconciliation_authorize(actor) is True
+            )
+        except Exception:
+            maintenance_allowed = False
+        if not maintenance_allowed:
             raise PermissionError("learning reconciliation is not authorized.")
         if type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError("limit must be an integer from 1 to 100.")
