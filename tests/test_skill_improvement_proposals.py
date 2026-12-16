@@ -87,6 +87,7 @@ class SkillImprovementProposalStoreTests(unittest.TestCase):
         approved = self.submit(
             proposed_artifact_sha256="5" * 64,
             base_manifest_sha256="6" * 64,
+            version=3,
         )
         approved = self.store.review(
             owner_id="owner-a", proposal_id=approved["proposal_id"],
