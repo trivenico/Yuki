@@ -174,3 +174,19 @@ The proposal safety workflow runs the focused tests on Linux and Windows with
 Python 3.11 and 3.12. Passing that workflow validates the ledger tests only;
 it does not establish that a proposed skill is safe, activated, or production
 ready.
+
+
+## Canonical runtime composition
+
+The local API launcher now creates the immutable artifact store and a separate
+private evidence root under the configured Yuki workspace, then injects both
+through the promotion gate into the session-authorized proposal service. The
+operator preflight service accepts an immutable `artifact_id`; it no longer
+accepts a mutable candidate path. Evidence is still selected from the
+operator-controlled evidence root and re-hashed at preflight time.
+
+This composition enables digest-bound preflight only. It does not expose
+artifact ingestion or operator preflight through the public proposal HTTP API,
+and it does not register, import, execute, activate, or revoke candidate code.
+The deployment must protect the workspace with OS-level access controls and
+must keep evidence ingestion restricted to trusted operators.
