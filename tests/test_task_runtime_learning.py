@@ -185,8 +185,10 @@ class TaskRuntimeLearningTests(unittest.TestCase):
             expected_lease_owner="worker-a",
             expected_lease_generation=claimed.lease_generation,
         )
-        bob = self.runtime.reconcile_learning_events(actor_id="bob")
-        self.assertEqual(bob["scanned"], 0)
+        # This private deployment's host maintenance authority is bound to
+        # the configured owner only; another owner cannot invoke reconciliation.
+        with self.assertRaises(PermissionError):
+            self.runtime.reconcile_learning_events(actor_id="bob")
         self.assertEqual(self.learning.summary("bob")["total"], 0)
         with self.assertRaises(ValueError):
             self.runtime.reconcile_learning_events(actor_id="alice", limit=0)
