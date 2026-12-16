@@ -32,6 +32,13 @@ class ErasureArtifactValidationError(ValueError):
 
 
 def _identifier(value: str, name: str) -> str:
+    if (not isinstance(value, str) or not value.strip() or len(value) > 200
+            or any(ord(char) < 32 for char in value)):
+        raise ErasureArtifactValidationError(f"{name}_invalid")
+    return value
+
+
+def _safe_id(value: str, name: str) -> str:
     if not isinstance(value, str) or not _ID.fullmatch(value):
         raise ErasureArtifactValidationError(f"{name}_invalid")
     return value
@@ -125,7 +132,7 @@ class ErasureArtifactRegistry:
         """Declare a destination from trusted deployment configuration before scanning."""
         owner = _identifier(owner_id, "owner_id")
         request = _identifier(request_id, "request_id")
-        destination = _identifier(destination_id, "destination_id")
+        destination = _safe_id(destination_id, "destination_id")
         self._fenced(owner, request)
         if category not in CATEGORIES or type(required) is not bool:
             raise ErasureArtifactValidationError("expected_destination_invalid")
@@ -202,7 +209,7 @@ class ErasureArtifactRegistry:
         ):
             raise ErasureArtifactValidationError("retention_deadline_invalid")
         if legal_hold_ref is not None:
-            legal_hold_ref = _identifier(legal_hold_ref, "legal_hold_ref")
+            legal_hold_ref = _safe_id(legal_hold_ref, "legal_hold_ref")
             if retention_until is None:
                 raise ErasureArtifactValidationError("legal_hold_retention_deadline_required")
         artifact = _digest(artifact_locator, "artifact_locator")
