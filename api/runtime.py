@@ -7,6 +7,7 @@ from api.conversations import YukiConversationAPI
 from api.agents import AuthenticatedAgentRegistryAPI
 from api.income import AuthenticatedIncomeOpportunityAPI
 from api.inference import AuthenticatedInferenceAPI
+from api.device_tasks import AuthenticatedDeviceTaskAPI
 from api.evaluations import AuthenticatedEvaluationAPI
 from api.mcp_management import AuthenticatedMCPManagementAPI
 from api.oauth_connections import AuthenticatedOAuthConnectionAPI
@@ -27,6 +28,7 @@ from core.conversation_application_runtime import (
 from core.resource_lifecycle import ResourceLifecycle, ResourceShutdownError
 from core.device_pairing import DevicePairingService
 from core.device_agent import DeviceAgentService
+from core.device_task_queue import DeviceTaskQueue
 from core.income_opportunities import SQLiteIncomeOpportunityStore
 from core.inference_jobs import InferenceJobService
 from core.oauth_connection_registry import SQLiteOAuthConnectionRegistry
@@ -121,6 +123,7 @@ def build_conversation_runtime(
     device_pairing: DevicePairingService | None = None,
     device_agent: DeviceAgentService | None = None,
     inference_jobs: InferenceJobService | None = None,
+    device_task_queue: DeviceTaskQueue | None = None,
     income_opportunities: SQLiteIncomeOpportunityStore | None = None,
     oauth_connections: SQLiteOAuthConnectionRegistry | None = None,
     oauth_disconnect_service_for_provider: Callable[[str], Any] | None = None,
@@ -152,6 +155,10 @@ def build_conversation_runtime(
         raise ValueError("device_pairing and inference_jobs must be configured together")
     if device_pairing is not None and inference_jobs.pairing is not device_pairing:
         raise ValueError("inference_jobs must use the configured device_pairing service")
+    if device_task_queue is not None and not isinstance(device_task_queue, DeviceTaskQueue):
+        raise TypeError("device_task_queue must be a DeviceTaskQueue")
+    if device_task_queue is not None and (device_pairing is None or device_task_queue.pairing is not device_pairing):
+        raise ValueError("device_task_queue must use the configured device pairing service")
     if device_agent is not None and not isinstance(device_agent, DeviceAgentService):
         raise TypeError("device_agent must be a DeviceAgentService")
     if device_agent is not None and (device_pairing is None or device_agent.pairing is not device_pairing):
@@ -277,6 +284,8 @@ def build_conversation_runtime(
                 agent_activation_registry=agent_activation_registry,
                 agent_deployment_supervisor=agent_deployment_supervisor,
             )
+        if device_task_queue is not None:
+            app = AuthenticatedDeviceTaskAPI(app, auth_service, device_task_queue)
         return ConversationRuntime(
             app, application, owned_resources=tuple(owned_resources),
             specialist_worker_deployment=specialist_worker_deployment,
