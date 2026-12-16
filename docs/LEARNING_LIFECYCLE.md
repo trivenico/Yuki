@@ -135,3 +135,14 @@ This is a reusable opt-in lifecycle primitive, not yet composed into
 needs a trusted owner enumerator, durable scheduling/leader coordination,
 operator alert delivery, process restart policy, and deployment-specific
 shutdown integration. No background thread starts by default.
+
+
+The built-in authentication service now exposes
+`list_active_user_ids(after_user_id, limit)` for trusted maintenance code. It
+returns only enabled account IDs, in stable bounded pages, without usernames or
+roles; disabled accounts are excluded. This is an enumeration primitive, not
+authorization: each ID still requires the worker's owner authorizer and
+TaskRuntime's independent permission check. The API launcher does not yet
+compose an owner enumerator or start this supervisor. Multi-instance leader
+coordination and durable page scheduling remain prerequisites before automatic
+production operation.
