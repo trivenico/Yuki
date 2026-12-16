@@ -55,7 +55,7 @@ write, checks the owner and terminal state, and rejects duplicate feedback.
 When local-learning consent is active, the owner learning ledger receives the
 rating and a coarse outcome label. A corrected response is labeled
 `user_corrected`; otherwise ratings map to success/partial/failure bands.
-This is subjective owner feedback, not a verified execution metric. If the
+The authenticated generic feedback endpoint enforces the same mapping: ratings 4–5 are success, 3 is partial, and 1–2 are failure; callers cannot submit an inconsistent outcome label. This is subjective owner feedback, not a verified execution metric. If the
 separate learning ledger is unavailable, the durable task event remains but
 aggregate learning is not updated; a reconciliation worker is still required.
 No free-text explanation, prompt, result, or artifact is collected.
