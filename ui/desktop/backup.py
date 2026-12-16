@@ -581,7 +581,7 @@ def restore_encrypted_backup(
                     if child.name in {"workspace", ".yuki"}:
                         continue
                     child.rename(desktop_root / child.name)
-            if schema_version == 2:
+            if schema_version in {2, 3}:
                 (stage / ".yuki").mkdir(mode=0o700, exist_ok=True)
             actual = {p.relative_to(stage).as_posix(): p for p in stage.rglob("*") if p.is_file()}
             secret_entry = expected.pop(".yuki/memory_key_export.json", None)
