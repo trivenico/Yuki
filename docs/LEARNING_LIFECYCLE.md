@@ -86,3 +86,26 @@ Hosted API learning integration remains a separate authenticated-owner
 composition task. Local CLI consent currently applies to the local operator
 scope only. Preference comparisons are available through the owner-scoped
 service API but are not yet collected by a chat feedback UI.
+
+
+## Supervised reconciliation worker
+
+`automation.learning_reconciliation.LearningReconciliationWorker` is a
+bounded, explicitly invoked worker wrapper around the durable TaskRuntime
+reconciler. A trusted host scheduler supplies the owner identifiers it has
+already authenticated; the worker does not enumerate accounts or infer owner
+identity. Each pass is limited by a maximum owner count and a per-owner event
+page size. Duplicate owner identifiers are collapsed within a pass.
+
+A reconciliation error aborts the pass and is surfaced to the supervisor so it
+can alert and decide when to retry. Per-owner compare-and-swap cursors and
+source-event idempotency make retrying a failed page safe. The worker never
+executes tasks, starts itself, creates a background thread, changes task
+permissions, or modifies model weights. Its `close()` method prevents future
+runs; the host retains responsibility for scheduling, health monitoring,
+alerting, retention and shutdown ordering.
+
+This is a callable worker primitive, not yet a production scheduler or
+automatically running background service. It must be connected to an approved
+host scheduler with explicit owner enumeration, operator-visible health and
+bounded retry policy before production activation.
