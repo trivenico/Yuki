@@ -146,6 +146,8 @@ def test_reopened_store_preserves_single_use_state(tmp_path):
     {"manifest_digest": "A" * 64},
     {"artifact_digest": "not-a-digest"},
     {"process_generation": "../other-process"},
+    {"candidate_id": "candidate/../other"},
+    {"model_id": "org/../model"},
 ])
 def test_rejects_invalid_challenge_inputs(store, kwargs):
     with pytest.raises(ValueError):
