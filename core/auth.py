@@ -125,6 +125,16 @@ class BuiltInAuthService:
 
             db.execute("CREATE INDEX IF NOT EXISTS idx_auth_sessions_expiry ON auth_sessions(expires_at)")
             db.execute("""
+                CREATE TABLE IF NOT EXISTS auth_session_revocation_audit (
+                    audit_id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    request_id TEXT NOT NULL,
+                    revoked_count INTEGER NOT NULL DEFAULT 0 CHECK(revoked_count >= 0),
+                    verified_at TEXT NOT NULL,
+                    UNIQUE(user_id, request_id)
+                )
+            """)
+            db.execute("""
                 CREATE TABLE IF NOT EXISTS auth_rate_limit_secret (
                     singleton INTEGER PRIMARY KEY CHECK(singleton=1), secret BLOB NOT NULL
                 )
@@ -330,43 +340,78 @@ class BuiltInAuthService:
             return False
         return hmac.compare_digest(row["token_hash"], token_hash)
 
-    def revoke_all_sessions(self, user_id):
-        """Revoke every local session for one owner and verify no live row remains.
+    def disable_and_revoke_sessions_for_erasure(self, user_id, request_id):
+        """Disable local sign-in and revoke every local session for an erasure request.
 
-        This is a local authentication-store primitive only. It does not revoke
-        device credentials, external OAuth grants, or sessions held by other
-        identity providers.
+        The disable and session revocation share one immediate transaction so a
+        new local session cannot be issued between those operations. The audit
+        reference contains no bearer token or user content. External identity
+        providers and paired-device credentials are separate adapters.
         """
         if not isinstance(user_id, str) or not user_id.strip() or len(user_id) > 200:
             raise ValueError("user_id must be non-empty text of at most 200 characters.")
+        if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 100:
+            raise ValueError("request_id must be non-empty text of at most 100 characters.")
+        owner = user_id.strip()
+        request = request_id.strip()
         now = _timestamp(_utcnow())
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             user = db.execute(
-                "SELECT 1 FROM auth_users WHERE user_id=?", (user_id.strip(),)
+                "SELECT disabled FROM auth_users WHERE user_id=?", (owner,)
             ).fetchone()
             if user is None:
                 return {
                     "owner_found": False,
+                    "disabled": False,
                     "revoked_sessions": 0,
                     "remaining_unrevoked_sessions": None,
                     "verified": False,
+                    "evidence_ref": None,
                 }
+            db.execute("UPDATE auth_users SET disabled=1 WHERE user_id=?", (owner,))
             updated = db.execute(
                 """UPDATE auth_sessions SET revoked_at=?
                    WHERE user_id=? AND revoked_at IS NULL""",
-                (now, user_id.strip()),
+                (now, owner),
             )
             remaining = db.execute(
                 """SELECT COUNT(*) AS count FROM auth_sessions
                    WHERE user_id=? AND revoked_at IS NULL""",
-                (user_id.strip(),),
+                (owner,),
             ).fetchone()["count"]
+            verified = remaining == 0
+            evidence_ref = None
+            if verified:
+                audit = db.execute(
+                    """SELECT audit_id FROM auth_session_revocation_audit
+                       WHERE user_id=? AND request_id=?""",
+                    (owner, request),
+                ).fetchone()
+                if audit is None:
+                    audit_id = secrets.token_urlsafe(18)
+                    db.execute(
+                        """INSERT INTO auth_session_revocation_audit
+                           (audit_id, user_id, request_id, revoked_count, verified_at)
+                           VALUES (?, ?, ?, ?, ?)""",
+                        (audit_id, owner, request, updated.rowcount, now),
+                    )
+                else:
+                    audit_id = audit["audit_id"]
+                    db.execute(
+                        """UPDATE auth_session_revocation_audit
+                           SET revoked_count=revoked_count+?, verified_at=?
+                           WHERE audit_id=?""",
+                        (updated.rowcount, now, audit_id),
+                    )
+                evidence_ref = "auth-session-revocation:" + audit_id
             return {
                 "owner_found": True,
+                "disabled": True,
                 "revoked_sessions": updated.rowcount,
                 "remaining_unrevoked_sessions": remaining,
-                "verified": remaining == 0,
+                "verified": verified,
+                "evidence_ref": evidence_ref,
             }
 
     def revoke_session(self, token):
