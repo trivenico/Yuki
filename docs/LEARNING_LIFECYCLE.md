@@ -32,7 +32,10 @@ The owner-scoped learning service can record bounded task-family, strategy-ID,
 and outcome signals after a task has committed. With local-learning consent,
 `strategy_recommendation()` computes aggregate success/partial/failure
 rates and returns an advisory choice only after a configurable minimum sample
-count (default 5). It never dispatches or applies the strategy, changes task
+count (default 5). Ranking uses a conservative uncertainty-penalized score
+alongside the raw weighted outcome score and sample count; it is a deterministic
+heuristic, not a calibrated confidence interval or guarantee of future success.
+It never dispatches or applies the strategy, changes task
 permissions, stores task content, or modifies model weights. Recommendations
 are owner-isolated and disappear when consent is revoked and the ledgers are
 erased. Task submission can now attach a bounded task-family and strategy ID to the
