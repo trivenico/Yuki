@@ -15,9 +15,7 @@ class AccountErasureAPITests(unittest.TestCase):
         root = Path(self.temp.name)
         self.auth = BuiltInAuthService(str(root / "auth.sqlite3"))
         self.auth.bootstrap_admin("owner-a", "CorrectHorseBatteryStaple!2026")
-        self.auth.create_user("owner-b", "CorrectHorseBatteryStaple!2026", role="user")
         self.token_a = self.auth.authenticate("owner-a", "CorrectHorseBatteryStaple!2026").token
-        self.token_b = self.auth.authenticate("owner-b", "CorrectHorseBatteryStaple!2026").token
         self.ledger = AccountErasureLedger(root / "erasure.sqlite3")
         self.delegated = []
         async def app(scope, receive, send):
@@ -67,17 +65,18 @@ class AccountErasureAPITests(unittest.TestCase):
             body=b'{"confirm":false,"idempotency_key":"delete-a"}',
         )[0], 400)
         body = b'{"confirm":true,"idempotency_key":"delete-a"}'
-        first_status, first = self._call("/v1/account/erasure", method="POST", token=self.token_a, body=body)
-        second_status, second = self._call("/v1/account/erasure", method="POST", token=self.token_a, body=body)
-        self.assertEqual(first_status, 202)
-        self.assertEqual(second_status, 202)
-        self.assertEqual(first["request"]["request_id"], second["request"]["request_id"])
-        self.assertFalse(first["deletion_complete"])
-        status, state = self._call("/v1/account/erasure/status", token=self.token_a)
-        self.assertEqual(status, 200)
-        self.assertTrue(state["erasure_requested"])
-        self.assertEqual(state["account_access"], "blocked")
-        self.assertFalse(state["deletion_complete"])
+        status, response = self._call("/v1/account/erasure", method="POST", token=self.token_a, body=body)
+        self.assertEqual(status, 202)
+        self.assertFalse(response["deletion_complete"])
+        self.assertEqual(response["request"]["status"], "in_progress")
+        stage = self.ledger.get_stage(
+            owner_id="owner-a", request_id=response["request"]["request_id"],
+            stage_name="session_revocation",
+        )
+        self.assertEqual(stage["status"], "completed")
+        self.assertIsNone(self.auth.resolve_session(self.token_a))
+        with self.assertRaises(Exception):
+            self.auth.authenticate("owner-a", "CorrectHorseBatteryStaple!2026")
 
     def test_owner_identity_cannot_be_spoofed_in_request_body(self):
         status, _ = self._call(
@@ -92,7 +91,7 @@ class AccountErasureAPITests(unittest.TestCase):
             "/v1/account/erasure", method="POST", token=self.token_a,
             body=b'{"confirm":true,"confirm":true,"idempotency_key":"delete-a"}',
         )
-        self.assertEqual(status, 503)
+        self.assertEqual(status, 400)
         self.assertFalse(self.ledger.is_owner_erasure_tombstoned(owner_id="owner-a"))
 
     def test_unrelated_paths_delegate_to_existing_application(self):
