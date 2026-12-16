@@ -107,6 +107,7 @@ class DeviceTaskQueue:
                     required_capability TEXT NOT NULL,
                     target_mode TEXT NOT NULL CHECK(target_mode IN ('this_device_only','any_approved')),
                     device_id TEXT,
+                    leased_device_id TEXT,
                     status TEXT NOT NULL CHECK(status IN ('queued','running','succeeded','failed','cancelled')),
                     payload_json TEXT NOT NULL,
                     result_json TEXT,
@@ -121,7 +122,10 @@ class DeviceTaskQueue:
                           (target_mode='any_approved' AND device_id IS NULL))
                 )
             """)
-            db.execute("CREATE INDEX IF NOT EXISTS idx_device_tasks_claim ON device_tasks(status,target_mode,device_id,created_at)")
+            columns = {row[1] for row in db.execute("PRAGMA table_info(device_tasks)")}
+            if "leased_device_id" not in columns:
+                db.execute("ALTER TABLE device_tasks ADD COLUMN leased_device_id TEXT")
+            db.execute("CREATE INDEX IF NOT EXISTS idx_device_tasks_claim ON device_tasks(status,target_mode,device_id,leased_device_id,created_at)")
             db.execute("CREATE INDEX IF NOT EXISTS idx_device_tasks_owner ON device_tasks(owner_id,created_at)")
 
     def _connect(self):
@@ -211,10 +215,9 @@ class DeviceTaskQueue:
             if device is None:
                 raise PermissionError("invalid_device_credential")
             db.execute("""
-                UPDATE device_tasks SET status='queued',lease_expires_at=NULL,
+                UPDATE device_tasks SET status='queued',leased_device_id=NULL,lease_expires_at=NULL,
                     lease_token_hash=NULL,updated_at=?
-                WHERE status='running' AND lease_expires_at<=?
-                  AND (device_id=? OR (target_mode='any_approved' AND device_id IS NULL))
+                WHERE status='running' AND lease_expires_at<=? AND leased_device_id=?
             """, (stamp, stamp, device.device_id))
             rows = db.execute("""
                 SELECT * FROM device_tasks
@@ -231,10 +234,10 @@ class DeviceTaskQueue:
             lease_token = secrets.token_urlsafe(32)
             token_hash = hashlib.sha256(lease_token.encode("ascii")).hexdigest()
             changed = db.execute("""
-                UPDATE device_tasks SET status='running',lease_expires_at=?,
+                UPDATE device_tasks SET status='running',leased_device_id=?,lease_expires_at=?,
                     lease_token_hash=?,updated_at=?
                 WHERE task_id=? AND status='queued'
-            """, (expiry, token_hash, stamp, selected["task_id"])).rowcount
+            """, (device.device_id, expiry, token_hash, stamp, selected["task_id"])).rowcount
             if changed != 1:
                 return None
             claimed = db.execute("SELECT * FROM device_tasks WHERE task_id=?", (selected["task_id"],)).fetchone()
@@ -269,7 +272,7 @@ class DeviceTaskQueue:
             if device is None:
                 raise PermissionError("invalid_device_credential")
             row = db.execute(
-                "SELECT * FROM device_tasks WHERE task_id=? AND (device_id=? OR (target_mode='any_approved' AND device_id IS NULL))",
+                "SELECT * FROM device_tasks WHERE task_id=? AND leased_device_id=?",
                 (task_id, device.device_id),
             ).fetchone()
             if row is None:
@@ -285,7 +288,7 @@ class DeviceTaskQueue:
             status = "succeeded" if result_json is not None else "failed"
             db.execute("""
                 UPDATE device_tasks SET status=?,result_json=?,error_code=?,
-                    lease_expires_at=NULL,lease_token_hash=NULL,updated_at=?
+                    leased_device_id=NULL,lease_expires_at=NULL,lease_token_hash=NULL,updated_at=?
                 WHERE task_id=? AND status='running' AND lease_token_hash=?
             """, (status, result_json, error_code, stamp, task_id, supplied))
             updated = db.execute("SELECT * FROM device_tasks WHERE task_id=?", (task_id,)).fetchone()
@@ -297,7 +300,7 @@ class DeviceTaskQueue:
         stamp = _stamp(_now())
         with self._connect() as db:
             return db.execute("""
-                UPDATE device_tasks SET status='cancelled',lease_expires_at=NULL,
+                UPDATE device_tasks SET status='cancelled',leased_device_id=NULL,lease_expires_at=NULL,
                     lease_token_hash=NULL,updated_at=?
                 WHERE owner_id=? AND task_id=? AND status IN ('queued','running')
             """, (stamp, owner_id, task_id)).rowcount == 1
