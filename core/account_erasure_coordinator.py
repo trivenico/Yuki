@@ -82,7 +82,7 @@ class AccountErasureCoordinator:
 
     def run_session_revocation_stage(self, *, owner_id: str,
                                      request_id: str) -> dict:
-        """Run only session_revocation; all other stages remain unregistered."""
+        """Run only session_revocation; later stages have separate gated methods."""
         request = self.ledger.get_request(owner_id=owner_id, request_id=request_id)
         stage = next(item for item in request["stages"]
                      if item["stage_name"] == ERASURE_STAGES[0])
