@@ -898,3 +898,81 @@ deletion integration, backup retention/deletion propagation, task-family
 attribution, and an end-user feedback UI remain open. Exact-head CI and security
 review are still required; this source audit does not establish production
 readiness.
+
+
+## Historical PR reconciliation update — 2026-12-16
+
+A focused follow-up review inspected the current metadata and descriptions for
+PRs #1588, #1585, #1584, #1555, #1527, #1389, #1376, #807, #742 and #452.
+This is a sampled review of high-value dependency chains, not an exhaustive
+review of every historical PR or patch.
+
+### Confirmed capability groups and integration state
+
+- **Knowledge Core (#1376, #1588):** schema v4, transactional generation
+  publication, authorized lexical retrieval, secure POSIX source verification,
+  and request-scoped tool context are present in the integration branch.
+  Workspace resolution remains a draft dependency. Hosted search must remain
+  disabled until authenticated workspace selection, private storage lifecycle,
+  trusted mount attestation, pinned parser verification and runtime composition
+  are complete. Exact-head quality CI currently exposes retrieval/search-adapter
+  test errors that require diagnosis before activation.
+- **Owner memory (#807):** consent-aware, owner-isolated authenticated memory
+  is a valuable historical integration source. The current branch has
+  owner-scoped memory and consent regression coverage, but account deletion,
+  backup retention and cross-store deletion propagation still need release
+  evidence.
+- **Learning (#1389):** deterministic aggregate insight analysis exists in
+  `learning/insight_engine.py` and is composed by `OwnerLearningService`.
+  The canonical CLI now exposes `python main.py learning insights`; output is
+  advisory only and does not train models, generate/activate skills or change
+  permissions. Local-learning consent remains required.
+- **Specialist control plane (#1555):** 100 profiles and hosted governance
+  foundations are composed through the application runtime. Profiles are not
+  100 running agents; activation, process supervision, leases, recovery,
+  heartbeats and deployment parity remain separate acceptance items.
+- **Skill invocation audit (#1527):** metadata-only invocation audit is
+  integrated with the persistent approval audit lineage; keep arguments,
+  prompts and outputs out of audit payloads.
+- **Approval-bound execution (#742):** historical durable approvals, exact
+  claim binding and lease-recovery design are useful sources. Production KMS,
+  authenticated approval composition, external commit fencing, supervisor
+  monitoring and multi-process recovery still require independent verification.
+- **Sandbox execution (#1585):** selectively ports #970/#973/#975 with exact
+  task binding, one-shot approval, idempotent submission and unknown-outcome
+  semantics. Keep disabled until isolated-host acceptance and security review.
+- **Collective knowledge evolution (#452):** human-reviewed proposal workflow
+  is a separate dependency chain (#449–#452). Preserve reviewer separation,
+  source-version checks and operator reconciliation after partial failure;
+  do not enable automatic ingestion or approval.
+
+### Current CI diagnosis
+
+At commit `fcb9659d268563f644f21cb5e93c7075acd104d8`, most security and
+integration workflows completed successfully. The quality-gate run has failed
+jobs for Python 3.10/Ubuntu and Python 3.12/Ubuntu; the Python 3.11/Ubuntu job
+was cancelled after the workflow began shutting down. Logs show errors in
+Knowledge Retrieval Repository tests, Knowledge Search adapter test loading,
+and Knowledge SQLite migration tests, but the captured logs end during runner
+shutdown and do not contain the full unittest tracebacks. These are not yet
+confirmed root causes. Other cross-platform jobs were cancelled after the
+failure; their cancellation is not proof of a code regression.
+
+### Immediate sequence
+
+1. Capture complete tracebacks and isolate the failing Knowledge Core tests on
+   the exact branch head; do not suppress or skip these tests.
+2. Re-run Python 3.10/3.11/3.12 quality gates and all cancelled cross-platform
+   jobs after fixes.
+3. Complete authenticated Knowledge Core workspace/runtime composition.
+4. Add account deletion and backup retention propagation for memory/learning.
+5. Add authenticated preference feedback UI and task-family outcome metadata.
+6. Reconcile the remaining old PR families, including upstream reuse/license
+   audit (#55), proactive alerts (#1112), desktop packaging, and device/worker
+   lease lifecycle changes.
+7. Keep PR dependencies bottom-up and all sandbox/autonomous execution disabled
+   until their explicit security gates pass.
+
+No production-readiness or AGI/ASI claim follows from this audit. All old PR
+chains must be reconciled by code, dependencies, license provenance and exact
+head CI—not merely by copying their descriptions.
