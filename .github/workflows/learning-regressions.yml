@@ -3,6 +3,8 @@ name: Consent-aware learning regressions
 on:
   pull_request:
     paths:
+      - "core/auth.py"
+      - "tests/test_auth.py"
       - "automation/learning_reconciliation_supervisor.py"
       - "tests/test_learning_reconciliation_supervisor.py"
       - "learning/**"
@@ -29,6 +31,8 @@ on:
       - ".github/workflows/learning-regressions.yml"
   push:
     paths:
+      - "core/auth.py"
+      - "tests/test_auth.py"
       - "automation/learning_reconciliation_supervisor.py"
       - "tests/test_learning_reconciliation_supervisor.py"
       - "learning/**"
@@ -86,6 +90,8 @@ jobs:
         run: python -m unittest discover -s tests -p "test_learning_reconciliation_worker.py" -v
       - name: Test opt-in learning supervisor lifecycle
         run: python -m unittest discover -s tests -p "test_learning_reconciliation_supervisor.py" -v
+      - name: Test bounded authenticated owner enumeration
+        run: python -m unittest discover -s tests -p "test_auth.py" -v
       - name: Test task outcome integration
         run: python -m unittest discover -s tests -p "test_task_runtime_learning.py" -v
       - name: Test task runtime regressions
