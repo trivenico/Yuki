@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 
 from evaluation.benchmark_registry import BenchmarkDefinition, BenchmarkRegistry
+from evaluation.artifact_verifier import FileArtifactVerifier
 from evaluation.candidate_registry import EvaluationCandidateRegistry
 from evaluation.model_eval import EvalCase
 from evaluation.run_store import EvaluationRunStore
@@ -127,6 +128,27 @@ class EvaluationCandidateRegistryTests(unittest.TestCase):
         self.assertEqual(run.model_id, "model-7b-q4")
         self.assertEqual(run.candidate_id, "candidate-v1")
         self.assertEqual(run.report["passed_count"], 1)
+
+    def test_adapter_resolver_uses_real_file_digest_verifier(self):
+        artifact_root = Path(self.temp.name) / "artifacts"
+        artifact_root.mkdir()
+        artifact = artifact_root / "model.bin"
+        artifact.write_bytes(b"trusted artifact bytes")
+        import hashlib
+        digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
+        self._register(artifact_digest=digest)
+        verifier = FileArtifactVerifier(artifact_root, lambda candidate: "model.bin")
+        adapter = TrustedEvaluationAdapter(
+            "local-provider", "model-7b-q4",
+            lambda prompt, *, timeout_seconds: "verified",
+        )
+        resolver = RegisteredCandidateAdapterResolver(
+            self.registry, lambda candidate: adapter, verifier,
+        )
+        self.assertIs(resolver("owner-a", "candidate-v1"), adapter)
+        artifact.write_bytes(b"replaced artifact bytes")
+        with self.assertRaisesRegex(RuntimeError, "artifact verification"):
+            resolver("owner-a", "candidate-v1")
 
     def test_adapter_resolver_fails_closed_when_artifact_is_not_verified(self):
         self._register()
