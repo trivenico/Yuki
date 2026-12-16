@@ -68,7 +68,9 @@ class DeviceTaskQueueTests(unittest.TestCase):
         claimed = self.queue.claim_next(self.device_a.token)
         self.assertEqual(claimed.task_id, task.task_id)
         self.assertTrue(self.pairing.revoke_device("owner-a", self.device_a.device.device_id))
-        self.assertEqual(self.queue.get_task("owner-a", task.task_id).status, "queued")
+        recovered = self.queue.get_task("owner-a", task.task_id)
+        self.assertEqual(recovered.status, "failed")
+        self.assertEqual(recovered.error_code, "device_revoked_outcome_unknown")
         with self.assertRaises(PermissionError):
             self.queue.complete_task(
                 self.device_a.token, task.task_id, lease_token=claimed.lease_token,
@@ -76,8 +78,7 @@ class DeviceTaskQueueTests(unittest.TestCase):
             )
         second_challenge = self.pairing.create_pairing_challenge("owner-a")
         second_device = self.pairing.pair_device(second_challenge.code, "Windows desktop")
-        claimed_by_b = self.queue.claim_next(second_device.token)
-        self.assertEqual(claimed_by_b.task_id, task.task_id)
+        self.assertIsNone(self.queue.claim_next(second_device.token))
 
     def test_capability_is_deny_by_default(self):
         queue = DeviceTaskQueue(self.database, self.pairing)
