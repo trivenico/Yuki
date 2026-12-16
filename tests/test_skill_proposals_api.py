@@ -128,7 +128,7 @@ class AuthenticatedSkillProposalAPITests(unittest.TestCase):
         self.assertEqual(downstream[0]["status"], 200)
         self.auth.revoke_session(self.user_session.token)
         revoked = self.request("GET", "/v1/skill-proposals", token=self.user_session.token)
-        self.assertEqual(revoked[0]["status"], 403)
+        self.assertEqual(revoked[0]["status"], 401)
 
     def test_event_list_is_owner_scoped(self):
         created = self.request("POST", "/v1/skill-proposals", token=self.user_session.token, body=self.payload)
