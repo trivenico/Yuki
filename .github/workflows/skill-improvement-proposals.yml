@@ -13,6 +13,10 @@ on:
       - "tests/test_skill_proposal_evidence.py"
       - "tests/test_skill_proposal_promotion_gate.py"
       - ".github/workflows/skill-improvement-proposals.yml"
+      - "api/skill_proposals.py"
+      - "api/runtime.py"
+      - "api/launcher.py"
+      - "tests/test_skill_proposals_api.py"
   push:
     paths:
       - "core/skill_improvement_proposals.py"
@@ -25,6 +29,10 @@ on:
       - "tests/test_skill_improvement_proposals.py"
       - "tests/test_skill_proposal_evidence.py"
       - ".github/workflows/skill-improvement-proposals.yml"
+      - "api/skill_proposals.py"
+      - "api/runtime.py"
+      - "api/launcher.py"
+      - "tests/test_skill_proposals_api.py"
   workflow_dispatch:
 
 permissions:
@@ -60,3 +68,5 @@ jobs:
         run: python -m unittest discover -s tests -p "test_skill_proposal_promotion_gate.py" -v
       - name: Test session and role authorization
         run: python -m unittest discover -s tests -p "test_authorized_skill_proposals.py" -v
+      - name: Test authenticated skill proposal HTTP API
+        run: python -m unittest discover -s tests -p "test_skill_proposals_api.py" -v
