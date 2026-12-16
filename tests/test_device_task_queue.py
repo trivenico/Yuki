@@ -80,6 +80,32 @@ class DeviceTaskQueueTests(unittest.TestCase):
         second_device = self.pairing.pair_device(second_challenge.code, "Windows desktop")
         self.assertIsNone(self.queue.claim_next(second_device.token))
 
+    def test_persistent_grant_authorizer_reuses_queue_transaction(self):
+        from core.device_capability_grants import DeviceCapabilityGrantStore
+
+        grants = DeviceCapabilityGrantStore(
+            self.database, self.pairing,
+            allowed_capabilities={"workspace.read"},
+        )
+        authorized_queue = DeviceTaskQueue(
+            self.database, self.pairing, capability_authorizer=grants,
+        )
+        grant = grants.grant(
+            "owner-a", self.device_a.device.device_id, "workspace.read",
+            actor_id="owner-a", expires_in_seconds=600,
+        )
+        task = self._create(idempotency_key="request-grant-auth-01")
+        claimed = authorized_queue.claim_next(self.device_a.token)
+        self.assertIsNotNone(claimed)
+        self.assertEqual(claimed.task_id, task.task_id)
+
+        self.assertTrue(grants.revoke("owner-a", grant["grant_id"], actor_id="owner-a"))
+        with self.assertRaisesRegex(PermissionError, "not_authorized"):
+            authorized_queue.complete_task(
+                self.device_a.token, task.task_id, lease_token=claimed.lease_token,
+                result={"files": []},
+            )
+
     def test_capability_is_deny_by_default(self):
         queue = DeviceTaskQueue(self.database, self.pairing)
         task = self._create(idempotency_key="request-00000004")
