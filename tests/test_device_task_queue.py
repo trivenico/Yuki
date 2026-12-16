@@ -74,8 +74,10 @@ class DeviceTaskQueueTests(unittest.TestCase):
                 self.device_a.token, task.task_id, lease_token=claimed.lease_token,
                 result={"stale": True},
             )
-        claimed_by_b = self.queue.claim_next(self.device_b.token)
-        self.assertIsNone(claimed_by_b)
+        second_challenge = self.pairing.create_pairing_challenge("owner-a")
+        second_device = self.pairing.pair_device(second_challenge.code, "Windows desktop")
+        claimed_by_b = self.queue.claim_next(second_device.token)
+        self.assertEqual(claimed_by_b.task_id, task.task_id)
 
     def test_capability_is_deny_by_default(self):
         queue = DeviceTaskQueue(self.database, self.pairing)
