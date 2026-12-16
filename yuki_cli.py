@@ -124,6 +124,7 @@ def build_parser() -> argparse.ArgumentParser:
     learning = sub.add_parser("learning", help="Manage explicit local learning consent and feedback")
     learning_commands = learning.add_subparsers(dest="learning_command", required=True)
     learning_commands.add_parser("status", help="Show learning consent and aggregate-only status")
+    learning_commands.add_parser("insights", help="Show deterministic advisory insights from consented aggregate outcomes")
     learning_commands.add_parser("enable", help="Enable local outcome learning after confirmation")
     learning_commands.add_parser("training-enable", help="Separately opt eligible signals into future reviewed offline training")
     learning_commands.add_parser("training-disable", help="Revoke model-training consent and erase collected signals")
@@ -414,6 +415,18 @@ def run_cli(
                     "experience": service.summary(owner_id),
                     "preferences": service.preference_summary(owner_id),
                     "trains_models": False,
+                }, output_fn)
+                return 0
+            if args.learning_command == "insights":
+                consent = service.get_consent(owner_id)
+                insights = service.insights(owner_id)
+                _write_json({
+                    "consent": consent,
+                    "insights": insights,
+                    "advisory_only": True,
+                    "model_training_performed": False,
+                    "skills_or_permissions_changed": False,
+                    "contains_conversation_content": False,
                 }, output_fn)
                 return 0
 
