@@ -188,3 +188,22 @@ exception details and trigger resource cleanup. The default remains disabled;
 strict/production security mode does not compose this local-learning supervisor.
 The supervisor is process-local, so do not run multiple web workers with it
 until durable cross-process leader coordination is implemented.
+
+
+## Single-host maintenance lease boundary
+
+The opt-in reconciliation supervisor can use a SQLite lease stored under the
+private workspace. It prevents ordinary concurrent acquisition across processes
+sharing the same SQLite database and records a monotonically increasing lease
+generation when an expired lease is taken over. The store uses the private SQLite
+path helper, WAL mode, a bounded busy timeout, and explicit transactions.
+
+This is **single-host coordination only**. It is not distributed consensus and
+must not be placed on an arbitrary network filesystem or treated as OCI
+multi-host leadership. Lease validity checks are observations; they are not an
+atomic fence for writes to the separate learning database. A paused process can
+therefore still present a cross-store stale-write race if it resumes at an
+unfortunate point. Do not run multiple web workers or multiple hosts with this
+supervisor until lease generation is enforced atomically at the learning-write
+and cursor-advance transaction boundary. The current integration is a defensive
+single-host duplicate-start guard, not a claim of fully fenced distributed HA.
