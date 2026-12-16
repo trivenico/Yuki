@@ -47,6 +47,11 @@ class StrategyAdvisorTests(unittest.TestCase):
                 outcome="success", source_event_id="task-123:completed:4",
             )
         self.assertEqual(self.service.summary("owner-a")["total"], 1)
+        with self.assertRaises(ExperienceStoreError):
+            self.service.record_strategy_outcome(
+                "owner-a", task_type="coding", strategy_id="plan_first",
+                outcome="failure", source_event_id="task-123:completed:4",
+            )
 
     def test_schema_v1_migrates_on_next_write(self):
         path = Path(self.temp.name) / "legacy-experiences.json"
