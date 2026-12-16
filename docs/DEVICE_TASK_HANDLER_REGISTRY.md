@@ -43,6 +43,23 @@ and complete with the original lease token. It must never automatically replay
 a task with an unknown side-effect outcome. Task payloads must not contain
 `local_only` content or paths that are sent to cloud storage.
 
+## Selected workspace path preflight
+
+`core/device_workspace_policy.py` adds a conservative preflight helper for
+existing paths inside an explicitly selected and approved workspace root. It
+rejects absolute paths, traversal segments, Windows drive/alternate-stream
+syntax, missing targets, unapproved roots, and existing symlink/reparse-point
+components. Focused tests cover POSIX and Windows-style traversal strings and
+symlink cases where the runner permits symlink creation.
+
+This helper is **not sufficient to authorize production file operations**.
+A path can be replaced between validation and use (TOCTOU), and checking a
+resolved pathname does not provide handle-relative containment or enforce
+Windows ACLs. Do not use it as the sole protection for reading/writing user
+files. A production Windows executor still needs handle-based traversal,
+reparse-point defenses at each open, explicit ACL checks, a user-selected
+workspace grant, bounded read-only operations first, and tests against races.
+
 ## Current integration status
 
 - Registry module: `core/device_task_handlers.py`.
