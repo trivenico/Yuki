@@ -1109,3 +1109,23 @@ Focused tests cover denied owners, authorization service failure, and bounded
 enumeration. The learning regression workflow now includes worker and workflow
 store paths on both push and pull_request. This remains an explicitly invoked
 primitive; no scheduler or production owner enumerator is composed.
+
+
+### Opt-in learning reconciliation supervisor — 2026-12-16
+
+PR #1595 now includes
+`automation/learning_reconciliation_supervisor.py`, an explicitly started
+process-local supervisor for the bounded owner-scoped reconciliation worker.
+It accepts an owner-source callback supplied by the trusted host, retains the
+worker authorization callback plus TaskRuntime's independent
+`learning:reconcile` policy check, performs one bounded pass at a time, and
+uses capped exponential backoff. Health exposes aggregate counters/timestamps
+and stable error categories only; exception text and owner IDs are not retained.
+Shutdown joins cooperatively and refuses to close a worker while its thread is
+still alive. Dedicated lifecycle tests are included in cross-platform learning
+CI on push and pull_request.
+
+The supervisor is not yet composed into the API launcher or an OS service.
+Production still needs trusted owner enumeration, durable scheduler/leader
+coordination, alert delivery, restart policy and service-manager integration.
+Exact-head CI remains to be verified; no local test execution is claimed.
