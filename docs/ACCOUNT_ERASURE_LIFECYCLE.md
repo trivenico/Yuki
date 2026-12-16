@@ -44,6 +44,22 @@ An account-erasure request must be authenticated, re-authorized against the live
 | Backups and replicas | Schedule deletion/expiry across snapshots, replicas, WAL/journal sidecars and off-site backups; restore procedures must replay erasure tombstones | Backup inventory, expiry deadline, restore-time tombstone replay evidence |
 | Final verification | Re-run all store-specific owner checks and produce a signed, redacted completion record | Every mandatory stage completed; no unverified stage |
 
+## Request and post-revocation status access
+
+The local authenticated intake requires an explicit confirmation, a stable
+idempotency key, and a client-generated high-entropy recovery token (at least
+32 printable ASCII characters). The client must generate and retain this token
+securely before submitting the request. The server stores only its SHA-256
+digest; it is never returned by the API or included in status responses.
+Because intake immediately disables the owner and revokes every local session,
+the token is the only API credential accepted for subsequent status reads:
+send it in the `X-Yuki-Erasure-Recovery` header to
+`GET /v1/account/erasure/status`. A wrong or missing token receives the same
+generic authentication failure. Replaying an idempotency key with a different
+recovery-token digest is rejected. Losing the client-held token means the
+owner cannot recover status through this endpoint; trusted local operator
+recovery remains necessary.
+
 ## Coordinator invariants
 
 1. **Durable and idempotent:** one request ID per owner/request; retries must not duplicate side effects or erase a newly recreated account.
