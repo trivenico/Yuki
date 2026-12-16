@@ -67,6 +67,19 @@ Use the Windows OS credential store for a durable installation; environment vari
 - Support pause, revoke, disconnect and local data wipe controls. Revocation must invalidate the device token server-side and stop accepting new work immediately.
 - Keep local model execution optional. A local model is not automatically allowed to access cloud data or local files.
 
+## Device task handler registry
+
+The device agent now has a fail-closed, code-defined handler registry contract
+in `core/device_task_handlers.py`, documented in
+`docs/DEVICE_TASK_HANDLER_REGISTRY.md`. The registry starts empty and requires
+an exact task-kind/capability match, a pinned handler version, strict JSON
+payload validation and bounded JSON results. It does not dynamically import
+task code and is not an OS sandbox. No production handler is currently
+registered, and the launcher capability allowlist remains empty. A restricted
+Windows executor, execution-time permission checks, filesystem/network
+boundaries, OS isolation and end-to-end lease/revocation tests remain mandatory
+before device task execution can be enabled.
+
 ## Task routing and consistency
 
 Every task has an immutable task ID, owner ID, idempotency key, requested capability set, data classification, execution target policy, deadline, approval state and audit correlation ID.
