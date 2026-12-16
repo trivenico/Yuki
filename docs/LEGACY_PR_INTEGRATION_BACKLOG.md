@@ -1065,3 +1065,19 @@ This is not yet a sandbox, manifest validator, registry promotion, or runtime
 revocation mechanism. Evidence artifacts still use the older path-based verifier.
 The PR remains draft and unmerged. Exact-head Actions have not yet produced a
 green result; no local test execution is claimed.
+
+
+### Skill proposal preflight composition follow-up — 2026-12-16
+
+The trusted-skill branch now composes `ImmutableSkillArtifactStore`,
+`SkillProposalEvidenceVerifier`, and `SkillProposalPromotionGate` in the
+canonical local API launcher and injects the gate into
+`AuthorizedSkillProposalService`. The operator-only preflight method accepts
+an immutable artifact ID; it no longer accepts a mutable artifact path. The
+private workspace owns separate artifact and evidence roots. The focused
+workflow push filters now include the immutable artifact store and its tests.
+
+The preflight remains non-executing and is not exposed by the public HTTP API.
+No candidate registration, activation, execution, or runtime registry
+revocation is implemented. Exact-head CI and runtime composition tests remain
+required before merge.
