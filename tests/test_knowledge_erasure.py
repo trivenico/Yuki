@@ -239,11 +239,22 @@ class KnowledgeCoreErasureTests(unittest.TestCase):
                 user_id="owner-b" if token.startswith("peer") else self.owner
             ),
         )
-        with self.assertRaises(KnowledgeAuthorizationManagementError):
+        # A stale importer may recreate a scope row; management must still
+        # consult the durable owner tombstone before restoring workspace access.
+        now = "2026-12-16T00:00:00Z"
+        self.db.execute(
+            "INSERT INTO knowledge_scopes VALUES (?,?,?,?,?,?,?)",
+            ("scope-new", self.owner, "workspace-new", "policy-v1", "active", now, now),
+        )
+        self.db.commit()
+        with self.assertRaisesRegex(KnowledgeAuthorizationManagementError, "owner_knowledge_erased"):
             manager.bootstrap_workspace_owner(
                 session_token="owner-session", workspace_id="workspace-new",
                 scope_id="scope-new",
             )
+        self.assertIsNone(self.db.execute(
+            "SELECT 1 FROM knowledge_workspace_memberships WHERE workspace_id='workspace-new'"
+        ).fetchone())
         # A different workspace owner cannot restore the erased principal as a
         # member or grant recipient after the account tombstone is committed.
         with self.assertRaises(KnowledgeErasureError):
