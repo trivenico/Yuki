@@ -54,6 +54,25 @@ class AccountErasureLedgerTests(unittest.TestCase):
                 stage_name=ERASURE_STAGES[0], worker_id="worker-b",
             )
 
+    def test_foreign_owner_cannot_complete_or_fail_an_owned_stage(self):
+        claim = self._claim_first()
+        with self.assertRaises(ErasureConflict):
+            self.ledger.complete_stage(
+                owner_id=self.other, request_id=self.request["request_id"],
+                stage_name=ERASURE_STAGES[0], worker_id="worker-a",
+                lease_token=claim["lease_token"], adapter_version="v1",
+                evidence_ref="audit://foreign-owner",
+            )
+        with self.assertRaises(ErasureConflict):
+            self.ledger.fail_stage(
+                owner_id=self.other, request_id=self.request["request_id"],
+                stage_name=ERASURE_STAGES[0], worker_id="worker-a",
+                lease_token=claim["lease_token"], reason_code="foreign_owner",
+            )
+        self.assertEqual(self.ledger.get_request(
+            owner_id=self.owner, request_id=self.request["request_id"],
+        )["stages"][0]["status"], "running")
+
     def test_stage_order_is_enforced(self):
         with self.assertRaisesRegex(ErasureConflict, "prior_erasure_stage_incomplete"):
             self.ledger.claim_stage(
