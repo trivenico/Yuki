@@ -34,9 +34,11 @@ These workstream estimates are rounded and overlap in places; they should not be
 
 A restricted local developer preview is already represented by the current CLI/runtime path; it does not require waiting for all specialist or ASI research work. On a checked-out integration revision with its declared dependencies installed, the documented first-use sequence is:
 
-```sh
-python -m venv .venv
-# Activate the environment for your operating system.
+**Windows 11 (PowerShell):**
+
+```powershell
+py -3.11 -m venv .venv
+.\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 python -m pip install -e .
@@ -46,6 +48,23 @@ python main.py provider-status
 python main.py provider-test
 python main.py chat
 ```
+
+**Oracle Linux 9 on OCI (Bash):**
+
+```bash
+python3.11 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+python -m pip install -e .
+python main.py doctor
+python main.py setup
+python main.py provider-status
+python main.py provider-test
+python main.py chat
+```
+
+On OCI, run the application under a dedicated non-root service account and keep its workspace and secrets outside the source checkout with restrictive ownership and permissions. Keep inbound access closed except for explicitly required ports; terminate TLS at a trusted reverse proxy. The interactive CLI sequence above is a setup/acceptance path, not a systemd service installation or a public-web deployment recipe.
 
 The provider test is an explicit live request. Run it only when you intend to contact the configured provider. Use `python main.py doctor --strict` to fail the readiness check when provider setup is incomplete. The authenticated local web surface is an optional separate command: `python main.py web`; it binds to loopback by default and requires the optional web dependencies.
 
