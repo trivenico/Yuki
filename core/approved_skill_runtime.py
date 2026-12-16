@@ -143,7 +143,15 @@ class ApprovedSkillRuntime:
                     approvals=self.invocation_approvals, audit=self.audit,
                 )
             if self._trusted_builtin_instances.get(skill_name) is registered:
-                if not self.invocation_approvals.consume(skill_name, argument):
+                risk = str(getattr(registered, "risk", "high")).lower()
+                needs_approval = (
+                    bool(getattr(registered, "requires_approval", True))
+                    or risk not in {"low", "medium", "high", "critical"}
+                    or risk in {"high", "critical"}
+                )
+                if needs_approval and not self.invocation_approvals.consume(
+                    skill_name, argument
+                ):
                     if self.audit is not None:
                         try:
                             self.audit("skill:invoke", "invocation_approval_required")
@@ -153,12 +161,13 @@ class ApprovedSkillRuntime:
                         False, "Fresh explicit invocation approval is required.",
                         skill_name, "approval_required",
                     )
-                # The caller's one-shot approval is consumed exactly once here.
-                # Dispatch through a private one-shot token so the shared guard
-                # can still enforce its contract without consuming the caller's
-                # already-consumed token a second time.
+                # For approval-requiring built-ins, the caller's one-shot token
+                # is consumed exactly once here. Dispatch through a private token
+                # so the shared guard can enforce its contract without consuming
+                # the caller's already-consumed authorization a second time.
                 dispatch_approvals = OneShotSkillApprovals()
-                dispatch_approvals.approve(skill_name, argument)
+                if needs_approval:
+                    dispatch_approvals.approve(skill_name, argument)
                 return invoke_registered_skill(
                     self.registry,
                     skill_name,
