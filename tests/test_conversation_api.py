@@ -443,5 +443,45 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual(status, 404)
         self.assertEqual(data, {"error": "not_found"})
 
+    def test_memory_clear_requires_auth_and_explicit_confirmation(self):
+        class MemoryStub:
+            def __init__(self):
+                self.owner_ids = []
+
+            def remember(self, user, text, *, category="note"):
+                return {}
+
+            def list(self, user, *, limit=50):
+                return []
+
+            def forget(self, user, memory_id):
+                return False
+
+            def clear(self, user):
+                self.owner_ids.append(user.user_id)
+                return 3
+
+        memory = MemoryStub()
+        self.app.memory_service = memory
+
+        status, data, _ = self.request(
+            "DELETE", "/v1/memory", {"confirm": True},
+        )
+        self.assertEqual(status, 401)
+
+        status, data, _ = self.request(
+            "DELETE", "/v1/memory", {}, self.issued.token,
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(data, {"error": "explicit_confirmation_required"})
+        self.assertEqual(memory.owner_ids, [])
+
+        status, data, _ = self.request(
+            "DELETE", "/v1/memory", {"confirm": True}, self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(data, {"deleted": True, "deleted_count": 3})
+        self.assertEqual(memory.owner_ids, [self.user.user_id])
+
 if __name__ == "__main__":
     unittest.main()
