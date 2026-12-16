@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 import math
 import re
 import sqlite3
+from contextlib import closing
 
 from core.sqlite_file_security import prepare_private_sqlite_path
 
@@ -37,7 +38,7 @@ class ProviderHealthStore:
         self.cooldown_seconds = cooldown_seconds
         self.probe_ttl_seconds = probe_ttl_seconds
         self.outcome_window = outcome_window
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS provider_health (
                     provider_id TEXT PRIMARY KEY,
@@ -84,7 +85,7 @@ class ProviderHealthStore:
         if type(available) is not bool:
             raise ValueError("probe_availability_invalid")
         now = datetime.now(timezone.utc).isoformat()
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
                 "SELECT consecutive_failures, circuit_opened_at FROM provider_health WHERE provider_id=?",
@@ -122,7 +123,7 @@ class ProviderHealthStore:
         if succeeded and error_code is not None:
             raise ValueError("successful_outcome_cannot_have_error")
         now = datetime.now(timezone.utc).isoformat()
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             db.execute("""
                 INSERT INTO provider_task_outcomes(provider_id, agent_id, succeeded,
@@ -185,7 +186,7 @@ class ProviderHealthStore:
     def snapshot(self) -> tuple[dict, ...]:
         """Return provider health and bounded rolling outcome statistics."""
         now = datetime.now(timezone.utc)
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             providers = db.execute("SELECT * FROM provider_health ORDER BY provider_id").fetchall()
             result = []
             for row in providers:
@@ -228,7 +229,7 @@ class ProviderHealthStore:
     def agent_metrics(self, agent_id: str) -> dict:
         """Return bounded rolling success/latency metrics for one agent."""
         self._validate_agent(agent_id)
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             rows = db.execute("""
                 SELECT succeeded, latency_ms FROM provider_task_outcomes
                 WHERE agent_id=? ORDER BY outcome_id DESC LIMIT ?
