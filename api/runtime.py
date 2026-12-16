@@ -19,6 +19,7 @@ from automation.agent_catalog import AgentManifestStore
 from automation.agent_activation import AgentActivationRegistry
 from automation.agent_health import AgentHealthStore
 from automation.agent_deployment import AgentDeploymentSupervisor
+from automation.specialist_worker_deployment import SpecialistWorkerDeployment
 from core.conversation_application_runtime import (
     ConversationApplicationRuntime,
     build_conversation_application_runtime,
@@ -39,11 +40,13 @@ class ConversationRuntime:
     def __init__(
         self, app: Any, application: ConversationApplicationRuntime,
         *, owned_resources: tuple[Any, ...] = (),
+        specialist_worker_deployment: SpecialistWorkerDeployment | None = None,
     ):
         self.app = app
         self.web = YukiWebApplication(app)
         self.application = application
         self.store = application.store
+        self.specialist_worker_deployment = specialist_worker_deployment
         # Close the application first, then API-owned dependencies in reverse
         # construction order. The shared owner retains failed closes for retry.
         self._lifecycle = ResourceLifecycle((*owned_resources, application))
@@ -67,6 +70,24 @@ class ConversationRuntime:
     def _closed(self) -> bool:
         """Backward-compatible read-only shutdown state."""
         return self._lifecycle.closed
+
+    def specialist_worker_health(self) -> dict:
+        """Report process liveness without starting or reconciling workers."""
+        if self.specialist_worker_deployment is None:
+            return {"status": "not_configured"}
+        return self.specialist_worker_deployment.health()
+
+    def start_specialist_workers(self) -> dict:
+        """Explicit host/operator action; API construction never starts workers."""
+        if self.specialist_worker_deployment is None:
+            raise RuntimeError("specialist_worker_deployment_not_configured")
+        return self.specialist_worker_deployment.start()
+
+    def stop_specialist_workers(self) -> dict:
+        """Request cooperative worker shutdown through the injected host adapter."""
+        if self.specialist_worker_deployment is None:
+            raise RuntimeError("specialist_worker_deployment_not_configured")
+        return self.specialist_worker_deployment.stop()
 
     def close(self) -> None:
         """Close the application and API-owned resources; retry failed cleanup."""
@@ -104,6 +125,7 @@ def build_conversation_runtime(
     agent_health_store: AgentHealthStore | None = None,
     agent_activation_registry: AgentActivationRegistry | None = None,
     agent_deployment_supervisor: AgentDeploymentSupervisor | None = None,
+    specialist_worker_deployment: SpecialistWorkerDeployment | None = None,
     owned_resources: tuple[Any, ...] = (),
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
@@ -155,6 +177,19 @@ def build_conversation_runtime(
     if (agent_activation_registry is not None
             and agent_activation_registry.catalog is not agent_manifest_store):
         raise ValueError("agent activation registry must use the configured manifest catalog")
+    if (specialist_worker_deployment is not None
+            and not isinstance(specialist_worker_deployment, SpecialistWorkerDeployment)):
+        raise TypeError("specialist_worker_deployment must be a SpecialistWorkerDeployment")
+    if specialist_worker_deployment is not None:
+        if agent_coordinator is None or agent_activation_registry is None:
+            raise ValueError("specialist worker deployment requires the configured coordinator and activation registry")
+        if specialist_worker_deployment.worker.activation_registry is not agent_activation_registry:
+            raise ValueError("specialist worker deployment must use the configured activation registry")
+        if specialist_worker_deployment.supervisor.runtime is not agent_coordinator.runtime:
+            raise ValueError("specialist worker deployment must share the coordinator task runtime")
+        if (agent_health_store is not None
+                and specialist_worker_deployment.supervisor.agent_health_store is not agent_health_store):
+            raise ValueError("specialist worker deployment must use the configured agent health store")
     if agent_deployment_supervisor is not None and not isinstance(agent_deployment_supervisor, AgentDeploymentSupervisor):
         raise TypeError("agent_deployment_supervisor must be an AgentDeploymentSupervisor")
     if agent_deployment_supervisor is not None and agent_activation_registry is None:
@@ -228,7 +263,10 @@ def build_conversation_runtime(
                 agent_activation_registry=agent_activation_registry,
                 agent_deployment_supervisor=agent_deployment_supervisor,
             )
-        return ConversationRuntime(app, application, owned_resources=tuple(owned_resources))
+        return ConversationRuntime(
+            app, application, owned_resources=tuple(owned_resources),
+            specialist_worker_deployment=specialist_worker_deployment,
+        )
     except Exception:
         try:
             application.close()
