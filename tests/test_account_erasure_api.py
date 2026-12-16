@@ -33,7 +33,7 @@ class AccountErasureAPITests(unittest.TestCase):
         await send({"type": "http.response.start", "status": status, "headers": []})
         await send({"type": "http.response.body", "body": body})
 
-    def _call(self, path, *, method="GET", token=None, body=b""):
+    def _call(self, path, *, method="GET", token=None, body=b"", extra_headers=None):
         messages = [{"type": "http.request", "body": body, "more_body": False}]
         sent = []
         async def receive():
@@ -42,7 +42,10 @@ class AccountErasureAPITests(unittest.TestCase):
             sent.append(message)
         scope = {
             "type": "http", "method": method, "path": path,
-            "headers": ([(b"authorization", ("Bearer " + token).encode())] if token else []),
+            "headers": (
+                ([(b"authorization", ("Bearer " + token).encode())] if token else [])
+                + list(extra_headers or [])
+            ),
         }
         asyncio.run(self.api(scope, receive, send))
         status = next(item["status"] for item in sent if item["type"] == "http.response.start")
@@ -64,9 +67,9 @@ class AccountErasureAPITests(unittest.TestCase):
     def test_request_requires_explicit_confirmation_and_is_idempotent(self):
         self.assertEqual(self._call(
             "/v1/account/erasure", method="POST", token=self.token_a,
-            body=b'{"confirm":false,"idempotency_key":"delete-a"}',
+            body=b'{"confirm":false,"idempotency_key":"delete-a","recovery_token":"0123456789abcdef0123456789abcdef"}',
         )[0], 400)
-        body = b'{"confirm":true,"idempotency_key":"delete-a"}'
+        body = b'{"confirm":true,"idempotency_key":"delete-a","recovery_token":"0123456789abcdef0123456789abcdef"}'
         status, response = self._call("/v1/account/erasure", method="POST", token=self.token_a, body=body)
         self.assertEqual(status, 202)
         self.assertFalse(response["deletion_complete"])
@@ -77,13 +80,26 @@ class AccountErasureAPITests(unittest.TestCase):
         )
         self.assertEqual(stage["status"], "completed")
         self.assertIsNone(self.auth.resolve_session(self.token_a))
+        recovery_token = "0123456789abcdef0123456789abcdef"
+        status, recovered = self._call(
+            "/v1/account/erasure/status",
+            extra_headers=[(b"x-yuki-erasure-recovery", recovery_token.encode("ascii"))],
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(recovered["erasure_requested"])
+        self.assertEqual(recovered["requests"][0]["request_id"], response["request"]["request_id"])
+        self.assertNotIn("recovery_token_hash", str(recovered))
+        self.assertEqual(self._call(
+            "/v1/account/erasure/status",
+            extra_headers=[(b"x-yuki-erasure-recovery", b"wrong-recovery-token-0123456789")],
+        )[0], 401)
         with self.assertRaises(Exception):
             self.auth.authenticate("owner-a", "CorrectHorseBatteryStaple!2026")
 
     def test_owner_identity_cannot_be_spoofed_in_request_body(self):
         status, _ = self._call(
             "/v1/account/erasure", method="POST", token=self.token_a,
-            body=b'{"confirm":true,"idempotency_key":"delete-a","owner_id":"owner-b"}',
+            body=b'{"confirm":true,"idempotency_key":"delete-a","recovery_token":"0123456789abcdef0123456789abcdef","owner_id":"owner-b"}',
         )
         self.assertEqual(status, 400)
         self.assertFalse(self.ledger.is_owner_erasure_tombstoned(owner_id="owner-b"))
@@ -91,7 +107,7 @@ class AccountErasureAPITests(unittest.TestCase):
     def test_duplicate_json_keys_are_rejected(self):
         status, _ = self._call(
             "/v1/account/erasure", method="POST", token=self.token_a,
-            body=b'{"confirm":true,"confirm":true,"idempotency_key":"delete-a"}',
+            body=b'{"confirm":true,"confirm":true,"idempotency_key":"delete-a","recovery_token":"0123456789abcdef0123456789abcdef"}',
         )
         self.assertEqual(status, 400)
         self.assertFalse(self.ledger.is_owner_erasure_tombstoned(owner_id=self.owner_id))
