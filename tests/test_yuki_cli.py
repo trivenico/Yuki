@@ -37,6 +37,29 @@ class FakeReport:
 
 
 class YukiCliTests(unittest.TestCase):
+    def test_intelligence_benchmarks_command_is_read_only_and_unscored(self):
+        parser = build_parser()
+        choices = parser._subparsers._group_actions[0].choices
+        intelligence = choices["intelligence"]._subparsers._group_actions[0].choices
+        self.assertIn("benchmarks", intelligence)
+        output = []
+        code = run_cli(
+            ["intelligence", "benchmarks"],
+            config_loader=lambda: (_ for _ in ()).throw(
+                AssertionError("benchmark catalog must not load provider configuration")
+            ),
+            provider_factory=lambda *_args, **_kwargs: (_ for _ in ()).throw(
+                AssertionError("benchmark catalog must not initialize a provider")
+            ),
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 0)
+        report = json.loads(output[0])
+        self.assertEqual(report["status"], "measurement_plan_only")
+        self.assertFalse(report["agi_claim"])
+        self.assertFalse(report["asi_claim"])
+        self.assertTrue(all(item["score"] is None for item in report["dimensions"]))
+
     def test_intelligence_status_command_is_exposed_and_read_only(self):
         parser = build_parser()
         choices = parser._subparsers._group_actions[0].choices
