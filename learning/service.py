@@ -10,6 +10,7 @@ from typing import Any
 from core.portable_paths import ensure_private_directory
 from learning.consent import LearningConsentStore
 from learning.experience_store import ExperienceStore
+from learning.preference_store import PreferenceStore
 from learning.insight_engine import analyze_experience_summary
 
 
@@ -49,13 +50,19 @@ class OwnerLearningService:
         self, owner: Any, *, local_learning: bool,
         model_training: bool, confirm: bool,
     ) -> dict[str, bool]:
+        owner_id = self._owner_id(owner)
+        previous = self.consent_for_owner(owner_id)
         local, training = self.consent_store.set(
-            self._owner_id(owner), local_learning=local_learning,
+            owner_id, local_learning=local_learning,
             model_training=model_training, confirm=confirm,
         )
+        if ((previous[0] and not local_learning)
+                or (previous[1] and not model_training)):
+            # Revoke first so subsequent writes are denied even if erasure fails.
+            self.delete_all(owner_id)
         return {"local_learning": local, "model_training": training}
 
-    def experience_store_for_owner(self, owner_id: str) -> ExperienceStore:
+    def _owner_namespace(self, owner_id: str) -> Path:
         key = hashlib.sha256(self._owner_id(owner_id).encode("utf-8")).hexdigest()
         requested = self.root / "owners" / key
         if requested.is_symlink():
@@ -65,7 +72,13 @@ class OwnerLearningService:
             raise RuntimeError("learning_owner_namespace_unsafe")
         if os.name == "posix":
             namespace.chmod(0o700)
-        return ExperienceStore(namespace / "experiences.json")
+        return namespace
+
+    def experience_store_for_owner(self, owner_id: str) -> ExperienceStore:
+        return ExperienceStore(self._owner_namespace(owner_id) / "experiences.json")
+
+    def preference_store_for_owner(self, owner_id: str) -> PreferenceStore:
+        return PreferenceStore(self._owner_namespace(owner_id) / "preferences.json")
 
     def record_task_outcome(self, owner_id: str, outcome: str) -> bool:
         local, training = self.consent_for_owner(owner_id)
@@ -95,7 +108,42 @@ class OwnerLearningService:
         )
 
     def summary(self, owner: Any) -> dict[str, Any]:
-        return self.experience_store_for_owner(self._owner_id(owner)).summary()
+        owner_id = self._owner_id(owner)
+        if not self.consent_for_owner(owner_id)[0]:
+            return {
+                "total": 0,
+                "by_outcome": {"failure": 0, "partial": 0, "success": 0, "user_corrected": 0},
+                "by_task_type": {},
+                "training_eligible_signals": 0,
+                "contains_conversation_content": False,
+            }
+        return self.experience_store_for_owner(owner_id).summary()
+
+    def record_preference(
+        self, owner_id: str, *, task_type: str, preferred_strategy: str,
+        rejected_strategy: str, criterion: str = "other",
+    ) -> bool:
+        local, training = self.consent_for_owner(owner_id)
+        if not local:
+            return False
+        return self.preference_store_for_owner(owner_id).record(
+            task_type=task_type, preferred_strategy=preferred_strategy,
+            rejected_strategy=rejected_strategy, criterion=criterion,
+            allow_local_learning=local, allow_model_training=training,
+        )
+
+    def preference_summary(self, owner: Any) -> dict[str, Any]:
+        owner_id = self._owner_id(owner)
+        if not self.consent_for_owner(owner_id)[0]:
+            return {
+                "total_comparisons": 0,
+                "by_task_type": {},
+                "preferred_strategy_counts": {},
+                "training_eligible_comparisons": 0,
+                "contains_conversation_content": False,
+                "trains_models": False,
+            }
+        return self.preference_store_for_owner(owner_id).summary()
 
     def insights(
         self, owner: Any, *, min_samples: int = 5,
@@ -117,4 +165,12 @@ class OwnerLearningService:
         ]
 
     def delete_all(self, owner: Any) -> None:
-        self.experience_store_for_owner(self._owner_id(owner)).delete_all()
+        owner_id = self._owner_id(owner)
+        self.experience_store_for_owner(owner_id).delete_all()
+        self.preference_store_for_owner(owner_id).delete_all()
+
+    def delete_owner(self, owner: Any) -> None:
+        """Erase one owner's learning signals and consent; not account-wide deletion."""
+        owner_id = self._owner_id(owner)
+        self.delete_all(owner_id)
+        self.consent_store.delete(owner_id)
