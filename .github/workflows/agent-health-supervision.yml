@@ -1,0 +1,55 @@
+name: Agent health and supervised lifecycle
+on:
+  pull_request:
+    paths:
+      - 'docs/AGENT_MANIFEST_CATALOG.md'
+      - 'tests/test_api_runtime.py'
+      - 'automation/agent_health.py'
+      - 'automation/worker_supervisor.py'
+      - 'automation/agent_deployment.py'
+      - 'automation/agent_activation.py'
+      - 'api/agents.py'
+      - 'api/runtime.py'
+      - 'tests/test_agent_health.py'
+      - 'tests/test_worker_supervisor_service.py'
+      - 'tests/test_agent_deployment.py'
+      - 'tests/test_authenticated_agent_deployment_api.py'
+      - '.github/workflows/agent-health-supervision.yml'
+  push:
+    branches: [main, integration/agent-health-and-supervised-lifecycle]
+    paths:
+      - 'docs/AGENT_MANIFEST_CATALOG.md'
+      - 'tests/test_api_runtime.py'
+      - 'tests/test_authenticated_agent_deployment_api.py'
+      - 'automation/agent_health.py'
+      - 'automation/worker_supervisor.py'
+      - 'automation/agent_deployment.py'
+      - 'automation/agent_activation.py'
+      - 'api/agents.py'
+      - 'api/runtime.py'
+      - 'tests/test_agent_health.py'
+      - 'tests/test_worker_supervisor_service.py'
+      - 'tests/test_agent_deployment.py'
+      - '.github/workflows/agent-health-supervision.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: agent-health-supervision-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  health-and-deployment:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Run health, supervisor and desired-state tests
+        run: |
+          python -m unittest discover -s tests -p 'test_agent_health.py' -v
+          python -m unittest discover -s tests -p 'test_worker_supervisor_service.py' -v
+          python -m unittest discover -s tests -p 'test_agent_deployment.py' -v
+          python -m unittest discover -s tests -p 'test_authenticated_agent_deployment_api.py' -v
+          python -m unittest discover -s tests -p 'test_api_runtime.py' -v

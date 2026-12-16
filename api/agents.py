@@ -9,16 +9,18 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-from typing import Any
 
 from automation.agent_coordinator import AgentPlanError, SpecialistAgent, SpecialistAgentCoordinator
 from automation.agent_catalog import AgentManifestConflict, AgentManifestStore
 from automation.agent_activation import AgentActivationConflict, AgentActivationRegistry
+from automation.agent_health import AgentHealthStore
+from automation.agent_deployment import AgentDeploymentConflict, AgentDeploymentSupervisor
 
 _PREFIX = "/v1/agents"
 _AGENT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")
 _CAPABILITY = _AGENT_ID
 _AGENT_MANIFESTS_PATH = "/v1/agent-manifests"
+_AGENT_DEPLOYMENTS_PATH = "/v1/agent-deployments"
 _MAX_BODY = 8_000
 
 
@@ -26,13 +28,14 @@ class AuthenticatedAgentRegistryAPI:
     """ASGI registry API with explicit role/permission checks and bounded input."""
 
     def __init__(self, app, auth_service, coordinator: SpecialistAgentCoordinator,
-                 health_store: Any | None = None,
+                 health_store: AgentHealthStore | None = None,
                  agent_manifest_store: AgentManifestStore | None = None,
-                 agent_activation_registry: AgentActivationRegistry | None = None):
+                 agent_activation_registry: AgentActivationRegistry | None = None,
+                 agent_deployment_supervisor: AgentDeploymentSupervisor | None = None):
         if not isinstance(coordinator, SpecialistAgentCoordinator):
             raise TypeError("coordinator must be a SpecialistAgentCoordinator")
-        if health_store is not None and not callable(getattr(health_store, "snapshot", None)):
-            raise TypeError("health_store must provide snapshot()")
+        if health_store is not None and not isinstance(health_store, AgentHealthStore):
+            raise TypeError("health_store must be an AgentHealthStore")
         self.app, self.auth, self.coordinator = app, auth_service, coordinator
         self.health_store = health_store
         if agent_manifest_store is not None and not isinstance(agent_manifest_store, AgentManifestStore):
@@ -42,6 +45,12 @@ class AuthenticatedAgentRegistryAPI:
         if (agent_manifest_store is not None and agent_activation_registry is not None
                 and agent_activation_registry.catalog is not agent_manifest_store):
             raise ValueError("agent_activation_registry must use the configured agent_manifest_store")
+        if agent_deployment_supervisor is not None and not isinstance(agent_deployment_supervisor, AgentDeploymentSupervisor):
+            raise TypeError("agent_deployment_supervisor must be an AgentDeploymentSupervisor")
+        if (agent_deployment_supervisor is not None
+                and agent_deployment_supervisor.activation_registry is not agent_activation_registry):
+            raise ValueError("agent deployment supervisor must use the configured activation registry")
+        self.agent_deployment_supervisor = agent_deployment_supervisor
         self.agent_activation_registry = agent_activation_registry
         self.agent_manifest_store = (
             agent_manifest_store if agent_manifest_store is not None
@@ -60,7 +69,9 @@ class AuthenticatedAgentRegistryAPI:
                 and path != _AGENT_MANIFESTS_PATH
                 and not path.startswith(_AGENT_MANIFESTS_PATH + "/")
                 and path != "/v1/agent-activations"
-                and not path.startswith("/v1/agent-activations/")):
+                and not path.startswith("/v1/agent-activations/")
+                and path != _AGENT_DEPLOYMENTS_PATH
+                and not path.startswith(_AGENT_DEPLOYMENTS_PATH + "/")):
             await self.app(scope, receive, send)
             return
         try:
@@ -68,6 +79,66 @@ class AuthenticatedAgentRegistryAPI:
             if user is None:
                 return await self._respond(send, 401, {"error": "authentication_required"})
             method = scope.get("method", "GET").upper()
+            if path == _AGENT_DEPLOYMENTS_PATH:
+                if self.agent_deployment_supervisor is None:
+                    return await self._respond(send, 503, {"error": "agent_deployment_unavailable"})
+                if method != "GET":
+                    return await self._respond(send, 405, {"error": "method_not_allowed"})
+                if not self._has(user, "agents:read"):
+                    return await self._respond(send, 403, {"error": "forbidden"})
+                states = await asyncio.to_thread(
+                    self.agent_deployment_supervisor.reconcile_all, limit=100,
+                )
+                return await self._respond(send, 200, {"deployments": list(states)})
+            deployment_match = re.fullmatch(
+                re.escape(_AGENT_DEPLOYMENTS_PATH)
+                + r"/([A-Za-z0-9][A-Za-z0-9_.-]{0,79})(?:/(audit))?",
+                path,
+            )
+            if deployment_match is not None:
+                if self.agent_deployment_supervisor is None:
+                    return await self._respond(send, 503, {"error": "agent_deployment_unavailable"})
+                agent_id, operation = deployment_match.groups()
+                if method == "GET":
+                    if not self._has(user, "agents:read"):
+                        return await self._respond(send, 403, {"error": "forbidden"})
+                    if operation == "audit":
+                        events = await asyncio.to_thread(
+                            self.agent_deployment_supervisor.audit, agent_id=agent_id,
+                        )
+                        return await self._respond(send, 200, {"events": list(events)})
+                    state = await asyncio.to_thread(
+                        self.agent_deployment_supervisor.reconcile, agent_id=agent_id,
+                    )
+                    return await self._respond(send, 200, {"deployment": state})
+                if operation is not None or method != "PUT":
+                    return await self._respond(send, 405, {"error": "method_not_allowed"})
+                if not self._has(user, "agents:manage"):
+                    return await self._respond(send, 403, {"error": "forbidden"})
+                body = await self._body(receive)
+                desired_state = body.get("desired_state")
+                if desired_state == "active":
+                    if set(body) != {"desired_state", "expected_generation", "version", "digest"}:
+                        return await self._respond(send, 400, {"error": "invalid_body"})
+                    result = await asyncio.to_thread(
+                        self.agent_deployment_supervisor.set_desired,
+                        actor_id=user.user_id, agent_id=agent_id,
+                        desired_state=desired_state,
+                        expected_generation=body["expected_generation"],
+                        version=body["version"], digest=body["digest"],
+                    )
+                elif desired_state == "stopped":
+                    if set(body) != {"desired_state", "expected_generation"}:
+                        return await self._respond(send, 400, {"error": "invalid_body"})
+                    result = await asyncio.to_thread(
+                        self.agent_deployment_supervisor.set_desired,
+                        actor_id=user.user_id, agent_id=agent_id,
+                        desired_state=desired_state,
+                        expected_generation=body["expected_generation"],
+                    )
+                else:
+                    return await self._respond(send, 400, {"error": "desired_state_invalid"})
+                return await self._respond(send, 200, {"desired": result})
             activation_match = re.fullmatch(
                 r"/v1/agent-activations/([A-Za-z0-9][A-Za-z0-9_.-]{0,79})(?:/(rollback|audit))?",
                 path,
@@ -268,6 +339,8 @@ class AuthenticatedAgentRegistryAPI:
             return await self._respond(send, 403, {"error": "forbidden"})
         except AgentActivationConflict:
             return await self._respond(send, 409, {"error": "activation_conflict"})
+        except AgentDeploymentConflict:
+            return await self._respond(send, 409, {"error": "deployment_conflict"})
         except (AgentPlanError, AgentManifestConflict):
             return await self._respond(send, 409, {"error": "registry_conflict"})
         except (ValueError, TypeError, UnicodeDecodeError, json.JSONDecodeError):
