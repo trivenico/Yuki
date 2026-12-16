@@ -157,12 +157,11 @@ existing content is re-read and re-hashed rather than overwritten. Reads reject
 invalid identifiers, symlinks, non-regular files, oversized content, and
 digest mismatches. The artifact identifier is the SHA-256 digest.
 
-The promotion preflight can now consume an `artifact_id` from this store and
-verify it against the proposal's reviewed digest. This is the preferred
-operator handoff; mutable relative paths remain only as a compatibility path
-for existing tests and development workflows. Production promotion must
-require an immutable artifact identifier and should remove the compatibility
-path after callers migrate.
+The promotion preflight now requires an `artifact_id` from this store by
+default and verifies it against the proposal's reviewed digest. Mutable
+relative-path verification is available only when a caller explicitly opts
+into the development/test compatibility mode. Production callers must retain
+the default `require_immutable_artifacts=true` setting.
 
 The store does not accept HTTP uploads, execute or parse candidate code,
 validate manifests, or provide an OS sandbox. Its root must be writable only
