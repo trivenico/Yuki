@@ -84,8 +84,13 @@ The coordinator does not expose an HTTP endpoint, accept a worker identity from 
 ## Authenticated request intake API
 
 The ASGI runtime can mount `AuthenticatedAccountErasureAPI` when supplied
-with the canonical `AccountErasureLedger`. The web launcher creates that
-ledger in its private workspace and composes these owner-authenticated routes:
+with the canonical `AccountErasureLedger`. The web launcher leaves this
+feature disabled by default. For isolated development/testing only, set
+`YUKI_ENABLE_ACCOUNT_ERASURE_INTAKE=true` in a non-production environment;
+strict/production mode explicitly refuses this flag until every deletion
+stage and destination adapter is independently verified. When enabled, the
+launcher creates the ledger in its private workspace and composes these
+owner-authenticated routes:
 
 - `POST /v1/account/erasure` requires an authenticated session, exactly
   `confirm: true` and an idempotency key. The owner and actor are derived
@@ -94,11 +99,12 @@ ledger in its private workspace and composes these owner-authenticated routes:
 - `GET /v1/account/erasure/status` returns only the authenticated owner's
   bounded request summaries and tombstone state.
 
-Request intake immediately executes and verifies the first local stage:
-disable local sign-in and revoke every local session. It records the stage
-receipt before returning HTTP 202. The response explicitly says deletion is
-not complete. Other stages are not automatically run by this API; absent
-provider/storage/device adapters remain pending or blocked. If intake crashes
+When explicitly enabled in development/testing, request intake immediately
+executes and verifies the first local stage: disable local sign-in and revoke
+every local session. It records the stage receipt before returning HTTP 202.
+The response explicitly says deletion is not complete. Other stages are not
+automatically run by this API; absent provider/storage/device adapters remain
+pending or blocked. This is not a production account-deletion feature. If intake crashes
 after the auth-side revocation but before its ledger receipt, the stage may
 require operator recovery and the endpoint fails closed rather than claiming
 success.
