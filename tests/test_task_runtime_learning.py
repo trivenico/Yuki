@@ -107,5 +107,90 @@ class TaskRuntimeLearningTests(unittest.TestCase):
         self.assertEqual(completed.state, "succeeded")
 
 
+    def test_strategy_metadata_is_attributed_after_completion(self):
+        self.learning.set_consent(
+            "alice", local_learning=True, model_training=False, confirm=True,
+        )
+        task = self.runtime.enqueue(
+            actor_id="alice", idempotency_key="strategy-success",
+            name="coding-workflow", steps=self.steps,
+            learning_task_type="coding", learning_strategy_id="plan_first",
+        )
+        claimed = self.store.claim_next(worker_id="worker-a", owner_id="alice")
+        completed = self.runtime.complete(
+            actor_id="alice", task_id=task.task_id,
+            expected_version=claimed.version,
+            expected_lease_generation=claimed.lease_generation,
+            worker_id="worker-a", result={"ok": True}, learning_owner_id="alice",
+        )
+        self.assertEqual(completed.state, "succeeded")
+        recommendation = self.learning.strategy_recommendation(
+            "alice", task_type="coding", min_samples=2,
+        )
+        self.assertIsNone(recommendation)
+        # A second completed run supplies the minimum independent evidence.
+        task2 = self.runtime.enqueue(
+            actor_id="alice", idempotency_key="strategy-success-2",
+            name="coding-workflow", steps=self.steps,
+            learning_task_type="coding", learning_strategy_id="plan_first",
+        )
+        claimed2 = self.store.claim_next(worker_id="worker-a", owner_id="alice")
+        self.runtime.complete(
+            actor_id="alice", task_id=task2.task_id,
+            expected_version=claimed2.version,
+            expected_lease_generation=claimed2.lease_generation,
+            worker_id="worker-a", result={"ok": True}, learning_owner_id="alice",
+        )
+        recommendation = self.learning.strategy_recommendation(
+            "alice", task_type="coding", min_samples=2,
+        )
+        self.assertEqual(recommendation["strategy_id"], "plan_first")
+        self.assertEqual(recommendation["outcomes"]["success"], 2)
+
+    def test_strategy_metadata_is_validated_and_idempotency_bound(self):
+        with self.assertRaises(ValueError):
+            self.runtime.enqueue(
+                actor_id="alice", idempotency_key="bad-strategy",
+                name="workflow", steps=self.steps,
+                learning_task_type="coding",
+            )
+        task = self.runtime.enqueue(
+            actor_id="alice", idempotency_key="strategy-conflict",
+            name="workflow", steps=self.steps,
+            learning_task_type="coding", learning_strategy_id="plan_first",
+        )
+        from automation.workflow_store import WorkflowConflict
+        with self.assertRaises(WorkflowConflict):
+            self.runtime.enqueue(
+                actor_id="alice", idempotency_key="strategy-conflict",
+                name="workflow", steps=self.steps,
+                learning_task_type="coding", learning_strategy_id="direct_edit",
+            )
+
+    def test_strategy_outcomes_remain_owner_scoped(self):
+        self.learning.set_consent(
+            "alice", local_learning=True, model_training=False, confirm=True,
+        )
+        self.learning.set_consent(
+            "bob", local_learning=True, model_training=False, confirm=True,
+        )
+        task = self.runtime.enqueue(
+            actor_id="alice", idempotency_key="strategy-owner",
+            name="workflow", steps=self.steps,
+            learning_task_type="research", learning_strategy_id="cite_sources",
+        )
+        claimed = self.store.claim_next(worker_id="worker-a", owner_id="alice")
+        self.runtime.complete(
+            actor_id="alice", task_id=task.task_id,
+            expected_version=claimed.version,
+            expected_lease_generation=claimed.lease_generation,
+            worker_id="worker-a", result={"ok": True}, learning_owner_id="alice",
+        )
+        self.assertIsNone(self.learning.strategy_recommendation(
+            "bob", task_type="research", min_samples=2,
+        ))
+
+
+
 if __name__ == "__main__":
     unittest.main()
