@@ -39,6 +39,8 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             built = build_local_worker_runtime(Path(directory), FakeProvider())
             self.assertIs(built.supervisor.runtime, built.runtime)
+            self.assertIs(built.runtime.learning_service, built.learning_service)
+            self.assertTrue((Path(directory) / "learning").is_dir())
             self.assertEqual(built.supervisor.worker.owner_id_provider(), LOCAL_OPERATOR_ACTOR)
             self.assertEqual(built.operator_actor_id, LOCAL_OPERATOR_ACTOR)
             self.assertEqual(
