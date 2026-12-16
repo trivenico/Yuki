@@ -1,0 +1,152 @@
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+import sqlite3
+
+import pytest
+
+from providers.inference_challenge_store import (
+    InferenceChallengeError,
+    InferenceChallengeStore,
+)
+
+
+@pytest.fixture
+def store(tmp_path):
+    return InferenceChallengeStore(tmp_path / "challenges.sqlite3")
+
+
+def _issue(store, **overrides):
+    values = {
+        "server_id": "server-a",
+        "process_generation": "generation-7",
+        "candidate_id": "candidate-1",
+        "provider_id": "llama_cpp",
+        "model_id": "model-v2",
+        "manifest_digest": "a" * 64,
+        "artifact_digest": "b" * 64,
+        "ttl_seconds": 45,
+        "now": 1000,
+    }
+    values.update(overrides)
+    return store.issue(**values)
+
+
+def _consume(store, challenge, **overrides):
+    values = {
+        "nonce": challenge.nonce,
+        "server_id": challenge.server_id,
+        "process_generation": challenge.process_generation,
+        "candidate_id": challenge.candidate_id,
+        "provider_id": challenge.provider_id,
+        "model_id": challenge.model_id,
+        "manifest_digest": challenge.manifest_digest,
+        "artifact_digest": challenge.artifact_digest,
+        "now": 1010,
+    }
+    values.update(overrides)
+    return store.consume(**values)
+
+
+def test_issues_random_nonce_and_persists_only_hash(tmp_path, store):
+    challenge = _issue(store)
+    assert len(challenge.nonce) >= 40
+    with sqlite3.connect(tmp_path / "challenges.sqlite3") as db:
+        row = db.execute(
+            "SELECT nonce_hash FROM inference_challenges"
+        ).fetchone()
+    assert row[0] != challenge.nonce
+    assert len(row[0]) == 64
+    assert store.pending_count(now=1000) == 1
+
+
+def test_consumption_is_identity_bound_and_single_use(store):
+    challenge = _issue(store)
+    consumed = _consume(store, challenge)
+    assert consumed.nonce == challenge.nonce
+    assert store.pending_count(now=1010) == 0
+    with pytest.raises(InferenceChallengeError, match="already consumed"):
+        _consume(store, challenge)
+
+
+@pytest.mark.parametrize("field,value", [
+    ("server_id", "server-b"),
+    ("process_generation", "generation-8"),
+    ("candidate_id", "candidate-2"),
+    ("provider_id", "other-provider"),
+    ("model_id", "other-model"),
+    ("manifest_digest", "c" * 64),
+    ("artifact_digest", "d" * 64),
+])
+def test_rejects_identity_mismatch_without_consuming(store, field, value):
+    challenge = _issue(store)
+    with pytest.raises(InferenceChallengeError, match="identity"):
+        _consume(store, challenge, **{field: value})
+    _consume(store, challenge)
+
+
+def test_expired_challenge_cannot_be_consumed(store):
+    challenge = _issue(store, ttl_seconds=10)
+    with pytest.raises(InferenceChallengeError, match="expired"):
+        _consume(store, challenge, now=1011)
+
+
+def test_challenge_expires_at_exact_boundary_is_valid(store):
+    challenge = _issue(store, ttl_seconds=10)
+    _consume(store, challenge, now=1010)
+
+
+def test_pending_capacity_is_bounded(store):
+    store.max_pending = 1
+    _issue(store)
+    with pytest.raises(InferenceChallengeError, match="capacity"):
+        _issue(store)
+
+
+def test_expired_and_consumed_rows_are_pruned_on_issue(store):
+    first = _issue(store, ttl_seconds=1)
+    _consume(store, first, now=1001)
+    _issue(store, now=1002)
+    with sqlite3.connect(store.database_path) as db:
+        count = db.execute("SELECT COUNT(*) FROM inference_challenges").fetchone()[0]
+    assert count == 1
+
+
+def test_concurrent_consumers_have_exactly_one_winner(store):
+    challenge = _issue(store)
+
+    def attempt():
+        try:
+            _consume(store, challenge)
+            return "consumed"
+        except InferenceChallengeError:
+            return "rejected"
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        outcomes = list(pool.map(lambda _index: attempt(), range(8)))
+    assert outcomes.count("consumed") == 1
+    assert outcomes.count("rejected") == 7
+
+
+def test_reopened_store_preserves_single_use_state(tmp_path):
+    path = tmp_path / "durable.sqlite3"
+    first = InferenceChallengeStore(path)
+    challenge = _issue(first)
+    second = InferenceChallengeStore(path)
+    _consume(second, challenge)
+    with pytest.raises(InferenceChallengeError):
+        _consume(first, challenge)
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"ttl_seconds": True},
+    {"ttl_seconds": 0},
+    {"ttl_seconds": 301},
+    {"now": True},
+    {"manifest_digest": "A" * 64},
+    {"artifact_digest": "not-a-digest"},
+    {"process_generation": "../other-process"},
+])
+def test_rejects_invalid_challenge_inputs(store, kwargs):
+    with pytest.raises(ValueError):
+        _issue(store, **kwargs)
