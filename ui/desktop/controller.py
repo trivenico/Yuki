@@ -186,8 +186,6 @@ class DesktopCompanionController:
         import_memory_key: bool = False,
     ) -> dict:
         owner_id = self._require_live_session()
-        if self.account_backup_service is None:
-            raise RuntimeError("Account-erasure-aware restore service is not configured; restore is blocked.")
         destination_path = Path(destination).expanduser()
         if destination_path.is_symlink():
             raise ValueError("Restore destination must not be a symbolic link.")
@@ -203,6 +201,8 @@ class DesktopCompanionController:
                 or target in live_workspace.parents
             ):
                 raise ValueError("Restore destination must be separate from the active Yuki workspace.")
+        if self.account_backup_service is None:
+            raise RuntimeError("Account-erasure-aware restore service is not configured; restore is blocked.")
         keyring_module = None
         if import_memory_key:
             from ui.desktop.auth import load_os_keyring
