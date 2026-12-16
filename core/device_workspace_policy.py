@@ -26,6 +26,20 @@ def _is_reparse_or_link(path: Path) -> bool:
     return stat.S_ISLNK(metadata.st_mode) or bool(attributes & _REPARSE_POINT)
 
 
+def _has_link_component(path: Path) -> bool:
+    """Detect links/reparse points in every existing component of an absolute path."""
+    absolute = Path(os.path.abspath(path))
+    components = list(reversed((absolute, *absolute.parents)))
+    for component in components:
+        try:
+            if _is_reparse_or_link(component):
+                return True
+        except FileNotFoundError:
+            # A missing component will be rejected by the subsequent strict resolve.
+            continue
+    return False
+
+
 def resolve_selected_workspace_path(
     workspace_root: str | os.PathLike[str],
     relative_path: str | os.PathLike[str],
@@ -57,7 +71,7 @@ def resolve_selected_workspace_path(
     requested = PurePath(*parts)
     root_input = Path(workspace_root).expanduser()
     try:
-        if _is_reparse_or_link(root_input):
+        if _has_link_component(root_input):
             raise WorkspacePathDenied("workspace_root_link_not_allowed")
         root = root_input.resolve(strict=True)
         if not root.is_dir():
@@ -69,7 +83,7 @@ def resolve_selected_workspace_path(
         for candidate in allowed_roots:
             candidate_path = Path(candidate).expanduser()
             try:
-                if _is_reparse_or_link(candidate_path):
+                if _has_link_component(candidate_path):
                     continue
                 candidate_resolved = candidate_path.resolve(strict=True)
                 if root == candidate_resolved:
