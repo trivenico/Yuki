@@ -208,7 +208,8 @@ class AccountErasureLedger:
                 raise ErasureNotFound("erasure_request_not_found")
             stages = db.execute(
                 """SELECT stage_name, status, attempts, adapter_version, evidence_ref,
-                          reason_code, started_at, finished_at, updated_at
+                          reason_code, started_at, finished_at,
+                          lease_fence_evidence_ref, updated_at
                    FROM account_erasure_stages WHERE request_id=? ORDER BY ordinal""",
                 (request_id,),
             ).fetchall()
@@ -328,7 +329,8 @@ class AccountErasureLedger:
                        WHERE s.request_id=? AND s.stage_name=? AND r.owner_id=?""",
                     (request_id, stage_name, owner),
                 ).fetchone()
-                if (current is None or current["status"] != "running"
+                if (current is None or current["request_status"] == "completed"
+                        or current["status"] != "running"
                         or current["lease_token"] != row["lease_token"]
                         or current["lease_owner"] != row["lease_owner"]
                         or current["lease_expires_at"] is None
