@@ -44,7 +44,9 @@ The Python application remains the control plane:
 5. Native workers receive typed, bounded inputs and return typed results. They do not receive credentials or bypass authorization.
 6. Backend crashes/timeouts are isolated and reported; the Python runtime remains available.
 
-Suggested package boundaries (create only when a real implementation is ready):
+Current implementation: `core/compute/backend.py`, `core/compute/python_backend.py` and `tests/test_python_similarity_backend.py` provide a typed similarity-backend contract and a dependency-free CPU cosine-ranking baseline with finite-value, dimension, deterministic-order and total-work bounds. This is vector math only; it is not yet wired into Knowledge Core retrieval or any model provider.
+
+Suggested future package boundaries (create only when a real implementation is ready):
 - core/compute/: backend contracts, capability detection, resource budgets and dispatch.
 - core/compute/python/: deterministic CPU reference implementations.
 - core/compute/rust/: optional Rust extension adapters.
@@ -118,7 +120,7 @@ Do not use CUDA/Triton for ordinary API orchestration, SQLite access, small prom
 
 1. Reconcile and integrate the consent-aware learning work from PR #1595 with the canonical runtime; verify exact-head CI and account deletion boundaries.
 2. Add benchmark harnesses and task outcome contracts before changing retrieval or planning algorithms.
-3. Add a stable compute-backend protocol and CPU reference path.
+3. Extend and benchmark the existing stable compute-backend protocol and CPU reference path; wire it into retrieval only after authorization filtering and retrieval-quality tests are in place.
 4. Profile vector retrieval, ranking, parsing and inference workloads; select one native acceleration target based on evidence.
 5. Prototype JAX/Triton/CUDA/Mojo independently, with reproducible experiments and no production auto-promotion.
 6. Add Rust/C++ only for a specific measured bottleneck or isolation boundary.
