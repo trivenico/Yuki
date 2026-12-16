@@ -15,7 +15,7 @@ import stat
 from pathlib import Path
 from typing import Any
 
-from providers.model_manifest import ModelBundleManifest
+from providers.model_manifest import ModelBundleManifest, validate_model_manifest
 
 
 class ModelArtifactVerificationError(RuntimeError):
@@ -87,6 +87,25 @@ def verify_model_bundle(
         raise TypeError("manifest must be a validated ModelBundleManifest")
     if type(chunk_size) is not int or not 4096 <= chunk_size <= 16 * 1024 * 1024:
         raise ValueError("chunk_size must be between 4096 and 16777216 bytes")
+
+    # Dataclasses can be instantiated directly; revalidate their contents rather
+    # than trusting that callers used validate_model_manifest().
+    try:
+        canonical = validate_model_manifest({
+            "schema_version": manifest.schema_version,
+            "candidate_id": manifest.candidate_id,
+            "provider_id": manifest.provider_id,
+            "model_id": manifest.model_id,
+            "format": manifest.format,
+            "files": [
+                {"path": path, "size": size, "sha256": digest}
+                for path, size, digest in manifest.files
+            ],
+        })
+    except (TypeError, ValueError, AttributeError) as exc:
+        raise ModelArtifactVerificationError("manifest object failed validation") from exc
+    if canonical != manifest:
+        raise ModelArtifactVerificationError("manifest object is not canonical")
 
     root_path = Path(root).expanduser()
     try:
