@@ -2,6 +2,7 @@ import json
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -58,6 +59,13 @@ class DeviceAgentClientTests(unittest.TestCase):
         client = DeviceAgentClient("https://yuki.example", "x" * 32, sequence_path=self.sequence)
         with self.assertRaisesRegex(RuntimeError, "refusing unsafe reset"):
             client._next_sequence()
+
+    def test_sequence_disappearing_after_stat_fails_closed(self):
+        self.sequence.write_text("5", encoding="ascii")
+        client = DeviceAgentClient("https://yuki.example", "x" * 32, sequence_path=self.sequence)
+        with patch.object(Path, "read_text", side_effect=FileNotFoundError):
+            with self.assertRaisesRegex(RuntimeError, "refusing unsafe reset"):
+                client._next_sequence()
 
     def test_symlink_sequence_state_is_rejected(self):
         target = Path(self.tmp.name) / "target"
