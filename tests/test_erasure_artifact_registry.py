@@ -118,6 +118,21 @@ class ErasureArtifactRegistryTests(unittest.TestCase):
             owner_id="owner-a", request_id="erase-a", categories={"log"}
         )["verified"])
 
+    def test_unverified_inventory_and_deletion_receipts_are_rejected(self):
+        registry = ErasureArtifactRegistry(
+            Path(self.temp.name) / "reject.sqlite3",
+            work_fence_store=self.fence,
+            inventory_verifier=lambda *args: False,
+            deletion_receipt_verifier=lambda *args: False,
+            clock=lambda: 1000,
+        )
+        with self.assertRaisesRegex(ErasureArtifactError, "inventory_evidence_unverified"):
+            registry.register_destination(
+                owner_id="owner-a", request_id="erase-a",
+                destination_id="backup-2", category="backup",
+                inventory_complete=True, inventory_evidence="forged-scan",
+            )
+
     def test_writes_require_matching_owner_fence(self):
         self.fence.allowed.clear()
         with self.assertRaisesRegex(PermissionError, "matching_owner_work_fence_required"):
