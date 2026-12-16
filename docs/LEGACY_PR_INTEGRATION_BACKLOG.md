@@ -5,6 +5,13 @@
 
 This is a review of the currently visible open-PR backlog and selected older PR chains. GitHub search returns at most 100 results per query; this document records the major capability clusters reviewed, not a claim that every historical PR has been exhaustively code-reviewed.
 
+### Evidence verifier follow-up — 2026-12-16
+
+- Added `core/skill_proposal_evidence.py` and focused tests. It performs bounded, read-only SHA-256 verification for proposal artifacts and evidence files under a configured root; rejects traversal, symlink components, non-regular files and oversized files. It does not execute or attest to the truth of evidence.
+- Updated the focused cross-platform workflow to compile both governance modules and run both test files on Linux/Windows with Python 3.11/3.12.
+- An earlier workflow revision contained literal newline escape text in its YAML path filters and failed before creating jobs. Corrected the workflow and verified the file contents on the branch. Awaiting a fresh focused workflow run; no passing result is claimed.
+- Evidence staging must be immutable and OS-restricted in production; this helper is not a sandbox and does not fully defend against concurrent hostile filesystem mutation.
+
 ## Skill improvement governance addition — 2026-12-16
 
 - Added `core/skill_improvement_proposals.py`, a private SQLite ledger for owner-scoped, versioned skill improvement proposals. It stores exact base/proposed artifact digests, bounded rationale categories, evidence digests, author/reviewer identities and lifecycle state; no skill source or conversation/task content is stored.
