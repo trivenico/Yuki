@@ -15,6 +15,15 @@ on:
       - 'api/runtime.py'
       - 'tests/test_api_runtime.py'
       - 'docs/AGENT_MANIFEST_CATALOG.md'
+      - 'core/device_agent.py'
+      - 'core/device_agent_client.py'
+      - 'core/device_task_queue.py'
+      - 'tests/test_device_agent.py'
+      - 'tests/test_device_agent_api.py'
+      - 'tests/test_device_agent_client.py'
+      - 'tests/test_device_task_queue.py'
+      - 'yuki_cli.py'
+      - 'tests/test_yuki_cli.py'
       - '.github/workflows/host-worker-process-manager.yml'
   push:
     branches: [main, integration/host-worker-process-manager, integration/specialist-worker-deployment-composition]
@@ -59,3 +68,8 @@ jobs:
           python -m unittest discover -s tests -p 'test_specialist_worker_deployment.py' -v
           python -m unittest discover -s tests -p 'test_worker_supervisor_service.py' -v
           python -m unittest discover -s tests -p 'test_api_runtime.py' -v
+          python -m unittest discover -s tests -p 'test_device_agent.py' -v
+          python -m unittest discover -s tests -p 'test_device_agent_api.py' -v
+          python -m unittest discover -s tests -p 'test_device_agent_client.py' -v
+          python -m unittest discover -s tests -p 'test_device_task_queue.py' -v
+          python -m unittest discover -s tests -p 'test_yuki_cli.py' -v
