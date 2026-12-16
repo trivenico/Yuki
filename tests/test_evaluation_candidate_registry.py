@@ -87,6 +87,7 @@ class EvaluationCandidateRegistryTests(unittest.TestCase):
         )
         resolver = RegisteredCandidateAdapterResolver(
             self.registry, lambda candidate: adapter,
+            lambda candidate: True,
         )
         self.assertIs(resolver("owner-a", "candidate-v1"), adapter)
         mismatch = RegisteredCandidateAdapterResolver(
@@ -95,6 +96,7 @@ class EvaluationCandidateRegistryTests(unittest.TestCase):
                 "cloud-provider", candidate.model_id,
                 lambda prompt, *, timeout_seconds: "wrong",
             ),
+            lambda candidate: True,
         )
         with self.assertRaisesRegex(ValueError, "identity"):
             mismatch("owner-a", "candidate-v1")
@@ -125,6 +127,16 @@ class EvaluationCandidateRegistryTests(unittest.TestCase):
         self.assertEqual(run.candidate_id, "candidate-v1")
         self.assertEqual(run.report["passed_count"], 1)
 
+    def test_adapter_resolver_fails_closed_when_artifact_is_not_verified(self):
+        self._register()
+        resolver = RegisteredCandidateAdapterResolver(
+            self.registry,
+            lambda candidate: self.fail("adapter must not be constructed"),
+            lambda candidate: False,
+        )
+        with self.assertRaisesRegex(RuntimeError, "artifact verification"):
+            resolver("owner-a", "candidate-v1")
+
     def test_adapter_resolver_cannot_use_revoked_or_other_owner_candidate(self):
         self._register()
         resolver = RegisteredCandidateAdapterResolver(
@@ -133,6 +145,7 @@ class EvaluationCandidateRegistryTests(unittest.TestCase):
                 candidate.provider_id, candidate.model_id,
                 lambda prompt, *, timeout_seconds: "ok",
             ),
+            lambda candidate: True,
         )
         with self.assertRaises(KeyError):
             resolver("owner-b", "candidate-v1")
