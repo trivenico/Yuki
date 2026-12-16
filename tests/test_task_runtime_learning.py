@@ -206,6 +206,24 @@ class TaskRuntimeLearningTests(unittest.TestCase):
                 actor_id="alice", task_id=task.task_id, rating=5,
             )
 
+    def test_feedback_owner_binding_is_enforced_even_for_authorized_other_actor(self):
+        task, claimed = self._enqueue_and_claim("feedback-owner-binding")
+        self.runtime.complete(
+            actor_id="alice", task_id=task.task_id,
+            expected_version=claimed.version,
+            expected_lease_generation=claimed.lease_generation,
+            worker_id="worker-a", result={"ok": True}, learning_owner_id="alice",
+        )
+        permissive_runtime = TaskRuntime(
+            self.store,
+            authorize=lambda actor, action, resource: actor in {"alice", "bob"} and action == "task:feedback",
+            learning_service=self.learning,
+        )
+        with self.assertRaises(KeyError):
+            permissive_runtime.submit_feedback(
+                actor_id="bob", task_id=task.task_id, rating=5,
+            )
+
     def test_feedback_requires_owner_and_terminal_task(self):
         task, claimed = self._enqueue_and_claim("feedback-running")
         with self.assertRaises(WorkflowTransitionError):
