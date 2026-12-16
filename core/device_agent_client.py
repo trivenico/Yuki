@@ -159,6 +159,15 @@ def _exclusive_file_lock(path: Path):
     if hasattr(os, "O_NOFOLLOW"):
         flags |= os.O_NOFOLLOW
     descriptor = os.open(path, flags, 0o600)
+    metadata = os.fstat(descriptor)
+    if not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1:
+        os.close(descriptor)
+        raise RuntimeError("device sequence lock is not a private regular file")
+    if hasattr(os, "fchmod"):
+        try:
+            os.fchmod(descriptor, 0o600)
+        except OSError:
+            pass
     handle = os.fdopen(descriptor, "r+b", buffering=0)
     locked = False
     try:
