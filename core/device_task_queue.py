@@ -216,8 +216,8 @@ class DeviceTaskQueue:
             if device is None:
                 raise PermissionError("invalid_device_credential")
             db.execute("""
-                UPDATE device_tasks SET status='queued',leased_device_id=NULL,lease_expires_at=NULL,
-                    lease_token_hash=NULL,updated_at=?
+                UPDATE device_tasks SET status='failed',error_code='lease_outcome_unknown',
+                    leased_device_id=NULL,lease_expires_at=NULL,lease_token_hash=NULL,updated_at=?
                 WHERE status='running' AND lease_expires_at<=? AND leased_device_id=?
             """, (stamp, stamp, device.device_id))
             rows = db.execute("""
