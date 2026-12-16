@@ -279,7 +279,7 @@ class SQLiteOAuthCredentialVault:
         now = int(self._clock())
         expected_digest = self._refresh_digest(old_refresh)
         with self._owner_work_write_guard(owner):
-        with self._connect() as db:
+            with self._connect() as db:
                 db.execute("BEGIN IMMEDIATE")
                 try:
                     assert_owner_not_erasing(db, owner)
