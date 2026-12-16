@@ -365,7 +365,7 @@ class BuiltInAuthService:
             raise ValueError("limit_must_be_between_1_and_1000")
         if after_user_id is not None and (
             not isinstance(after_user_id, str) or not after_user_id
-            or len(after_user_id) > 256 or "\\x00" in after_user_id
+            or len(after_user_id) > 256 or "\x00" in after_user_id
         ):
             raise ValueError("after_user_id_invalid")
         with self._connect() as db:
