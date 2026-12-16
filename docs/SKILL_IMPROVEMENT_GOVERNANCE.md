@@ -50,6 +50,27 @@ be marked `rolled_back` with a rollback evidence digest.
 - Versions are unique per owner and skill.
 - Every mutation uses a SQLite transaction and private database path.
 
+## Session-authenticated proposal operations
+
+`AuthorizedSkillProposalService` is the trusted service facade over the raw
+metadata ledger. It resolves a live session through `BuiltInAuthService` for
+each operation and derives submission owner/author identities from that
+session. Caller-supplied owner or author identity fields are rejected.
+
+- Owners can list, read and inspect events only in their own namespace.
+- Review, rollback and operator preflight require the authenticated
+  `workflow:approve` permission (admin/operator roles in the current auth
+  policy).
+- Reviewer and rollback actor IDs are taken from the resolved session, never
+  from request payloads.
+- Independent reviewer separation is enforced both by the facade and ledger.
+- A revoked, expired, disabled-user or malformed session is rejected.
+
+The raw SQLite ledger remains an internal primitive, not an API. Any future
+HTTP/CLI adapter must resolve the bearer/session credential first and call
+this facade; it must never expose raw store mutation methods. The facade does
+not itself create an HTTP endpoint or change the skill registry.
+
 ## Digest-bound promotion preflight
 
 `SkillProposalPromotionGate` is a read-only preflight for an independently
