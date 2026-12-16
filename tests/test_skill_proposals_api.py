@@ -147,7 +147,7 @@ class AuthenticatedSkillProposalAPITests(unittest.TestCase):
             "POST",
             f"/v1/skill-proposals/owners/{self.user.user_id}/{proposal['proposal_id']}/rollback",
             token=self.admin_session.token,
-            body={"rollback_evidence_sha256": "5" * 64},
+            raw=b"rollback is disabled until registry revocation is implemented",
         )
         self.assertEqual(rollback[0]["status"], 409)
         self.assertEqual(
