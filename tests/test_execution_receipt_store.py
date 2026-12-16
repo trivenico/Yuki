@@ -15,7 +15,7 @@ class ExecutionReceiptStoreTests(unittest.TestCase):
         self.database = str(Path(self.temp.name) / "receipts.sqlite3")
         self.store = ExecutionReceiptStore(
             self.database,
-            trusted_runner_keys={"runner-key": b"\\x01" * 32},
+            trusted_runner_keys={"runner-key": bytes([1]) * 32},
         )
 
     def issue(self, **overrides):
