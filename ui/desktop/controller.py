@@ -4,7 +4,7 @@ from __future__ import annotations
 import uuid
 from pathlib import Path
 
-from ui.desktop.backup import create_encrypted_backup, restore_encrypted_backup
+from core.account_backup_service import AccountBackupService
 from core.portable_paths import desktop_data_root
 from ui.desktop.migration import migrate_data, preview_migration
 
@@ -22,6 +22,7 @@ class DesktopCompanionController:
         identity: AuthenticatedDesktopIdentity,
         sessions: DesktopSessionManager,
         *, workspace_path: Path | None = None, worker_supervisor=None,
+        account_backup_service: AccountBackupService | None = None,
     ) -> None:
         if not isinstance(application, CompanionApplicationService):
             raise TypeError("application must be a CompanionApplicationService.")
@@ -35,6 +36,9 @@ class DesktopCompanionController:
         self.application = application
         self.identity = identity
         self.sessions = sessions
+        if account_backup_service is not None and not isinstance(account_backup_service, AccountBackupService):
+            raise TypeError("account_backup_service must be an AccountBackupService.")
+        self.account_backup_service = account_backup_service
         if worker_supervisor is not None and not callable(
             getattr(worker_supervisor, "run_cycle", None)
         ):
@@ -156,7 +160,9 @@ class DesktopCompanionController:
     def create_backup(
         self, destination: Path, passphrase: str, *, include_memory_key: bool = False,
     ) -> dict:
-        self._require_live_session()
+        owner_id = self._require_live_session()
+        if self.account_backup_service is None:
+            raise RuntimeError("Account-erasure-aware backup service is not configured; backup is blocked.")
         additional_roots = {}
         if self.workspace_path is not None:
             if self.workspace_path.exists() or self.workspace_path.is_symlink():
@@ -169,9 +175,9 @@ class DesktopCompanionController:
             if memory_file.exists() or memory_file.is_symlink():
                 profile_id = load_or_create_profile_id(profile_root)
                 memory_key_export = self.application.memory.export_key_for_encrypted_backup(profile_id)
-        return create_encrypted_backup(
+        return self.account_backup_service.create_backup(
             desktop_data_root(), Path(destination), passphrase,
-            additional_roots=additional_roots,
+            owner_id=owner_id, additional_roots=additional_roots,
             memory_key_export=memory_key_export,
         )
 
@@ -179,7 +185,9 @@ class DesktopCompanionController:
         self, backup: Path, destination: Path, passphrase: str, *,
         import_memory_key: bool = False,
     ) -> dict:
-        self._require_live_session()
+        owner_id = self._require_live_session()
+        if self.account_backup_service is None:
+            raise RuntimeError("Account-erasure-aware restore service is not configured; restore is blocked.")
         destination_path = Path(destination).expanduser()
         if destination_path.is_symlink():
             raise ValueError("Restore destination must not be a symbolic link.")
@@ -199,8 +207,9 @@ class DesktopCompanionController:
         if import_memory_key:
             from ui.desktop.auth import load_os_keyring
             keyring_module = load_os_keyring()
-        return restore_encrypted_backup(
+        return self.account_backup_service.restore_backup(
             Path(backup), target, passphrase,
+            owner_id=owner_id,
             keyring_module=keyring_module,
             import_memory_key=import_memory_key,
         )
