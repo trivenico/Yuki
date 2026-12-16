@@ -220,6 +220,32 @@ class AccountErasureLedger:
         result["stages"] = [dict(stage) for stage in stages]
         return result
 
+    @contextmanager
+    def owner_data_access_guard(self, *, owner_id: str):
+        """Serialize account backup/restore with erasure request creation.
+
+        The immediate SQLite write transaction is held for the bounded local
+        snapshot/publication operation. create_request uses the same database
+        write lock, so an erasure request cannot race past a backup/restore
+        that already passed its tombstone check.
+        """
+        owner = self._owner(owner_id)
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT 1 FROM account_erasure_requests WHERE owner_id=? LIMIT 1",
+                (owner,),
+            ).fetchone()
+            if row is not None:
+                db.rollback()
+                raise ErasureConflict("owner_erasure_tombstone_blocks_data_access")
+            try:
+                yield
+                db.commit()
+            except Exception:
+                db.rollback()
+                raise
+
     def is_owner_erasure_tombstoned(self, *, owner_id: str) -> bool:
         """Return true permanently once an owner has an erasure request.
 
