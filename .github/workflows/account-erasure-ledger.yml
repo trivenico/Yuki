@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - "core/account_backup_service.py"
+      - "core/account_erasure_ledger.py"
       - "ui/desktop/backup.py"
       - "tests/test_account_backup_service.py"
       - "tests/test_desktop_backup.py"
@@ -39,6 +40,7 @@ on:
       - "tests/test_knowledge_sqlite_repository.py"
       - "tests/test_knowledge_retrieval_repository.py"
       - "tests/test_oauth_connection_registry.py"
+      - "ui/desktop/BACKUP.md"
       - "docs/ACCOUNT_ERASURE_LIFECYCLE.md"
       - "docs/LEARNING_LIFECYCLE.md"
       - "docs/OAUTH_OWNER_ERASURE.md"
@@ -111,7 +113,7 @@ jobs:
           python -m unittest discover -s tests -p "test_account_erasure_ledger.py" -v
           python -m unittest discover -s tests -p "test_account_backup_service.py" -v
           python -m unittest discover -s tests -p "test_desktop_backup.py" -v
-          python -m unittest discover -s tests -p "test_desktop_backup.py" -v
+          python -m unittest discover -s tests -p "test_desktop_controller.py" -v
           python -m unittest discover -s tests -p "test_account_erasure_coordinator.py" -v
           python -m unittest discover -s tests -p "test_device_pairing_erasure.py" -v
           python -m unittest discover -s tests -p "test_erasure_artifact_registry.py" -v
