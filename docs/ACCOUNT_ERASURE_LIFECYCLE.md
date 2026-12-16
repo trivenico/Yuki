@@ -79,3 +79,33 @@ The coordinator does not expose an HTTP endpoint, accept a worker identity from 
 - Backup expiry and restore-time tombstone replay are demonstrated operationally.
 - The final receipt contains no secrets or user content and lists any policy-retained artifacts.
 - The feature stays disabled until exact-head CI, cross-platform tests and independent review pass.
+
+
+## Authenticated request intake API
+
+The ASGI runtime can mount `AuthenticatedAccountErasureAPI` when supplied
+with the canonical `AccountErasureLedger`. The web launcher creates that
+ledger in its private workspace and composes these owner-authenticated routes:
+
+- `POST /v1/account/erasure` requires an authenticated session, exactly
+  `confirm: true` and an idempotency key. The owner and actor are derived
+  exclusively from the authenticated session; request-supplied owner IDs are
+  rejected.
+- `GET /v1/account/erasure/status` returns only the authenticated owner's
+  bounded request summaries and tombstone state.
+
+Request intake immediately executes and verifies the first local stage:
+disable local sign-in and revoke every local session. It records the stage
+receipt before returning HTTP 202. The response explicitly says deletion is
+not complete. Other stages are not automatically run by this API; absent
+provider/storage/device adapters remain pending or blocked. If intake crashes
+after the auth-side revocation but before its ledger receipt, the stage may
+require operator recovery and the endpoint fails closed rather than claiming
+success.
+
+The web launcher ledger is the authority for that deployment workspace. This
+does not yet make the Windows desktop's separate local authentication database
+or local backup UI cloud-backed. Desktop account erasure/backup remains blocked
+until a separately authenticated cloud session and control-plane client are
+composed; never point the desktop at a second local ledger and treat it as the
+cloud account's source of truth.
