@@ -1,6 +1,6 @@
 # Paired-device capability grants
 
-**Status:** isolated persistence foundation; not enabled for task execution.
+**Status:** authenticated owner management API composed; execution remains disabled by an empty reviewed allowlist.
 
 `DeviceCapabilityGrantStore` records a single exact capability for one active
 paired device, under one owner, with an explicit expiry and append-only audit
@@ -29,5 +29,6 @@ device revocation.
 
 Do **not** pass `store.is_authorized` to `DeviceTaskQueue` or expose a grant
 API until every capability maps to a reviewed, versioned task manifest and a
-restricted Windows executor. The current launcher must keep the queue's
-deny-by-default authorizer. The heartbeat agent is not a task executor.
+restricted Windows executor. The current launcher composes the grant store as the queue authorizer but keeps
+its allowlist empty; therefore the effective policy remains deny-by-default.
+The heartbeat agent is not a task executor.
