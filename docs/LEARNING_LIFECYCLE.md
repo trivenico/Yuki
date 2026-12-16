@@ -173,3 +173,18 @@ session authentication or device pairing: enrolled Windows devices remain
 separate device principals, not additional human accounts. Deployments that
 intentionally need multiple human accounts must use a separately reviewed
 composition, not this private launcher.
+
+
+## Opt-in hosted reconciliation lifecycle
+
+The private local launcher can compose the bounded learning worker only when
+`YUKI_ENABLE_LOCAL_LEARNING_RECONCILIATION=true` is explicitly set. Enabling it
+requires exactly one active owner and a configured local-learning consent grant.
+The owner source rechecks the one-owner invariant and consent before every batch;
+the worker and TaskRuntime each apply their own owner authorization. The worker
+is started only from ASGI lifespan startup and is closed through the application
+resource lifecycle at shutdown. Startup failures are reported without exposing
+exception details and trigger resource cleanup. The default remains disabled;
+strict/production security mode does not compose this local-learning supervisor.
+The supervisor is process-local, so do not run multiple web workers with it
+until durable cross-process leader coordination is implemented.
