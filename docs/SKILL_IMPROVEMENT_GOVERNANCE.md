@@ -50,6 +50,32 @@ be marked `rolled_back` with a rollback evidence digest.
 - Versions are unique per owner and skill.
 - Every mutation uses a SQLite transaction and private database path.
 
+## Authenticated HTTP surface
+
+The canonical API runtime can compose `AuthenticatedSkillProposalAPI` around
+the conversation application. The launcher persists the proposal ledger at
+`skill-proposals.sqlite3` in Yuki's private workspace and injects the
+session-authenticated service.
+
+Routes:
+
+- `POST /v1/skill-proposals` — submit metadata-only proposal; author/owner are
+  derived from the live session.
+- `GET /v1/skill-proposals` — list the caller's proposals (bounded limit).
+- `GET /v1/skill-proposals/{proposal_id}` — read an own proposal.
+- `GET /v1/skill-proposals/{proposal_id}/events` — read own audit events.
+- `POST /v1/skill-proposals/owners/{owner_id}/{proposal_id}/review` — requires
+  `workflow:approve`; reviewer identity is session-derived.
+- `POST /v1/skill-proposals/owners/{owner_id}/{proposal_id}/rollback` — requires
+  `workflow:approve`; actor identity is session-derived.
+
+Requests use bounded JSON bodies, reject duplicate keys and non-finite JSON
+constants, and return no-store/nosniff responses. The API exposes proposal
+metadata only; it does not accept source code, artifact paths, or execute
+candidate code. The operator preflight remains a trusted service operation,
+not a public endpoint. Production central-security and deployment review are
+still required before public exposure.
+
 ## Session-authenticated proposal operations
 
 `AuthorizedSkillProposalService` is the trusted service facade over the raw
