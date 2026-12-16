@@ -326,7 +326,9 @@ class ConversationRuntimeTests(unittest.TestCase):
             self.assertEqual(runtime.start_specialist_workers()["status"], "running")
             self.assertEqual(adapter.started, ["research-worker"])
             self.assertEqual(runtime.stop_specialist_workers()["status"], "stopped")
+            self.assertEqual(runtime.start_specialist_workers()["status"], "running")
             runtime.close()
+            self.assertEqual(adapter.started, ["research-worker", "research-worker"])
 
     def test_runtime_rejects_specialist_deployment_without_matching_control_plane(self):
         with tempfile.TemporaryDirectory() as directory:
