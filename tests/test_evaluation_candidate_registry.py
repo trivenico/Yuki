@@ -114,6 +114,7 @@ class EvaluationCandidateRegistryTests(unittest.TestCase):
         )
         resolver = RegisteredCandidateAdapterResolver(
             self.registry, lambda candidate: adapter,
+            lambda candidate: True,
         )
         store = EvaluationRunStore(Path(self.temp.name) / "runs.sqlite3")
         service = EvaluationService(benchmark_registry, store, resolver)
