@@ -368,9 +368,13 @@ class AccountErasureLedger:
                        adapter_version=?, evidence_ref=?, finished_at=?, updated_at=?,
                        lease_owner=NULL, lease_token=NULL, lease_expires_at=NULL
                        WHERE request_id=? AND stage_name=? AND status='running'
-                         AND lease_owner=? AND lease_token=? AND lease_expires_at>?""",
+                         AND lease_owner=? AND lease_token=? AND lease_expires_at>?
+                         AND EXISTS (
+                             SELECT 1 FROM account_erasure_requests r
+                             WHERE r.request_id=account_erasure_stages.request_id AND r.owner_id=?
+                         )""",
                     (version, evidence, _utcnow(), _utcnow(), request_id, stage_name,
-                     worker, token, now),
+                     worker, token, now, owner),
                 )
                 if cursor.rowcount != 1:
                     raise ErasureConflict("stage_lease_not_owned_or_expired")
@@ -411,8 +415,12 @@ class AccountErasureLedger:
                        finished_at=?, updated_at=?, lease_owner=NULL, lease_token=NULL,
                        lease_expires_at=NULL
                        WHERE request_id=? AND stage_name=? AND status='running'
-                         AND lease_owner=? AND lease_token=?""",
-                    (status, reason, _utcnow(), _utcnow(), request_id, stage_name, worker, token),
+                         AND lease_owner=? AND lease_token=?
+                         AND EXISTS (
+                             SELECT 1 FROM account_erasure_requests r
+                             WHERE r.request_id=account_erasure_stages.request_id AND r.owner_id=?
+                         )""",
+                    (status, reason, _utcnow(), _utcnow(), request_id, stage_name, worker, token, owner),
                 )
                 if cursor.rowcount != 1:
                     raise ErasureConflict("stage_lease_not_owned")
