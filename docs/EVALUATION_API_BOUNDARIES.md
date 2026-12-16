@@ -43,7 +43,14 @@ candidate-governance, semantic-evaluation, or model-promotion system.
   `docs/LOCAL_INFERENCE_ARTIFACT_ATTESTATION.md` for the required trust,
   nonce, signature, lifecycle, and fail-closed contract. Until that is
   implemented and composed, local inference candidate evaluation must remain
-  disabled where loaded-artifact identity cannot be established. Adapter
+  disabled where loaded-artifact identity cannot be established. Yuki now has
+  a stateless Ed25519 challenge-response verifier in
+  `providers.inference_attestation.verify_inference_attestation`; it checks
+  signed claims against expected nonce, server/process generation, candidate,
+  model and artifact identities plus a short validity window. It does not
+  issue or consume nonces, supervise the server, measure loaded objects, or
+  invalidate attestations after lifecycle events. Those responsibilities
+  remain deployment controls and must be implemented before evaluation is enabled. Adapter
   construction must additionally enforce provider authorization, availability,
   classification policy, and transport-level deadlines.
 - Candidate registration is currently a trusted server/operator action; no
@@ -79,13 +86,14 @@ candidate-governance, semantic-evaluation, or model-promotion system.
 
 1. Bind registry ownership to the deployment's authenticated owner/workspace
    policy and restrict candidate registration to trusted operator workflows.
-2. Implement and compose the local inference attestation contract in
-   `docs/LOCAL_INFERENCE_ARTIFACT_ATTESTATION.md`: trusted server supervision, authenticated loaded-object attestation,
-   nonce/replay protection, lifecycle invalidation, and a fail-closed
-   evaluation gate. Canonical multi-file manifest validation and local file
-   verification now exist as foundations, but do not prove loaded-weight
-   identity. The current HTTP client adapters cannot prove loaded weight
-   identity by themselves.
+2. Complete and compose the local inference attestation contract in
+   `docs/LOCAL_INFERENCE_ARTIFACT_ATTESTATION.md`: trusted server supervision,
+   loader-bound loaded-object measurement, durable single-use nonce issuance
+   and consumption, lifecycle invalidation, and a fail-closed evaluation gate.
+   Canonical multi-file manifest validation, local file verification, pinned
+   manifest signatures and a stateless challenge-response signature verifier
+   now exist as foundations, but none independently proves which weights the
+   HTTP inference server actually loaded.
 3. Add independently reviewed benchmark suites with dataset provenance,
    licensing, train/validation/test separation, leakage controls, semantic
    grading protocols, safety cases, and human-reviewed adjudication.
