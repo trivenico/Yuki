@@ -247,7 +247,12 @@ class OwnerMemoryService:
             raise PermissionError("owner_memory_erasure_requires_active_work_fence")
 
         # Revoke model-context use before touching stored material.
-        self.consent.set_enabled(owner, False)
+        delete_consent = getattr(self.consent, "delete_owner", None)
+        if callable(delete_consent):
+            delete_consent(owner)
+        else:
+            # Compatibility for injected consent stores without an erasure API.
+            self.consent.set_enabled(owner, False)
 
         key = hashlib.sha256(owner.encode("utf-8")).hexdigest()
         namespace = self.root / key
