@@ -283,6 +283,27 @@ class OAuthErasureServiceTests(unittest.TestCase):
             self.assertEqual(stage["status"], "completed")
             self.assertEqual(stage["adapter_version"], "oauth-credential-erasure-v1")
 
+    def test_durable_work_fence_blocks_oauth_writes_before_local_tombstones(self):
+        service = self._service(self._revoker)
+        self._fence()
+
+        with self.assertRaisesRegex(PermissionError, "oauth_owner_work_fenced"):
+            self.registry.register(
+                owner_id=self.owner, provider_id="provider-a", account_id="new-metadata",
+                scopes=("profile:read",),
+            )
+        with self.assertRaisesRegex(PermissionError, "oauth_owner_work_fenced"):
+            self.vault.store(
+                owner_id=self.owner, provider_id="provider-a", account_id="new-token",
+                access_token="new.access.token", refresh_token=None,
+                expires_at=2000, scopes=("profile:read",),
+            )
+
+        # The shared work fence protects the crash window before the two
+        # independent SQLite stores have each persisted their own tombstone.
+        self.assertIsNone(self.registry.owner_erasure_state(owner_id=self.owner))
+        self.assertIsNone(self.vault.owner_erasure_state(owner_id=self.owner))
+
     def test_owner_erasure_tombstones_block_reconnection_and_new_tokens(self):
         self._store_account()
         self._fence()
