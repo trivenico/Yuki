@@ -31,6 +31,15 @@ class MaintenanceLeaseTests(unittest.TestCase):
             self.assertFalse(store.release(old))
             self.assertTrue(store.is_current(new, now=112))
 
+    def test_same_holder_reacquisition_after_expiry_advances_fencing_generation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = SQLiteMaintenanceLeaseStore(str(Path(directory) / "leases.sqlite3"))
+            old = store.try_acquire("learning", "same-process", ttl_seconds=10, now=100)
+            new = store.try_acquire("learning", "same-process", ttl_seconds=10, now=111)
+            self.assertEqual(new.generation, old.generation + 1)
+            self.assertFalse(store.is_current(old, now=112))
+            self.assertTrue(store.is_current(new, now=112))
+
     def test_renewal_requires_current_unexpired_generation(self):
         with tempfile.TemporaryDirectory() as directory:
             store = SQLiteMaintenanceLeaseStore(str(Path(directory) / "leases.sqlite3"))
