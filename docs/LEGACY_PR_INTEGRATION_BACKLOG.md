@@ -1001,3 +1001,50 @@ Restored automation/evolution_manager.py, tests/test_evolution_manager.py and do
 - The roadmap explicitly treats ASI as a long-term research ambition, not a current capability claim. Scores cannot automatically promote models or expand autonomy.
 - This port intentionally excludes the separate provider-routing, learning/erasure, evaluation registry, and inference-attestation work from #1589; those need independent selective review and their own tests.
 - PR #1593 is draft; exact-head CI and independent review remain required. No local test execution has been performed in this environment.
+
+## Live PR reconciliation sweep — 2026-12-16
+
+This update is a metadata and dependency review of the currently surfaced recent PRs (approximately #1501–#1600), not a claim that every branch has been source-audited or validated. Recheck each head and exact-head CI before integration.
+
+### Privacy and account lifecycle
+
+| PR | Current purpose | Integration guidance |
+|---|---|---|
+| #1597 | Owner-scoped conversation deletion | Keep separate from account-wide orchestration until exact-head CI passes; conversation deletion is one ordered stage. |
+| #1598 | Durable account-erasure ledger and seven implemented stages | Current head observed: `40028927605c723757cd94660ecf3b1f377888d1`; draft, unmerged, mergeable. Seven coordinator stages cover local sessions, work fence, conversations, memory, learning, Knowledge Core and guarded OAuth erasure. Device credentials, independent encryption-key destruction, exports, logs, backups/replicas, final verification and public request/status API remain outstanding. |
+| #1599 | Fenced owner-memory erasure primitive | Selectively recovered into #1598; do not merge a duplicate implementation without comparing exact commits and tests. |
+| #1600 | Owner-scoped local OAuth erasure adapters | Selectively recovered into #1598; remote revocation remains host-adapter-dependent and ambiguous outcomes must not delete local tokens. |
+| #1595 | Consent-gated preference and outcome learning | Learning primitives selectively recovered into #1598. Preserve separate local-learning/model-training consent, owner lifecycle locks and tombstones. No online weight training. |
+
+The #1598 coordinator is not composed into the hosted or desktop runtime, has no public deletion endpoint, and is not a complete account-erasure workflow. Its dedicated Windows/Linux × Python 3.10–3.12 matrix and repository workflows must pass on the exact head. Do not treat queued or pending jobs as green.
+
+### Intelligence, routing and skills
+
+- **#1593** is the clean-base evidence-based intelligence status and unscored benchmark catalog. It is read-only and makes no AGI/ASI claim. Its roadmap defines Python as canonical orchestration, TypeScript as client/UI, Rust/C++ for measured native needs, CUDA/Triton for profiled GPU kernels, JAX for isolated research, and Mojo/MAX as optional pending maturity and reproducible evidence.
+- **#1594** adds classified consent-aware hybrid routing. Reconcile it with the existing local-first provider factory and task data-classification rules; do not introduce silent cloud fallback.
+- **#1592** restores trusted built-in skill approval dispatch. Keep third-party Python skills quarantined until OS-level isolation and independent sandbox validation exist.
+- **#1590/#1588** are Knowledge Core workspace-resolution branches. Reconcile one active membership and authenticated workspace resolution with the Knowledge Core authorization and erasure paths before enabling retrieval in default model context.
+- **#1591** is the conservative production release evidence gate. Its evidence must be tied to exact release commits and accepted operational checks, not module counts or open PRs.
+
+### Specialist and task-runtime dependency chain
+
+The recent open stack contains overlapping branches, so merge or port bottom-up and only once:
+
+- **#1534 → #1535 → #1536 → #1537**: approved specialist activation, health/supervision, host process manager, deployment composition.
+- **#1538 → #1539 → #1540 → #1541 → #1542 → #1543 → #1544 → #1545 → #1546 → #1547 → #1548 → #1549 → #1550**: bounded results, manifest-scoped authority, read-tool authorization, audit, operations and fleet controls. Verify actual base ancestry; several PRs are not a single linear merge queue.
+- **#1551–#1555**: manifest-authorized read tools, specialist audit ledger/API/UI, and hosted specialist control plane.
+- **#1556–#1564**: digest-bound sandbox evidence, bounded JSON, activation and manifest governance. Keep sandbox disabled until independently verified OS isolation, resource/network/filesystem controls and escape tests.
+- **#1569–#1585**: authenticated event inbox, provider health, canonical launcher, desktop shared task runtime, bounded specialist results, approved-worker integration and approval-bound sandbox execution.
+
+Do not merge duplicate/closed side branches such as #1572 or #1576. Check whether a capability already exists on the active integration base before transplanting code; preserve exact-task approvals, owner binding, claim-time lease fencing, bounded outputs, audit and unknown-outcome semantics.
+
+### Polyglot and everyday adaptation decisions
+
+The roadmap in this PR explicitly rejects language proliferation as a goal. Python remains the only required runtime until measurements justify another one. Cross-language boundaries must use versioned typed contracts, bounded payloads, deadlines, cancellation, backpressure, trace IDs and reproducible builds. Native modules never become authorization authorities.
+
+Everyday adaptation should use consented owner-scoped memories, explicit corrections, verified task outcomes, retrieval/ranking and reversible strategy configuration. This improves personalization without requiring continuous foundation-model training; it does not make frozen models acquire general knowledge or guarantee AGI/ASI. Any future fine-tuning belongs in a separate offline, consented, reproducible, reviewed pipeline with held-out evaluation and rollback.
+
+### Current release decision
+
+Yuki remains **NOT READY for production**. The immediate usable-MVP target is still Gate A: one provider end-to-end, shared CLI/desktop service layer, fresh-install acceptance, durable task recovery, backup/restore, and exact-head cross-platform CI. Gate B sandbox/security and Gate C always-available companion work remain separate milestones. No production date or AGI/ASI status is inferred from this PR inventory.
+
