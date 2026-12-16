@@ -191,7 +191,7 @@ class TaskRuntime:
 
     def _record_experience(
         self, actor: str, outcome: str, *, task_type: str | None = None,
-        strategy_id: str | None = None,
+        strategy_id: str | None = None, source_event_id: str | None = None,
     ) -> None:
         """Record bounded, content-free signals after the durable transition commits."""
         if self.learning_service is None:
@@ -200,9 +200,12 @@ class TaskRuntime:
             if task_type is not None and strategy_id is not None:
                 self.learning_service.record_strategy_outcome(
                     actor, task_type=task_type, strategy_id=strategy_id, outcome=outcome,
+                    source_event_id=source_event_id,
                 )
             else:
-                self.learning_service.record_task_outcome(actor, outcome)
+                self.learning_service.record_task_outcome(
+                    actor, outcome, source_event_id=source_event_id,
+                )
         except Exception:
             # Learning is an optional side effect; it must never reverse or
             # misreport an already committed task state transition.
@@ -375,6 +378,7 @@ class TaskRuntime:
             try:
                 recorded = self.learning_service.record_user_feedback(
                     actor, task_type=task_type, outcome=outcome, rating=rating,
+                    source_event_id=f"{task_id}:feedback:{event.sequence}",
                 ) is True
             except Exception:
                 # The immutable task event remains the source of truth. A
@@ -710,7 +714,10 @@ class TaskRuntime:
         )
         if learning_owner is not None:
             task_type, strategy_id = self._learning_context(run)
-            self._record_experience(learning_owner, "success", task_type=task_type, strategy_id=strategy_id)
+            self._record_experience(
+                learning_owner, "success", task_type=task_type, strategy_id=strategy_id,
+                source_event_id=f"{task_id}:completed:{completed.version}",
+            )
         return self._record(completed)
 
     def fail(
@@ -751,7 +758,10 @@ class TaskRuntime:
         )
         if learning_owner is not None:
             task_type, strategy_id = self._learning_context(run)
-            self._record_experience(learning_owner, "failure", task_type=task_type, strategy_id=strategy_id)
+            self._record_experience(
+                learning_owner, "failure", task_type=task_type, strategy_id=strategy_id,
+                source_event_id=f"{task_id}:failed:{failed.version}",
+            )
         return self._record(failed)
 
 
