@@ -13,7 +13,7 @@ class TaskRuntimeLearningTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.store = WorkflowRunStore(str(self.root / "tasks.sqlite3"))
         self.learning = OwnerLearningService(self.root / "learning")
-        self.grants = {"task:create", "task:complete", "task:fail"}
+        self.grants = {"task:create", "task:complete", "task:fail", "task:feedback"}
         self.runtime = TaskRuntime(
             self.store,
             authorize=lambda actor, action, task: actor == "alice" and action in self.grants,
