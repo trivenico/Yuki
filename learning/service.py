@@ -174,7 +174,13 @@ class OwnerLearningService:
             return None
         # Stable deterministic tie-break; minimum evidence avoids reacting to
         # one-off wins. The result is advisory and has no permission semantics.
-        best = sorted(eligible, key=lambda item: (-item["score"], -item["sample_count"], item["strategy_id"]))[0]
+        best = sorted(
+            eligible,
+            key=lambda item: (
+                -item["conservative_score"], -item["score"],
+                -item["sample_count"], item["strategy_id"],
+            ),
+        )[0]
         return {"task_type": task_type, **best, "recommendation_only": True,
                 "auto_applied": False, "model_weights_changed": False}
 
