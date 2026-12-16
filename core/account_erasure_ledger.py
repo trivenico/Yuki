@@ -262,7 +262,7 @@ class AccountErasureLedger:
                     raise ErasureConflict("stage_lease_requires_explicit_worker_fence")
                 if target["status"] in {"completed", "blocked"}:
                     raise ErasureConflict("stage_not_claimable")
-                db.execute(
+                claimed = db.execute(
                     """UPDATE account_erasure_stages
                        SET status='running', attempts=attempts+1, lease_owner=?,
                            lease_token=?, lease_expires_at=?, started_at=?, finished_at=NULL,
@@ -271,6 +271,8 @@ class AccountErasureLedger:
                     (worker, token, now + lease_seconds, _utcnow(), _utcnow(),
                      request_id, stage_name),
                 )
+                if claimed.rowcount != 1:
+                    raise ErasureConflict("stage_claim_raced_or_state_changed")
                 db.execute(
                     """UPDATE account_erasure_requests
                        SET status='in_progress', updated_at=? WHERE request_id=? AND owner_id=?""",
