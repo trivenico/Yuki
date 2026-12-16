@@ -19,6 +19,19 @@ This is a review of the currently visible open-PR backlog and selected older PR 
 
 This is a selective metadata and patch review of named capability families, not a claim that every historical PR has been exhaustively code-reviewed or that the MVP release gates have passed.
 
+## Follow-up integration audit — 2026-12-16
+
+This is a later follow-up to the historical 2026-12-13 snapshot above; it does not replace or retroactively validate the earlier work.
+
+- PR #1537 (specialist-worker deployment composition) remains open/draft. Its head is 97 commits ahead and 1 behind `integration/host-worker-process-manager`. The one base-side commit is the provider-health SQLite connection-close fix; the branch contains equivalent connection-close behavior, but commit ancestry still diverges. Do not merge or force-push until the base commit and all changed files are reconciled.
+- PR #1537 now includes the authenticated paired-device task API, a heartbeat-only device agent, bounded device task queue, lease fencing and an isolated `DeviceCapabilityGrantStore`. The capability-grant store is not connected to the queue authorizer. Device task claims remain deny-by-default; the heartbeat agent is not a general Windows task executor.
+- PR #1577 (canonical launcher and hosted Brain) remains open/draft and has a separate diverged base: 22 commits ahead and 6 behind `integration/authenticated-event-inbox-api` at this audit. It now contains mathematical foundations, a hybrid compute/continual-learning architecture, and a dependency-free Python cosine-similarity CPU reference backend. The backend is not yet connected to Knowledge Core retrieval.
+- PR #1595 (consent-gated owner preference learning) remains open/draft on `integration/approval-bound-sandbox-execution-foundation`, 17 commits ahead and 0 behind its base at this audit. Its diff includes owner-scoped preference and experience ledgers, explicit local-learning/model-training consent scopes, authenticated preference endpoints, CLI/runtime composition and deletion tests. It records bounded signals only; it does not train models or update weights. Reconcile the full diff into the canonical runtime before treating it as shipped functionality.
+- Legacy device PRs #531, #538, #604 and #1091 remain open drafts on distinct bases. Their registry, remote inference transport, capacity reservation and no-replay lease features must be reconciled bottom-up; do not treat the current heartbeat or task queue as a substitute for the full inference reservation lifecycle.
+- Exact-head workflows for the current PR #1537 and #1577 commits are queued/pending; no new exact-head green result is recorded by this audit. Earlier successful jobs on older commits are not proof for the current heads.
+
+The current intelligence roadmap and compute/learning plans live in `docs/INTELLIGENCE_CAPABILITY_ROADMAP.md`, `docs/MATHEMATICAL_FOUNDATIONS.md` and `docs/COMPUTE_AND_LEARNING_ARCHITECTURE.md` on PR #1577. These are plans and partial foundations, not a claim of AGI/ASI or production readiness.
+
 ## Production-readiness gate (release blocking)
 
 Yuki must not be called production-ready until each gate below has implementation evidence and a passing automated or operational check. A feature catalog entry is not evidence.
