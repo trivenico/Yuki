@@ -112,6 +112,31 @@ class OwnerLearningServiceTests(unittest.TestCase):
         self.assertEqual(self.service.summary("alice")["total"], 0)
         self.assertEqual(self.service.summary("bob")["total"], 1)
 
+    def test_delete_owner_erases_learning_data_and_consent_without_touching_others(self):
+        for owner in ("alice", "bob"):
+            self.service.set_consent(
+                owner, local_learning=True, model_training=True, confirm=True,
+            )
+            self.service.record_task_outcome(owner, "success")
+            self.service.record_preference(
+                owner, task_type="coding", preferred_strategy="plan_first",
+                rejected_strategy="direct",
+            )
+        self.service.delete_owner("alice")
+        self.assertEqual(
+            self.service.get_consent("alice"),
+            {"local_learning": False, "model_training": False},
+        )
+        self.assertEqual(self.service.summary("alice")["total"], 0)
+        self.assertEqual(self.service.preference_summary("alice")["total_comparisons"], 0)
+        self.assertEqual(
+            self.service.get_consent("bob"),
+            {"local_learning": True, "model_training": True},
+        )
+        self.assertEqual(self.service.summary("bob")["total"], 1)
+        self.assertEqual(self.service.preference_summary("bob")["total_comparisons"], 1)
+        self.service.delete_owner("alice")
+
 
 if __name__ == "__main__":
     unittest.main()
