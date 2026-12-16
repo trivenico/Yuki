@@ -143,6 +143,41 @@ class OwnerLearningService:
                 allow_local_learning=local, allow_model_training=training,
             )
 
+
+    def record_strategy_outcome(
+        self, owner: Any, *, task_type: str, strategy_id: str, outcome: str,
+    ) -> bool:
+        """Record a bounded strategy result after its task has committed."""
+        owner_id = self._owner_id(owner)
+        with file_lock(self._owner_namespace(owner_id) / ".lifecycle"):
+            local, training = self.consent_for_owner(owner_id)
+            if not local:
+                return False
+            return self.experience_store_for_owner(owner_id).record(
+                task_type=task_type, outcome=outcome, strategy_id=strategy_id,
+                allow_local_learning=local, allow_model_training=training,
+            )
+
+    def strategy_recommendation(
+        self, owner: Any, *, task_type: str, min_samples: int = 5,
+    ) -> dict[str, Any] | None:
+        """Suggest a historically stronger strategy; never dispatch it."""
+        if type(min_samples) is not int or not 2 <= min_samples <= 1000:
+            raise ValueError("min_samples_must_be_between_2_and_1000")
+        owner_id = self._owner_id(owner)
+        with file_lock(self._owner_namespace(owner_id) / ".lifecycle"):
+            if not self.consent_for_owner(owner_id)[0]:
+                return None
+            results = self.experience_store_for_owner(owner_id).strategy_performance(task_type)
+        eligible = [item for item in results if item["sample_count"] >= min_samples]
+        if not eligible:
+            return None
+        # Stable deterministic tie-break; minimum evidence avoids reacting to
+        # one-off wins. The result is advisory and has no permission semantics.
+        best = sorted(eligible, key=lambda item: (-item["score"], -item["sample_count"], item["strategy_id"]))[0]
+        return {"task_type": task_type, **best, "recommendation_only": True,
+                "auto_applied": False, "model_weights_changed": False}
+
     def preference_summary(self, owner: Any) -> dict[str, Any]:
         owner_id = self._owner_id(owner)
         # Do not expose stale aggregate counts after a concurrent revocation.
