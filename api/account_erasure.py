@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import asyncio
+import hashlib
 from typing import Any
 
 from core.account_erasure_ledger import AccountErasureLedger
@@ -44,6 +45,27 @@ class AuthenticatedAccountErasureAPI:
         if path == "/v1/account/erasure" and method != "POST":
             return await self._respond(send, 405, {"error": "method_not_allowed"})
         user = await self._principal(scope)
+        headers = {
+            key.lower(): value for key, value in scope.get("headers", [])
+            if isinstance(key, bytes) and isinstance(value, bytes)
+        }
+        if user is None and path == "/v1/account/erasure/status":
+            recovery_token = headers.get(b"x-yuki-erasure-recovery", b"").decode("latin-1")
+            if not self._valid_recovery_token(recovery_token):
+                return await self._respond(send, 401, {"error": "authentication_required"})
+            recovery_hash = hashlib.sha256(recovery_token.encode("ascii")).hexdigest()
+            requests = await asyncio.to_thread(
+                self.ledger.list_recovery_requests,
+                recovery_token_hash=recovery_hash, limit=20,
+            )
+            if not requests:
+                return await self._respond(send, 401, {"error": "authentication_required"})
+            return await self._respond(send, 200, {
+                "erasure_requested": True,
+                "account_access": "blocked",
+                "requests": requests,
+                "deletion_complete": bool(requests and requests[0]["status"] == "completed"),
+            })
         if user is None:
             return await self._respond(send, 401, {"error": "authentication_required"})
         try:
@@ -64,8 +86,10 @@ class AuthenticatedAccountErasureAPI:
                 payload = await self._body(receive)
             except (ValueError, UnicodeDecodeError, json.JSONDecodeError):
                 return await self._respond(send, 400, {"error": "invalid_request"})
-            if (set(payload) != {"confirm", "idempotency_key"}
+            recovery_token = payload.get("recovery_token")
+            if (set(payload) != {"confirm", "idempotency_key", "recovery_token"}
                     or payload.get("confirm") is not True
+                    or not self._valid_recovery_token(recovery_token)
                     or not isinstance(payload.get("idempotency_key"), str)
                     or not payload["idempotency_key"].strip()
                     or len(payload["idempotency_key"]) > 200
@@ -77,6 +101,7 @@ class AuthenticatedAccountErasureAPI:
                 idempotency_key=payload["idempotency_key"],
                 actor_id=user.user_id,
                 policy_version=_POLICY_VERSION,
+                recovery_token_hash=hashlib.sha256(recovery_token.encode("ascii")).hexdigest(),
             )
             first_stage = await asyncio.to_thread(
                 self.ledger.get_stage, owner_id=user.user_id,
@@ -115,6 +140,7 @@ class AuthenticatedAccountErasureAPI:
             return await self._respond(send, 202, {
                 "request": request,
                 "deletion_complete": request["status"] == "completed",
+                "status_recovery": "Use X-Yuki-Erasure-Recovery with the client-held recovery_token to check status after sign-in is revoked.",
                 "message": "Request recorded. Local sign-in and sessions are revoked; remaining deletion stages are pending.",
             })
         except Exception:
@@ -134,6 +160,13 @@ class AuthenticatedAccountErasureAPI:
             return await asyncio.to_thread(self.auth.resolve_session, token)
         except Exception:
             return None
+
+    @staticmethod
+    def _valid_recovery_token(value):
+        return (
+            isinstance(value, str) and 32 <= len(value) <= 200
+            and value.isascii() and all(33 <= ord(char) <= 126 for char in value)
+        )
 
     @staticmethod
     async def _body(receive):
