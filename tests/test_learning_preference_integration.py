@@ -93,6 +93,7 @@ class OwnerPreferenceFeedbackIntegrationTests(unittest.TestCase):
         )
         entered = threading.Event()
         release = threading.Event()
+        revoke_started = threading.Event()
         revoked = threading.Event()
         original_record = PreferenceStore.record
 
@@ -109,6 +110,7 @@ class OwnerPreferenceFeedbackIntegrationTests(unittest.TestCase):
             )
 
         def revoke():
+            revoke_started.set()
             self.service.set_consent(
                 "owner-a", local_learning=False, model_training=False, confirm=True,
             )
@@ -120,6 +122,7 @@ class OwnerPreferenceFeedbackIntegrationTests(unittest.TestCase):
             self.assertTrue(entered.wait(timeout=2))
             revoker = threading.Thread(target=revoke)
             revoker.start()
+            self.assertTrue(revoke_started.wait(timeout=2))
             time.sleep(0.05)
             self.assertFalse(revoked.is_set())
             release.set()
