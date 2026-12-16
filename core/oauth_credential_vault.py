@@ -177,15 +177,13 @@ class SQLiteOAuthCredentialVault:
             raise ValueError("owner_work_fence_store_already_bound")
         self._work_fence_store = store
 
-    def _assert_owner_not_work_fenced(self, owner_id: str) -> None:
+    @contextmanager
+    def _owner_work_write_guard(self, owner_id: str):
         if self._work_fence_store is None:
+            yield
             return
-        try:
-            fenced = self._work_fence_store.is_owner_work_fenced(owner_id=owner_id)
-        except Exception as exc:
-            raise PermissionError("oauth_owner_work_fence_unavailable") from exc
-        if fenced is not False:
-            raise PermissionError("oauth_owner_work_fenced")
+        with self._work_fence_store.owner_work_write_guard(owner_id=owner_id):
+            yield
 
     def store(
         self, *, owner_id: str, provider_id: str, account_id: str,
@@ -205,35 +203,34 @@ class SQLiteOAuthCredentialVault:
         if refresh is not None:
             refresh_key, refresh_cipher = self._encrypt(refresh, self._aad(owner, provider, account, "refresh"))
         now = int(self._clock())
+        with self._owner_work_write_guard(owner):
         with self._connect() as db:
-            db.execute("BEGIN IMMEDIATE")
-            try:
-                self._assert_owner_not_work_fenced(owner)
-                self._assert_owner_not_work_fenced(owner)
-                assert_owner_not_erasing(db, owner)
-                row = db.execute(
-                    "SELECT version FROM oauth_credentials WHERE owner_id=? AND provider_id=? AND account_id=?",
-                    (owner, provider, account),
-                ).fetchone()
-                if row:
-                    raise OAuthCredentialError("credential_already_exists")
-                db.execute("""INSERT INTO oauth_credentials
-                    (owner_id,provider_id,account_id,access_key_id,access_ciphertext,
-                     refresh_key_id,refresh_ciphertext,refresh_digest,expires_at,scopes_json,
-                     version,connected_at,updated_at)
-                    VALUES (?,?,?,?,?,?,?,?,?,?,1,?,?)""",
-                    (owner, provider, account, access_key, sqlite3.Binary(access_cipher),
-                     refresh_key, sqlite3.Binary(refresh_cipher) if refresh_cipher else None,
-                     self._refresh_digest(refresh), expires_at,
-                     json.dumps(normalized_scopes, separators=(",", ":")), now, now))
-                db.execute("COMMIT")
-                return 1
-            except Exception:
-                if db.in_transaction:
-                    db.execute("ROLLBACK")
-                raise
-
-    def get(self, *, owner_id: str, provider_id: str, account_id: str) -> StoredOAuthCredential | None:
+                db.execute("BEGIN IMMEDIATE")
+                try:
+                    assert_owner_not_erasing(db, owner)
+                    row = db.execute(
+                        "SELECT version FROM oauth_credentials WHERE owner_id=? AND provider_id=? AND account_id=?",
+                        (owner, provider, account),
+                    ).fetchone()
+                    if row:
+                        raise OAuthCredentialError("credential_already_exists")
+                    db.execute("""INSERT INTO oauth_credentials
+                        (owner_id,provider_id,account_id,access_key_id,access_ciphertext,
+                         refresh_key_id,refresh_ciphertext,refresh_digest,expires_at,scopes_json,
+                         version,connected_at,updated_at)
+                        VALUES (?,?,?,?,?,?,?,?,?,?,1,?,?)""",
+                        (owner, provider, account, access_key, sqlite3.Binary(access_cipher),
+                         refresh_key, sqlite3.Binary(refresh_cipher) if refresh_cipher else None,
+                         self._refresh_digest(refresh), expires_at,
+                         json.dumps(normalized_scopes, separators=(",", ":")), now, now))
+                    db.execute("COMMIT")
+                    return 1
+                except Exception:
+                    if db.in_transaction:
+                        db.execute("ROLLBACK")
+                    raise
+    
+        def get(self, *, owner_id: str, provider_id: str, account_id: str) -> StoredOAuthCredential | None:
         owner = self._identifier(owner_id, "owner_id")
         provider = self._identifier(provider_id, "provider_id")
         account = self._identifier(account_id, "account_id")
@@ -281,43 +278,44 @@ class SQLiteOAuthCredentialVault:
             refresh_key, refresh_cipher = self._encrypt(refresh, self._aad(owner, provider, account, "refresh"))
         now = int(self._clock())
         expected_digest = self._refresh_digest(old_refresh)
+        with self._owner_work_write_guard(owner):
         with self._connect() as db:
-            db.execute("BEGIN IMMEDIATE")
-            try:
-                assert_owner_not_erasing(db, owner)
-                row = db.execute("""SELECT version,refresh_digest FROM oauth_credentials
-                    WHERE owner_id=? AND provider_id=? AND account_id=?""",
-                    (owner, provider, account)).fetchone()
-                if row is None:
-                    raise OAuthCredentialError("credential_not_found")
-                if row[0] != expected_version or row[1] is None or not hmac.compare_digest(row[1], expected_digest):
-                    raise OAuthCredentialError("stale_refresh_generation")
-                # OAuth refresh responses may omit refresh_token. Retain the
-                # current token rather than accidentally disabling future refresh.
-                if refresh is None:
-                    refresh = old_refresh
-                    refresh_key, refresh_cipher = self._encrypt(
-                        refresh, self._aad(owner, provider, account, "refresh")
-                    )
-                next_version = expected_version + 1
-                db.execute("""UPDATE oauth_credentials SET access_key_id=?,access_ciphertext=?,
-                    refresh_key_id=?,refresh_ciphertext=?,refresh_digest=?,expires_at=?,scopes_json=?,
-                    version=?,updated_at=? WHERE owner_id=? AND provider_id=? AND account_id=? AND version=?""",
-                    (access_key, sqlite3.Binary(access_cipher),
-                     refresh_key, sqlite3.Binary(refresh_cipher) if refresh_cipher else None,
-                     self._refresh_digest(refresh), expires_at,
-                     json.dumps(normalized_scopes, separators=(",", ":")), next_version, now,
-                     owner, provider, account, expected_version))
-                if db.execute("SELECT changes()").fetchone()[0] != 1:
-                    raise OAuthCredentialError("stale_refresh_generation")
-                db.execute("COMMIT")
-                return next_version
-            except Exception:
-                if db.in_transaction:
-                    db.execute("ROLLBACK")
-                raise
-
-    def disconnect(
+                db.execute("BEGIN IMMEDIATE")
+                try:
+                    assert_owner_not_erasing(db, owner)
+                    row = db.execute("""SELECT version,refresh_digest FROM oauth_credentials
+                        WHERE owner_id=? AND provider_id=? AND account_id=?""",
+                        (owner, provider, account)).fetchone()
+                    if row is None:
+                        raise OAuthCredentialError("credential_not_found")
+                    if row[0] != expected_version or row[1] is None or not hmac.compare_digest(row[1], expected_digest):
+                        raise OAuthCredentialError("stale_refresh_generation")
+                    # OAuth refresh responses may omit refresh_token. Retain the
+                    # current token rather than accidentally disabling future refresh.
+                    if refresh is None:
+                        refresh = old_refresh
+                        refresh_key, refresh_cipher = self._encrypt(
+                            refresh, self._aad(owner, provider, account, "refresh")
+                        )
+                    next_version = expected_version + 1
+                    db.execute("""UPDATE oauth_credentials SET access_key_id=?,access_ciphertext=?,
+                        refresh_key_id=?,refresh_ciphertext=?,refresh_digest=?,expires_at=?,scopes_json=?,
+                        version=?,updated_at=? WHERE owner_id=? AND provider_id=? AND account_id=? AND version=?""",
+                        (access_key, sqlite3.Binary(access_cipher),
+                         refresh_key, sqlite3.Binary(refresh_cipher) if refresh_cipher else None,
+                         self._refresh_digest(refresh), expires_at,
+                         json.dumps(normalized_scopes, separators=(",", ":")), next_version, now,
+                         owner, provider, account, expected_version))
+                    if db.execute("SELECT changes()").fetchone()[0] != 1:
+                        raise OAuthCredentialError("stale_refresh_generation")
+                    db.execute("COMMIT")
+                    return next_version
+                except Exception:
+                    if db.in_transaction:
+                        db.execute("ROLLBACK")
+                    raise
+    
+        def disconnect(
         self, *, owner_id: str, provider_id: str, account_id: str,
         expected_version: int | None = None,
     ) -> bool:
