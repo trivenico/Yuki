@@ -1,0 +1,184 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from core.account_erasure_ledger import (
+    AccountErasureLedger,
+    ERASURE_STAGES,
+    ErasureConflict,
+    ErasureNotFound,
+)
+
+
+class AccountErasureLedgerTests(unittest.TestCase):
+    def setUp(self):
+        self.tempdir = tempfile.TemporaryDirectory()
+        self.ledger = AccountErasureLedger(Path(self.tempdir.name) / "erasure.sqlite3")
+        self.owner = "owner-a"
+        self.other = "owner-b"
+        self.request = self.ledger.create_request(
+            owner_id=self.owner, idempotency_key="delete-account-1",
+            actor_id=self.owner, policy_version="privacy-v1",
+        )
+
+    def tearDown(self):
+        self.tempdir.cleanup()
+
+    def _claim_first(self):
+        return self.ledger.claim_stage(
+            owner_id=self.owner, request_id=self.request["request_id"],
+            stage_name=ERASURE_STAGES[0], worker_id="worker-a",
+        )
+
+    def test_request_creation_is_idempotent_and_freezes_policy(self):
+        replay = self.ledger.create_request(
+            owner_id=self.owner, idempotency_key="delete-account-1",
+            actor_id=self.owner, policy_version="privacy-v2",
+        )
+        self.assertEqual(replay["request_id"], self.request["request_id"])
+        self.assertEqual(replay["policy_version"], "privacy-v1")
+        with self.assertRaises(ErasureConflict):
+            self.ledger.create_request(
+                owner_id=self.owner, idempotency_key="delete-account-1",
+                actor_id="different-actor", policy_version="privacy-v1",
+            )
+
+    def test_requests_are_owner_scoped(self):
+        with self.assertRaises(ErasureNotFound):
+            self.ledger.get_request(
+                owner_id=self.other, request_id=self.request["request_id"],
+            )
+        with self.assertRaises(ErasureNotFound):
+            self.ledger.claim_stage(
+                owner_id=self.other, request_id=self.request["request_id"],
+                stage_name=ERASURE_STAGES[0], worker_id="worker-b",
+            )
+
+    def test_stage_order_is_enforced(self):
+        with self.assertRaisesRegex(ErasureConflict, "prior_erasure_stage_incomplete"):
+            self.ledger.claim_stage(
+                owner_id=self.owner, request_id=self.request["request_id"],
+                stage_name=ERASURE_STAGES[1], worker_id="worker-a",
+            )
+
+    def test_stage_completion_requires_current_unexpired_lease_and_evidence(self):
+        claim = self._claim_first()
+        with self.assertRaises(ErasureConflict):
+            self.ledger.complete_stage(
+                owner_id=self.owner, request_id=self.request["request_id"],
+                stage_name=ERASURE_STAGES[0], worker_id="other-worker",
+                lease_token=claim["lease_token"], adapter_version="v1",
+                evidence_ref="evidence://revocation/1",
+            )
+        result = self.ledger.complete_stage(
+            owner_id=self.owner, request_id=self.request["request_id"],
+            stage_name=ERASURE_STAGES[0], worker_id="worker-a",
+            lease_token=claim["lease_token"], adapter_version="sessions-v1",
+            evidence_ref="audit://erasure/session-revocation/1",
+        )
+        self.assertEqual(result["status"], "completed")
+        status = self.ledger.get_request(
+            owner_id=self.owner, request_id=self.request["request_id"],
+        )
+        self.assertEqual(status["stages"][0]["evidence_ref"],
+                         "audit://erasure/session-revocation/1")
+        self.assertEqual(status["status"], "in_progress")
+
+    def test_expired_lease_is_not_stolen_without_worker_fence(self):
+        claim = self.ledger.claim_stage(
+            owner_id=self.owner, request_id=self.request["request_id"],
+            stage_name=ERASURE_STAGES[0], worker_id="worker-a", lease_seconds=10,
+        )
+        with self.ledger._connect() as db:
+            db.execute(
+                "UPDATE account_erasure_stages SET lease_expires_at=0 WHERE request_id=? AND stage_name=?",
+                (self.request["request_id"], ERASURE_STAGES[0]),
+            )
+        with self.assertRaisesRegex(ErasureConflict, "stage_lease_requires_explicit_worker_fence"):
+            self.ledger.claim_stage(
+                owner_id=self.owner, request_id=self.request["request_id"],
+                stage_name=ERASURE_STAGES[0], worker_id="worker-b",
+            )
+        with self.assertRaises(ErasureConflict):
+            self.ledger.reclaim_expired_stage(
+                owner_id=self.owner, request_id=self.request["request_id"],
+                stage_name=ERASURE_STAGES[0], new_worker_id="worker-b",
+                worker_fence=lambda _worker, _token: "",
+            )
+        self.assertTrue(claim["lease_token"])
+
+    def test_expired_lease_reclaim_requires_supervisor_proof_and_fences_old_worker(self):
+        claim = self.ledger.claim_stage(
+            owner_id=self.owner, request_id=self.request["request_id"],
+            stage_name=ERASURE_STAGES[0], worker_id="worker-a", lease_seconds=10,
+        )
+        with self.ledger._connect() as db:
+            db.execute(
+                "UPDATE account_erasure_stages SET lease_expires_at=0 WHERE request_id=? AND stage_name=?",
+                (self.request["request_id"], ERASURE_STAGES[0]),
+            )
+        observed = []
+        replacement = self.ledger.reclaim_expired_stage(
+            owner_id=self.owner, request_id=self.request["request_id"],
+            stage_name=ERASURE_STAGES[0], new_worker_id="worker-b",
+            worker_fence=lambda worker, token: observed.append((worker, token)) or "supervisor-proof:42",
+        )
+        self.assertEqual(observed, [("worker-a", claim["lease_token"])])
+        self.assertNotEqual(replacement["lease_token"], claim["lease_token"])
+        with self.assertRaises(ErasureConflict):
+            self.ledger.complete_stage(
+                owner_id=self.owner, request_id=self.request["request_id"],
+                stage_name=ERASURE_STAGES[0], worker_id="worker-a",
+                lease_token=claim["lease_token"], adapter_version="v1",
+                evidence_ref="audit://stale",
+            )
+
+    def test_failure_is_visible_and_retryable_but_not_success(self):
+        claim = self._claim_first()
+        failed = self.ledger.fail_stage(
+            owner_id=self.owner, request_id=self.request["request_id"],
+            stage_name=ERASURE_STAGES[0], worker_id="worker-a",
+            lease_token=claim["lease_token"], reason_code="provider_unavailable",
+        )
+        self.assertEqual(failed["request_status"], "failed")
+        retry = self._claim_first()
+        self.assertNotEqual(retry["lease_token"], claim["lease_token"])
+        status = self.ledger.get_request(
+            owner_id=self.owner, request_id=self.request["request_id"],
+        )
+        self.assertNotEqual(status["status"], "completed")
+
+    def test_request_cannot_complete_until_every_stage_has_evidence(self):
+        for stage in ERASURE_STAGES[:-1]:
+            claim = self.ledger.claim_stage(
+                owner_id=self.owner, request_id=self.request["request_id"],
+                stage_name=stage, worker_id="worker-a",
+            )
+            self.ledger.complete_stage(
+                owner_id=self.owner, request_id=self.request["request_id"],
+                stage_name=stage, worker_id="worker-a",
+                lease_token=claim["lease_token"], adapter_version="adapter-v1",
+                evidence_ref=f"audit://erasure/{stage}/verified",
+            )
+        status = self.ledger.get_request(
+            owner_id=self.owner, request_id=self.request["request_id"],
+        )
+        self.assertEqual(status["status"], "in_progress")
+        final_claim = self.ledger.claim_stage(
+            owner_id=self.owner, request_id=self.request["request_id"],
+            stage_name=ERASURE_STAGES[-1], worker_id="worker-a",
+        )
+        final = self.ledger.complete_stage(
+            owner_id=self.owner, request_id=self.request["request_id"],
+            stage_name=ERASURE_STAGES[-1], worker_id="worker-a",
+            lease_token=final_claim["lease_token"], adapter_version="verify-v1",
+            evidence_ref="audit://erasure/final/verified",
+        )
+        self.assertEqual(final["request_status"], "completed")
+        self.assertEqual(self.ledger.get_request(
+            owner_id=self.owner, request_id=self.request["request_id"],
+        )["status"], "completed")
+
+
+if __name__ == "__main__":
+    unittest.main()
