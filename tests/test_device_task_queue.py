@@ -105,6 +105,14 @@ class DeviceTaskQueueTests(unittest.TestCase):
                 self.device_a.token, task.task_id, lease_token=claimed.lease_token,
                 result={"files": []},
             )
+        revoked = authorized_queue.get_task("owner-a", task.task_id)
+        self.assertEqual(revoked.status, "failed")
+        self.assertEqual(revoked.error_code, "capability_revoked_outcome_unknown")
+        with self.assertRaisesRegex(ValueError, "lease"):
+            authorized_queue.complete_task(
+                self.device_a.token, task.task_id, lease_token=claimed.lease_token,
+                result={"late": True},
+            )
 
     def test_capability_is_deny_by_default(self):
         queue = DeviceTaskQueue(self.database, self.pairing)
