@@ -22,9 +22,12 @@ class LearningReconciliationWorker:
     ):
         if not callable(getattr(task_runtime, "reconcile_learning_events", None)):
             raise TypeError("task_runtime_must_support_learning_reconciliation")
+        if not callable(owner_authorizer):
+            raise TypeError("owner_authorizer_must_be_callable")
         if type(max_owners_per_run) is not int or not 1 <= max_owners_per_run <= 1000:
             raise ValueError("max_owners_per_run_out_of_range")
         self._task_runtime = task_runtime
+        self._owner_authorizer = owner_authorizer
         self._max_owners = max_owners_per_run
         self._closed = False
 
@@ -45,7 +48,11 @@ class LearningReconciliationWorker:
             raise TypeError("owner_ids_must_be_an_iterable_of_owner_identifiers")
         totals = {"owners": 0, "scanned": 0, "recorded": 0, "skipped": 0}
         seen: set[str] = set()
+        inspected = 0
         for owner_id in owner_ids:
+            inspected += 1
+            if inspected > self._max_owners * 10:
+                raise LearningReconciliationWorkerError("owner_input_scan_limit_exceeded")
             if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 200 or "\x00" in owner_id:
                 raise ValueError("owner_identifier_invalid")
             owner_id = owner_id.strip()
@@ -54,6 +61,13 @@ class LearningReconciliationWorker:
             if totals["owners"] >= self._max_owners:
                 raise LearningReconciliationWorkerError("owner_batch_limit_exceeded")
             seen.add(owner_id)
+            try:
+                if self._owner_authorizer(owner_id) is not True:
+                    raise LearningReconciliationWorkerError("owner_not_authorized")
+            except LearningReconciliationWorkerError:
+                raise
+            except Exception as exc:
+                raise LearningReconciliationWorkerError("owner_authorization_failed") from exc
             try:
                 result = self._task_runtime.reconcile_learning_events(
                     actor_id=owner_id, limit=batch_size,
