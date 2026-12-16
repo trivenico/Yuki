@@ -250,6 +250,25 @@ class DevicePairingService:
                         lease_token_hash=NULL, updated_at=?
                     WHERE device_id=? AND status IN ('queued','running')
                 """, (now, device_id))
+            tasks_table = db.execute("""
+                SELECT 1 FROM sqlite_master
+                WHERE type='table' AND name='device_tasks'
+            """).fetchone()
+            if tasks_table is not None:
+                now = _stamp(_now())
+                db.execute("""
+                    UPDATE device_tasks
+                    SET status='cancelled', leased_device_id=NULL,
+                        lease_expires_at=NULL, lease_token_hash=NULL, updated_at=?
+                    WHERE device_id=? AND status IN ('queued','running')
+                """, (now, device_id))
+                db.execute("""
+                    UPDATE device_tasks
+                    SET status='queued', leased_device_id=NULL,
+                        lease_expires_at=NULL, lease_token_hash=NULL, updated_at=?
+                    WHERE target_mode='any_approved' AND device_id IS NULL
+                      AND leased_device_id=? AND status='running'
+                """, (now, device_id))
             return True
 
 
