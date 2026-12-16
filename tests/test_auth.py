@@ -49,6 +49,8 @@ class BuiltInAuthServiceTests(unittest.TestCase):
             str(Path(self.tmp.name) / "single-owner.sqlite3"),
             password_iterations=100_000, single_owner_mode=True,
         )
+        with self.assertRaisesRegex(PermissionError, "administrator bootstrap only"):
+            single.create_account("premature.user", "A private secure password 8!")
         owner = single.bootstrap_admin("private.owner", "A private secure password 9!")
         self.assertEqual(single.assert_single_owner(), 1)
         with self.assertRaisesRegex(PermissionError, "Single-owner mode"):
