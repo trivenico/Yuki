@@ -103,7 +103,7 @@ class AuthorizedSkillProposalService:
 
     def verify_for_operator(
         self, session_token: str, *, owner_id: str, proposal_id: str,
-        current_base_manifest_sha256: str, artifact_relative_path: str,
+        current_base_manifest_sha256: str, artifact_id: str,
         evidence_relative_paths: list[str],
     ) -> dict[str, Any]:
         operator = self._session_user(session_token)
@@ -113,6 +113,6 @@ class AuthorizedSkillProposalService:
         return self.promotion_gate.verify(
             owner_id=owner_id, proposal_id=proposal_id,
             current_base_manifest_sha256=current_base_manifest_sha256,
-            artifact_relative_path=artifact_relative_path,
+            artifact_id=artifact_id,
             evidence_relative_paths=evidence_relative_paths,
         )
