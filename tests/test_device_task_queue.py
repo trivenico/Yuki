@@ -1,5 +1,6 @@
 """Security and lifecycle tests for the paired-device task queue."""
 import sqlite3
+import sqlite3
 import tempfile
 import unittest
 from contextlib import closing
@@ -108,6 +109,21 @@ class DeviceTaskQueueTests(unittest.TestCase):
                 self.device_a.token, task.task_id, lease_token=claimed.lease_token,
                 result={"late": True},
             )
+
+    def test_expired_lease_is_unknown_not_automatically_replayed(self):
+        task = self._create(idempotency_key="request-expired-lease-01")
+        claimed = self.queue.claim_next(self.device_a.token)
+        self.assertEqual(claimed.task_id, task.task_id)
+        with closing(sqlite3.connect(self.database)) as db:
+            db.execute(
+                "UPDATE device_tasks SET lease_expires_at=? WHERE task_id=?",
+                ("2000-01-01T00:00:00+00:00", task.task_id),
+            )
+            db.commit()
+        self.assertIsNone(self.queue.claim_next(self.device_a.token))
+        stored = self.queue.get_task("owner-a", task.task_id)
+        self.assertEqual(stored.status, "failed")
+        self.assertEqual(stored.error_code, "lease_outcome_unknown")
 
     def test_revoke_cancels_device_bound_tasks(self):
         task = self._create()
