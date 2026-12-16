@@ -272,24 +272,24 @@ class OwnerLearningService:
             tombstone = self._tombstone_path(owner_id)
             if tombstone.is_symlink():
                 raise RuntimeError("learning_erasure_tombstone_unsafe")
+            allowed = {
+                ".lifecycle", ".lifecycle.lock",
+                "experiences.json", "experiences.json.lock",
+                "preferences.json", "preferences.json.lock",
+                ".erased.json", ".erased.json.lock",
+            }
+            for child in namespace.iterdir():
+                if child.name not in allowed:
+                    raise RuntimeError("learning_namespace_contains_unmanaged_files")
+                info = child.lstat()
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                    raise RuntimeError("learning_namespace_file_unsafe")
             if tombstone.exists():
                 import json
                 existing = json.loads(tombstone.read_text(encoding="utf-8"))
                 if existing.get("request_id") != request_id:
                     raise PermissionError("learning_owner_already_erased")
             else:
-                allowed = {
-                    ".lifecycle", ".lifecycle.lock",
-                    "experiences.json", "experiences.json.lock",
-                    "preferences.json", "preferences.json.lock",
-                    ".erased.json.lock",
-                }
-                for child in namespace.iterdir():
-                    if child.name not in allowed:
-                        raise RuntimeError("learning_namespace_contains_unmanaged_files")
-                    info = child.lstat()
-                    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-                        raise RuntimeError("learning_namespace_file_unsafe")
                 key = hashlib.sha256(owner_id.encode("utf-8")).hexdigest()
                 atomic_write_json(tombstone, {
                     "schema_version": 1, "owner_key": key, "request_id": request_id,
