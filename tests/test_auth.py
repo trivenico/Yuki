@@ -51,32 +51,44 @@ class BuiltInAuthServiceTests(unittest.TestCase):
         self.assertIsNone(self.auth.resolve_session(session.token))
         self.assertFalse(self.auth.revoke_session(session.token))
 
-    def test_revoke_all_sessions_is_owner_scoped_idempotent_and_verified(self):
+    def test_erasure_disables_account_and_revokes_sessions_with_audit_evidence(self):
         owner = self.auth.create_account("erase.owner", "A sufficiently long password 6!")
-        other = self.auth.create_account("keep.owner", "A sufficiently long password 7!")
+        self.auth.create_account("keep.owner", "A sufficiently long password 7!")
         sessions = [
             self.auth.authenticate("erase.owner", "A sufficiently long password 6!"),
             self.auth.authenticate("erase.owner", "A sufficiently long password 6!"),
         ]
         other_session = self.auth.authenticate("keep.owner", "A sufficiently long password 7!")
 
-        result = self.auth.revoke_all_sessions(owner.user_id)
+        result = self.auth.disable_and_revoke_sessions_for_erasure(
+            owner.user_id, "erasure-request-001",
+        )
         self.assertTrue(result["owner_found"])
+        self.assertTrue(result["disabled"])
         self.assertEqual(result["revoked_sessions"], 2)
         self.assertEqual(result["remaining_unrevoked_sessions"], 0)
         self.assertTrue(result["verified"])
+        self.assertTrue(result["evidence_ref"].startswith("auth-session-revocation:"))
         for session in sessions:
             self.assertIsNone(self.auth.resolve_session(session.token))
         self.assertIsNotNone(self.auth.resolve_session(other_session.token))
+        with self.assertRaises(AuthenticationError):
+            self.auth.authenticate("erase.owner", "A sufficiently long password 6!")
 
-        replay = self.auth.revoke_all_sessions(owner.user_id)
+        replay = self.auth.disable_and_revoke_sessions_for_erasure(
+            owner.user_id, "erasure-request-001",
+        )
         self.assertTrue(replay["verified"])
         self.assertEqual(replay["revoked_sessions"], 0)
+        self.assertEqual(replay["evidence_ref"], result["evidence_ref"])
         self.assertIsNotNone(self.auth.resolve_session(other_session.token))
 
-        missing = self.auth.revoke_all_sessions("unknown-owner")
+        missing = self.auth.disable_and_revoke_sessions_for_erasure(
+            "unknown-owner", "erasure-request-002",
+        )
         self.assertFalse(missing["owner_found"])
         self.assertFalse(missing["verified"])
+        self.assertIsNone(missing["evidence_ref"])
         self.assertIsNotNone(self.auth.resolve_session(other_session.token))
 
     def test_invalid_credentials_are_generic_and_lock_account(self):
