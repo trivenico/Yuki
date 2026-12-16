@@ -391,6 +391,98 @@ class TaskRuntime:
             "strategy_id": strategy_id,
         }
 
+    def reconcile_learning_events(
+        self, *, actor_id: str, after_event_id: int = 0, limit: int = 100,
+    ) -> dict[str, int]:
+        """Replay bounded owner-scoped terminal events into the opt-in learning ledger.
+
+        This never executes a task. The caller supplies the authenticated owner;
+        the store query independently enforces that owner's task boundary.
+        Persist the returned cursor only after this page has been processed.
+        """
+        actor = self._actor(actor_id)
+        if type(after_event_id) is not int or after_event_id < 0:
+            raise ValueError("after_event_id must be a non-negative integer.")
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("limit must be an integer from 1 to 100.")
+        if self.learning_service is None:
+            return {"scanned": 0, "recorded": 0, "skipped": 0,
+                    "last_event_id": after_event_id}
+        events = self.store.list_owner_task_events(
+            actor, after_event_id=after_event_id, limit=limit,
+        )
+        recorded = skipped = 0
+        last_event_id = after_event_id
+        for event in events:
+            last_event_id = event.event_id
+            if event.kind not in {"task.completed", "task.failed", "task.feedback"}:
+                skipped += 1
+                continue
+            run = self.store.get_for_owner(event.task_id, owner_id=actor)
+            if run is None:
+                skipped += 1
+                continue
+            task_type, strategy_id = self._learning_context(run)
+            task_type = task_type or "workflow"
+            try:
+                if event.kind == "task.completed":
+                    outcome = "success"
+                    version = event.payload.get("state_version")
+                    if type(version) is not int or version < 1:
+                        skipped += 1
+                        continue
+                    source_id = f"{event.task_id}:completed:{version}"
+                    if strategy_id is not None:
+                        ok = self.learning_service.record_strategy_outcome(
+                            actor, task_type=task_type, strategy_id=strategy_id,
+                            outcome=outcome, source_event_id=source_id,
+                        )
+                    else:
+                        ok = self.learning_service.record_task_outcome(
+                            actor, outcome, source_event_id=source_id,
+                        )
+                elif event.kind == "task.failed":
+                    outcome = "failure"
+                    version = event.payload.get("state_version")
+                    if type(version) is not int or version < 1:
+                        skipped += 1
+                        continue
+                    source_id = f"{event.task_id}:failed:{version}"
+                    if strategy_id is not None:
+                        ok = self.learning_service.record_strategy_outcome(
+                            actor, task_type=task_type, strategy_id=strategy_id,
+                            outcome=outcome, source_event_id=source_id,
+                        )
+                    else:
+                        ok = self.learning_service.record_task_outcome(
+                            actor, outcome, source_event_id=source_id,
+                        )
+                else:
+                    rating = event.payload.get("rating")
+                    corrected = event.payload.get("corrected")
+                    if type(rating) is not int or not 1 <= rating <= 5 or type(corrected) is not bool:
+                        skipped += 1
+                        continue
+                    outcome = "user_corrected" if corrected else (
+                        "success" if rating >= 4 else "partial" if rating == 3 else "failure"
+                    )
+                    ok = self.learning_service.record_user_feedback(
+                        actor, task_type=task_type, outcome=outcome, rating=rating,
+                        source_event_id=f"{event.task_id}:feedback:{event.sequence}",
+                    )
+                if ok is True:
+                    recorded += 1
+                else:
+                    skipped += 1
+            except Exception:
+                # Do not advance a durable caller cursor past an event that
+                # failed unexpectedly; retrying this page is idempotent.
+                raise
+        return {
+            "scanned": len(events), "recorded": recorded, "skipped": skipped,
+            "last_event_id": last_event_id,
+        }
+
     def active_lease(self, task_id: str):
         """Return a bounded active lease snapshot for the trusted credential issuer."""
         from core.workload_credential_issuer import ActiveTaskLease
