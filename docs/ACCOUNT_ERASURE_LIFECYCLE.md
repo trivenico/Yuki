@@ -80,7 +80,7 @@ The ledger's evidence references and reason codes are metadata only. Adapters mu
 - PR #1595 adds owner-scoped learning-ledger deletion and consent revocation. It does not delete conversations, memories, credentials, keys, exports or backups.
 - The current Knowledge Core foundation is not fully wired into hosted runtime authorization and workspace lifecycle.
 - OAuth credential and connection-registry lifecycle protections exist in the active integration lineage, but an account-wide adapter and remote grant revocation workflow have not been demonstrated.
-- No account-erasure API, coordinator, backup purge workflow, or account-wide completion proof is implemented by this document.
+- No authenticated account-erasure API or executable orchestration coordinator is implemented. The new ledger is a persistence primitive only; no deletion adapters, backup purge workflow, or account-wide completion proof exists.
 
 ## Acceptance criteria
 
