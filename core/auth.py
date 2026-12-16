@@ -173,8 +173,10 @@ class BuiltInAuthService:
         user_id, now = secrets.token_urlsafe(18), _timestamp(_utcnow())
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            if self.single_owner_mode and db.execute("SELECT 1 FROM auth_users LIMIT 1").fetchone():
-                raise PermissionError("Single-owner mode does not permit additional accounts.")
+            if self.single_owner_mode:
+                raise PermissionError(
+                    "Single-owner mode permits initial administrator bootstrap only; account signup is disabled."
+                )
             db.execute(
                 "INSERT INTO auth_users(user_id,username,password_salt,password_hash,password_iterations,role,created_at) VALUES(?,?,?,?,?,?,?)",
                 (user_id, username, salt, digest, self.password_iterations, "user", now),
