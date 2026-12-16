@@ -17,7 +17,7 @@ on:
       - 'docs/AGENT_MANIFEST_CATALOG.md'
       - '.github/workflows/host-worker-process-manager.yml'
   push:
-    branches: [main, integration/host-worker-process-manager]
+    branches: [main, integration/host-worker-process-manager, integration/specialist-worker-deployment-composition]
     paths:
       - 'automation/worker_process_manager.py'
       - 'automation/specialist_worker_deployment.py'
@@ -29,6 +29,8 @@ on:
       - 'tests/test_worker_process_manager.py'
       - 'tests/test_specialist_worker_deployment.py'
       - 'tests/test_worker_supervisor_service.py'
+      - 'api/runtime.py'
+      - 'tests/test_api_runtime.py'
       - 'docs/AGENT_MANIFEST_CATALOG.md'
       - '.github/workflows/host-worker-process-manager.yml'
   workflow_dispatch:
@@ -39,13 +41,18 @@ concurrency:
   cancel-in-progress: true
 jobs:
   process-manager:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ['3.11', '3.12']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: ${{ matrix.python-version }}
       - name: Run process manager and supervisor lifecycle tests
         run: |
           python -m unittest discover -s tests -p 'test_worker_process_manager.py' -v
