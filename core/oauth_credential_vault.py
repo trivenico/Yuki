@@ -318,6 +318,24 @@ class SQLiteOAuthCredentialVault:
                     db.execute("ROLLBACK")
                 raise
 
+    def delete_owner_credentials(self, *, owner_id: str) -> int:
+        """Delete every OAuth credential row for one owner in one transaction."""
+        owner = self._identifier(owner_id, "owner_id")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                cursor = db.execute(
+                    "DELETE FROM oauth_credentials WHERE owner_id=?",
+                    (owner,),
+                )
+                deleted = cursor.rowcount
+                db.execute("COMMIT")
+                return deleted
+            except Exception:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
+
     def list_accounts(self, *, owner_id: str, provider_id: str | None = None) -> list[dict]:
         owner = self._identifier(owner_id, "owner_id")
         if provider_id is not None:
