@@ -90,7 +90,14 @@ class ConversationRuntime:
         return self.specialist_worker_deployment.stop()
 
     def close(self) -> None:
-        """Close the application and API-owned resources; retry failed cleanup."""
+        """Stop explicitly managed workers before closing resources they may use."""
+        if self.specialist_worker_deployment is not None:
+            try:
+                worker_status = self.specialist_worker_deployment.stop()
+            except KeyError:
+                worker_status = {"status": "stopped"}
+            if not isinstance(worker_status, dict) or worker_status.get("status") != "stopped":
+                raise RuntimeError("specialist_workers_still_stopping")
         try:
             self._lifecycle.close()
         except ResourceShutdownError as exc:
@@ -187,8 +194,9 @@ def build_conversation_runtime(
             raise ValueError("specialist worker deployment must use the configured activation registry")
         if specialist_worker_deployment.supervisor.runtime is not agent_coordinator.runtime:
             raise ValueError("specialist worker deployment must share the coordinator task runtime")
-        if (agent_health_store is not None
-                and specialist_worker_deployment.supervisor.agent_health_store is not agent_health_store):
+        if agent_health_store is None:
+            raise ValueError("specialist worker deployment requires the configured agent health store")
+        if specialist_worker_deployment.supervisor.agent_health_store is not agent_health_store:
             raise ValueError("specialist worker deployment must use the configured agent health store")
     if agent_deployment_supervisor is not None and not isinstance(agent_deployment_supervisor, AgentDeploymentSupervisor):
         raise TypeError("agent_deployment_supervisor must be an AgentDeploymentSupervisor")
