@@ -185,8 +185,8 @@ class OAuthErasureService:
         self._require_fence(owner, request_id)
         # The two local stores are separate databases. The durable remote journal
         # makes this sequence retryable without repeating confirmed provider calls.
-        credential_rows_deleted = self.vault.delete_owner(owner_id=owner)
-        connection_rows_deleted = self.registry.delete_owner(owner_id=owner)
+        credential_rows_deleted = self.vault.delete_owner(owner_id=owner, request_id=request_id)
+        connection_rows_deleted = self.registry.delete_owner(owner_id=owner, request_id=request_id)
         if (self.vault.list_accounts(owner_id=owner, limit=self.MAX_ACCOUNTS + 1)
                 or self.registry.list_for_owner(owner_id=owner, limit=self.MAX_ACCOUNTS + 1)):
             raise OAuthErasureError("oauth_local_deletion_verification_failed")

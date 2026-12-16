@@ -52,10 +52,14 @@ class OAuthConnectionRegistryTests(unittest.TestCase):
         self.registry.register(owner_id="owner-a", provider_id="p", account_id="b", scopes=())
         self.registry.register(owner_id="owner-b", provider_id="p", account_id="a", scopes=())
 
-        self.assertEqual(self.registry.delete_owner(owner_id="owner-a"), 2)
+        self.registry.begin_owner_erasure(owner_id="owner-a", request_id="erase-a")
+        with self.assertRaises(ValueError):
+            self.registry.complete_owner_erasure(owner_id="owner-a", request_id="erase-a")
+        self.assertEqual(self.registry.delete_owner(owner_id="owner-a", request_id="erase-a"), 2)
         self.assertEqual(self.registry.list_for_owner(owner_id="owner-a"), [])
         self.assertEqual(len(self.registry.list_for_owner(owner_id="owner-b")), 1)
-        self.assertEqual(self.registry.delete_owner(owner_id="owner-a"), 0)
+        self.assertEqual(self.registry.delete_owner(owner_id="owner-a", request_id="erase-a"), 0)
+        self.registry.complete_owner_erasure(owner_id="owner-a", request_id="erase-a")
 
     def test_delete_owner_rolls_back_when_sqlite_rejects_deletion(self):
         self.registry.register(owner_id="owner-a", provider_id="p", account_id="a", scopes=())
@@ -71,9 +75,10 @@ class OAuthConnectionRegistryTests(unittest.TestCase):
                 END
             """)
 
+        self.registry.begin_owner_erasure(owner_id="owner-a", request_id="erase-a")
         import sqlite3
         with self.assertRaises(sqlite3.IntegrityError):
-            self.registry.delete_owner(owner_id="owner-a")
+            self.registry.delete_owner(owner_id="owner-a", request_id="erase-a")
 
         self.assertEqual(len(self.registry.list_for_owner(owner_id="owner-a")), 2)
         self.assertEqual(len(self.registry.list_for_owner(owner_id="owner-b")), 1)
@@ -84,6 +89,7 @@ class OAuthConnectionRegistryTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             self.registry.register(owner_id="owner-a", provider_id="p", account_id="b", scopes=())
         self.assertEqual(len(self.registry.list_for_owner(owner_id="owner-a")), 1)
+        self.registry.delete_owner(owner_id="owner-a", request_id="erase-a")
         self.registry.complete_owner_erasure(owner_id="owner-a", request_id="erase-a")
         with self.assertRaises(PermissionError):
             self.registry.begin_owner_erasure(owner_id="owner-a", request_id="erase-b")

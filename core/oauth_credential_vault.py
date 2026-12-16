@@ -355,17 +355,20 @@ class SQLiteOAuthCredentialVault:
         return result
 
 
-    def delete_owner(self, *, owner_id: str) -> int:
-        """Delete all locally stored credentials for one owner.
+    def delete_owner(self, *, owner_id: str, request_id: str) -> int:
+        """Delete local tokens only inside the exact in-progress erasure request.
 
-        This removes local encrypted token rows only. It does not revoke remote
-        provider grants; callers must attempt provider revocation while tokens
-        are still available, then invoke this method to erase local copies.
+        The trusted OAuth erasure service must already have confirmed remote
+        provider revocation before invoking this owner-wide local deletion.
         """
         owner = self._identifier(owner_id, "owner_id")
+        request = request_key(request_id)
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
+                state = owner_erasure_state(db, owner)
+                if state is None or state[0] != request or state[1] != "in_progress":
+                    raise ValueError("oauth_erasure_request_not_active")
                 cursor = db.execute(
                     "DELETE FROM oauth_credentials WHERE owner_id=?",
                     (owner,),
@@ -402,6 +405,13 @@ class SQLiteOAuthCredentialVault:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
+                state = owner_erasure_state(db, owner)
+                if state is None or state[0] != request_key(request_id):
+                    raise ValueError("oauth_erasure_request_mismatch")
+                if db.execute(
+                    "SELECT 1 FROM oauth_credentials WHERE owner_id=? LIMIT 1", (owner,)
+                ).fetchone():
+                    raise ValueError("oauth_credential_rows_remain")
                 complete_owner_erasure(db, owner, request_id)
                 db.execute("COMMIT")
             except Exception:

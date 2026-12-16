@@ -204,12 +204,16 @@ class SQLiteOAuthConnectionRegistry:
             return cursor.rowcount == 1
 
 
-    def delete_owner(self, *, owner_id: str) -> int:
-        """Delete all local non-secret connection metadata for one owner."""
+    def delete_owner(self, *, owner_id: str, request_id: str) -> int:
+        """Delete owner metadata only inside its exact in-progress erasure request."""
         owner = self._identifier(owner_id, "owner_id")
+        request = request_key(request_id)
         with self._connection() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
+                state = owner_erasure_state(db, owner)
+                if state is None or state[0] != request or state[1] != "in_progress":
+                    raise ValueError("oauth_erasure_request_not_active")
                 cursor = db.execute(
                     "DELETE FROM oauth_connections WHERE owner_id=?",
                     (owner,),
@@ -247,6 +251,13 @@ class SQLiteOAuthConnectionRegistry:
         with self._connection() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
+                state = owner_erasure_state(db, owner)
+                if state is None or state[0] != request_key(request_id):
+                    raise ValueError("oauth_erasure_request_mismatch")
+                if db.execute(
+                    "SELECT 1 FROM oauth_connections WHERE owner_id=? LIMIT 1", (owner,)
+                ).fetchone():
+                    raise ValueError("oauth_connection_rows_remain")
                 complete_owner_erasure(db, owner, request_id)
                 db.execute("COMMIT")
             except Exception:

@@ -146,10 +146,14 @@ class OAuthCredentialVaultTests(unittest.TestCase):
         self.store(owner="owner-a", account="acct-2")
         self.store(owner="owner-b", account="acct-1")
 
-        self.assertEqual(self.vault.delete_owner(owner_id="owner-a"), 2)
+        self.vault.begin_owner_erasure(owner_id="owner-a", request_id="erase-a")
+        with self.assertRaises(ValueError):
+            self.vault.complete_owner_erasure(owner_id="owner-a", request_id="erase-a")
+        self.assertEqual(self.vault.delete_owner(owner_id="owner-a", request_id="erase-a"), 2)
         self.assertEqual(self.vault.list_accounts(owner_id="owner-a"), [])
         self.assertEqual(len(self.vault.list_accounts(owner_id="owner-b")), 1)
-        self.assertEqual(self.vault.delete_owner(owner_id="owner-a"), 0)
+        self.assertEqual(self.vault.delete_owner(owner_id="owner-a", request_id="erase-a"), 0)
+        self.vault.complete_owner_erasure(owner_id="owner-a", request_id="erase-a")
 
     def test_delete_owner_rolls_back_when_sqlite_rejects_deletion(self):
         self.store(owner="owner-a", account="acct-1")
@@ -165,9 +169,10 @@ class OAuthCredentialVaultTests(unittest.TestCase):
                 END
             """)
 
+        self.vault.begin_owner_erasure(owner_id="owner-a", request_id="erase-a")
         import sqlite3
         with self.assertRaises(sqlite3.IntegrityError):
-            self.vault.delete_owner(owner_id="owner-a")
+            self.vault.delete_owner(owner_id="owner-a", request_id="erase-a")
 
         self.assertEqual(len(self.vault.list_accounts(owner_id="owner-a")), 2)
         self.assertEqual(len(self.vault.list_accounts(owner_id="owner-b")), 1)
@@ -190,6 +195,9 @@ class OAuthCredentialVaultTests(unittest.TestCase):
             self.vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1").refresh_token,
             "refresh.token-1",
         )
+        with self.assertRaises(ValueError):
+            self.vault.complete_owner_erasure(owner_id="owner-a", request_id="erase-a")
+        self.vault.delete_owner(owner_id="owner-a", request_id="erase-a")
         self.vault.complete_owner_erasure(owner_id="owner-a", request_id="erase-a")
         with self.assertRaises(PermissionError):
             self.store(account="acct-3")
