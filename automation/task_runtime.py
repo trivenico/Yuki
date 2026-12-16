@@ -350,6 +350,43 @@ class TaskRuntime:
 
         return run.lease_generation, delegation_fence
 
+    def submit_feedback(
+        self, *, actor_id: str, task_id: str, rating: int,
+        corrected: bool = False,
+    ) -> dict[str, Any]:
+        """Accept one explicit, content-free owner rating for a terminal task."""
+        actor = self._actor(actor_id)
+        if not self._allowed(actor, "task:feedback", task_id):
+            raise PermissionError("task feedback is not authorized.")
+        run = self.store.get_for_owner(task_id, owner_id=actor)
+        if run is None:
+            raise KeyError("task not found.")
+        event = self.store.append_task_feedback(
+            task_id, owner_id=actor, actor_id=actor, rating=rating,
+            corrected=corrected, expected_version=run.version,
+        )
+        task_type, strategy_id = self._learning_context(run)
+        task_type = task_type or "workflow"
+        outcome = "user_corrected" if corrected else (
+            "success" if rating >= 4 else "partial" if rating == 3 else "failure"
+        )
+        recorded = False
+        if self.learning_service is not None:
+            try:
+                recorded = self.learning_service.record_user_feedback(
+                    actor, task_type=task_type, outcome=outcome, rating=rating,
+                ) is True
+            except Exception:
+                # The immutable task event remains the source of truth. A
+                # separate reconciler can replay it if the learning ledger is
+                # unavailable; never make feedback submission unsafe to retry.
+                recorded = False
+        return {
+            "task_id": task_id, "rating": rating, "corrected": corrected,
+            "learning_recorded": recorded, "event_sequence": event.sequence,
+            "strategy_id": strategy_id,
+        }
+
     def active_lease(self, task_id: str):
         """Return a bounded active lease snapshot for the trusted credential issuer."""
         from core.workload_credential_issuer import ActiveTaskLease
