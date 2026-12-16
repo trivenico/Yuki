@@ -66,8 +66,9 @@ Routes:
 - `GET /v1/skill-proposals/{proposal_id}/events` — read own audit events.
 - `POST /v1/skill-proposals/owners/{owner_id}/{proposal_id}/review` — requires
   `workflow:approve`; reviewer identity is session-derived.
-- `POST /v1/skill-proposals/owners/{owner_id}/{proposal_id}/rollback` — requires
-  `workflow:approve`; actor identity is session-derived.
+- The rollback route currently returns `409 trusted_registry_rollback_not_configured`.
+  Proposal-ledger state changes are not deployment rollback and must not imply
+  that an active skill has been disabled.
 
 Requests use bounded JSON bodies, reject duplicate keys and non-finite JSON
 constants, and return no-store/nosniff responses. The API exposes proposal
@@ -75,6 +76,14 @@ metadata only; it does not accept source code, artifact paths, or execute
 candidate code. The operator preflight remains a trusted service operation,
 not a public endpoint. Production central-security and deployment review are
 still required before public exposure.
+
+Rollback is deliberately unavailable over HTTP: changing a proposal row to
+`rolled_back` does not revoke a registered skill or stop an already-running
+instance. A future rollback implementation must bind the approved artifact
+digest to the persistent `SkillApprovalStore`, revoke that exact approval,
+verify the registry no longer wires it, and record auditable evidence before
+reporting success.
+
 
 ## Session-authenticated proposal operations
 
@@ -84,11 +93,12 @@ each operation and derives submission owner/author identities from that
 session. Caller-supplied owner or author identity fields are rejected.
 
 - Owners can list, read and inspect events only in their own namespace.
-- Review, rollback and operator preflight require the authenticated
+- Review and operator preflight require the authenticated
   `workflow:approve` permission (admin/operator roles in the current auth
-  policy).
-- Reviewer and rollback actor IDs are taken from the resolved session, never
-  from request payloads.
+  policy). The HTTP rollback route is deliberately disabled until it can revoke
+  the exact manifest digest from the trusted registry.
+- Reviewer actor IDs are taken from the resolved session, never from request
+  payloads.
 - Independent reviewer separation is enforced both by the facade and ledger.
 - A revoked, expired, disabled-user or malformed session is rejected.
 
