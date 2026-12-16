@@ -5,6 +5,8 @@ import sqlite3
 
 import pytest
 
+import providers.inference_challenge_store as challenge_module
+
 from providers.inference_challenge_store import (
     InferenceChallengeError,
     InferenceChallengeStore,
@@ -152,3 +154,27 @@ def test_reopened_store_preserves_single_use_state(tmp_path):
 def test_rejects_invalid_challenge_inputs(store, kwargs):
     with pytest.raises(ValueError):
         _issue(store, **kwargs)
+
+
+
+def test_schema_initialization_closes_database_connection(tmp_path, monkeypatch):
+    real_connect = sqlite3.connect
+    opened = []
+
+    class TrackingConnection(sqlite3.Connection):
+        closed_by_caller = False
+
+        def close(self):
+            self.closed_by_caller = True
+            super().close()
+
+    def tracked_connect(*args, **kwargs):
+        kwargs["factory"] = TrackingConnection
+        connection = real_connect(*args, **kwargs)
+        opened.append(connection)
+        return connection
+
+    monkeypatch.setattr(challenge_module.sqlite3, "connect", tracked_connect)
+    InferenceChallengeStore(tmp_path / "tracked.sqlite3")
+    assert len(opened) == 1
+    assert opened[0].closed_by_caller is True
