@@ -5,6 +5,14 @@
 
 This is a review of the currently visible open-PR backlog and selected older PR chains. GitHub search returns at most 100 results per query; this document records the major capability clusters reviewed, not a claim that every historical PR has been exhaustively code-reviewed.
 
+### Session-authenticated proposal authorization — 2026-12-16
+
+- Added `core/authorized_skill_proposals.py`, a service facade that resolves every session through `BuiltInAuthService`; submitter/owner/reviewer/rollback actor IDs are server-derived.
+- Owner reads remain owner-scoped. Review, rollback and operator preflight require `workflow:approve`; independent review is enforced by the facade and proposal ledger.
+- Added `tests/test_authorized_skill_proposals.py` for session revocation, owner isolation, actor spoof rejection, least-privileged user denial and admin review/preflight.
+- Updated the Linux/Windows, Python 3.11/3.12 workflow to compile and test the authorization facade. This is a service layer only; no HTTP endpoint or skill activation has been added.
+- The raw proposal ledger must remain internal. Future API/CLI adapters must use this session-authenticated facade.
+
 ### Digest-bound promotion preflight — 2026-12-16
 
 - Added `core/skill_proposal_promotion_gate.py` and focused tests. The gate requires an approved owner-scoped proposal, independent reviewer, unchanged base manifest digest, and re-reads artifact/evidence files to verify every digest before operator handoff.
