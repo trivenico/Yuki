@@ -348,3 +348,28 @@ to a server-owned candidate registry and authenticated evaluation API, bind
 owner identity to the session principal, and add independently reviewed
 semantic, generalization, safety, memory, latency/resource, and human-benefit
 benchmarks. Do not treat the smoke suite as proof of reasoning quality or AGI/ASI.
+
+
+## Capability benchmark catalog implementation — 2026-12-16
+
+The repository now exposes a read-only, unscored capability-dimension catalog
+through:
+
+```bash
+python main.py intelligence benchmarks
+```
+
+The catalog defines nine separately measured dimensions: reasoning, learning,
+memory, processing performance, decision quality, problem solving, creativity,
+human benefit, and robustness/oversight. Each dimension specifies outcomes,
+candidate metrics, evidence requirements, known measurement gaps, and remains
+`not_assessed` with a null score until independently reviewed evidence exists.
+
+The command does not load provider configuration, call a model, execute tools,
+train weights, promote candidates, or expand autonomy. The overall intelligence
+level remains `not_assessed`; AGI and ASI claims remain false. Scores, when
+future benchmark integrations exist, cannot independently authorize production
+promotion or broader permissions.
+
+This is a measurement contract and engineering scaffold—not an intelligence
+benchmark result, a scientific validation, or evidence of ASI.
