@@ -27,6 +27,7 @@ class ErasureArtifactRegistryTests(unittest.TestCase):
             work_fence_store=self.fence,
             inventory_verifier=lambda *args: True,
             deletion_receipt_verifier=lambda *args: True,
+            destination_fence_verifier=lambda *args: True,
             clock=lambda: 1000,
         )
 
@@ -46,6 +47,7 @@ class ErasureArtifactRegistryTests(unittest.TestCase):
             owner_id="owner-a", request_id="erase-a",
             destination_id="oci-backup", category="backup",
             inventory_complete=True, inventory_evidence="scan-receipt-1",
+            writer_fence_evidence="writer-fence-1",
         )
         artifact = self.registry.record_artifact(
             owner_id="owner-a", request_id="erase-a",
@@ -81,6 +83,7 @@ class ErasureArtifactRegistryTests(unittest.TestCase):
             owner_id="owner-a", request_id="erase-a",
             destination_id="oci-backup", category="backup",
             inventory_complete=True, inventory_evidence="scan-receipt",
+            writer_fence_evidence="writer-fence",
         )
         artifact = self.registry.record_artifact(
             owner_id="owner-a", request_id="erase-a",
@@ -111,6 +114,7 @@ class ErasureArtifactRegistryTests(unittest.TestCase):
             owner_id="owner-a", request_id="erase-a",
             destination_id="replica-1", category="replica",
             inventory_complete=False, inventory_evidence="partial-scan",
+            writer_fence_evidence="writer-fence-partial",
         )
         with self.assertRaisesRegex(ErasureArtifactError, "destination_not_registered"):
             self.registry.record_artifact(
@@ -131,6 +135,7 @@ class ErasureArtifactRegistryTests(unittest.TestCase):
             owner_id="owner-a", request_id="erase-a",
             destination_id="audit-logs", category="log",
             inventory_complete=True, inventory_evidence="audit-scan",
+            writer_fence_evidence="writer-fence-audit",
         )
         artifact = self.registry.record_artifact(
             owner_id="owner-a", request_id="erase-a",
@@ -154,6 +159,7 @@ class ErasureArtifactRegistryTests(unittest.TestCase):
             work_fence_store=self.fence,
             inventory_verifier=lambda *args: False,
             deletion_receipt_verifier=lambda *args: False,
+            destination_fence_verifier=lambda *args: True,
             clock=lambda: 1000,
         )
         with self.assertRaisesRegex(ErasureArtifactError, "inventory_evidence_unverified"):
@@ -177,6 +183,7 @@ class ErasureArtifactRegistryTests(unittest.TestCase):
             owner_id="owner-a", request_id="erase-a",
             destination_id="backup-3", category="backup",
             inventory_complete=True, inventory_evidence="valid-scan",
+            writer_fence_evidence="writer-fence-valid",
         )
         artifact = receipt_registry.record_artifact(
             owner_id="owner-a", request_id="erase-a",
@@ -196,6 +203,7 @@ class ErasureArtifactRegistryTests(unittest.TestCase):
                 owner_id="owner-a", request_id="erase-a",
                 destination_id="unconfigured-backup", category="backup",
                 inventory_complete=True, inventory_evidence="unconfigured-scan",
+                writer_fence_evidence="writer-fence-unconfigured",
             )
         self.assertFalse(self.registry.summary(
             owner_id="owner-a", request_id="erase-a", categories={"backup"}
@@ -215,6 +223,8 @@ class ErasureArtifactRegistryTests(unittest.TestCase):
             owner_id="owner-a", request_id="erase-a",
             destination_id="required-replica", category="replica",
             inventory_complete=True, inventory_evidence="replica-scan",
+            writer_fence_evidence="writer-fence-replica",
+            writer_fence_evidence="writer-fence-replica",
         )
         with self.assertRaisesRegex(ValueError, "every_discovered_artifact_must_be_required"):
             self.registry.record_artifact(
