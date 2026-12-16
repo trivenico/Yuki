@@ -63,6 +63,10 @@ class ConversationRuntime:
             raise TypeError("startup_resources must be a tuple or list")
         if any(resource is None or not callable(getattr(resource, "start", None)) for resource in startup_resources):
             raise TypeError("each startup resource must expose start()")
+        if len({id(resource) for resource in startup_resources}) != len(startup_resources):
+            raise ValueError("startup_resources must not contain duplicates")
+        if any(not any(resource is owned for owned in owned_resources) for resource in startup_resources):
+            raise ValueError("every startup resource must also be owned for shutdown")
         self._startup_resources = tuple(startup_resources)
         self._started_resources: list[Any] = []
         self.app = app
@@ -190,6 +194,10 @@ def build_conversation_runtime(
         raise TypeError("startup_resources must be a tuple or list")
     if any(resource is None or not callable(getattr(resource, "start", None)) for resource in startup_resources):
         raise TypeError("each startup resource must expose start()")
+    if len({id(resource) for resource in startup_resources}) != len(startup_resources):
+        raise ValueError("startup_resources must not contain duplicates")
+    if any(not any(resource is owned for owned in owned_resources) for resource in startup_resources):
+        raise ValueError("every startup resource must also be owned for shutdown")
     if type(require_central_authorization) is not bool:
         raise TypeError("require_central_authorization must be a boolean")
     if authorization_gateway is not None and not isinstance(authorization_gateway, AuthorizationGateway):
