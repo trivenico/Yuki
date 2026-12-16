@@ -53,20 +53,15 @@ class AccountBackupService:
     ) -> dict:
         """Restore only a backup whose embedded owner matches the authenticated owner."""
         owner = self._owner(owner_id)
-        if "owner_erasure_check" in options or "import_memory_key" in options:
-            raise ValueError("restore_security_options_are_bound_by_authenticated_service")
+        if "owner_erasure_check" in options:
+            raise ValueError("owner_erasure_check_is_bound_by_authenticated_service")
         def tombstoned(backup_owner: str) -> bool:
             if backup_owner != owner:
                 # A backup for a different account must never be imported into
                 # the currently authenticated account's restore destination.
                 return True
             return self.ledger.is_owner_erasure_tombstoned(owner_id=owner)
-        try:
-            return restore_encrypted_backup(
-                backup, destination, passphrase,
-                owner_erasure_check=tombstoned, **options,
-            )
-        except Exception as exc:
-            if isinstance(exc, (ValueError, TypeError)):
-                raise
-            raise
+        return restore_encrypted_backup(
+            backup, destination, passphrase,
+            owner_erasure_check=tombstoned, **options,
+        )
