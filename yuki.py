@@ -66,6 +66,7 @@ def _build_approved_skill_runtime():
         _get_skill_approval_store(),
         invocation_approvals=_INVOCATION_APPROVALS,
         audit=lambda action, outcome: write_audit_event(action, outcome),
+        trusted_builtin_instances=registry.trusted_builtin_instances,
     )
     return registry, runtime
 
