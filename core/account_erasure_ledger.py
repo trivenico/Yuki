@@ -199,6 +199,20 @@ class AccountErasureLedger:
                 db.rollback()
                 raise
 
+    def list_owner_requests(self, *, owner_id: str, limit: int = 20) -> list[dict]:
+        """Return bounded, owner-scoped request summaries without exposing stage secrets."""
+        owner = self._owner(owner_id)
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ErasureValidationError("request_limit_invalid")
+        with self._connect() as db:
+            rows = db.execute(
+                """SELECT request_id, status, policy_version, created_at, updated_at
+                   FROM account_erasure_requests WHERE owner_id=?
+                   ORDER BY created_at DESC, request_id DESC LIMIT ?""",
+                (owner, limit),
+            ).fetchall()
+        return [self._request(row) for row in rows]
+
     def get_request(self, *, owner_id: str, request_id: str) -> dict:
         owner = self._owner(owner_id)
         request_id = _text(request_id, "request_id", 100)
