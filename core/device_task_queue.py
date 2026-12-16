@@ -139,6 +139,7 @@ class DeviceTaskQueue:
     def _task(row, lease_token=None):
         values = dict(row)
         values.pop("lease_token_hash", None)
+        values.pop("leased_device_id", None)
         values["lease_token"] = lease_token
         return DeviceTask(**values)
 
@@ -221,10 +222,10 @@ class DeviceTaskQueue:
             """, (stamp, stamp, device.device_id))
             rows = db.execute("""
                 SELECT * FROM device_tasks
-                WHERE status='queued' AND
+                WHERE owner_id=? AND status='queued' AND
                     (device_id=? OR (target_mode='any_approved' AND device_id IS NULL))
                 ORDER BY created_at,task_id LIMIT 100
-            """, (device.device_id,)).fetchall()
+            """, (device.owner_id, device.device_id)).fetchall()
             selected = next((
                 row for row in rows
                 if self.capability_authorizer(device.owner_id, device.device_id, row["required_capability"]) is True
@@ -272,8 +273,8 @@ class DeviceTaskQueue:
             if device is None:
                 raise PermissionError("invalid_device_credential")
             row = db.execute(
-                "SELECT * FROM device_tasks WHERE task_id=? AND leased_device_id=?",
-                (task_id, device.device_id),
+                "SELECT * FROM device_tasks WHERE owner_id=? AND task_id=? AND leased_device_id=?",
+                (device.owner_id, task_id, device.device_id),
             ).fetchone()
             if row is None:
                 raise LookupError("task_not_found")
