@@ -25,10 +25,28 @@ device revocation.
 - The store does not establish that a task handler is safe, does not sandbox
   execution and does not approve filesystem/network access.
 
+## Authenticated management API
+
+The runtime exposes these owner-session endpoints:
+
+- `GET /v1/device-capabilities` — list the owner's active grants.
+- `GET /v1/device-capabilities/audit` — read the owner's bounded audit history.
+- `POST /v1/device-capabilities` — create one exact device/capability grant with a bounded expiry.
+- `POST /v1/device-capabilities/{grant_id}/revoke` — revoke an owned grant.
+
+The API derives owner and actor identity from the authenticated session. It
+rejects owner/actor fields in request bodies, duplicate JSON keys, non-standard
+JSON constants, oversized bodies, malformed paths and bearer credentials with
+embedded whitespace. Prefix-lookalike paths are delegated to the downstream
+application rather than being captured by the capability API.
+
 ## Integration gate
 
-Do **not** pass `store.is_authorized` to `DeviceTaskQueue` or expose a grant
-API until every capability maps to a reviewed, versioned task manifest and a
-restricted Windows executor. The current launcher composes the grant store as the queue authorizer but keeps
-its allowlist empty; therefore the effective policy remains deny-by-default.
-The heartbeat agent is not a task executor.
+The API may be mounted while its allowlist is empty so owners and operators can
+inspect the management surface, but grant creation remains denied. Do **not**
+add a capability to the launcher allowlist or enable task execution until that
+capability maps to a reviewed, versioned handler manifest and a restricted
+Windows executor with explicit filesystem/network boundaries and tests.
+
+The heartbeat agent is not a task executor. The queue must continue to fail
+closed if a capability authorizer is missing, mismatched or unavailable.
