@@ -52,7 +52,9 @@ def create_app(*, production_security: ProductionSecurityContext | None = None):
     startup_resources = []
     provider_runtime = None
     try:
-        auth = BuiltInAuthService(str(workspace / "auth.sqlite3"))
+        auth = BuiltInAuthService(
+            str(workspace / "auth.sqlite3"), single_owner_mode=True,
+        )
         bootstrap_username = os.environ.get("YUKI_BOOTSTRAP_ADMIN_USERNAME", "").strip()
         bootstrap_password = os.environ.get("YUKI_BOOTSTRAP_ADMIN_PASSWORD", "")
         if bootstrap_username or bootstrap_password:
@@ -65,6 +67,9 @@ def create_app(*, production_security: ProductionSecurityContext | None = None):
             except PermissionError as exc:
                 if str(exc) != "Initial administrator already exists.":
                     raise
+        # This deployment is a private single-owner instance. Refuse to silently
+        # operate a legacy workspace containing multiple accounts.
+        auth.assert_single_owner()
 
         memory_consent_store = None
         memory_for_owner = None
