@@ -1039,3 +1039,19 @@ CI completes successfully, and the full security/release review is accepted.
   exports, or other stores. Do not describe it as account-wide erasure.
 - Exact-head CI and review are required before relying on this endpoint in a
   production deployment.
+
+
+## ASI research direction — 2026-12-16
+
+The project's long-term research ambition is now explicitly **ASI**, not AGI.
+The engineering roadmap is titled "Yuki Advanced Intelligence and ASI Research
+Roadmap". It retains the Levels of AGI framework only as a comparative
+measurement reference for capability, generality and autonomy—not as Yuki's
+target state or a claim of progress toward superintelligence.
+
+Near-term delivery remains grounded in testable assistant capabilities:
+consented learning, trustworthy memory, measured inference performance,
+evidence-based analysis and decisions, bounded problem solving, evaluated
+creativity, and measurable human benefit. ASI research remains isolated from
+production authority, requires independent review, and cannot grant additional
+permissions or autonomy based on model-generated claims or benchmark scores.
