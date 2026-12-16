@@ -24,7 +24,7 @@ ERASURE_STAGES = (
     "memory",
     "learning",
     "knowledge",
-    # This stage may complete only after every known provider grant has a confirmed revocation receipt.
+    # The adapter must bind every OAuth writer to this exact ConversationStore fence and may complete only after every known provider grant has a confirmed revocation receipt.
     "credentials",
     "encryption_keys",
     "exports",

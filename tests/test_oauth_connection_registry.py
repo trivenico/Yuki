@@ -5,13 +5,16 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from core.oauth_connection_registry import SQLiteOAuthConnectionRegistry
+from core.conversation_store import ConversationStore
 
 
 class OAuthConnectionRegistryTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.path = str(Path(self.temp.name) / "oauth-connections.sqlite3")
+        self.fence = ConversationStore(str(Path(self.temp.name) / "conversations.sqlite3"))
         self.registry = SQLiteOAuthConnectionRegistry(self.path, clock=lambda: 1234)
+        self.registry.bind_owner_work_fence_store(self.fence)
 
     def tearDown(self):
         self.temp.cleanup()
@@ -104,6 +107,16 @@ class OAuthConnectionRegistryTests(unittest.TestCase):
         self.assertEqual(second["status"], "attempting")
         with self.assertRaises(ValueError):
             self.registry.complete_owner_erasure(owner_id="owner-a", request_id="erase-a")
+
+    def test_writes_fail_closed_until_shared_owner_fence_is_bound(self):
+        unbound = SQLiteOAuthConnectionRegistry(
+            str(Path(self.temp.name) / "unbound.sqlite3"), clock=lambda: 1234,
+        )
+        with self.assertRaisesRegex(RuntimeError, "owner_work_fence_store_not_bound"):
+            unbound.register(
+                owner_id="owner-a", provider_id="provider-a", account_id="account-a",
+                scopes=(),
+            )
 
     def test_creates_missing_database_parent_directory(self):
         nested = str(Path(self.temp.name) / "nested" / "registry.sqlite3")

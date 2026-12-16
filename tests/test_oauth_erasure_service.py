@@ -68,6 +68,8 @@ class OAuthErasureServiceTests(unittest.TestCase):
             hmac_key=b"h" * 32, clock=lambda: 1000,
         )
         self.fence = ConversationStore(str(root / "conversations.sqlite3"))
+        self.registry.bind_owner_work_fence_store(self.fence)
+        self.vault.bind_owner_work_fence_store(self.fence)
         self.revocations = []
 
     def _fence(self):
@@ -286,6 +288,8 @@ class OAuthErasureServiceTests(unittest.TestCase):
                 str(root / "credentials.sqlite3"), cipher=TestOnlyCipher(),
                 hmac_key=b"h" * 32, clock=lambda: 1000,
             )
+            registry.bind_owner_work_fence_store(conversations)
+            vault.bind_owner_work_fence_store(conversations)
             registry.register(
                 owner_id=owner.user_id, provider_id="provider-a",
                 account_id="account-a", scopes=("profile:read",),

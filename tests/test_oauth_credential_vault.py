@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from core.conversation_store import ConversationStore
 from core.oauth_credential_vault import OAuthCredentialError, SQLiteOAuthCredentialVault
 
 
@@ -45,9 +46,11 @@ class OAuthCredentialVaultTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.path = str(Path(self.tmp.name) / "credentials.sqlite3")
         self.cipher = TestOnlyCipher()
+        self.fence = ConversationStore(str(Path(self.tmp.name) / "conversations.sqlite3"))
         self.vault = SQLiteOAuthCredentialVault(
             self.path, cipher=self.cipher, hmac_key=b"h" * 32, clock=lambda: 1000
         )
+        self.vault.bind_owner_work_fence_store(self.fence)
 
     def store(self, owner="owner-a", account="acct-1"):
         return self.vault.store(
@@ -201,6 +204,18 @@ class OAuthCredentialVaultTests(unittest.TestCase):
         self.vault.complete_owner_erasure(owner_id="owner-a", request_id="erase-a")
         with self.assertRaises(PermissionError):
             self.store(account="acct-3")
+
+    def test_writes_fail_closed_until_shared_owner_fence_is_bound(self):
+        unbound = SQLiteOAuthCredentialVault(
+            str(Path(self.tmp.name) / "unbound.sqlite3"),
+            cipher=self.cipher, hmac_key=b"h" * 32, clock=lambda: 1000,
+        )
+        with self.assertRaisesRegex(RuntimeError, "owner_work_fence_store_not_bound"):
+            unbound.store(
+                owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+                access_token="access.token-1", refresh_token="refresh.token-1",
+                expires_at=2000, scopes=["profile:read"],
+            )
 
     def test_disconnect_deletes_credentials_and_is_idempotent(self):
         self.store()

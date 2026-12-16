@@ -131,8 +131,7 @@ class SQLiteOAuthConnectionRegistry:
     @contextmanager
     def _owner_work_write_guard(self, owner_id: str):
         if self._work_fence_store is None:
-            yield
-            return
+            raise RuntimeError("owner_work_fence_store_not_bound")
         with self._work_fence_store.owner_work_write_guard(owner_id=owner_id):
             yield
 
