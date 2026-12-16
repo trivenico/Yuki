@@ -1168,3 +1168,53 @@ model-independent adaptation plan. Continue recovering legacy capabilities
 bottom-up and selectively; never blindly merge stale/divergent branches or
 restore name-only skill approval, unrestricted execution, silent remote file
 access or autonomous privilege changes.
+
+
+### Exact-head CI triage and routing regression recovery — 2026-12-16
+
+A live Actions audit covered draft PRs #1592, #1594, #1595, #1598, #1599 and
+#1600. These remain separate open branches and must be reconciled by
+capability/dependency rather than merged wholesale.
+
+- **#1594 classified hybrid routing:** exact head
+  `106683e672b2627136bf036124c30eff49ab4735` had broad passing suites but
+  failures in Phase 83, Phase 85, Phase 89 and Phase 91. The specialist-worker
+  regression expected an allowlist alone to send research prompts to cloud,
+  contradicting the new policy that requires trusted public classification
+  and explicit task consent. The compatibility worker entry point is
+  intentionally local-only until a trusted classified call site exists. The
+  regression now asserts local-only behavior; a separate classified-routing
+  suite continues to cover explicit classification/consent. A test helper also
+  used `token or self.token()`, accidentally replacing an empty malformed
+  token with a valid token. It now substitutes a valid token only for
+  `None`, allowing the verifier's empty-token rejection to be tested.
+  Commits: `41f7661fd480563e31456d1b1a0a4f29540b474d` and
+  `fa2d4c10267c621d54375a6674bdd8e6683dfa7e`. New exact-head Actions were
+  queued; results must be checked before merge. This is a regression-test
+  correction, not a relaxation of cloud privacy policy.
+- **#1592 trusted skill approval:** immutable content-addressed skill artifact
+  staging and non-executing proposal preflight are present. At exact head
+  `04979fd2ed2b400ccafadd5f542667ac94c87538`, 27 observed Actions were
+  queued/pending. No green result or merge is claimed.
+- **#1595 everyday learning:** owner-scoped consent, event-idempotent outcomes,
+  bounded reconciliation and explicit supervisor are present. At exact head
+  `a15b81208451247f0b872444c02eee1c8258e18c`, 28 Actions were queued/pending.
+  The lease remains single-host coordination only, not atomic stale-writer
+  fencing.
+- **#1598 account erasure:** durable request ledger, active-work fencing,
+  ordered local erasure stages and owner-bound evidence are in progress. At
+  exact head `93bc1bd92a8e26e4524350f4daf8bc954d9a9a37`, 27 Actions were
+  queued/pending. The PR body explicitly leaves independent key destruction,
+  device credentials, exports, logs, backups, replicas and final account-wide
+  verification as remaining stages/acceptance requirements. Do not report
+  account erasure complete.
+- **#1599 owner memory erasure:** 11 of 19 observed Actions had completed
+  successfully; eight remained queued. This is still one local subsystem
+  adapter, not account-wide deletion.
+- **#1600 local OAuth erasure:** 11 of 18 observed Actions had completed
+  successfully; seven remained queued. Phase 83 unified task runtime failed.
+  Local credential deletion does not revoke remote OAuth grants; preserve
+  remote-revocation-before-local-erasure ordering and explicit pending states.
+
+No PR in this sweep is approved for merge based on these partial results.
+Recheck exact-head Actions and review dependency ancestry before promotion.
