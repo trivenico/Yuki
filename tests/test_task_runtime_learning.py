@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 from automation.task_runtime import TaskRuntime
-from automation.workflow_store import WorkflowRunStore, WorkflowTransitionError
+from automation.workflow_store import WorkflowConflict, WorkflowRunStore, WorkflowTransitionError
 from learning.service import OwnerLearningService
 
 
@@ -130,7 +130,7 @@ class TaskRuntimeLearningTests(unittest.TestCase):
         )
         self.assertEqual(self.store.get_learning_reconciliation_cursor("alice"), 12)
         self.assertEqual(self.store.get_learning_reconciliation_cursor("bob"), 0)
-        with self.assertRaises(Exception):
+        with self.assertRaises(WorkflowConflict):
             self.store.advance_learning_reconciliation_cursor(
                 "alice", expected_event_id=0, next_event_id=20,
             )
