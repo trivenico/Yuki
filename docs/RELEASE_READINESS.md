@@ -70,6 +70,14 @@ The provider test is an explicit live request. Run it only when you intend to co
 
 This is a developer preview, not a release endorsement. A user should only treat it as usable after the installation and chat path succeeds on their own machine. A GitHub branch or documentation sequence is not evidence that a fresh install has passed.
 
+## Unified cloud + Windows desktop operating model
+
+The target is one owner identity and one Yuki assistant with an always-available OCI control plane and separately enrolled Windows execution devices. See [Cloud + Windows Companion Architecture](CLOUD_DESKTOP_COMPANION_ARCHITECTURE.md) for the protocol, data ownership, routing, security boundaries and phased acceptance contract.
+
+The existing paired-device foundation currently supports device pairing and inference-job execution. It is not yet a general-purpose remote desktop agent or a complete cloud-connected companion. The Windows device lifecycle API, outbound persistent transport, capability-grant enforcement, local task executor, desktop UI integration and end-to-end device security tests remain implementation work.
+
+Release acceptance must prove that cloud-safe tasks continue while Windows devices are offline; local-only tasks never silently upload or fall back to cloud; device revocation prevents new claims; and owner/device/task authorization is enforced on both cloud and device sides. A Windows device must initiate outbound connections; do not require inbound PC ports or expose unrestricted remote shell access.
+
 ## What you can use now
 
 Yuki is a **restricted developer preview**, not a finished JARVIS-style assistant. The current repository documents a Python CLI and starter launchers. Basic local workflows—guarded skills, local notes/memory, planning proposals and selected read-only integrations—are available in the current codebase, subject to dependencies and configuration. Follow the setup instructions in [README](../README.md) and [portable SSD guide](PORTABLE_SSD.md).
