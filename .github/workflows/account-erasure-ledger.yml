@@ -1,0 +1,40 @@
+name: Account erasure ledger safety
+
+on:
+  push:
+    paths:
+      - "core/account_erasure_ledger.py"
+      - "core/sqlite_file_security.py"
+      - "tests/test_account_erasure_ledger.py"
+      - ".github/workflows/account-erasure-ledger.yml"
+  pull_request:
+    paths:
+      - "core/account_erasure_ledger.py"
+      - "core/sqlite_file_security.py"
+      - "tests/test_account_erasure_ledger.py"
+      - ".github/workflows/account-erasure-ledger.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: account-erasure-ledger-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ledger-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.10", "3.11", "3.12"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Test account erasure ledger
+        run: python -m unittest discover -s tests -p "test_account_erasure_ledger.py" -v
