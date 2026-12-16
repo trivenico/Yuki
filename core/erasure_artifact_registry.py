@@ -278,6 +278,16 @@ class ErasureArtifactRegistry:
         self._fenced(owner, request)
         if not isinstance(artifact_digest, str) or not re.fullmatch(r"[a-f0-9]{64}", artifact_digest):
             raise ErasureArtifactValidationError("artifact_digest_invalid")
+        with self._connect() as db:
+            prior = db.execute(
+                "SELECT state FROM erasure_artifacts WHERE owner_id=? AND request_id=? "
+                "AND destination_id=? AND artifact_digest=?",
+                (owner, request, destination, artifact_digest),
+            ).fetchone()
+        if prior is None:
+            raise ErasureArtifactError("artifact_not_in_owner_inventory")
+        if prior["state"] == "deleted":
+            return {"state": "deleted", "idempotent_replay": True}
         evidence_digest = _digest(evidence, "deletion_evidence")
         try:
             valid_receipt = self.deletion_receipt_verifier(
