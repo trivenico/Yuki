@@ -160,6 +160,39 @@ class ErasureArtifactRegistryTests(unittest.TestCase):
                 evidence="forged-delete-receipt",
             )
 
+    def test_unexpected_destination_cannot_claim_inventory_complete(self):
+        with self.assertRaisesRegex(ErasureArtifactError, "destination_not_expected_by_trusted_inventory"):
+            self.registry.register_destination(
+                owner_id="owner-a", request_id="erase-a",
+                destination_id="unconfigured-backup", category="backup",
+                inventory_complete=True, inventory_evidence="unconfigured-scan",
+            )
+        self.assertFalse(self.registry.summary(
+            owner_id="owner-a", request_id="erase-a", categories={"backup"}
+        )["verified"])
+
+    def test_optional_destinations_and_nonrequired_artifacts_are_rejected(self):
+        with self.assertRaisesRegex(ValueError, "every_erasure_destination_must_be_required"):
+            self.registry.expect_destination(
+                owner_id="owner-a", request_id="erase-a",
+                destination_id="optional-replica", category="replica", required=False,
+            )
+        self.registry.expect_destination(
+            owner_id="owner-a", request_id="erase-a",
+            destination_id="required-replica", category="replica",
+        )
+        self.registry.register_destination(
+            owner_id="owner-a", request_id="erase-a",
+            destination_id="required-replica", category="replica",
+            inventory_complete=True, inventory_evidence="replica-scan",
+        )
+        with self.assertRaisesRegex(ValueError, "every_discovered_artifact_must_be_required"):
+            self.registry.record_artifact(
+                owner_id="owner-a", request_id="erase-a",
+                destination_id="required-replica", category="replica",
+                artifact_locator="replica://owner-a/object", required=False,
+            )
+
     def test_writes_require_matching_owner_fence(self):
         self.fence.allowed.clear()
         with self.assertRaisesRegex(PermissionError, "matching_owner_work_fence_required"):
