@@ -373,12 +373,20 @@ class ConversationStore:
                 db.rollback()
                 raise
 
-    def is_owner_work_fenced(self, *, owner_id: str) -> bool:
+    def is_owner_work_fenced(self, *, owner_id: str, request_id: str | None = None) -> bool:
         owner = self._owner(owner_id)
         with self._connect() as db:
-            row = db.execute(
-                "SELECT 1 FROM owner_work_fences WHERE owner_id=?", (owner,)
-            ).fetchone()
+            if request_id is None:
+                row = db.execute(
+                    "SELECT 1 FROM owner_work_fences WHERE owner_id=?", (owner,)
+                ).fetchone()
+            else:
+                if not isinstance(request_id, str) or not request_id.strip():
+                    return False
+                row = db.execute(
+                    "SELECT 1 FROM owner_work_fences WHERE owner_id=? AND request_id=?",
+                    (owner, request_id.strip()),
+                ).fetchone()
         return row is not None
 
     def acquire_generation_lease(self, *, owner_id: str, conversation_id: str, lease_token: str, ttl_seconds: int = 600) -> dict[str, Any]:

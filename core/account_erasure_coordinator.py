@@ -1,13 +1,14 @@
-"""Narrow, fail-closed coordinator for the first account-erasure stage.
+"""Narrow, fail-closed coordinator for explicitly implemented account-erasure stages.
 
-Only local sign-in/session revocation and the durable conversation-generation fence are registered here.
+Only local sign-in/session revocation, conversation fencing/deletion, and local owner-memory erasure are registered here.
 No user-facing API or automatic multi-stage runner is provided.
 """
 from __future__ import annotations
 
-from core.account_erasure_ledger import AccountErasureLedger, ERASURE_STAGES
+from core.account_erasure_ledger import AccountErasureLedger, ERASURE_STAGES, ErasureConflict
 from core.auth import BuiltInAuthService
 from core.conversation_store import ConversationConflict, ConversationStore
+from core.owner_memory_service import OwnerMemoryService
 
 
 SESSION_REVOCATION_ADAPTER_VERSION = "builtin-auth-session-revocation-v1"
@@ -25,7 +26,8 @@ class AccountErasureCoordinator:
 
     def __init__(self, ledger: AccountErasureLedger,
                  auth_service: BuiltInAuthService, *, worker_id: str,
-                 conversation_store: ConversationStore | None = None) -> None:
+                 conversation_store: ConversationStore | None = None,
+                 owner_memory_service: OwnerMemoryService | None = None) -> None:
         if not isinstance(ledger, AccountErasureLedger):
             raise TypeError("ledger_must_be_account_erasure_ledger")
         if not isinstance(auth_service, BuiltInAuthService):
@@ -35,9 +37,16 @@ class AccountErasureCoordinator:
             raise ValueError("trusted_worker_id_required")
         if conversation_store is not None and not isinstance(conversation_store, ConversationStore):
             raise TypeError("conversation_store_must_be_conversation_store")
+        if owner_memory_service is not None and not isinstance(owner_memory_service, OwnerMemoryService):
+            raise TypeError("owner_memory_service_must_be_owner_memory_service")
+        if owner_memory_service is not None and (
+            conversation_store is None or owner_memory_service.work_fence_store is not conversation_store
+        ):
+            raise ValueError("memory_erasure_requires_same_trusted_conversation_fence_store")
         self.ledger = ledger
         self.auth_service = auth_service
         self.conversation_store = conversation_store
+        self.owner_memory_service = owner_memory_service
         self.worker_id = worker_id.strip()
 
     def run_session_revocation_stage(self, *, owner_id: str,
@@ -293,5 +302,103 @@ class AccountErasureCoordinator:
             "request_id": request_id, "stage_name": stage_name,
             "status": "completed", "request_status": completed["request_status"],
             "conversations_deleted": counts[0], "messages_deleted": counts[1],
+            "evidence_ref": evidence_ref, "idempotent_replay": False,
+        }
+
+    def run_memory_stage(self, *, owner_id: str, request_id: str) -> dict:
+        """Erase local owner memory after the matching work fence and conversation stage."""
+        if self.owner_memory_service is None or self.conversation_store is None:
+            raise RuntimeError("owner_memory_erasure_adapter_unavailable")
+        stage_name = ERASURE_STAGES[3]
+        request = self.ledger.get_request(owner_id=owner_id, request_id=request_id)
+        stage = next(item for item in request["stages"] if item["stage_name"] == stage_name)
+        if stage["status"] == "completed":
+            return {
+                "request_id": request_id, "stage_name": stage_name,
+                "status": "completed", "evidence_ref": stage["evidence_ref"],
+                "idempotent_replay": True,
+            }
+        if stage["status"] == "blocked":
+            return {
+                "request_id": request_id, "stage_name": stage_name,
+                "status": "blocked", "reason_code": stage["reason_code"],
+            }
+
+        if not self.conversation_store.is_owner_work_fenced(
+            owner_id=owner_id, request_id=request_id,
+        ):
+            raise ErasureConflict("matching_owner_work_fence_required")
+
+        claim = self.ledger.claim_stage(
+            owner_id=owner_id, request_id=request_id,
+            stage_name=stage_name, worker_id=self.worker_id,
+        )
+        try:
+            outcome = self.owner_memory_service.delete_owner(
+                owner_id, request_id=request_id,
+            )
+        except RuntimeError as exc:
+            reason = str(exc).split(":", 1)[0].strip()
+            blocked = reason in {
+                "owner_memory_namespace_contains_unmanaged_files",
+                "owner_memory_namespace_unsafe",
+                "owner_memory_file_unsafe",
+                "owner_memory_namespace_permissions_unsafe",
+                "owner_memory_erasure_request_conflict",
+            }
+            self.ledger.fail_stage(
+                owner_id=owner_id, request_id=request_id, stage_name=stage_name,
+                worker_id=self.worker_id, lease_token=claim["lease_token"],
+                reason_code="owner_memory_operator_review_required" if blocked
+                    else "owner_memory_erasure_adapter_error",
+                blocked=blocked,
+            )
+            if blocked:
+                return {
+                    "request_id": request_id, "stage_name": stage_name,
+                    "status": "blocked", "reason_code": "owner_memory_operator_review_required",
+                }
+            raise
+        except Exception:
+            self.ledger.fail_stage(
+                owner_id=owner_id, request_id=request_id, stage_name=stage_name,
+                worker_id=self.worker_id, lease_token=claim["lease_token"],
+                reason_code="owner_memory_erasure_adapter_error",
+            )
+            raise
+
+        evidence_ref = outcome.get("evidence_ref")
+        verified = (
+            outcome.get("consent_disabled") is True
+            and outcome.get("key_deleted_or_absent") is True
+            and outcome.get("namespace_removed") is True
+            and outcome.get("tombstone_persisted") is True
+            and type(outcome.get("files_unlinked")) is int
+            and outcome["files_unlinked"] >= 0
+            and isinstance(evidence_ref, str)
+            and evidence_ref.startswith("owner-memory-erasure:")
+            and len(evidence_ref) <= 500
+        )
+        if not verified:
+            self.ledger.fail_stage(
+                owner_id=owner_id, request_id=request_id, stage_name=stage_name,
+                worker_id=self.worker_id, lease_token=claim["lease_token"],
+                reason_code="owner_memory_erasure_unverified", blocked=True,
+            )
+            return {
+                "request_id": request_id, "stage_name": stage_name,
+                "status": "blocked", "reason_code": "owner_memory_erasure_unverified",
+            }
+
+        completed = self.ledger.complete_stage(
+            owner_id=owner_id, request_id=request_id, stage_name=stage_name,
+            worker_id=self.worker_id, lease_token=claim["lease_token"],
+            adapter_version="owner-memory-erasure-v2",
+            evidence_ref=evidence_ref,
+        )
+        return {
+            "request_id": request_id, "stage_name": stage_name,
+            "status": "completed", "request_status": completed["request_status"],
+            "files_unlinked": outcome["files_unlinked"],
             "evidence_ref": evidence_ref, "idempotent_replay": False,
         }

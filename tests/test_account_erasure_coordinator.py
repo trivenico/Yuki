@@ -11,6 +11,8 @@ from core.account_erasure_coordinator import (
 from core.account_erasure_ledger import AccountErasureLedger, ERASURE_STAGES, ErasureConflict
 from core.conversation_store import ConversationConflict, ConversationStore
 from core.auth import BuiltInAuthService
+from companion.memory import MemoryConsentStore
+from core.owner_memory_service import OwnerMemoryService
 
 
 class AccountErasureCoordinatorTests(unittest.TestCase):
@@ -247,6 +249,106 @@ class AccountErasureCoordinatorTests(unittest.TestCase):
         self.assertIsNotNone(store.get_conversation(
             owner_id=self.owner.user_id, conversation_id=conversation["conversation_id"],
         ))
+
+
+    def _memory_coordinator(self, store):
+        class Keyring:
+            def __init__(self):
+                self.values = {}
+            def get_password(self, service, account):
+                return self.values.get((service, account))
+            def delete_password(self, service, account):
+                self.values.pop((service, account), None)
+
+        import hashlib
+        keyring = Keyring()
+        digest = hashlib.sha256(self.owner.user_id.encode("utf-8")).hexdigest()
+        keyring.values[("yuki-companion-memory", "owner-" + digest)] = "test-key"
+        consent = MemoryConsentStore(Path(self.tempdir.name) / "memory-consent.json")
+        consent.set_enabled(self.owner.user_id, True)
+        memory = OwnerMemoryService(
+            Path(self.tempdir.name) / "owner-memory", consent,
+            keyring_module=keyring, work_fence_store=store,
+        )
+        return AccountErasureCoordinator(
+            self.ledger, self.auth, worker_id="trusted-erasure-worker",
+            conversation_store=store, owner_memory_service=memory,
+        ), memory, consent, keyring, digest
+
+    def _complete_prior_erasure_stages(self, store):
+        self.coordinator.run_session_revocation_stage(
+            owner_id=self.owner.user_id, request_id=self.request["request_id"],
+        )
+        self.coordinator = AccountErasureCoordinator(
+            self.ledger, self.auth, worker_id="trusted-erasure-worker",
+            conversation_store=store,
+        )
+        self.coordinator.run_active_work_fence_stage(
+            owner_id=self.owner.user_id, request_id=self.request["request_id"],
+        )
+        self.coordinator.run_conversations_stage(
+            owner_id=self.owner.user_id, request_id=self.request["request_id"],
+        )
+
+    def test_memory_stage_requires_exact_durable_fence_and_prior_stages(self):
+        store = ConversationStore(str(Path(self.tempdir.name) / "conversations.sqlite3"))
+        coordinator, _, _, _, _ = self._memory_coordinator(store)
+        with self.assertRaises(ErasureConflict):
+            coordinator.run_memory_stage(
+                owner_id=self.owner.user_id, request_id=self.request["request_id"],
+            )
+        self.assertFalse(store.is_owner_work_fenced(
+            owner_id=self.owner.user_id, request_id=self.request["request_id"],
+        ))
+
+    def test_memory_stage_erases_only_owner_and_persists_tombstone(self):
+        store = ConversationStore(str(Path(self.tempdir.name) / "conversations.sqlite3"))
+        self._complete_prior_erasure_stages(store)
+        coordinator, memory, consent, keyring, digest = self._memory_coordinator(store)
+        namespace = memory.root / digest
+        namespace.mkdir(mode=0o700)
+        if hasattr(namespace, "chmod"):
+            namespace.chmod(0o700)
+        (namespace / "memory.enc.json").write_text("ciphertext", encoding="utf-8")
+        other_digest = hashlib.sha256(b"other-owner").hexdigest()
+        other_namespace = memory.root / other_digest
+        other_namespace.mkdir(mode=0o700)
+        (other_namespace / "memory.enc.json").write_text("foreign", encoding="utf-8")
+
+        result = coordinator.run_memory_stage(
+            owner_id=self.owner.user_id, request_id=self.request["request_id"],
+        )
+        self.assertEqual(result["status"], "completed")
+        self.assertTrue(result["evidence_ref"].startswith("owner-memory-erasure:"))
+        self.assertFalse(consent.is_enabled(self.owner.user_id))
+        self.assertIsNone(keyring.get_password("yuki-companion-memory", "owner-" + digest))
+        self.assertFalse(namespace.exists())
+        self.assertTrue(other_namespace.exists())
+        self.assertTrue(memory._is_erased(self.owner.user_id))
+        with self.assertRaises(PermissionError):
+            memory.store_for_owner(self.owner.user_id).add("late stale write")
+        replay = coordinator.run_memory_stage(
+            owner_id=self.owner.user_id, request_id=self.request["request_id"],
+        )
+        self.assertTrue(replay["idempotent_replay"])
+        self.assertEqual(replay["evidence_ref"], result["evidence_ref"])
+
+    def test_memory_stage_blocks_unknown_files_before_key_deletion(self):
+        store = ConversationStore(str(Path(self.tempdir.name) / "conversations.sqlite3"))
+        self._complete_prior_erasure_stages(store)
+        coordinator, memory, consent, keyring, digest = self._memory_coordinator(store)
+        namespace = memory.root / digest
+        namespace.mkdir(mode=0o700)
+        if hasattr(namespace, "chmod"):
+            namespace.chmod(0o700)
+        (namespace / "unexpected.db").write_text("preserve", encoding="utf-8")
+        result = coordinator.run_memory_stage(
+            owner_id=self.owner.user_id, request_id=self.request["request_id"],
+        )
+        self.assertEqual(result["status"], "blocked")
+        self.assertTrue(consent.is_enabled(self.owner.user_id))
+        self.assertEqual(keyring.get_password("yuki-companion-memory", "owner-" + digest), "test-key")
+        self.assertTrue((namespace / "unexpected.db").exists())
 
     def test_conversations_stage_cannot_run_before_prior_stages(self):
         store = ConversationStore(str(Path(self.tempdir.name) / "conversations.sqlite3"))

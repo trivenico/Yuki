@@ -8,21 +8,29 @@ on:
       - "core/auth.py"
       - "core/conversation_store.py"
       - "core/conversation_service.py"
+      - "core/owner_memory_service.py"
+      - "companion/memory.py"
       - "core/sqlite_file_security.py"
       - "tests/test_account_erasure_ledger.py"
       - "tests/test_account_erasure_coordinator.py"
+      - "tests/test_owner_memory_erasure.py"
+      - "tests/test_memory_consent_erasure.py"
       - "tests/test_auth.py"
       - ".github/workflows/account-erasure-ledger.yml"
   pull_request:
     paths:
       - "core/account_erasure_ledger.py"
-      - "core/conversation_service.py"
       - "core/account_erasure_coordinator.py"
       - "core/auth.py"
       - "core/conversation_store.py"
+      - "core/conversation_service.py"
+      - "core/owner_memory_service.py"
+      - "companion/memory.py"
       - "core/sqlite_file_security.py"
       - "tests/test_account_erasure_ledger.py"
       - "tests/test_account_erasure_coordinator.py"
+      - "tests/test_owner_memory_erasure.py"
+      - "tests/test_memory_consent_erasure.py"
       - "tests/test_auth.py"
       - ".github/workflows/account-erasure-ledger.yml"
   workflow_dispatch:
@@ -52,4 +60,6 @@ jobs:
         run: |
           python -m unittest discover -s tests -p "test_account_erasure_ledger.py" -v
           python -m unittest discover -s tests -p "test_account_erasure_coordinator.py" -v
+          python -m unittest discover -s tests -p "test_owner_memory_erasure.py" -v
+          python -m unittest discover -s tests -p "test_memory_consent_erasure.py" -v
           python -m unittest discover -s tests -p "test_auth.py" -v
