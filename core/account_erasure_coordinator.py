@@ -18,6 +18,7 @@ from knowledge.erasure import KnowledgeCoreErasureService, KnowledgeErasureError
 from core.oauth_erasure_service import OAuthErasureService, OAuthErasureError
 from core.oauth_credential_vault import OAuthCredentialError
 from core.device_pairing import DevicePairingService, DevicePairingError
+from core.erasure_artifact_registry import ErasureArtifactRegistry
 
 
 SESSION_REVOCATION_ADAPTER_VERSION = "builtin-auth-session-revocation-v1"
@@ -42,7 +43,8 @@ class AccountErasureCoordinator:
                  learning_service: OwnerLearningService | None = None,
                  knowledge_service: KnowledgeCoreErasureService | None = None,
                  oauth_erasure_service: OAuthErasureService | None = None,
-                 device_pairing_service: DevicePairingService | None = None) -> None:
+                 device_pairing_service: DevicePairingService | None = None,
+                 artifact_registry: ErasureArtifactRegistry | None = None) -> None:
         if not isinstance(ledger, AccountErasureLedger):
             raise TypeError("ledger_must_be_account_erasure_ledger")
         if not isinstance(auth_service, BuiltInAuthService):
@@ -82,6 +84,14 @@ class AccountErasureCoordinator:
             raise ValueError("oauth_erasure_requires_same_trusted_conversation_fence_store")
         if device_pairing_service is not None and not isinstance(device_pairing_service, DevicePairingService):
             raise TypeError("device_pairing_service_must_be_device_pairing_service")
+        if artifact_registry is not None and not isinstance(artifact_registry, ErasureArtifactRegistry):
+            raise TypeError("artifact_registry_must_be_erasure_artifact_registry")
+        if artifact_registry is not None and (
+            conversation_store is None
+            or artifact_registry.work_fence_store is not conversation_store
+        ):
+            raise ValueError("artifact_registry_requires_same_trusted_conversation_fence_store")
+        self.artifact_registry = artifact_registry
         self.device_pairing_service = device_pairing_service
         self.ledger = ledger
         self.auth_service = auth_service
@@ -898,3 +908,82 @@ class AccountErasureCoordinator:
             "keys_destroyed": outcome["keys_destroyed"],
             "evidence_ref": evidence_ref, "idempotent_replay": False,
         }
+
+
+    def _run_artifact_inventory_stage(
+        self, *, owner_id: str, request_id: str, stage_index: int,
+        categories: set[str], adapter_version: str,
+    ) -> dict:
+        """Complete a derived-storage stage only after inventory and receipts verify."""
+        if self.artifact_registry is None or self.conversation_store is None:
+            raise RuntimeError("derived_artifact_registry_unavailable")
+        stage_name = ERASURE_STAGES[stage_index]
+        if not self.conversation_store.is_owner_work_fenced(
+            owner_id=owner_id, request_id=request_id,
+        ):
+            raise ErasureConflict("matching_owner_work_fence_required")
+        request = self.ledger.get_request(owner_id=owner_id, request_id=request_id)
+        stage = next(item for item in request["stages"] if item["stage_name"] == stage_name)
+        if stage["status"] == "completed":
+            return {
+                "request_id": request_id, "stage_name": stage_name,
+                "status": "completed", "evidence_ref": stage["evidence_ref"],
+                "idempotent_replay": True,
+            }
+        summary = self.artifact_registry.summary(
+            owner_id=owner_id, request_id=request_id, categories=categories,
+        )
+        if not summary["verified"]:
+            return {
+                "request_id": request_id, "stage_name": stage_name,
+                "status": "pending", "reason_code": "derived_artifact_inventory_or_deletion_pending",
+                "inventory_complete": summary["inventory_complete"],
+                "destinations_incomplete": summary["destinations_incomplete"],
+                "required_pending": summary["required_pending"],
+                "expired_holds": summary["expired_holds"],
+            }
+        claim = self.ledger.claim_stage(
+            owner_id=owner_id, request_id=request_id,
+            stage_name=stage_name, worker_id=self.worker_id,
+        )
+        import hashlib
+        evidence_ref = "derived-erasure:" + hashlib.sha256(
+            (owner_id + ":" + request_id + ":" + stage_name).encode("utf-8")
+        ).hexdigest()
+        completed = self.ledger.complete_stage(
+            owner_id=owner_id, request_id=request_id, stage_name=stage_name,
+            worker_id=self.worker_id, lease_token=claim["lease_token"],
+            adapter_version=adapter_version, evidence_ref=evidence_ref,
+        )
+        return {
+            "request_id": request_id, "stage_name": stage_name,
+            "status": "completed", "request_status": completed["request_status"],
+            "evidence_ref": evidence_ref, "idempotent_replay": False,
+            "artifact_summary": summary,
+        }
+
+    def run_exports_stage(self, *, owner_id: str, request_id: str) -> dict:
+        return self._run_artifact_inventory_stage(
+            owner_id=owner_id, request_id=request_id, stage_index=9,
+            categories={"export"}, adapter_version="derived-export-erasure-v1",
+        )
+
+    def run_logs_and_audit_stage(self, *, owner_id: str, request_id: str) -> dict:
+        return self._run_artifact_inventory_stage(
+            owner_id=owner_id, request_id=request_id, stage_index=10,
+            categories={"log"}, adapter_version="derived-log-erasure-v1",
+        )
+
+    def run_backups_and_replicas_stage(self, *, owner_id: str, request_id: str) -> dict:
+        return self._run_artifact_inventory_stage(
+            owner_id=owner_id, request_id=request_id, stage_index=11,
+            categories={"backup", "snapshot", "replica", "wal", "journal"},
+            adapter_version="derived-backup-replica-erasure-v1",
+        )
+
+    def run_final_verification_stage(self, *, owner_id: str, request_id: str) -> dict:
+        return self._run_artifact_inventory_stage(
+            owner_id=owner_id, request_id=request_id, stage_index=12,
+            categories={"export", "log", "backup", "snapshot", "replica", "wal", "journal"},
+            adapter_version="account-erasure-final-verification-v1",
+        )
