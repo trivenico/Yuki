@@ -57,6 +57,7 @@ class ErasureArtifactRegistry:
         self, database_path: str | Path, *, work_fence_store,
         inventory_verifier: Callable[..., bool],
         deletion_receipt_verifier: Callable[..., bool],
+        destination_fence_verifier: Callable[..., bool],
         clock: Callable[[], float] = time.time,
     ):
         if not isinstance(database_path, (str, Path)) or not str(database_path).strip():
@@ -65,12 +66,14 @@ class ErasureArtifactRegistry:
             getattr(work_fence_store, "is_owner_work_fenced", None)
         ):
             raise ErasureArtifactValidationError("trusted_work_fence_store_required")
-        if not callable(inventory_verifier) or not callable(deletion_receipt_verifier):
+        if (not callable(inventory_verifier) or not callable(deletion_receipt_verifier)
+                or not callable(destination_fence_verifier)):
             raise ErasureArtifactValidationError("trusted_evidence_verifiers_required")
         self.database_path = prepare_private_sqlite_path(database_path)
         self.work_fence_store = work_fence_store
         self.inventory_verifier = inventory_verifier
         self.deletion_receipt_verifier = deletion_receipt_verifier
+        self.destination_fence_verifier = destination_fence_verifier
         self._clock = clock
         with self._connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
@@ -109,10 +112,20 @@ class ErasureArtifactRegistry:
                         ('export','log','backup','snapshot','replica','wal','journal')),
                     inventory_complete INTEGER NOT NULL CHECK(inventory_complete IN (0,1)),
                     inventory_evidence_digest TEXT NOT NULL,
+                    writer_fence_evidence_digest TEXT,
                     updated_at REAL NOT NULL,
                     PRIMARY KEY(owner_id, request_id, destination_id)
                 );
             """)
+            destination_columns = {row["name"] for row in db.execute(
+                "PRAGMA table_info(erasure_artifact_destinations)"
+            ).fetchall()}
+            if "writer_fence_evidence_digest" not in destination_columns:
+                db.execute(
+                    "ALTER TABLE erasure_artifact_destinations "
+                    "ADD COLUMN writer_fence_evidence_digest TEXT"
+                )
+
 
     @contextmanager
     def _connect(self):
@@ -165,6 +178,7 @@ class ErasureArtifactRegistry:
     def register_destination(
         self, *, owner_id: str, request_id: str, destination_id: str,
         category: str, inventory_complete: bool, inventory_evidence: str,
+        writer_fence_evidence: str,
     ) -> dict:
         """Record a trusted scanner's complete inventory for one destination."""
         owner = _identifier(owner_id, "owner_id")
@@ -174,9 +188,19 @@ class ErasureArtifactRegistry:
         if category not in CATEGORIES or type(inventory_complete) is not bool:
             raise ErasureArtifactValidationError("destination_inventory_invalid")
         digest = _digest(inventory_evidence, "inventory_evidence")
+        fence_digest = _digest(writer_fence_evidence, "writer_fence_evidence")
+        try:
+            writer_fenced = self.destination_fence_verifier(
+                owner, request, destination, category, writer_fence_evidence
+            ) is True
+        except Exception:
+            writer_fenced = False
+        if not writer_fenced:
+            raise ErasureArtifactError("destination_writer_fence_unverified")
         try:
             valid_evidence = self.inventory_verifier(
-                owner, request, destination, category, inventory_complete, inventory_evidence
+                owner, request, destination, category, inventory_complete,
+                writer_fence_evidence, inventory_evidence
             ) is True
         except Exception:
             valid_evidence = False
@@ -187,7 +211,7 @@ class ErasureArtifactRegistry:
             db.execute("BEGIN IMMEDIATE")
             try:
                 prior = db.execute(
-                    "SELECT category,inventory_evidence_digest FROM erasure_artifact_destinations "
+                    "SELECT category,inventory_evidence_digest,writer_fence_evidence_digest FROM erasure_artifact_destinations "
                     "WHERE owner_id=? AND request_id=? AND destination_id=?",
                     (owner, request, destination),
                 ).fetchone()
@@ -201,10 +225,17 @@ class ErasureArtifactRegistry:
                 if prior and prior["category"] != category:
                     raise ErasureArtifactError("destination_inventory_conflict")
                 db.execute(
-                    "INSERT INTO erasure_artifact_destinations VALUES(?,?,?,?,?,?,?) "
+                    "INSERT INTO erasure_artifact_destinations "
+                    "(owner_id,request_id,destination_id,category,inventory_complete,"
+                    "inventory_evidence_digest,writer_fence_evidence_digest,updated_at) "
+                    "VALUES(?,?,?,?,?,?,?,?) "
                     "ON CONFLICT(owner_id,request_id,destination_id) DO UPDATE SET "
-                    "inventory_complete=excluded.inventory_complete,inventory_evidence_digest=excluded.inventory_evidence_digest,updated_at=excluded.updated_at",
-                    (owner, request, destination, category, int(inventory_complete), digest, now),
+                    "inventory_complete=excluded.inventory_complete,"
+                    "inventory_evidence_digest=excluded.inventory_evidence_digest,"
+                    "writer_fence_evidence_digest=excluded.writer_fence_evidence_digest,"
+                    "updated_at=excluded.updated_at",
+                    (owner, request, destination, category, int(inventory_complete),
+                     digest, fence_digest, now),
                 )
                 db.commit()
             except Exception:
@@ -342,7 +373,8 @@ class ErasureArtifactRegistry:
         marks = ",".join("?" for _ in selected)
         with self._connect() as db:
             destinations = db.execute(
-                f"SELECT COUNT(*) total, SUM(CASE WHEN d.inventory_complete=1 THEN 1 ELSE 0 END) complete "
+                f"SELECT COUNT(*) total, SUM(CASE WHEN d.inventory_complete=1 "
+                f"AND d.writer_fence_evidence_digest IS NOT NULL THEN 1 ELSE 0 END) complete "
                 f"FROM erasure_artifact_expected_destinations e LEFT JOIN erasure_artifact_destinations d "
                 f"ON d.owner_id=e.owner_id AND d.request_id=e.request_id AND d.destination_id=e.destination_id "
                 f"WHERE e.owner_id=? AND e.request_id=? AND e.category IN ({marks}) AND e.required=1",
