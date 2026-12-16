@@ -20,6 +20,8 @@ on:
       - "api/conversations.py"
       - "api/runtime.py"
       - "api/launcher.py"
+      - "tests/test_api_launcher.py"
+      - "tests/test_api_runtime.py"
       - "core/http_rate_limit.py"
       - "tests/test_learning_*.py"
       - "tests/test_task_runtime_learning.py"
@@ -83,7 +85,7 @@ jobs:
       - name: Validate dependency consistency
         run: python -m pip check
       - name: Compile learning and task runtime
-        run: python -m compileall -q learning automation/task_runtime.py automation/workflow_store.py automation/learning_reconciliation.py automation/learning_reconciliation_supervisor.py automation/specialist_worker.py api/conversations.py api/runtime.py ui/desktop/launch.py
+        run: python -m compileall -q learning automation/task_runtime.py automation/workflow_store.py automation/learning_reconciliation.py automation/learning_reconciliation_supervisor.py automation/specialist_worker.py api/conversations.py api/runtime.py api/launcher.py ui/desktop/launch.py
       - name: Test consent store, owner isolation and ledger
         run: python -m unittest discover -s tests -p "test_learning_*.py" -v
       - name: Test bounded learning reconciliation worker
@@ -102,5 +104,7 @@ jobs:
         run: python -m unittest discover -s tests -p "test_learning_api.py" -v
       - name: Test runtime composition
         run: python -m unittest discover -s tests -p "test_api_runtime.py" -v
+      - name: Test canonical launcher composition
+        run: python -m unittest discover -s tests -p "test_api_launcher.py" -v
       - name: Test mutation rate limits
         run: python -m unittest discover -s tests -p "test_http_rate_limit.py" -v
