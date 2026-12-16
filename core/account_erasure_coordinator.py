@@ -12,6 +12,7 @@ from core.owner_memory_service import OwnerMemoryService
 from learning.service import OwnerLearningService
 from knowledge.erasure import KnowledgeCoreErasureService, KnowledgeErasureError
 from core.oauth_erasure_service import OAuthErasureService, OAuthErasureError
+from core.oauth_credential_vault import OAuthCredentialError
 from core.device_pairing import DevicePairingService, DevicePairingError
 
 
@@ -802,5 +803,93 @@ class AccountErasureCoordinator:
             "request_id": request_id, "stage_name": stage_name,
             "status": "completed", "request_status": completed["request_status"],
             **{field: outcome[field] for field in count_fields},
+            "evidence_ref": evidence_ref, "idempotent_replay": False,
+        }
+
+
+    def run_encryption_keys_stage(self, *, owner_id: str, request_id: str) -> dict:
+        """Destroy only explicitly owner-scoped OAuth keys and verify each deletion."""
+        if self.oauth_erasure_service is None or self.conversation_store is None:
+            raise RuntimeError("encryption_key_erasure_adapter_unavailable")
+        stage_name = ERASURE_STAGES[8]
+        request = self.ledger.get_request(owner_id=owner_id, request_id=request_id)
+        stage = next(item for item in request["stages"] if item["stage_name"] == stage_name)
+        if stage["status"] == "completed":
+            return {
+                "request_id": request_id, "stage_name": stage_name,
+                "status": "completed", "evidence_ref": stage["evidence_ref"],
+                "idempotent_replay": True,
+            }
+        if stage["status"] == "blocked":
+            return {
+                "request_id": request_id, "stage_name": stage_name,
+                "status": "blocked", "reason_code": stage["reason_code"],
+            }
+        if not self.conversation_store.is_owner_work_fenced(
+            owner_id=owner_id, request_id=request_id,
+        ):
+            raise ErasureConflict("matching_owner_work_fence_required")
+        claim = self.ledger.claim_stage(
+            owner_id=owner_id, request_id=request_id,
+            stage_name=stage_name, worker_id=self.worker_id,
+        )
+        try:
+            outcome = self.oauth_erasure_service.vault.destroy_owner_key_references(
+                owner_id=owner_id, request_id=request_id,
+            )
+        except OAuthCredentialError as exc:
+            blocked = exc.args and exc.args[0] in {
+                "owner_scoped_key_destruction_unavailable",
+                "owner_key_destruction_unverified",
+                "owner_key_destruction_verification_failed",
+                "owner_key_destruction_incomplete",
+            }
+            self.ledger.fail_stage(
+                owner_id=owner_id, request_id=request_id, stage_name=stage_name,
+                worker_id=self.worker_id, lease_token=claim["lease_token"],
+                reason_code="owner_key_provider_review_required" if blocked
+                    else "owner_key_erasure_adapter_error",
+                blocked=bool(blocked),
+            )
+            if blocked:
+                return {
+                    "request_id": request_id, "stage_name": stage_name,
+                    "status": "blocked", "reason_code": "owner_key_provider_review_required",
+                }
+            raise
+        except Exception:
+            self.ledger.fail_stage(
+                owner_id=owner_id, request_id=request_id, stage_name=stage_name,
+                worker_id=self.worker_id, lease_token=claim["lease_token"],
+                reason_code="owner_key_erasure_adapter_error",
+            )
+            raise
+        if (outcome.get("verified") is not True
+                or type(outcome.get("keys_destroyed")) is not int
+                or outcome["keys_destroyed"] < 0
+                or outcome.get("keys_remaining") != 0):
+            self.ledger.fail_stage(
+                owner_id=owner_id, request_id=request_id, stage_name=stage_name,
+                worker_id=self.worker_id, lease_token=claim["lease_token"],
+                reason_code="owner_key_erasure_unverified", blocked=True,
+            )
+            return {
+                "request_id": request_id, "stage_name": stage_name,
+                "status": "blocked", "reason_code": "owner_key_erasure_unverified",
+            }
+        import hashlib
+        evidence_ref = "owner-key-erasure:" + hashlib.sha256(
+            (owner_id + ":" + request_id).encode("utf-8")
+        ).hexdigest()
+        completed = self.ledger.complete_stage(
+            owner_id=owner_id, request_id=request_id, stage_name=stage_name,
+            worker_id=self.worker_id, lease_token=claim["lease_token"],
+            adapter_version="owner-scoped-key-destruction-v1",
+            evidence_ref=evidence_ref,
+        )
+        return {
+            "request_id": request_id, "stage_name": stage_name,
+            "status": "completed", "request_status": completed["request_status"],
+            "keys_destroyed": outcome["keys_destroyed"],
             "evidence_ref": evidence_ref, "idempotent_replay": False,
         }
