@@ -72,6 +72,36 @@ class ErasureArtifactRegistryTests(unittest.TestCase):
             owner_id="owner-a", request_id="erase-a", categories={"backup"}
         )["verified"])
 
+    def test_deleted_receipt_replay_does_not_depend_on_live_provider(self):
+        self.registry.expect_destination(
+            owner_id="owner-a", request_id="erase-a",
+            destination_id="oci-backup", category="backup",
+        )
+        self.registry.register_destination(
+            owner_id="owner-a", request_id="erase-a",
+            destination_id="oci-backup", category="backup",
+            inventory_complete=True, inventory_evidence="scan-receipt",
+        )
+        artifact = self.registry.record_artifact(
+            owner_id="owner-a", request_id="erase-a",
+            destination_id="oci-backup", category="backup",
+            artifact_locator="object://private/owner-a/snapshot",
+        )
+        first = self.registry.acknowledge_deleted(
+            owner_id="owner-a", request_id="erase-a",
+            destination_id="oci-backup", artifact_digest=artifact["artifact_digest"],
+            evidence="provider-delete-receipt",
+        )
+        self.assertFalse(first["idempotent_replay"])
+        self.registry.deletion_receipt_verifier = lambda *args: False
+        replay = self.registry.acknowledge_deleted(
+            owner_id="owner-a", request_id="erase-a",
+            destination_id="oci-backup", artifact_digest=artifact["artifact_digest"],
+            evidence="provider-now-unavailable",
+        )
+        self.assertTrue(replay["idempotent_replay"])
+        self.assertEqual(replay["state"], "deleted")
+
     def test_incomplete_inventory_and_unexpected_artifact_fail_closed(self):
         self.registry.expect_destination(
             owner_id="owner-a", request_id="erase-a",
