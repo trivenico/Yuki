@@ -14,6 +14,7 @@ import secrets
 import sqlite3
 import uuid
 from pathlib import Path
+from typing import Callable
 
 from core.sqlite_file_security import prepare_private_sqlite_path
 
@@ -187,10 +188,65 @@ class DevicePairingService:
                              (row["device_id"],)).fetchone()
         return self._device(updated) if updated is not None else None
 
-    def authenticate_device(self, token: str) -> PairedDevice | None:
-        """Resolve a device token without returning its stored hash or owner secrets."""
+    def with_authenticated_device(self, token: str, operation: Callable[[PairedDevice], object]):
+        """Run a device operation under the same write lock used by revocation."""
+        if not isinstance(token, str) or not 20 <= len(token) <= 256:
+            return None
         with self._connect() as db:
-            return self.authenticate_device_in_transaction(db, token)
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("""
+                SELECT * FROM paired_devices
+                WHERE token_hash=? AND revoked_at IS NULL
+            """, (_digest(token),)).fetchone()
+            if row is None:
+                return None
+            now = _stamp(_now())
+            changed = db.execute("""
+                UPDATE paired_devices SET last_seen_at=?
+                WHERE device_id=? AND revoked_at IS NULL
+            """, (now, row["device_id"])).rowcount
+            if changed != 1:
+                return None
+            updated = db.execute(
+                "SELECT * FROM paired_devices WHERE device_id=? AND revoked_at IS NULL",
+                (row["device_id"],),
+            ).fetchone()
+            if updated is None:
+                return None
+            return operation(self._device(updated))
+
+    def with_active_device(self, owner_id: str, device_id: str,
+                           operation: Callable[[PairedDevice], object]):
+        """Serialize an owner-scoped operation against device revocation."""
+        owner_id = self._owner(owner_id)
+        if not isinstance(device_id, str) or not 1 <= len(device_id) <= 128:
+            raise ValueError("invalid_device_id")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("""
+                SELECT * FROM paired_devices
+                WHERE owner_id=? AND device_id=? AND revoked_at IS NULL
+            """, (owner_id, device_id)).fetchone()
+            if row is None:
+                raise DevicePairingError("Invalid or revoked paired device.")
+            return operation(self._device(row))
+
+    def with_active_device_ids(self, owner_id: str,
+                               operation: Callable[[set[str]], object]):
+        """Read active device IDs under the same lock used by revocation."""
+        owner_id = self._owner(owner_id)
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            rows = db.execute(
+                "SELECT device_id FROM paired_devices WHERE owner_id=? AND revoked_at IS NULL",
+                (owner_id,),
+            ).fetchall()
+            return operation({row["device_id"] for row in rows})
+
+    def authenticate_device(self, token: str) -> PairedDevice | None:
+        """Resolve and touch a device atomically with respect to revocation."""
+        result = self.with_authenticated_device(token, lambda device: device)
+        return result if isinstance(result, PairedDevice) else None
 
     def owns_active_device_in_transaction(self, db, owner_id: str, device_id: str) -> bool:
         owner_id = self._owner(owner_id)
@@ -223,7 +279,8 @@ class DevicePairingService:
             """, (owner_id,)).fetchall()
             return [self._device(row) for row in rows]
 
-    def revoke_device(self, owner_id: str, device_id: str) -> bool:
+    def revoke_device(self, owner_id: str, device_id: str, *,
+                      before_commit: Callable[[], object] | None = None) -> bool:
         owner_id = self._owner(owner_id)
         if not isinstance(device_id, str) or not 1 <= len(device_id) <= 128:
             return False
@@ -272,6 +329,10 @@ class DevicePairingService:
                     WHERE target_mode='any_approved' AND device_id IS NULL
                       AND leased_device_id=? AND status='running'
                 """, (now, device_id))
+            if before_commit is not None:
+                if not callable(before_commit):
+                    raise TypeError("before_commit_must_be_callable")
+                before_commit()
             return True
 
 
