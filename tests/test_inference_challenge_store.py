@@ -157,6 +157,45 @@ def test_rejects_invalid_challenge_inputs(store, kwargs):
 
 
 
+def test_process_restart_invalidates_only_that_generation(store):
+    old = _issue(store, process_generation="generation-7")
+    current = _issue(store, process_generation="generation-8")
+    assert store.invalidate_process(
+        server_id="server-a", process_generation="generation-7"
+    ) == 1
+    with pytest.raises(InferenceChallengeError, match="invalid"):
+        _consume(store, old)
+    _consume(store, current)
+
+
+def test_server_invalidation_clears_all_pending_generations(store):
+    first = _issue(store, server_id="server-a", process_generation="generation-7")
+    second = _issue(store, server_id="server-a", process_generation="generation-8")
+    other_server = _issue(store, server_id="server-b", process_generation="generation-1")
+    assert store.invalidate_server("server-a") == 2
+    with pytest.raises(InferenceChallengeError, match="invalid"):
+        _consume(store, first)
+    with pytest.raises(InferenceChallengeError, match="invalid"):
+        _consume(store, second)
+    _consume(store, other_server)
+
+
+def test_candidate_revocation_invalidates_only_that_candidate(store):
+    revoked = _issue(store, candidate_id="candidate-1")
+    active = _issue(store, candidate_id="candidate-2")
+    assert store.invalidate_candidate("candidate-1") == 1
+    with pytest.raises(InferenceChallengeError, match="invalid"):
+        _consume(store, revoked)
+    _consume(store, active)
+
+
+def test_invalidation_is_idempotent_and_does_not_revoke_consumed_rows(store):
+    challenge = _issue(store)
+    _consume(store, challenge)
+    assert store.invalidate_server("server-a") == 0
+    assert store.invalidate_server("server-a") == 0
+
+
 def test_schema_initialization_closes_database_connection(tmp_path, monkeypatch):
     real_connect = sqlite3.connect
     opened = []
