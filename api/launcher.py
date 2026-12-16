@@ -12,6 +12,9 @@ from api.runtime import build_conversation_runtime
 from core.auth import BuiltInAuthService
 from core.authorized_skill_proposals import AuthorizedSkillProposalService
 from core.skill_improvement_proposals import SkillImprovementProposalStore
+from core.skill_artifact_store import ImmutableSkillArtifactStore
+from core.skill_proposal_evidence import SkillProposalEvidenceVerifier
+from core.skill_proposal_promotion_gate import SkillProposalPromotionGate
 from core.agent_execution_loop import AgentExecutionLoop
 from core.production_security import ProductionSecurityContext
 from core.guarded_tool_runtime import GuardedToolRuntime
@@ -56,7 +59,18 @@ def create_app(*, production_security: ProductionSecurityContext | None = None):
     try:
         auth = BuiltInAuthService(str(workspace / "auth.sqlite3"))
         skill_proposal_store = SkillImprovementProposalStore(workspace / "skill-proposals.sqlite3")
-        skill_proposal_service = AuthorizedSkillProposalService(auth, skill_proposal_store)
+        skill_artifact_store = ImmutableSkillArtifactStore(
+            ensure_private_directory(workspace / "skill-artifacts")
+        )
+        skill_evidence_root = ensure_private_directory(workspace / "skill-evidence")
+        skill_evidence_verifier = SkillProposalEvidenceVerifier(skill_evidence_root)
+        skill_promotion_gate = SkillProposalPromotionGate(
+            skill_proposal_store, skill_evidence_verifier,
+            artifact_store=skill_artifact_store,
+        )
+        skill_proposal_service = AuthorizedSkillProposalService(
+            auth, skill_proposal_store, skill_promotion_gate,
+        )
         bootstrap_username = os.environ.get("YUKI_BOOTSTRAP_ADMIN_USERNAME", "").strip()
         bootstrap_password = os.environ.get("YUKI_BOOTSTRAP_ADMIN_PASSWORD", "")
         if bootstrap_username or bootstrap_password:
