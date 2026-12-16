@@ -152,3 +152,14 @@ class OwnerLearningService:
         owner_id = self._owner_id(owner)
         self.experience_store_for_owner(owner_id).delete_all()
         self.preference_store_for_owner(owner_id).delete_all()
+
+    def delete_owner(self, owner: Any) -> None:
+        """Erase one owner's learning signals and consent; other owners are untouched.
+
+        This is a storage primitive, not an account-deletion transaction across
+        Yuki's other subsystems. The account lifecycle coordinator must disable
+        authentication first and record/retry each subsystem's erasure stage.
+        """
+        owner_id = self._owner_id(owner)
+        self.delete_all(owner_id)
+        self.consent_store.delete(owner_id)
