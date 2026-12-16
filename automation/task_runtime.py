@@ -401,6 +401,8 @@ class TaskRuntime:
         Advance the durable cursor only after every event in this page is handled.
         """
         actor = self._actor(actor_id)
+        if not self._allowed(actor, "learning:reconcile", ""):
+            raise PermissionError("learning reconciliation is not authorized.")
         if type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError("limit must be an integer from 1 to 100.")
         if self.learning_service is None:
