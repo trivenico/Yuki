@@ -111,3 +111,27 @@ This is a callable worker primitive, not yet a production scheduler or
 automatically running background service. It must be connected to an approved
 host scheduler with explicit owner enumeration, operator-visible health and
 bounded retry policy before production activation.
+
+
+## Explicit host supervisor
+
+`automation.learning_reconciliation_supervisor.LearningReconciliationSupervisor`
+provides an opt-in process-local lifecycle around the bounded worker. Constructing
+it does not start a thread; the trusted host must call `start()` explicitly and
+supply an owner-source callback backed by its authenticated account registry.
+The worker's per-owner authorizer and TaskRuntime's `learning:reconcile`
+permission remain independent authorization gates.
+
+The supervisor runs one bounded pass at a time, records aggregate health
+counters and timestamps, applies capped exponential backoff after failures,
+and stores only a stable error category (not exception text or owner IDs) in
+health state. `stop()` requests cooperative shutdown and joins the thread;
+if the timeout expires, it raises and does not close the worker underneath a
+still-running thread. The host must surface health and shutdown failures to an
+operator.
+
+This is a reusable opt-in lifecycle primitive, not yet composed into
+`api.launcher` or a production service manager. A production deployment still
+needs a trusted owner enumerator, durable scheduling/leader coordination,
+operator alert delivery, process restart policy, and deployment-specific
+shutdown integration. No background thread starts by default.
