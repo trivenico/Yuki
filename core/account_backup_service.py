@@ -39,13 +39,18 @@ class AccountBackupService:
     ) -> dict:
         """Create an encrypted account backup only for a non-erased owner."""
         owner = self._owner(owner_id)
-        if self.ledger.is_owner_erasure_tombstoned(owner_id=owner):
-            raise AccountBackupError("account_erasure_tombstone_blocks_new_backup")
         if "owner_id" in options:
             raise ValueError("owner_id_is_bound_by_authenticated_service")
-        return create_encrypted_backup(
-            source, destination, passphrase, owner_id=owner, **options,
-        )
+        try:
+            with self.ledger.owner_data_access_guard(owner_id=owner):
+                return create_encrypted_backup(
+                    source, destination, passphrase, owner_id=owner, **options,
+                )
+        except Exception as exc:
+            from core.account_erasure_ledger import ErasureConflict
+            if isinstance(exc, ErasureConflict):
+                raise AccountBackupError("account_erasure_tombstone_blocks_new_backup") from exc
+            raise
 
     def restore_backup(
         self, backup: Path, destination: Path, passphrase: str, *,
@@ -61,7 +66,15 @@ class AccountBackupService:
                 # the currently authenticated account's restore destination.
                 return True
             return self.ledger.is_owner_erasure_tombstoned(owner_id=owner)
-        return restore_encrypted_backup(
-            backup, destination, passphrase,
-            owner_erasure_check=tombstoned, **options,
-        )
+        try:
+            with self.ledger.owner_data_access_guard(owner_id=owner):
+                return restore_encrypted_backup(
+                    backup, destination, passphrase,
+                    owner_erasure_check=tombstoned, **options,
+                )
+        except Exception as exc:
+            from core.account_erasure_ledger import ErasureConflict
+            if isinstance(exc, ErasureConflict):
+                from ui.desktop.backup import BackupError
+                raise BackupError("Restore is blocked because the account is erased or its erasure status is unverified.") from exc
+            raise
