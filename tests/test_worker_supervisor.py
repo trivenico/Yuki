@@ -195,6 +195,18 @@ class WorkerSupervisorTests(unittest.TestCase):
         self.assertTrue(report.idle)
         self.assertEqual(report.processed_count, 0)
 
+
+    def test_run_forever_rejects_closed_supervisor_before_health_publish(self):
+        supervisor = WorkerSupervisor(self.runtime, self.worker)
+        supervisor.close()
+        published = []
+
+        with self.assertRaisesRegex(RuntimeError, "closed"):
+            supervisor.run_forever(on_health=published.append)
+
+        self.assertEqual(published, [])
+        self.assertEqual(self.store.list_for_owner(owner_id="alice"), [])
+
     def test_close_rejects_future_cycles(self):
         supervisor = WorkerSupervisor(self.runtime, self.worker)
         supervisor.close()
