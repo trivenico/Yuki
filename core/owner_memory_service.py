@@ -21,6 +21,16 @@ from core.json_file_store import file_lock
 from core.portable_paths import ensure_private_directory
 
 
+def _finite_number(value: Any) -> bool:
+    """Return finite-number status without leaking int-to-float overflow."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(value)
+    except (OverflowError, TypeError, ValueError):
+        return False
+
+
 class OwnerMemoryStoreAdapter:
     """Lazy owner-bound memory facade; each call is independently fenced."""
 
@@ -337,9 +347,7 @@ class OwnerMemoryService:
             callable(getattr(coordinator, name, None)) for name in required
         ):
             raise RuntimeError("owner_context_coordinator_unavailable")
-        if (isinstance(timeout_seconds, bool)
-                or not isinstance(timeout_seconds, (int, float))
-                or not math.isfinite(timeout_seconds)
+        if (not _finite_number(timeout_seconds)
                 or not 1 <= timeout_seconds <= 3600):
             raise ValueError("timeout_seconds must be finite and between 1 and 3600")
         with coordinator.context_transition_lock(owner):
@@ -386,14 +394,10 @@ class OwnerMemoryService:
         coordinator = self.operation_coordinator
         if coordinator is None or not callable(getattr(coordinator, "acquire_context_use", None)):
             raise RuntimeError("owner_context_coordinator_unavailable")
-        if (isinstance(ttl_seconds, bool)
-                or not isinstance(ttl_seconds, (int, float))
-                or not math.isfinite(ttl_seconds)
+        if (not _finite_number(ttl_seconds)
                 or not 1 <= ttl_seconds <= 3600):
             raise ValueError("ttl_seconds must be finite and between 1 and 3600 seconds")
-        if (isinstance(renew_interval_seconds, bool)
-                or not isinstance(renew_interval_seconds, (int, float))
-                or not math.isfinite(renew_interval_seconds)
+        if (not _finite_number(renew_interval_seconds)
                 or not 0.01 <= renew_interval_seconds < ttl_seconds):
             raise ValueError("renew_interval_seconds must be finite, positive and less than the lease TTL")
         lease = coordinator.acquire_context_use(owner, ttl_seconds=ttl_seconds)
