@@ -1,6 +1,6 @@
 import tempfile
 import unittest
-from threading import Barrier, Lock
+from threading import Barrier, Event, Lock, Thread
 from pathlib import Path
 
 from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator, SubtaskSpec
@@ -104,6 +104,48 @@ class WorkerSupervisorTests(unittest.TestCase):
         self.assertEqual(self.store.get(task_id).state, "interrupted")
         self.assertEqual(self.runtime.events(actor_id="alice", task_id=task_id)[-1].kind,
                          "task.interrupted")
+
+
+    def test_shutdown_stops_new_claims_inside_a_running_cycle(self):
+        first = self.create_task("shutdown-first")
+        second = self.create_task("shutdown-second")
+        entered = Event()
+        release = Event()
+
+        def blocking_handler(request):
+            entered.set()
+            if not release.wait(5):
+                raise RuntimeError("test handler release timed out")
+            return "Report: " + request
+
+        worker = SpecialistTaskWorker(
+            self.runtime, worker_id="shutdown-worker",
+            service_actor_id="worker-service",
+            handlers={"report-agent": blocking_handler},
+        )
+        supervisor = WorkerSupervisor(
+            self.runtime, worker, max_tasks_per_cycle=2, max_workers=1,
+        )
+        stop = Event()
+        result = {}
+
+        thread = Thread(
+            target=lambda: result.setdefault(
+                "health", supervisor.run_forever(stop_event=stop),
+            ),
+        )
+        thread.start()
+        self.assertTrue(entered.wait(5))
+        stop.set()
+        release.set()
+        thread.join(5)
+
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(result["health"].status, "stopped")
+        self.assertEqual(result["health"].stopped_reason, "stop_requested")
+        self.assertEqual(result["health"].processed_tasks, 1)
+        self.assertEqual(self.store.get(first).state, "succeeded")
+        self.assertEqual(self.store.get(second).state, "queued")
 
     def test_supervisor_configuration_is_bounded(self):
         with self.assertRaises(ValueError):
