@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import os
 import stat
+import weakref
 from pathlib import Path
 from typing import Any, Callable
 
@@ -77,6 +78,8 @@ class OwnerMemoryService:
         self._aesgcm_class = aesgcm_class
         # Trusted coordinator hook; absent means erasure is deliberately unavailable.
         self._owner_fence_verifier = owner_fence_verifier
+        # Tracks only this process's open handles; not a distributed fence.
+        self._open_stores: dict[str, weakref.WeakSet] = {}
 
     @staticmethod
     def _validate_owner_id(owner_id: Any) -> str:
@@ -139,9 +142,7 @@ class OwnerMemoryService:
         path.unlink()
 
     def _store(self, owner_id: str) -> EncryptedMemoryStore:
-        if (not isinstance(owner_id, str) or not owner_id.strip()
-                or len(owner_id) > 256):
-            raise PermissionError("verified_authenticated_user_required")
+        owner_id = self._validate_owner_id(owner_id)
         key = hashlib.sha256(owner_id.encode("utf-8")).hexdigest()
         namespace = self.root / key
         if namespace.is_symlink():
@@ -177,6 +178,7 @@ class OwnerMemoryService:
             aesgcm_class=self._aesgcm_class,
             keyring_account="owner-" + key,
         )
+        self._open_stores.setdefault(owner_id, weakref.WeakSet()).add(store)
         if legacy_path.exists():
             # Coordinate with older Yuki processes using the same cross-process
             # lock. Keep plaintext intact unless the encrypted copy is verified.
@@ -299,6 +301,13 @@ class OwnerMemoryService:
                     continue
                 if not stat.S_ISREG(child_info.st_mode) or child_info.st_nlink != 1:
                     raise RuntimeError("owner_memory_file_unsafe")
+
+        # Invalidate cached handles owned by this process before key destruction.
+        # The verifier must separately drain active operations and fence other
+        # processes; this WeakSet cannot provide distributed safety.
+        for open_store in tuple(self._open_stores.get(owner, ())):
+            open_store.invalidate()
+        self._open_stores.pop(owner, None)
 
         # Do not mutate consent until the namespace has passed its complete
         # preflight. An unmanaged or unsafe file must cause a no-op rather than
