@@ -33,6 +33,13 @@ class ErasureArtifactRegistryTests(unittest.TestCase):
             clock=lambda: 1000,
         )
 
+    def test_empty_explicit_category_selection_is_rejected(self):
+        from core.erasure_artifact_registry import ErasureArtifactValidationError
+        with self.assertRaisesRegex(ErasureArtifactValidationError, "categories_invalid"):
+            self.registry.summary(
+                owner_id="owner-a", request_id="erase-a", categories=set(),
+            )
+
     def test_missing_expected_destination_never_verifies(self):
         result = self.registry.summary(
             owner_id="owner-a", request_id="erase-a", categories={"backup"}
