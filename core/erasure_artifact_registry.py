@@ -331,6 +331,19 @@ class ErasureArtifactRegistry:
                 raise
         return {"destination_id": destination, "inventory_complete": inventory_complete}
 
+    def _destination_fence_current(
+        self, owner: str, request: str, destination: str, category: str,
+        fence_digest: str | None,
+    ) -> bool:
+        if not fence_digest:
+            return False
+        try:
+            return self.destination_fence_status_verifier(
+                owner, request, destination, category, fence_digest
+            ) is True
+        except Exception:
+            return False
+
     def record_artifact(
         self, *, owner_id: str, request_id: str, destination_id: str,
         category: str, artifact_locator: str, required: bool = True,
@@ -358,12 +371,21 @@ class ErasureArtifactRegistry:
             try:
                 self._ensure_categories_open(db, owner, request, {category})
                 destination_row = db.execute(
-                    "SELECT category FROM erasure_artifact_destinations "
+                    "SELECT category,inventory_complete,writer_fence_evidence_digest "
+                    "FROM erasure_artifact_destinations "
                     "WHERE owner_id=? AND request_id=? AND destination_id=?",
                     (owner, request, destination),
                 ).fetchone()
                 if destination_row is None or destination_row["category"] != category:
                     raise ErasureArtifactError("destination_not_registered")
+                if (
+                    not destination_row["inventory_complete"]
+                    or not self._destination_fence_current(
+                        owner, request, destination, category,
+                        destination_row["writer_fence_evidence_digest"],
+                    )
+                ):
+                    raise ErasureArtifactError("destination_writer_fence_inactive")
                 existing = db.execute(
                     "SELECT category,required,retention_until,legal_hold_ref FROM erasure_artifacts "
                     "WHERE owner_id=? AND request_id=? AND destination_id=? AND artifact_digest=?",
@@ -422,7 +444,7 @@ class ErasureArtifactRegistry:
             db.execute("BEGIN IMMEDIATE")
             try:
                 row = db.execute(
-                    "SELECT state,legal_hold_ref FROM erasure_artifacts WHERE owner_id=? AND request_id=? "
+                    "SELECT state,legal_hold_ref,category FROM erasure_artifacts WHERE owner_id=? AND request_id=? "
                     "AND destination_id=? AND artifact_digest=?",
                     (owner, request, destination, artifact_digest),
                 ).fetchone()
@@ -432,6 +454,21 @@ class ErasureArtifactRegistry:
                     db.commit()
                     return {"state": "deleted", "idempotent_replay": True}
                 self._ensure_categories_open(db, owner, request, {prior["category"]})
+                destination_row = db.execute(
+                    "SELECT inventory_complete,writer_fence_evidence_digest FROM "
+                    "erasure_artifact_destinations WHERE owner_id=? AND request_id=? "
+                    "AND destination_id=? AND category=?",
+                    (owner, request, destination, row["category"]),
+                ).fetchone()
+                if (
+                    destination_row is None
+                    or not destination_row["inventory_complete"]
+                    or not self._destination_fence_current(
+                        owner, request, destination, row["category"],
+                        destination_row["writer_fence_evidence_digest"],
+                    )
+                ):
+                    raise ErasureArtifactError("destination_writer_fence_inactive")
                 if row["legal_hold_ref"]:
                     hold = db.execute(
                         "SELECT retention_until FROM erasure_artifacts WHERE owner_id=? AND request_id=? "
