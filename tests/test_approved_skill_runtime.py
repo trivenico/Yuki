@@ -120,6 +120,36 @@ class ApprovedSkillRuntimeTests(unittest.TestCase):
         self.assertEqual(result.status, "approval_revoked")
         self.assertEqual(self.events[-1], ("skill:invoke", "approval_revoked"))
 
+    def test_revocation_during_one_shot_consumption_blocks_dispatch(self):
+        executed = []
+        class TrackingSkill(DemoSkill):
+            def execute(self, argument=""):
+                executed.append(argument)
+                return super().execute(argument)
+
+        skill = TrackingSkill()
+        registry = Registry()
+        registry.register(skill)
+        approvals = OneShotSkillApprovals()
+        runtime = ApprovedSkillRuntime(
+            registry, self.store, invocation_approvals=approvals,
+        )
+        self.store.approve(self.candidate, approved_by="operator")
+        runtime.wire_approved((self.candidate,), {"weather": skill})
+
+        class RevokingApprovals(OneShotSkillApprovals):
+            def consume(inner_self, name, argument):
+                consumed = super(RevokingApprovals, inner_self).consume(name, argument)
+                self.store.revoke(self.candidate.name, self.candidate.content_sha256)
+                return consumed
+
+        runtime.invocation_approvals = RevokingApprovals()
+        runtime.approve_invocation("weather", "sunny")
+        result = runtime.invoke("weather", "sunny")
+        self.assertFalse(result.ok)
+        self.assertEqual(result.status, "approval_revoked")
+        self.assertEqual(executed, [])
+
     def test_trusted_builtin_low_risk_skill_keeps_risk_based_approval_policy(self):
         skill = DemoSkill()
         registry = Registry()
