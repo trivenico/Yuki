@@ -94,7 +94,7 @@ class Ed25519VerifierTests(unittest.TestCase):
 
     def verify(self, token=None, **kwargs):
         return self.verifier.verify(
-            token or self.token(),
+            self.token() if token is None else token,
             expected_audience=kwargs.get("audience", "yuki-task-runtime"),
             expected_task_id=kwargs.get("task_id", "task-1"),
             expected_lease_generation=kwargs.get("lease", "lease-generation-4"),
