@@ -31,6 +31,11 @@ class OwnerMemoryStoreAdapter:
     def list(self, limit: int = 50) -> list[dict]:
         return self._service._store(self._owner_id).list(limit=limit)
 
+    def update(self, memory_id: str, text: str, *, category: str | None = None, confidence: float | None = None) -> dict | None:
+        return self._service._store(self._owner_id).update(
+            memory_id, text, category=category, confidence=confidence,
+        )
+
     def delete(self, memory_id: str) -> bool:
         return self._service._store(self._owner_id).delete(memory_id)
 
@@ -214,6 +219,12 @@ class OwnerMemoryService:
             raise ValueError("memory_list_limit_invalid")
         # Listing is an explicit owner action, independent of model-context consent.
         return self._store(owner_id).list(limit=limit)
+
+    def correct(self, user: Any, memory_id: str, text: str, *, category: str | None = None, confidence: float | None = None) -> dict | None:
+        """Correct an owner's encrypted memory while retaining its audit history."""
+        return self._store(self._owner_id(user)).update(
+            memory_id, text, category=category, confidence=confidence,
+        )
 
     def forget(self, user: Any, memory_id: str) -> bool:
         # Deletion remains available after consent withdrawal.
