@@ -38,9 +38,9 @@ class AuthenticatedDeviceTaskAPITests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def request(self, method, path, payload=None, token=None):
+    def request(self, method, path, payload=None, token=None, raw_body=None):
         async def run():
-            body = json.dumps(payload).encode() if payload is not None else b""
+            body = raw_body if raw_body is not None else (json.dumps(payload).encode() if payload is not None else b"")
             consumed, sent = False, []
             async def receive():
                 nonlocal consumed
@@ -126,6 +126,18 @@ class AuthenticatedDeviceTaskAPITests(unittest.TestCase):
             "idempotency_key": "device-task-request-0003", "owner_id": self.other.user.user_id,
         }, self.owner.token)
         self.assertEqual((status, body["error"]), (400, "invalid_request"))
+
+    def test_duplicate_json_keys_and_nonstandard_constants_are_rejected(self):
+        for raw in (
+            b'{"task_kind":"workspace.inspect","task_kind":"shell.execute"}',
+            b'{"payload":{"value":NaN}}',
+            b'{"payload":{"value":Infinity}}',
+        ):
+            with self.subTest(raw=raw):
+                status, body = self.request(
+                    "POST", "/v1/device-tasks", token=self.owner.token, raw_body=raw,
+                )
+                self.assertEqual((status, body["error"]), (400, "invalid_request"))
 
     def test_unrelated_routes_are_delegated(self):
         status, body = self.request("GET", "/healthz")
