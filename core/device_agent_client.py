@@ -26,11 +26,11 @@ import re
 
 
 MAX_RESPONSE_BYTES = 16_384
-_TASK_ID = re.compile(r\"^[0-9a-f]{32}$\")
-_TASK_KIND = re.compile(r\"^[a-z][a-z0-9_.-]{0,63}$\")
-_CAPABILITY = re.compile(r\"^[a-z][a-z0-9_.-]{0,95}$\")
-_LEASE_TOKEN = re.compile(r\"^[A-Za-z0-9_-]{32,256}$\")
-_ERROR_CODE = re.compile(r\"^[a-z][a-z0-9_.-]{0,63}$\")
+_TASK_ID = re.compile(r"^[0-9a-f]{32}$")
+_TASK_KIND = re.compile(r"^[a-z][a-z0-9_.-]{0,63}$")
+_CAPABILITY = re.compile(r"^[a-z][a-z0-9_.-]{0,95}$")
+_LEASE_TOKEN = re.compile(r"^[A-Za-z0-9_-]{32,256}$")
+_ERROR_CODE = re.compile(r"^[a-z][a-z0-9_.-]{0,63}$")
 
 
 def _positive_int(value: Any) -> int | None:
