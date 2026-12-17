@@ -8,6 +8,7 @@ import hashlib
 import json
 import math
 import re
+import unicodedata
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
@@ -26,7 +27,7 @@ def _memory_search_tokens(value: str) -> Counter[str]:
     Keeping term frequency (rather than reducing each document to a set) lets
     the BM25-style ranker distinguish one mention from repeated, relevant use.
     """
-    normalized = value.casefold()
+    normalized = unicodedata.normalize("NFKC", value).casefold()
     tokens = Counter(re.findall(r"\w{2,}", normalized, flags=re.UNICODE))
     for run in _CJK_RUN.findall(normalized):
         if len(run) == 1:
@@ -105,7 +106,7 @@ class MemoryStore:
         average_length = max(
             1.0, sum(sum(document.values()) for document in tokenized) / len(tokenized)
         )
-        query_phrase = " ".join(query.casefold().split())
+        query_phrase = " ".join(unicodedata.normalize("NFKC", query).casefold().split())
         ranked = []
         for position, (item, document) in enumerate(zip(entries, tokenized)):
             matched = query_tokens & document
@@ -122,7 +123,7 @@ class MemoryStore:
                 score += inverse_frequency * (frequency * 2.2) / (frequency + 1.2 * length_norm)
             coverage = len(matched) / len(query_tokens)
             score *= 0.5 + 0.5 * coverage
-            normalized_text = " ".join(item["text"].casefold().split())
+            normalized_text = " ".join(unicodedata.normalize("NFKC", item["text"]).casefold().split())
             if query_phrase and query_phrase in normalized_text:
                 score += 2.0
             if item.get("category") == "preference":
