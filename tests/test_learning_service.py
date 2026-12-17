@@ -88,6 +88,21 @@ class OwnerLearningServiceTests(unittest.TestCase):
         with self.assertRaises(LearningConsentError):
             store.get("alice")
 
+    def test_delete_owner_revokes_consent_before_ledger_erasure(self):
+        from unittest.mock import patch
+        from learning.experience_store import ExperienceStore
+
+        self.service.set_consent(
+            "alice", local_learning=True, model_training=True, confirm=True,
+        )
+        self.service.record_task_outcome("alice", "success")
+        with patch.object(ExperienceStore, "delete_all", side_effect=OSError("disk unavailable")):
+            with self.assertRaises(OSError):
+                self.service.delete_owner("alice")
+        self.assertEqual(self.service.get_consent("alice"), {
+            "local_learning": False, "model_training": False,
+        })
+
     def test_delete_all_removes_owner_records_without_touching_other_owner(self):
         for owner in ("alice", "bob"):
             self.service.set_consent(
