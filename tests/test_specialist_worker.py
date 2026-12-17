@@ -355,6 +355,27 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertTrue(all(result.state == "succeeded" for result in results))
         self.assertEqual(peak_active, 2)
 
+    def test_parallel_worker_pool_preserves_workload_credential_provider(self):
+        class Verifier:
+            def verify(self, token, *, expected_audience, expected_task_id,
+                       expected_lease_generation, now):
+                raise AssertionError("no task should be claimed in this configuration test")
+
+        runtime = TaskRuntime(
+            self.store, authorize=self.runtime.authorize,
+            workload_credential_verifier=Verifier(),
+            workload_audience="yuki-specialist",
+        )
+        worker = SpecialistTaskWorker(
+            runtime, worker_id="credential-pool",
+            service_actor_id="worker-service",
+            handlers={"code-review": lambda text: text},
+            workload_credential_provider=lambda action, task_id, worker_id: "credential",
+        )
+        # Child workers are constructed before attempting to claim. This catches
+        # configuration being dropped when the bounded pool fans out.
+        self.assertEqual(worker.run_concurrently(max_workers=1, max_tasks=1), ())
+
     def test_parallel_worker_pool_respects_task_budget_and_argument_bounds(self):
         plan = self.coordinator.submit(
             actor_id="alice", idempotency_key="parallel-budget-plan",
