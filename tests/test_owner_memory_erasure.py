@@ -63,6 +63,31 @@ def test_delete_owner_requires_verified_work_fence_and_does_not_mutate(tmp_path)
     assert (namespace / "memory.enc.json").exists()
 
 
+
+def test_delete_owner_fails_closed_without_trusted_fence_verifier(tmp_path):
+    owner = "owner-a"
+    digest = hashlib.sha256(owner.encode("utf-8")).hexdigest()
+    keyring = Keyring({("yuki-companion-memory", "owner-" + digest): "encoded-key"})
+    consent = Consent()
+    consent.set_enabled(owner, True)
+    service = OwnerMemoryService(
+        tmp_path / "owner-memory",
+        consent,
+        keyring_module=keyring,
+    )
+    namespace = service.root / digest
+    namespace.mkdir()
+    memory_file = namespace / "memory.enc.json"
+    memory_file.write_text("ciphertext", encoding="utf-8")
+
+    with pytest.raises(PermissionError, match="fence_verifier_unavailable"):
+        service.delete_owner(owner)
+
+    assert consent.is_enabled(owner) is True
+    assert keyring.get_password("yuki-companion-memory", "owner-" + digest) == "encoded-key"
+    assert memory_file.read_text(encoding="utf-8") == "ciphertext"
+
+
 def test_delete_owner_removes_only_target_namespace_and_key(tmp_path):
     service, consent, keyring, digest = _service(tmp_path)
     namespace = service.root / digest
