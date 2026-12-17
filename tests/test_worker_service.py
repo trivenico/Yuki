@@ -34,6 +34,34 @@ class Security:
 
 
 class WorkerServiceTests(unittest.TestCase):
+    def test_systemd_unit_enforces_host_process_isolation(self):
+        from pathlib import Path
+
+        unit_path = Path(__file__).resolve().parents[1] / "deploy/systemd/yuki-worker.service.example"
+        unit = unit_path.read_text(encoding="utf-8")
+        for directive in (
+            "NoNewPrivileges=true",
+            "ProtectSystem=strict",
+            "ProtectHome=true",
+            "ProtectKernelTunables=true",
+            "ProtectKernelModules=true",
+            "ProtectControlGroups=true",
+            "ProtectClock=true",
+            "ProtectHostname=true",
+            "ProtectProc=invisible",
+            "ProcSubset=pid",
+            "RestrictNamespaces=true",
+            "SystemCallArchitectures=native",
+            "CapabilityBoundingSet=",
+            "AmbientCapabilities=",
+            "UMask=0077",
+        ):
+            with self.subTest(directive=directive):
+                self.assertIn(directive, unit)
+        for forbidden in ("Environment=YUKI_DATABASE_URL=", "Environment=DATABASE_URL=",
+                          "Environment=YUKI_PROVIDER_TOKEN="):
+            self.assertNotIn(forbidden, unit)
+
     def make_runtime(self, events):
         security = ProductionSecurityRuntime(
             security=Security(events),
