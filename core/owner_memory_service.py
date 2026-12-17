@@ -6,7 +6,6 @@ is deliberately no plaintext fallback.
 """
 from __future__ import annotations
 
-from contextlib import contextmanager
 import hashlib
 import os
 import stat
@@ -14,7 +13,7 @@ import weakref
 from pathlib import Path
 from typing import Any, Callable
 
-from companion.memory import MemoryContextAdapter, MemoryStore
+from companion.memory import MemoryStore
 from companion.secure_memory import EncryptedMemoryStore, _SERVICE as _MEMORY_KEYRING_SERVICE
 from core.json_file_store import file_lock
 from core.portable_paths import ensure_private_directory
@@ -60,8 +59,18 @@ class OwnerMemoryContextAdapter:
         self._service = service
         self._owner_id = owner_id
 
+    @property
+    def context_enabled(self) -> bool:
+        return self._service.status_for_owner(self._owner_id)
+
     def context_entries(self, *, query: str, limit: int = 10) -> list[dict]:
         return self._service.context_entries(self._owner_id, query=query, limit=limit)
+
+    def contradiction_candidates(self, *, min_overlap: float = 0.5, limit: int = 100) -> list[dict]:
+        return self._service._run(
+            self._owner_id, "memory.conflicts.read",
+            lambda: self._service._store(self._owner_id).contradiction_candidates(
+                min_overlap=min_overlap, limit=limit))
 
 
 class OwnerMemoryService:
@@ -232,6 +241,10 @@ class OwnerMemoryService:
                 return operation()
         finally:
             self.operation_coordinator.release(lease)
+
+    def status_for_owner(self, owner_id: str) -> bool:
+        owner = self._validate_owner_id(owner_id)
+        return self._run(owner, "memory.consent.read", lambda: bool(self.consent.is_enabled(owner)))
 
     def context_entries(self, owner_id: str, *, query: str, limit: int = 10) -> list[dict]:
         def read() -> list[dict]:
