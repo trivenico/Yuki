@@ -46,7 +46,7 @@ class ApiLauncherTests(unittest.TestCase):
 
     def test_create_app_closes_auth_if_provider_runtime_construction_fails(self):
         import tempfile
-        auth = Mock()
+        auth = SimpleNamespace(assert_single_owner=Mock(return_value=0), close=Mock())
         with tempfile.TemporaryDirectory() as directory, patch.object(
             launcher, "load_config", return_value={"workspace": directory}
         ), patch.object(launcher, "BuiltInAuthService", return_value=auth), patch.object(
