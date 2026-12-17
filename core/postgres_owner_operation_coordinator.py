@@ -102,7 +102,7 @@ class PostgresOwnerOperationCoordinator:
             raise
 
     def _migrate(self) -> None:
-        """Install or verify the coordinator schema in one transaction."""
+        """Install or additively upgrade the coordinator schema in one transaction."""
         with self._pool.connection() as conn:
             with conn.transaction():
                 conn.execute(
@@ -119,33 +119,9 @@ class PostgresOwnerOperationCoordinator:
                 row = conn.execute(
                     "SELECT version FROM yuki_owner_coordinator_schema WHERE singleton = TRUE FOR UPDATE"
                 ).fetchone()
-                if row is None:
-                    raise OwnerOperationError("owner_coordinator_schema_version_missing")
-                if row["version"] in (1, 2) and self.SCHEMA_VERSION == 3:
-                    # Additive v1/v2 upgrade. Existing owner state, leases,
-                    # gates and consent rows are retained.
-                    conn.execute(
-                        """CREATE TABLE IF NOT EXISTS yuki_owner_memory_consent (
-                            owner_id TEXT PRIMARY KEY REFERENCES yuki_owner_operation_state(owner_id),
-                            context_enabled BOOLEAN NOT NULL,
-                            revision BIGINT NOT NULL DEFAULT 1 CHECK (revision > 0),
-                            updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
-                        )"""
-                    )
-                    conn.execute(
-                        """CREATE TABLE IF NOT EXISTS yuki_owner_operation_audit (
-                            owner_id TEXT NOT NULL REFERENCES yuki_owner_operation_state(owner_id),
-                            sequence BIGINT NOT NULL CHECK (sequence > 0),
-                            event_id UUID NOT NULL UNIQUE,
-                            event_type TEXT NOT NULL,
-                            actor_id TEXT,
-                            correlation_id TEXT,
-                            payload_digest CHAR(64),
-                            previous_event_hash CHAR(64) NOT NULL,
-                            event_hash CHAR(64) NOT NULL,
-                            created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
-                            PRIMARY KEY(owner_id, sequence),
-                            CHECK (payload_digest IS NULL OR payload_digest ~ '^[0-9a-f]{64}
+                if row is None or row["version"] not in (1, 2, self.SCHEMA_VERSION):
+                    raise OwnerOperationError("owner_coordinator_schema_version_mismatch")
+
                 conn.execute(
                     """CREATE TABLE IF NOT EXISTS yuki_owner_operation_state (
                         owner_id TEXT PRIMARY KEY,
@@ -168,7 +144,6 @@ class PostgresOwnerOperationCoordinator:
                     """CREATE INDEX IF NOT EXISTS yuki_owner_operation_leases_active
                     ON yuki_owner_operation_leases(owner_id, generation, expires_at)"""
                 )
-
                 conn.execute(
                     """CREATE TABLE IF NOT EXISTS yuki_owner_context_gate (
                         owner_id TEXT PRIMARY KEY REFERENCES yuki_owner_operation_state(owner_id),
@@ -190,7 +165,6 @@ class PostgresOwnerOperationCoordinator:
                     """CREATE INDEX IF NOT EXISTS yuki_owner_context_leases_active
                     ON yuki_owner_context_leases(owner_id, generation, expires_at)"""
                 )
-
                 conn.execute(
                     """CREATE TABLE IF NOT EXISTS yuki_owner_memory_consent (
                         owner_id TEXT PRIMARY KEY REFERENCES yuki_owner_operation_state(owner_id),
@@ -199,7 +173,6 @@ class PostgresOwnerOperationCoordinator:
                         updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
                     )"""
                 )
-
                 conn.execute(
                     """CREATE TABLE IF NOT EXISTS yuki_owner_operation_audit (
                         owner_id TEXT NOT NULL REFERENCES yuki_owner_operation_state(owner_id),
@@ -213,7 +186,16 @@ class PostgresOwnerOperationCoordinator:
                         event_hash CHAR(64) NOT NULL,
                         created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
                         PRIMARY KEY(owner_id, sequence),
-                        CHECK (payload_digest IS NULL OR payload_digest ~ '^[0-9a-f]{64}    @staticmethod
+                        CHECK (payload_digest IS NULL OR payload_digest ~ '^[0-9a-f]{64}$')
+                    )"""
+                )
+                if row["version"] != self.SCHEMA_VERSION:
+                    conn.execute(
+                        "UPDATE yuki_owner_coordinator_schema SET version = %s WHERE singleton = TRUE",
+                        (self.SCHEMA_VERSION,),
+                    )
+
+    @staticmethod
     def _validate_owner(owner_id: str) -> str:
         if (
             not isinstance(owner_id, str) or not owner_id or owner_id != owner_id.strip()
