@@ -522,7 +522,22 @@ class YukiConversationAPI:
             finally:
                 with self._active_lock:
                     self._active_generations.pop(active_key, None)
-                loop.call_soon_threadsafe(events.put_nowait, sentinel)
+                def enqueue_terminal():
+                    # The bounded queue may be full if the consumer is slow or
+                    # the connection has just disconnected. Always make room
+                    # for the terminal marker so the ASGI coroutine can finish.
+                    while events.full():
+                        try:
+                            events.get_nowait()
+                        except asyncio.QueueEmpty:
+                            break
+                    events.put_nowait(sentinel)
+                try:
+                    loop.call_soon_threadsafe(enqueue_terminal)
+                except RuntimeError:
+                    # The event loop is already shutting down; the worker has
+                    # no live consumer to notify.
+                    pass
 
         await send({
             "type": "http.response.start",
@@ -536,11 +551,19 @@ class YukiConversationAPI:
         })
         worker = asyncio.create_task(asyncio.to_thread(run))
         async def watch_disconnect():
-            while True:
-                incoming = await receive()
-                if incoming.get("type") == "http.disconnect":
-                    cancellation.set()
-                    return
+            try:
+                while True:
+                    incoming = await receive()
+                    if incoming.get("type") == "http.disconnect":
+                        cancellation.set()
+                        return
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                # A failed ASGI receive channel is not evidence that the client
+                # is still connected. Stop generation and let cleanup finish.
+                cancellation.set()
+                raise
         disconnect_watcher = asyncio.create_task(watch_disconnect())
         try:
             while True:
@@ -561,7 +584,9 @@ class YukiConversationAPI:
             disconnect_watcher.cancel()
             try:
                 await disconnect_watcher
-            except asyncio.CancelledError:
+            except (asyncio.CancelledError, Exception):
+                # The watcher already signals cancellation on receive failure.
+                # Do not leak an unobserved watcher exception during teardown.
                 pass
 
     async def _principal(self, scope):
