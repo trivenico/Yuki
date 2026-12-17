@@ -20,13 +20,17 @@ from core.json_file_store import atomic_write_json, file_lock
 _CJK_RUN = re.compile("[" + chr(0x3040) + "-" + chr(0x30ff) + chr(0x3400) + "-" + chr(0x9fff) + chr(0xac00) + "-" + chr(0xd7af) + "]+")
 
 
-def _memory_search_tokens(value: str) -> set[str]:
-    """Tokenize Unicode text, including overlapping bigrams for CJK scripts."""
+def _memory_search_tokens(value: str) -> Counter[str]:
+    """Count Unicode terms, including overlapping CJK bigrams.
+
+    Keeping term frequency (rather than reducing each document to a set) lets
+    the BM25-style ranker distinguish one mention from repeated, relevant use.
+    """
     normalized = value.casefold()
-    tokens = set(re.findall(r"\w{2,}", normalized, flags=re.UNICODE))
+    tokens = Counter(re.findall(r"\w{2,}", normalized, flags=re.UNICODE))
     for run in _CJK_RUN.findall(normalized):
         if len(run) == 1:
-            tokens.add(run)
+            tokens[run] += 1
         else:
             tokens.update(run[index:index + 2] for index in range(len(run) - 1))
     return tokens
@@ -98,17 +102,19 @@ class MemoryStore:
         document_frequency = Counter(
             token for document in tokenized for token in document
         )
-        average_length = max(1.0, sum(map(len, tokenized)) / len(tokenized))
+        average_length = max(
+            1.0, sum(sum(document.values()) for document in tokenized) / len(tokenized)
+        )
         query_phrase = " ".join(query.casefold().split())
         ranked = []
         for position, (item, document) in enumerate(zip(entries, tokenized)):
             matched = query_tokens & document
             if not matched:
                 continue
-            length_norm = 0.25 + 0.75 * len(document) / average_length
+            length_norm = 0.25 + 0.75 * sum(document.values()) / average_length
             score = 0.0
             for token in matched:
-                frequency = 1
+                frequency = document[token]
                 inverse_frequency = math.log(
                     1.0 + (len(entries) - document_frequency[token] + 0.5)
                     / (document_frequency[token] + 0.5)
