@@ -19,6 +19,7 @@ and ownership by application roles.
 | Connection identity | Intended group role | Allowed responsibility | Explicitly excluded |
 | --- | --- | --- | --- |
 | Migration executor | `yuki_migrate_role` | Apply reviewed DDL migrations and maintain the migration ledger during a controlled release | API/worker runtime, normal application traffic |
+| Cloud-consent runtime | `yuki_cloud_consent_runtime` | SELECT/INSERT/UPDATE only on `yuki_cloud_consent_grants` for single-use issue/consume/revoke operations | Schema DDL, migration ledger, DELETE/TRUNCATE, unrelated security/workflow tables |
 | Authorization audit writer | `yuki_authorization_audit_writer` | Verify chain state and append authorization decisions transactionally | Schema DDL, key lifecycle, monitor/outbox administration |
 | Authorization audit reader | `yuki_authorization_audit_reader` | Read minimized authorization audit pages and readiness state | All writes, key registry, ledger |
 | Workload-key registry | `yuki_workload_key_registry` | Resolve public keys and perform authorized key lifecycle operations | Schema DDL, audit-ingestion cursor management |
@@ -44,6 +45,7 @@ table-wide privileges where narrower column grants suffice.
 | Principal | Relations | Required operations |
 | --- | --- | --- |
 | Migration executor | `public.yuki_schema_migrations` and all migration-created objects | CREATE/ALTER/INDEX/constraints/triggers and ledger SELECT/INSERT/UPDATE as required by the migration runner. DDL ownership stays with this controlled identity or a tightly controlled NOLOGIN owner role. |
+| Cloud-consent runtime | `public.yuki_cloud_consent_grants` | SELECT/INSERT/UPDATE only; no sequence privileges are required by the current adapter. Validate each conditional state transition with the real runtime LOGIN role. |
 | Authorization audit writer | `authorization_audit_events`, `authorization_audit_state` | Read chain/head; append event; update singleton head. Transaction-scoped advisory lock is a PostgreSQL function call, not a table grant. |
 | Authorization audit reader | `authorization_audit_events`, `authorization_audit_state` | SELECT only on the exact projection columns in [POSTGRES_AUDIT_READER_GRANT_MATRIX.md](POSTGRES_AUDIT_READER_GRANT_MATRIX.md). |
 | Workload-key registry | `workload_keys`, `workload_key_audit` | Resolve/read keys; register keys; append lifecycle audit rows; update permitted lifecycle state/timestamps. Exact column and sequence requirements remain to be validated. |
@@ -100,6 +102,8 @@ only a mocked repository or SET ROLE from a superuser session.
 
 - Positive tests: each repository readiness check and every supported
   operation succeeds using only its intended role.
+- Cloud-consent positive tests: issue, consume-once, revoke, expiry, and owner/task/destination binding succeed using only `yuki_cloud_consent_runtime`.
+- Cloud-consent negative tests: runtime LOGIN cannot CREATE/ALTER/DROP, access the migration ledger, DELETE/TRUNCATE grants, or read/write unrelated security and workflow relations.
 - Negative tests: cross-table SELECT, INSERT, UPDATE, DELETE, TRUNCATE, DDL,
   schema CREATE, migration-ledger access, role escalation and unauthorized
   sequence/function access fail.
