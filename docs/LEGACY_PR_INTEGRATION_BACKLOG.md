@@ -1244,3 +1244,11 @@ The 2026-12-17 Actions log review found and corrected several test/integration d
 - **PR #1592:** exact-head proposal API tests supplied `messages.append` as the ASGI `send` callable. That is synchronous, while the application correctly awaits ASGI `send`. The test harness now provides an async `send` wrapper that records messages, preserving the production ASGI contract. Commit: `3e1048d5ed1f63660925f3d90d5694e6b26c1ab0`.
 - **PR #1595:** a generic `Mock()` test double treated `assert_single_owner` as a reserved unittest assertion attribute and failed before exercising launcher cleanup. The test now uses an explicit `SimpleNamespace` implementing the private auth contract and a mock `close` method. Commit: `ccd4232f6f8e6089f7c9ada0d477499570d352d3`.
 - The above are test-harness corrections; they do not weaken authentication, ownership checks, or runtime cleanup. New exact-head Actions results are required.
+
+## Further CI triage — ASGI, private launcher, credential test and runner cancellation (2026-12-17)
+
+- PR #1592: the proposal API test harness now uses an async ASGI `send` function. The production API awaits `send` correctly; the prior synchronous list append was an invalid test double. Commit `3e1048d5ed1f63660925f3d90d5694e6b26c1ab0`.
+- PR #1595: the launcher cleanup test now uses an explicit private-auth test double with `assert_single_owner` and `close`; generic `Mock` interpreted `assert_single_owner` as a reserved assertion helper. Commit `ccd4232f6f8e6089f7c9ada0d477499570d352d3`.
+- PR #1599: fixed the credential verifier test helper so an empty token is not replaced by a valid token through `or` fallback. Commit `2aa5ed70d2f64308c49751fa516bde6915f7105c`.
+- PR #1599 also has older workflow runs marked failed after GitHub-hosted runners received shutdown/cancellation signals during long-running test suites. Treat these as interrupted evidence, not confirmed code regressions; rerun on current exact head.
+- These changes correct tests and preserve the intended auth/token validation behavior. Exact-head Actions results are still required before marking any branch green.
