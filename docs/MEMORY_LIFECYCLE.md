@@ -134,3 +134,43 @@ The production integration acceptance matrix must cover: (1) unauthorized CRUD a
 The encrypted store now supports explicit handle invalidation. The owner memory service keeps weak references to encrypted handles it creates and invalidates live handles for that owner after namespace preflight and before consent/key deletion. Invalidated handles reject reads, writes, and encrypted-backup key export; writes re-check invalidation immediately before atomic file replacement. This closes the straightforward case where a cached context adapter in the same process retains a DEK after successful erasure.
 
 This is not the owner-operation coordinator. The weak-reference registry is process-local, does not serialize concurrent operations, cannot invalidate handles in another process or host, and cannot establish durable admission closure. The verifier must still guarantee cross-process admission closure and active-operation drain before this erasure primitive can be used in production. The local hardening must not be cited as distributed fencing or complete erasure proof.
+
+### PostgreSQL coordinator implementation gate
+
+The existing `PostgresConversationStore` is not a reusable owner-operation
+coordinator. Its connection pool is configured with `autocommit=True`, its
+schema is initialized through unversioned `CREATE TABLE IF NOT EXISTS`
+statements, and its compatibility wrapper is designed for the conversation
+store's SQL surface. It does not provide an owner-scoped transaction/lease
+contract, durable schema migration tracking, lease renewal, admission closure,
+or drain semantics. Do not add owner-memory fencing by borrowing its
+connection wrapper or by treating its conversation-generation leases as
+owner-operation leases.
+
+A coordinator implementation must own a dedicated transactional PostgreSQL
+boundary (or a separately reviewed transaction-capable shared pool). At
+minimum, its versioned schema must persist owner state and monotonically
+increasing generations, plus individual operation leases with unique tokens,
+purpose, generation, expiry, and owner binding. Admission must lock the owner
+state row and insert a lease in the same transaction. Every protected
+read/write must validate the lease and current generation at the resource
+boundary; a cached allow decision or preflight check is not sufficient.
+
+Erasure must atomically change the owner state to a closed/fenced state and
+advance the generation before waiting for active leases to drain. Lease
+renewal and expiry semantics must be explicit. A drain timeout or database
+failure leaves admission closed and must not permit key destruction. Only
+after all current-generation operations have drained may the erasure callback
+revoke consent, destroy the owner key, and remove the owner namespace. Failed
+erasure remains fenced for an audited retry or operator recovery; it must not
+silently reopen admission. Successful completion persists an erased
+tombstone and durable audit evidence. Stale leases from prior generations
+must fail even if their process remains alive.
+
+The coordinator must be integrated into every encrypted-memory CRUD,
+consent, context-retrieval, backup-key export, and erasure path before strict
+production mode can enable memory. PostgreSQL outage, migration mismatch,
+lease expiry, audit failure, or generation mismatch must fail closed. Tests
+must exercise independent processes/connections, competing admission versus
+erasure, lease expiry/renewal, worker crash, drain timeout, stale-generation
+writes, consent-withdrawal/context races, and retry after partial erasure.
