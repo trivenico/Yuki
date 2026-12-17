@@ -282,6 +282,7 @@ class ConversationService:
                     raise TypeError("agent_loop_for_owner must return an AgentExecutionLoop.")
 
             with ExitStack() as context_stack:
+                context_lease_lost = None
                 # Resolve owner-scoped memory only after authorization, version,
                 # interrupted-generation and replay checks. Rejected requests and
                 # replays must never access a memory backend.
