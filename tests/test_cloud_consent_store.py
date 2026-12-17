@@ -24,7 +24,9 @@ class SQLiteCloudConsentStoreTests(unittest.TestCase):
         self.temp.cleanup()
 
     def issue(self, **kwargs):
-        return self.store.issue(**(self.binding | kwargs))
+        values = dict(self.binding)
+        values.update(kwargs)
+        return self.store.issue(**values)
 
     def test_grant_is_single_use_across_store_instances(self):
         token = self.issue()
