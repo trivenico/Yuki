@@ -89,7 +89,15 @@ The account-erasure branch includes:
   when the remote provider is temporarily unavailable. This is an evidence
   registry, not a cloud deletion adapter: OCI object storage, off-site backup,
   export and log providers still need concrete authenticated inventory/delete
-  integrations and verified deployment configuration.
+  integrations and verified deployment configuration. Before a derived-storage
+  stage completes, its category inventory is atomically sealed in the registry:
+  later destinations and artifacts cannot be appended or rewritten. Completed
+  stage replays re-check the external destination writer-fence status and inventory
+  evidence; a revoked/invalidated fence is surfaced as blocked rather than
+  reported as a healthy replay. The destination adapter must keep its writer
+  fence durable until the underlying destination is permanently retired or the
+  account-erasure lifecycle is otherwise safely closed; the registry seal alone
+  cannot stop an external storage writer.
 - core.account_erasure_coordinator.AccountErasureCoordinator: trusted worker composition for the first seven stages only. The session-revocation adapter verifies local sign-in disablement, zero remaining local sessions and a stable audit evidence reference. The active-work adapter writes a durable owner fence into the conversation store, rejects new conversation creation and generation leases, rejects further message/checkpoint/archive writes, prevents existing lease renewal, and waits until all existing generation leases and running-generation records are drained before completing the stage. Existing lease expiry is not treated as proof that a worker stopped. A fenced worker finalizes its generation as cancelled after releasing its lease.
 - core.owner_memory_service.OwnerMemoryService: serializes every service-mediated owner memory read/write and erasure under a cross-process owner lock. The deletion method does not accept a caller-provided Boolean; it verifies the exact request ID against the injected trusted ConversationStore fence, preflights known files on every attempt, persists an owner erasure tombstone, revokes consent, deletes/verifies the OS keyring key, unlinks the known namespace files and verifies the namespace is absent. The tombstone blocks later service-mediated reads/writes and makes retries idempotent. This is logical namespace/key deletion, not guaranteed forensic overwriting of filesystem blocks; plaintext legacy-file remnants, filesystem snapshots and backups require separate retention and secure-storage controls.
 - learning.service.OwnerLearningService: the learning stage requires the exact same durable owner work fence, serializes service-mediated consent/writes/aggregate reads, persists an owner tombstone before clearing both experience and preference ledgers, removes that owner's learning consent, verifies both ledgers empty, and blocks stale service instances from re-consenting or writing. It is a logical local-store deletion, not proof of backup, snapshot, WAL or remote dataset deletion.
