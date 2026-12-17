@@ -66,3 +66,8 @@ The task adapter is a composition primitive and regression-tested source change;
 ## Conversation storage adapter
 
 `register_conversation_storage` verifies the concrete store selected by `create_conversation_store`: SQLite maps to LOCAL and PostgreSQL maps to CLOUD. PostgreSQL is checked before the shared `ConversationStore` base class. The adapter exposes READ/WRITE only; permanent deletion remains on its dedicated owner-erasure path because the store facade does not provide a delete operation. Unit tests validate backend classification and fail-closed routing without claiming live PostgreSQL health.
+
+
+## Knowledge Core adapter
+
+`register_knowledge_storage` registers the concrete `KnowledgeGenerationRepository` facade as local SQLite. It exposes READ/WRITE/SEARCH only, not DELETE, and never exposes the caller-owned SQLite connection. The repository's fresh-session authorization, workspace/source grants, secure-reader verification, and trusted parser callbacks remain mandatory at operation time. Unit tests use an uninitialized concrete instance to verify routing metadata only; they do not validate schema v4, callback behavior, or database health.
