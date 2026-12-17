@@ -143,6 +143,28 @@ class PostgresOwnerOperationCoordinator:
                     ON yuki_owner_operation_leases(owner_id, generation, expires_at)"""
                 )
 
+                conn.execute(
+                    """CREATE TABLE IF NOT EXISTS yuki_owner_context_gate (
+                        owner_id TEXT PRIMARY KEY REFERENCES yuki_owner_operation_state(owner_id),
+                        generation BIGINT NOT NULL DEFAULT 0 CHECK (generation >= 0),
+                        status TEXT NOT NULL CHECK (status IN ('open', 'draining')),
+                        updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+                    )"""
+                )
+                conn.execute(
+                    """CREATE TABLE IF NOT EXISTS yuki_owner_context_leases (
+                        lease_id UUID PRIMARY KEY,
+                        owner_id TEXT NOT NULL REFERENCES yuki_owner_context_gate(owner_id),
+                        generation BIGINT NOT NULL CHECK (generation >= 0),
+                        expires_at TIMESTAMPTZ NOT NULL,
+                        created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+                    )"""
+                )
+                conn.execute(
+                    """CREATE INDEX IF NOT EXISTS yuki_owner_context_leases_active
+                    ON yuki_owner_context_leases(owner_id, generation, expires_at)"""
+                )
+
     @staticmethod
     def _validate_owner(owner_id: str) -> str:
         if (
@@ -379,6 +401,189 @@ class PostgresOwnerOperationCoordinator:
                     (fence.owner_id,),
                 )
                 return OwnerFence(fence.owner_id, fence.generation, "erased")
+
+    def _ensure_context_gate_row(self, conn: Any, owner_id: str) -> Any:
+        self._ensure_owner_row(conn, owner_id)
+        conn.execute(
+            """INSERT INTO yuki_owner_context_gate(owner_id, generation, status)
+            VALUES (%s, 0, 'open') ON CONFLICT(owner_id) DO NOTHING""",
+            (owner_id,),
+        )
+        return conn.execute(
+            """SELECT owner_id, generation, status FROM yuki_owner_context_gate
+            WHERE owner_id = %s FOR UPDATE""",
+            (owner_id,),
+        ).fetchone()
+
+    def acquire_context_use(self, owner_id: str, *, ttl_seconds: float = 60.0):
+        """Admit one model-context use while the reversible gate is open.
+
+        Consent must still be checked by the caller inside the returned scope.
+        Withdrawal first drains this gate, persists consent=false, then reopens.
+        """
+        owner_id = self._validate_owner(owner_id)
+        ttl = self._duration(ttl_seconds, "ttl_seconds")
+        lease_id = str(uuid4())
+        with self._pool.connection() as conn:
+            with conn.transaction():
+                owner = self._ensure_owner_row(conn, owner_id)
+                if owner["status"] != "open":
+                    raise OwnerAdmissionClosed("owner_admission_closed")
+                gate = self._ensure_context_gate_row(conn, owner_id)
+                if gate["status"] != "open":
+                    raise OwnerAdmissionClosed("owner_context_admission_closed")
+                row = conn.execute(
+                    """INSERT INTO yuki_owner_context_leases
+                    (lease_id, owner_id, generation, expires_at)
+                    VALUES (%s::uuid, %s, %s,
+                        clock_timestamp() + (%s * interval '1 second'))
+                    RETURNING EXTRACT(EPOCH FROM expires_at) AS expires_epoch""",
+                    (lease_id, owner_id, gate["generation"], ttl),
+                ).fetchone()
+                return {
+                    "owner_id": owner_id, "lease_id": lease_id,
+                    "generation": gate["generation"],
+                    "expires_at_epoch": float(row["expires_epoch"]),
+                }
+
+    def renew_context_use(self, lease: dict, *, ttl_seconds: float = 60.0) -> dict:
+        """Renew an active context lease only while its gate generation is open."""
+        if not isinstance(lease, dict):
+            raise TypeError("lease must be a context lease mapping")
+        owner_id = self._validate_owner(lease.get("owner_id"))
+        lease_id = lease.get("lease_id")
+        generation = lease.get("generation")
+        if not isinstance(lease_id, str) or not isinstance(generation, int) or isinstance(generation, bool):
+            raise ValueError("invalid context lease")
+        ttl = self._duration(ttl_seconds, "ttl_seconds")
+        with self._pool.connection() as conn:
+            with conn.transaction():
+                gate = conn.execute(
+                    """SELECT generation, status FROM yuki_owner_context_gate
+                    WHERE owner_id = %s FOR UPDATE""", (owner_id,)
+                ).fetchone()
+                if gate is None or gate["status"] != "open" or gate["generation"] != generation:
+                    raise StaleOwnerLease("owner_context_lease_stale")
+                row = conn.execute(
+                    """UPDATE yuki_owner_context_leases
+                    SET expires_at = clock_timestamp() + (%s * interval '1 second')
+                    WHERE lease_id = %s::uuid AND owner_id = %s AND generation = %s
+                      AND expires_at > clock_timestamp()
+                    RETURNING EXTRACT(EPOCH FROM expires_at) AS expires_epoch""",
+                    (ttl, lease_id, owner_id, generation),
+                ).fetchone()
+                if row is None:
+                    raise StaleOwnerLease("owner_context_lease_stale")
+                return {**lease, "expires_at_epoch": float(row["expires_epoch"])}
+
+    def release_context_use(self, lease: dict) -> bool:
+        if not isinstance(lease, dict):
+            raise TypeError("lease must be a context lease mapping")
+        owner_id = self._validate_owner(lease.get("owner_id"))
+        lease_id = lease.get("lease_id")
+        if not isinstance(lease_id, str):
+            raise ValueError("invalid context lease")
+        with self._pool.connection() as conn:
+            with conn.transaction():
+                result = conn.execute(
+                    """DELETE FROM yuki_owner_context_leases
+                    WHERE lease_id = %s::uuid AND owner_id = %s""",
+                    (lease_id, owner_id),
+                )
+                return result.rowcount == 1
+
+    def begin_context_drain(self, owner_id: str) -> dict:
+        """Stop new context use without closing ordinary owner operations."""
+        owner_id = self._validate_owner(owner_id)
+        with self._pool.connection() as conn:
+            with conn.transaction():
+                self._ensure_owner_row(conn, owner_id)
+                gate = self._ensure_context_gate_row(conn, owner_id)
+                if gate["status"] == "draining":
+                    return {"owner_id": owner_id, "generation": gate["generation"], "status": "draining"}
+                row = conn.execute(
+                    """UPDATE yuki_owner_context_gate
+                    SET status = 'draining', generation = generation + 1,
+                        updated_at = clock_timestamp()
+                    WHERE owner_id = %s
+                    RETURNING generation, status""", (owner_id,)
+                ).fetchone()
+                return {"owner_id": owner_id, "generation": row["generation"], "status": row["status"]}
+
+    def context_drain_count(self, drain: dict) -> int:
+        if not isinstance(drain, dict) or drain.get("status") != "draining":
+            raise ValueError("a context drain token is required")
+        owner_id = self._validate_owner(drain.get("owner_id"))
+        generation = drain.get("generation")
+        if not isinstance(generation, int) or isinstance(generation, bool):
+            raise ValueError("invalid context drain generation")
+        with self._pool.connection() as conn:
+            with conn.transaction():
+                gate = conn.execute(
+                    """SELECT generation, status FROM yuki_owner_context_gate
+                    WHERE owner_id = %s FOR SHARE""", (owner_id,)
+                ).fetchone()
+                if gate is None or gate["generation"] != generation or gate["status"] != "draining":
+                    raise StaleOwnerLease("owner_context_drain_stale")
+                row = conn.execute(
+                    """SELECT COUNT(*) AS active_count FROM yuki_owner_context_leases
+                    WHERE owner_id = %s AND generation < %s
+                      AND expires_at > clock_timestamp()""",
+                    (owner_id, generation),
+                ).fetchone()
+                return int(row["active_count"])
+
+    def wait_for_context_drain(self, drain: dict, *, timeout_seconds: float = 30.0,
+                               poll_interval_seconds: float = 0.1) -> None:
+        timeout = self._duration(timeout_seconds, "timeout_seconds")
+        if (isinstance(poll_interval_seconds, bool)
+            or not isinstance(poll_interval_seconds, (int, float))
+            or not math.isfinite(poll_interval_seconds)
+            or not 0.01 <= poll_interval_seconds <= 30):
+            raise ValueError("poll_interval_seconds must be between 0.01 and 30 seconds")
+        interval = float(poll_interval_seconds)
+        if interval > timeout:
+            raise ValueError("poll interval cannot exceed timeout")
+        deadline = time.monotonic() + timeout
+        while True:
+            if self.context_drain_count(drain) == 0:
+                return
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise OwnerDrainTimeout("owner_context_drain_timeout")
+            time.sleep(min(interval, remaining))
+
+    def reopen_context_gate(self, drain: dict) -> None:
+        """Reopen only the matching drained generation.
+
+        The caller must persist the desired consent state before invoking this.
+        A crash or persistence failure therefore leaves context admission closed.
+        """
+        if not isinstance(drain, dict) or drain.get("status") != "draining":
+            raise ValueError("a context drain token is required")
+        owner_id = self._validate_owner(drain.get("owner_id"))
+        generation = drain.get("generation")
+        if not isinstance(generation, int) or isinstance(generation, bool):
+            raise ValueError("invalid context drain generation")
+        with self._pool.connection() as conn:
+            with conn.transaction():
+                gate = conn.execute(
+                    """SELECT generation, status FROM yuki_owner_context_gate
+                    WHERE owner_id = %s FOR UPDATE""", (owner_id,)
+                ).fetchone()
+                if gate is None or gate["generation"] != generation or gate["status"] != "draining":
+                    raise StaleOwnerLease("owner_context_drain_stale")
+                active = conn.execute(
+                    """SELECT COUNT(*) AS active_count FROM yuki_owner_context_leases
+                    WHERE owner_id = %s AND generation < %s
+                      AND expires_at > clock_timestamp()""", (owner_id, generation)
+                ).fetchone()["active_count"]
+                if active:
+                    raise OwnerOperationError("owner_context_operations_still_active")
+                conn.execute(
+                    """UPDATE yuki_owner_context_gate SET status = 'open',
+                    updated_at = clock_timestamp() WHERE owner_id = %s""", (owner_id,)
+                )
 
     def close(self) -> None:
         self._pool.close()
