@@ -23,7 +23,8 @@ class DeviceWorkspacePolicyTests(unittest.TestCase):
         )
 
     def test_resolves_existing_file_inside_exact_approved_root(self):
-        self.assertEqual(self._resolve("README.md"), self.root / "README.md")
+        expected = (self.root / "README.md").resolve(strict=True)
+        self.assertEqual(self._resolve("README.md"), expected)
 
     def test_rejects_absolute_traversal_and_non_normalized_paths(self):
         for value in (
@@ -64,7 +65,6 @@ class DeviceWorkspacePolicyTests(unittest.TestCase):
             self.skipTest("symlink creation unavailable on this runner")
         with self.assertRaisesRegex(WorkspacePathDenied, "root_link"):
             resolve_selected_workspace_path(alias, "README.md", allowed_roots=[self.root])
-
 
     def test_rejects_symlinked_ancestor_of_workspace_root(self):
         alias_parent = Path(self.tmp.name) / "parent-alias"
