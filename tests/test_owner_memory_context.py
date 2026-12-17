@@ -133,7 +133,7 @@ class OwnerMemoryContextTests(unittest.TestCase):
                 full_width["id"],
             )
             self.assertEqual(
-                store.context_entries(query="cafe\\u0301 music", limit=10)[0]["id"],
+                store.context_entries(query="cafe\u0301 music", limit=10)[0]["id"],
                 composed["id"],
             )
 
