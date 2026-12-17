@@ -1,6 +1,7 @@
 """Tests for versioned, human-reviewed skill improvement proposals."""
 from __future__ import annotations
 
+from contextlib import closing
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -145,7 +146,7 @@ class SkillImprovementProposalStoreTests(unittest.TestCase):
 
     def test_audit_rows_are_immutable(self):
         proposal = self.submit()
-        with sqlite3.connect(self.store.database) as db:
+        with closing(sqlite3.connect(self.store.database)) as db, db:
             with self.assertRaises(sqlite3.IntegrityError):
                 db.execute(
                     "UPDATE skill_improvement_proposal_events SET event_type='tampered'",
