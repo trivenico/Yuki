@@ -249,6 +249,40 @@ def test_production_composition_monitors_actual_conversation_and_auth_stores(tmp
     assert supervisor.stop(timeout_seconds=2) is True
 
 
+def test_optional_task_and_specialist_dependencies_are_probed_when_configured(tmp_path):
+    from automation.agent_coordinator import SpecialistAgentCoordinator
+    from automation.task_runtime import TaskRuntime
+    from automation.workflow_store import WorkflowRunStore
+    from core.storage_health_composition import build_conversation_storage_health_supervisor
+    from core.auth import BuiltInAuthService
+    from core.conversation_store import ConversationStore
+
+    auth = BuiltInAuthService(str(tmp_path / "auth.sqlite3"))
+    conversations = ConversationStore(tmp_path / "conversation.sqlite3")
+    workflow_store = WorkflowRunStore(str(tmp_path / "workflow.sqlite3"))
+    task_runtime = TaskRuntime(workflow_store, authorize=lambda *_args: False)
+    coordinator = SpecialistAgentCoordinator(
+        task_runtime, str(tmp_path / "specialist.sqlite3"), (),
+        authorize=lambda *_args: True,
+    )
+    supervisor = build_conversation_storage_health_supervisor(
+        conversations, auth, task_runtime=task_runtime,
+        specialist_coordinator=coordinator,
+    )
+    results = supervisor.start()
+    assert len(results) == 4
+    assert all(result.healthy is True for result in results)
+    assert {result.route_id for result in results} == {
+        "conversation-primary-health", "authentication-primary-health",
+        "task-lifecycle-primary-health", "specialist-control-primary-health",
+    }
+    registrations = supervisor._controller._registry._registrations
+    assert registrations["task-lifecycle-primary-health"].repository is workflow_store
+    assert registrations["specialist-control-primary-health"].repository is coordinator
+    assert all(item.approved is False for item in registrations.values())
+    assert supervisor.stop(timeout_seconds=2) is True
+
+
 def test_auth_service_probe_executes_read_only_select_one(tmp_path):
     from core.auth import BuiltInAuthService
     from core.storage_health import sqlite_auth_service_probe
