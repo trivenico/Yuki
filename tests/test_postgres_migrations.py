@@ -58,6 +58,35 @@ class MigrationCredentialTests(unittest.TestCase):
             "postgresql://migrator:secret@db/yuki?sslmode=verify-full"
         )
 
+    def test_migration_systemd_unit_has_restrictive_host_isolation(self) -> None:
+        from pathlib import Path
+
+        unit_path = Path(__file__).resolve().parents[1] / "deploy/systemd/yuki-migrate.service.example"
+        unit = unit_path.read_text(encoding="utf-8")
+        for directive in (
+            "NoNewPrivileges=true",
+            "ProtectSystem=strict",
+            "ProtectHome=true",
+            "ProtectClock=true",
+            "ProtectHostname=true",
+            "ProtectProc=invisible",
+            "ProcSubset=pid",
+            "RestrictNamespaces=true",
+            "SystemCallArchitectures=native",
+            "CapabilityBoundingSet=",
+            "AmbientCapabilities=",
+            "UMask=0077",
+            "LoadCredential=database-url:",
+        ):
+            with self.subTest(directive=directive):
+                self.assertIn(directive, unit)
+        for forbidden in (
+            "Environment=YUKI_DATABASE_URL=",
+            "Environment=DATABASE_URL=",
+            "Environment=PGPASSWORD=",
+        ):
+            self.assertNotIn(forbidden, unit)
+
     def test_systemd_credential_is_loaded_without_environment_dsn(self) -> None:
         with patch.dict("os.environ", {"CREDENTIALS_DIRECTORY": "/run/credentials/yuki-migrate"}, clear=True):
             with patch("core.postgres_migrations.Path.read_text", return_value="postgresql://migrator:secret@db/yuki?sslmode=verify-full"):
