@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 from yuki_cli import build_parser, run_cli
 from companion.memory import MemoryConsentStore
 import tempfile
+from contextlib import closing
 from pathlib import Path
 from automation.agent_coordinator import AgentPlan, PlannedSubtask
 from automation.task_runtime import TaskSummary
@@ -946,11 +947,12 @@ class YukiCliTests(unittest.TestCase):
             def generate(self, prompt):
                 raise RuntimeError("private API response and secret")
 
+        provider = FailingProvider()
         output = []
         code = run_cli(
             ["provider-test"],
             config_loader=lambda: {},
-            provider_factory=lambda config: FailingProvider(),
+            provider_factory=lambda config: provider,
             output_fn=output.append,
         )
         self.assertEqual(code, 4)
@@ -1102,15 +1104,16 @@ class YukiCliTests(unittest.TestCase):
                 output = []
                 self.assertEqual(run_cli(["knowledge", "init"], output_fn=output.append), 0)
                 database = Path(json.loads(output[0])["database"])
-                with sqlite3.connect(database) as connection:
+                with closing(sqlite3.connect(database)) as connection:
                     connection.execute("PRAGMA user_version=999")
+                    connection.commit()
                 output.clear()
                 code = run_cli(["knowledge", "verify"], output_fn=output.append)
                 self.assertEqual(code, 3)
                 report = json.loads(output[0])
                 self.assertEqual(report["status"], "needs_attention")
                 self.assertEqual(report["schema_version"], 999)
-                with sqlite3.connect(database) as connection:
+                with closing(sqlite3.connect(database)) as connection:
                     self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 999)
 
     def test_knowledge_verify_reports_missing_database_without_creating_it(self):
