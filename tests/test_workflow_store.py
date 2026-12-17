@@ -76,7 +76,7 @@ class WorkflowRunStoreTests(unittest.TestCase):
             queued.run_id, kind="task.progress", actor_id="worker",
             payload={"progress": 1}, expected_version=queued.version,
         )
-        with closing(self.store._connect()) as db, db:
+        with self.store._connect() as db:
             db.execute(
                 "UPDATE task_events SET payload_json=? WHERE event_id=?",
                 ('{"bad":NaN}', event.event_id),
