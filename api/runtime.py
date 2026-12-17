@@ -46,6 +46,7 @@ from core.oauth_provider_registry import PreparedOAuthProviderRegistry
 from core.mcp_runtime import MCPRuntimeService
 from evaluation.service import EvaluationService
 from providers.authorized_agent_adapter import AuthorizedProviderAgentAdapter
+from core.storage_health_supervisor import StorageHealthSupervisor
 
 
 class ConversationRuntime:
@@ -57,6 +58,7 @@ class ConversationRuntime:
         rate_limit_bucket_hasher: Callable[[str, str], str],
         owned_resources: tuple[Any, ...] = (),
         production_security: ProductionSecurityContext | None = None,
+        storage_health_supervisor: StorageHealthSupervisor | None = None,
     ):
         self.app = app
         limited_app = SensitiveEndpointRateLimitMiddleware(
@@ -65,6 +67,12 @@ class ConversationRuntime:
         self.web = YukiWebApplication(limited_app)
         self.application = application
         self.production_security = production_security
+        if storage_health_supervisor is not None and not isinstance(
+            storage_health_supervisor, StorageHealthSupervisor
+        ):
+            raise TypeError("storage_health_supervisor_must_be_storage_health_supervisor")
+        self.storage_health_supervisor = storage_health_supervisor
+        self._storage_health_started = False
         self.store = application.store
         # Close the application first, then API-owned dependencies in reverse
         # construction order. The shared owner retains failed closes for retry.
@@ -103,6 +111,14 @@ class ConversationRuntime:
         while True:
             message = await receive()
             if message["type"] == "lifespan.startup":
+                try:
+                    self.start()
+                except Exception as exc:
+                    await send({
+                        "type": "lifespan.startup.failed",
+                        "message": "Yuki storage health startup failed: " + type(exc).__name__,
+                    })
+                    return
                 await send({"type": "lifespan.startup.complete"})
             elif message["type"] == "lifespan.shutdown":
                 self.close()
@@ -114,10 +130,29 @@ class ConversationRuntime:
         """Backward-compatible read-only shutdown state."""
         return self._lifecycle.closed
 
+    def start(self) -> None:
+        """Start mandatory runtime health monitoring before accepting requests."""
+        if self._storage_health_started:
+            raise RuntimeError("conversation_runtime_already_started")
+        if self.storage_health_supervisor is not None:
+            results = self.storage_health_supervisor.start()
+            if not results or any(result.healthy is not True for result in results):
+                # Keep the monitor alive so an operator can inspect/recover;
+                # ASGI startup still fails and shutdown must stop it first.
+                raise RuntimeError("storage_health_initial_check_failed")
+        self._storage_health_started = True
+
+    def _stop_storage_health(self) -> None:
+        if self.storage_health_supervisor is not None:
+            if not self.storage_health_supervisor.stop():
+                raise RuntimeError("storage_health_monitor_did_not_stop_resources_must_remain_open")
+
     def close(self) -> None:
-        """Close the application and API-owned resources; retry failed cleanup."""
+        """Stop monitoring before closing resources; retry failed cleanup."""
         try:
-            self._lifecycle.close()
+            self._lifecycle.close(
+                before_close=(self._stop_storage_health if self.storage_health_supervisor is not None else None)
+            )
         except ResourceShutdownError as exc:
             raise RuntimeError(
                 "API shutdown resource cleanup failed; successful cleanup is retained for retry."
@@ -159,12 +194,17 @@ def build_conversation_runtime(
     production_security: ProductionSecurityContext | None = None,
     require_central_authorization: bool = False,
     owned_resources: tuple[Any, ...] = (),
+    storage_health_supervisor: StorageHealthSupervisor | None = None,
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
 
     Provider/auth construction belongs to the caller. API owner identity is
     always derived by the authenticated API from its session, never from config.
     """
+    if storage_health_supervisor is not None and not isinstance(
+        storage_health_supervisor, StorageHealthSupervisor
+    ):
+        raise TypeError("storage_health_supervisor_must_be_storage_health_supervisor")
     if type(require_central_authorization) is not bool:
         raise TypeError("require_central_authorization must be a boolean")
     if authorization_gateway is not None and not isinstance(authorization_gateway, AuthorizationGateway):
@@ -413,6 +453,7 @@ def build_conversation_runtime(
             rate_limit_bucket_hasher=auth_service.rate_limit_bucket_hash,
             owned_resources=tuple(owned_resources),
             production_security=(production_security if require_central_authorization else None),
+            storage_health_supervisor=storage_health_supervisor,
         )
     except Exception as startup_error:
         resources = tuple(owned_resources) + ((application,) if application is not None else ())
