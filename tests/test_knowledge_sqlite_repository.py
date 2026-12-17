@@ -71,7 +71,7 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         db.set_authorizer(deny_v2_index)
         with self.assertRaisesRegex(KnowledgeSchemaError, "v4_migration_failed"):
             initialize_knowledge_schema(db)
-        db.set_authorizer(None)
+        db.set_authorizer(lambda *args: sqlite3.SQLITE_OK)
         self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 1)
         self.assertIsNone(db.execute(
             "SELECT 1 FROM sqlite_master WHERE name='knowledge_workspace_memberships'"
@@ -94,7 +94,7 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         db.set_authorizer(deny_v3_trigger)
         with self.assertRaisesRegex(KnowledgeSchemaError, "v4_migration_failed"):
             initialize_knowledge_schema(db)
-        db.set_authorizer(None)
+        db.set_authorizer(lambda *args: sqlite3.SQLITE_OK)
         self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 2)
         self.assertIsNone(db.execute(
             "SELECT 1 FROM sqlite_master WHERE name='knowledge_source_active_requires_activation_insert'"
@@ -133,7 +133,7 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         db.set_authorizer(deny_v4_table)
         with self.assertRaisesRegex(KnowledgeSchemaError, "v4_migration_failed"):
             initialize_knowledge_schema(db)
-        db.set_authorizer(None)
+        db.set_authorizer(lambda *args: sqlite3.SQLITE_OK)
         self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 3)
         self.assertIsNone(db.execute(
             "SELECT 1 FROM sqlite_master WHERE name='knowledge_generation_inputs'"
@@ -210,7 +210,7 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         db.set_authorizer(deny_index)
         with self.assertRaises(KnowledgeSchemaError):
             initialize_knowledge_schema(db)
-        db.set_authorizer(None)
+        db.set_authorizer(lambda *args: sqlite3.SQLITE_OK)
         self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 0)
         self.assertEqual(db.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'knowledge_%'"
@@ -296,19 +296,18 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
                    ("source-a","scope-a","owner-a","workspace-a","docs/a.md",
                     "identity-a","active","now","now"))
         # Simulate a legacy v2 database with an invalid active generation.
-        # The v1 guard correctly prevents creating this state through normal DML.
+        # Preserve the exact trigger DDL so the schema-definition check remains valid.
+        guard_sql = db.execute(
+            "SELECT sql FROM sqlite_master WHERE type='trigger' "
+            "AND name='knowledge_generation_insert_cannot_be_active'"
+        ).fetchone()[0]
         db.execute("DROP TRIGGER knowledge_generation_insert_cannot_be_active")
         db.execute("""INSERT INTO knowledge_generations
             (generation_id,source_id,scope_id,content_sha256,manifest_sha256,
              parser_id,parser_version,chunker_id,chunker_version,state,chunk_count,created_at)
             VALUES ('g1','source-a','scope-a',?,?,'plain','1','fixed','1','active',0,'now')""",
             ("a"*64,"b"*64))
-        db.execute("""
-            CREATE TRIGGER knowledge_generation_insert_cannot_be_active
-            BEFORE INSERT ON knowledge_generations
-            WHEN NEW.state='active'
-            BEGIN SELECT RAISE(ABORT,'generation_must_be_published_through_activation'); END
-        """)
+        db.execute(guard_sql)
         db.execute("PRAGMA user_version=2")
         # The migration API deliberately rejects caller-owned open transactions.
         # Commit the legacy fixture before asking it to inspect/migrate the schema.
