@@ -8,6 +8,8 @@ class FakeProvider:
         self.name = name
         self.available = available
         self.calls = []
+        self.model = name + "-model"
+        self.base_url = "https://" + name + ".example/v1"
 
     def is_available(self):
         return self.available
@@ -21,11 +23,18 @@ class HybridClassifiedRoutingTests(unittest.TestCase):
     def setUp(self):
         self.local = FakeProvider("local")
         self.cloud = FakeProvider("cloud")
+        self.authorization_requests = []
+
+        def trusted_authorizer(**request):
+            self.authorization_requests.append(request)
+            return True
+
         self.provider = HybridProvider(
-            self.local, self.cloud, cloud_tasks=["summarize"]
+            self.local, self.cloud, cloud_tasks=["summarize"],
+            cloud_authorizer=trusted_authorizer,
         )
 
-    def test_public_allowlisted_task_needs_explicit_consent(self):
+    def test_public_allowlisted_task_requires_trusted_request_bound_authorization(self):
         result = self.provider.generate_classified(
             "summarize", "hello", data_classification="public",
             cloud_consent=True,
@@ -33,6 +42,40 @@ class HybridClassifiedRoutingTests(unittest.TestCase):
         self.assertEqual(result, "cloud:hello")
         self.assertEqual(self.local.calls, [])
         self.assertEqual(self.cloud.calls, ["hello"])
+        request = self.authorization_requests[0]
+        self.assertEqual(request["task"], "summarize")
+        self.assertEqual(len(request["prompt_sha256"]), 64)
+        self.assertIn("cloud.example", request["provider_identity"])
+        self.assertEqual(request["data_classification"], "public")
+        self.assertIs(request["cloud_consent"], True)
+
+    def test_caller_supplied_public_and_consent_cannot_authorize_without_host_verifier(self):
+        provider = HybridProvider(self.local, self.cloud, cloud_tasks=["summarize"])
+        with self.assertRaisesRegex(PermissionError, "trusted_cloud_authorization_unavailable"):
+            provider.generate_classified(
+                "summarize", "hello", data_classification="public", cloud_consent=True,
+            )
+        self.assertEqual(self.cloud.calls, [])
+        self.assertEqual(self.local.calls, [])
+
+    def test_authorizer_denial_and_errors_never_send_to_cloud(self):
+        denied = HybridProvider(
+            self.local, self.cloud, cloud_tasks=["summarize"],
+            cloud_authorizer=lambda **_: False,
+        )
+        with self.assertRaisesRegex(PermissionError, "trusted_cloud_authorization_denied"):
+            denied.generate_classified(
+                "summarize", "hello", data_classification="public", cloud_consent=True,
+            )
+        broken = HybridProvider(
+            self.local, self.cloud, cloud_tasks=["summarize"],
+            cloud_authorizer=lambda **_: (_ for _ in ()).throw(RuntimeError("offline")),
+        )
+        with self.assertRaisesRegex(PermissionError, "trusted_cloud_authorization_failed"):
+            broken.generate_classified(
+                "summarize", "hello", data_classification="public", cloud_consent=True,
+            )
+        self.assertEqual(self.cloud.calls, [])
 
     def test_confidential_data_never_routes_to_cloud(self):
         result = self.provider.generate_classified(
