@@ -59,6 +59,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - name: Install declared dependencies
+        run: python -m pip install --requirement requirements.txt
+      - name: Verify dependency consistency
+        run: python -m pip check
       - name: Durable event inbox tests
         run: python -m unittest discover -s tests -p 'test_event_inbox.py' -v
       - name: Authenticated event inbox API tests
