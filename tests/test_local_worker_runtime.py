@@ -42,6 +42,11 @@ class FakeProvider:
 
 
 class LocalWorkerRuntimeTests(unittest.TestCase):
+    def test_factory_rejects_missing_activation_registry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(ValueError, "activation_registry_required"):
+                _build_local_worker_runtime(directory, FakeProvider())
+
     def test_factory_shares_runtime_and_builds_all_specialists(self):
         with tempfile.TemporaryDirectory() as directory:
             built = build_local_worker_runtime(Path(directory), FakeProvider())
