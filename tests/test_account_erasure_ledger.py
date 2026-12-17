@@ -7,13 +7,14 @@ from core.account_erasure_ledger import (
     ERASURE_STAGES,
     ErasureConflict,
     ErasureNotFound,
+    ErasureValidationError,
 )
 
 
 class AccountErasureLedgerTests(unittest.TestCase):
     def test_erasure_stage_order_places_provider_revocation_before_key_destruction(self):
-        self.assertEqual(ERASURE_STAGES[5:9], (
-            "knowledge", "credentials", "encryption_keys", "exports",
+        self.assertEqual(ERASURE_STAGES[5:10], (
+            "knowledge", "credentials", "device_credentials", "encryption_keys", "exports",
         ))
     def setUp(self):
         self.tempdir = tempfile.TemporaryDirectory()
@@ -167,7 +168,7 @@ class AccountErasureLedgerTests(unittest.TestCase):
                 owner_id=self.owner, request_id=self.request["request_id"],
                 stage_name=ERASURE_STAGES[0], worker_id="worker-b",
             )
-        with self.assertRaises(ErasureConflict):
+        with self.assertRaisesRegex(ErasureValidationError, "worker_fence_evidence_ref_invalid"):
             self.ledger.reclaim_expired_stage(
                 owner_id=self.owner, request_id=self.request["request_id"],
                 stage_name=ERASURE_STAGES[0], new_worker_id="worker-b",
