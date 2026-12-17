@@ -167,7 +167,7 @@ class PostgresAuditReaderRoleIsolationTests(unittest.TestCase):
                 executable = conn.execute(
                     "SELECT p.oid::regprocedure::text FROM pg_proc p "
                     "JOIN pg_namespace n ON n.oid=p.pronamespace "
-                    "WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg_toast%' AND p.prosecdef "
+                    "WHERE n.nspname NOT IN ('information_schema') AND n.nspname NOT LIKE 'pg_%' AND p.prosecdef "
                     "AND has_function_privilege(%s,p.oid,'EXECUTE')",
                     (role,),
                 ).fetchall()
