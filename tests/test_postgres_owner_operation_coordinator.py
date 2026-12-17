@@ -371,7 +371,7 @@ def test_atomic_consent_transition_rejects_stale_drain_without_mutation(coordina
     coordinator.reopen_context_gate(current)
 
 
-def test_schema_v1_upgrades_additively_to_v2_without_losing_consent(coordinator):
+def test_schema_v1_upgrades_additively_to_v3_without_losing_consent(coordinator):
     owner = _owner()
     coordinator.set_memory_context_enabled(owner, True)
     with coordinator._pool.connection() as conn:
@@ -389,7 +389,7 @@ def test_schema_v1_upgrades_additively_to_v2_without_losing_consent(coordinator)
                 row = conn.execute(
                     "SELECT version FROM yuki_owner_coordinator_schema WHERE singleton = TRUE"
                 ).fetchone()
-                assert row["version"] == PostgresOwnerOperationCoordinator.SCHEMA_VERSION == 2
+                assert row["version"] == PostgresOwnerOperationCoordinator.SCHEMA_VERSION == 3
     finally:
         upgraded.close()
 
@@ -471,3 +471,32 @@ def test_owner_audit_chain_detects_tail_truncation(coordinator):
     result = coordinator.verify_owner_audit_chain(owner)
     assert result["valid"] is False
     assert result["reason"] == "head_mismatch"
+
+
+
+def test_schema_v2_upgrades_additively_to_v3_audit_tables(coordinator):
+    owner = _owner()
+    coordinator.set_memory_context_enabled(owner, True)
+    with coordinator._pool.connection() as conn:
+        with conn.transaction():
+            conn.execute(
+                "UPDATE yuki_owner_coordinator_schema SET version = 2 WHERE singleton = TRUE"
+            )
+    upgraded = PostgresOwnerOperationCoordinator(
+        DATABASE_URL, min_pool_size=1, max_pool_size=2,
+    )
+    try:
+        assert upgraded.memory_context_enabled(owner) is True
+        event = upgraded.append_owner_audit_event(
+            owner, "schema.upgraded", payload_digest="f" * 64,
+        )
+        assert event["sequence"] == 1
+        assert upgraded.verify_owner_audit_chain(owner)["valid"] is True
+        with upgraded._pool.connection() as conn:
+            with conn.transaction():
+                row = conn.execute(
+                    "SELECT version FROM yuki_owner_coordinator_schema WHERE singleton = TRUE"
+                ).fetchone()
+                assert row["version"] == PostgresOwnerOperationCoordinator.SCHEMA_VERSION == 3
+    finally:
+        upgraded.close()
