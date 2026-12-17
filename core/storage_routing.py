@@ -30,6 +30,7 @@ class StorageRouteConflict(StorageRoutingError):
 
 class StorageDomain(str, Enum):
     CONVERSATION = "conversation"
+    AUTHENTICATION = "authentication"
     TASK_LIFECYCLE = "task_lifecycle"
     OWNER_COORDINATION = "owner_coordination"
     PERSONAL_MEMORY = "personal_memory"
@@ -74,6 +75,10 @@ _CONTRACTS = {
     StorageDomain.CONVERSATION: _DomainContract(
         "conversation_repository", frozenset({"postgres", "sqlite"}), True,
         frozenset({StorageOperation.READ, StorageOperation.WRITE, StorageOperation.DELETE}),
+    ),
+    StorageDomain.AUTHENTICATION: _DomainContract(
+        "authentication_service", frozenset({"sqlite"}), False,
+        frozenset({StorageOperation.READ}),
     ),
     StorageDomain.TASK_LIFECYCLE: _DomainContract(
         "task_runtime", frozenset({"sqlite"}), True,
