@@ -928,7 +928,10 @@ class AccountErasureCoordinator:
             replay_summary = self.artifact_registry.summary(
                 owner_id=owner_id, request_id=request_id, categories=categories,
             )
-            if not replay_summary["verified"]:
+            if (
+                not replay_summary["verified"]
+                or not set(categories).issubset(set(replay_summary["sealed_categories"]))
+            ):
                 return {
                     "request_id": request_id, "stage_name": stage_name,
                     "status": "blocked",
