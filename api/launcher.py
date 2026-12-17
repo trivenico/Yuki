@@ -20,10 +20,11 @@ from core.device_pairing import DevicePairingService
 from core.income_opportunities import SQLiteIncomeOpportunityStore
 from core.inference_runtime import build_inference_job_service
 from core.provider_application_runtime import build_provider_application_runtime
-from companion.memory import MemoryConsentStore, OwnerMemoryContextFactory
+from companion.memory import MemoryConsentStore
 from automation.hosted_specialist_runtime import build_hosted_specialist_runtime
 from learning.service import OwnerLearningService
 from core.resource_lifecycle import rollback_resources
+from core.postgres_owner_operation_coordinator import PostgresOwnerOperationCoordinator
 from core.portable_paths import ensure_private_directory
 
 
@@ -68,13 +69,23 @@ def create_app(*, production_security: ProductionSecurityContext | None = None):
 
         memory_consent_store = None
         memory_for_owner = None
+        memory_operation_coordinator = None
         learning_service = None
         if not strict_mode:
-            memory_consent_store = MemoryConsentStore(workspace / "memory-consent.json")
-            memory_for_owner = OwnerMemoryContextFactory(
-                workspace / "owner-memory",
-                consent_for_owner=memory_consent_store.is_enabled,
-            )
+            # Memory context remains disabled unless a durable cross-worker
+            # coordinator is explicitly configured. Never fall back to the
+            # legacy process-local consent/context factory in the web runtime.
+            coordinator_dsn = os.environ.get(
+                "YUKI_OWNER_COORDINATOR_DATABASE_URL", ""
+            ).strip()
+            if coordinator_dsn:
+                memory_operation_coordinator = PostgresOwnerOperationCoordinator(
+                    coordinator_dsn
+                )
+                startup_resources.append(memory_operation_coordinator)
+                memory_consent_store = MemoryConsentStore(
+                    workspace / "memory-consent.json"
+                )
             learning_service = OwnerLearningService(workspace / "learning")
         provider_runtime = build_provider_application_runtime(
             config, state_path=workspace / "provider-selection.json", environ=os.environ,
@@ -131,6 +142,7 @@ def create_app(*, production_security: ProductionSecurityContext | None = None):
             inference_jobs=inference_jobs,
             income_opportunities=income_opportunities,
             memory_consent_store=memory_consent_store,
+            memory_operation_coordinator=memory_operation_coordinator,
             memory_for_owner=memory_for_owner,
             learning_service=learning_service,
             agent_coordinator=(specialists.coordinator if specialists is not None else None),
@@ -142,7 +154,7 @@ def create_app(*, production_security: ProductionSecurityContext | None = None):
             event_inbox_store=(specialists.event_inbox_store if specialists is not None else None),
             production_security=production_security,
             require_central_authorization=strict_mode,
-            owned_resources=(provider_runtime,),
+            owned_resources=tuple(startup_resources),
         )
     except Exception as startup_error:
         # The API runtime owns and rolls back transferred resources once its
