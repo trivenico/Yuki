@@ -7,6 +7,7 @@ outside a boundary that can enforce the current generation atomically.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 import math
 import time
@@ -200,6 +201,38 @@ class PostgresOwnerOperationCoordinator:
                 return OwnerOperationLease(
                     owner_id, lease_id, state["generation"], purpose, float(row["expires_epoch"])
                 )
+
+    @contextmanager
+    def protect(self, lease: OwnerOperationLease):
+        """Hold a PostgreSQL owner-row shared lock across a protected side effect.
+
+        A concurrent begin_fence() must update that same owner row and therefore
+        cannot close admission until this context exits. Callers must perform
+        their resource mutation inside this context, not validate and mutate
+        later. Keep the context short; do not make model/network calls inside it.
+        """
+        if not isinstance(lease, OwnerOperationLease):
+            raise TypeError("lease must be an OwnerOperationLease")
+        owner_id = self._validate_owner(lease.owner_id)
+        with self._pool.connection() as conn:
+            with conn.transaction():
+                row = conn.execute(
+                    """SELECT s.generation, s.status, l.lease_id
+                    FROM yuki_owner_operation_state AS s
+                    JOIN yuki_owner_operation_leases AS l ON l.owner_id = s.owner_id
+                    WHERE s.owner_id = %s AND l.lease_id = %s::uuid
+                      AND l.generation = %s AND l.expires_at > clock_timestamp()
+                    FOR SHARE OF s, l""",
+                    (owner_id, lease.lease_id, lease.generation),
+                ).fetchone()
+                if (
+                    row is None or row["status"] != "open"
+                    or row["generation"] != lease.generation
+                ):
+                    raise StaleOwnerLease("owner_lease_stale")
+                # The row lock is retained until the caller's side effect ends
+                # and this transaction commits or rolls back.
+                yield
 
     def validate(self, lease: OwnerOperationLease) -> None:
         if not isinstance(lease, OwnerOperationLease):
