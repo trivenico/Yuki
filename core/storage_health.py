@@ -1,0 +1,66 @@
+"""Explicit fail-closed health checks for registered storage routes.
+
+No probes run in the background. Trusted composition supplies each probe and
+invokes check() from its lifecycle/monitoring integration.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from threading import RLock
+from typing import Callable
+
+from core.storage_routing import StorageRegistry
+
+
+@dataclass(frozen=True)
+class StorageHealthResult:
+    route_id: str
+    healthy: bool
+    reason: str
+
+
+class StorageHealthController:
+    """Run trusted probes and update health without changing approval."""
+
+    def __init__(self, registry: StorageRegistry) -> None:
+        if not isinstance(registry, StorageRegistry):
+            raise TypeError("registry must be a StorageRegistry")
+        self._registry = registry
+        self._lock = RLock()
+        self._probes: dict[str, Callable[[], bool]] = {}
+
+    def register_probe(self, route_id: str, probe: Callable[[], bool]) -> None:
+        if not isinstance(route_id, str) or not route_id.strip() or route_id != route_id.strip() or len(route_id) > 128:
+            raise ValueError("invalid_storage_route_id")
+        if not callable(probe):
+            raise TypeError("storage_health_probe_must_be_callable")
+        with self._lock:
+            if route_id in self._probes:
+                raise ValueError("storage_health_probe_already_registered")
+            self._probes[route_id] = probe
+            # A route without a completed health check must remain unavailable.
+            self._registry.set_health(route_id, False)
+
+    def check(self, route_id: str) -> StorageHealthResult:
+        with self._lock:
+            probe = self._probes.get(route_id)
+        if probe is None:
+            raise KeyError("storage_health_probe_not_registered")
+        try:
+            outcome = probe()
+            healthy = outcome if type(outcome) is bool else False
+            reason = "probe_ok" if healthy else (
+                "probe_returned_false" if type(outcome) is bool else "probe_result_not_boolean"
+            )
+        except Exception:
+            healthy = False
+            reason = "probe_failed"
+        self._registry.set_health(route_id, healthy)
+        return StorageHealthResult(route_id=route_id, healthy=healthy, reason=reason)
+
+    def withdraw(self, route_id: str) -> None:
+        """Fail closed before a resource is revoked or closed."""
+        with self._lock:
+            if route_id not in self._probes:
+                raise KeyError("storage_health_probe_not_registered")
+        self._registry.set_health(route_id, False)
