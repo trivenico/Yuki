@@ -187,6 +187,32 @@ class OwnerLearningService:
         return {"task_type": task_type, **best, "recommendation_only": True,
                 "auto_applied": False, "model_weights_changed": False}
 
+    def preference_recommendation(
+        self, owner: Any, *, task_type: str, min_samples: int = 5,
+    ) -> dict[str, Any] | None:
+        """Suggest a strategy from consented pairwise feedback; never dispatch it."""
+        if type(min_samples) is not int or not 2 <= min_samples <= 1000:
+            raise ValueError("min_samples_must_be_between_2_and_1000")
+        owner_id = self._owner_id(owner)
+        with file_lock(self._owner_namespace(owner_id) / ".lifecycle"):
+            if not self.consent_for_owner(owner_id)[0]:
+                return None
+            results = self.preference_store_for_owner(owner_id).strategy_performance(task_type)
+        eligible = [item for item in results if item["sample_count"] >= min_samples]
+        if not eligible:
+            return None
+        best = sorted(
+            eligible,
+            key=lambda item: (-item["score"], -item["sample_count"], item["strategy_id"]),
+        )[0]
+        return {
+            "task_type": task_type,
+            **best,
+            "recommendation_only": True,
+            "auto_applied": False,
+            "model_weights_changed": False,
+        }
+
     def preference_summary(self, owner: Any) -> dict[str, Any]:
         owner_id = self._owner_id(owner)
         # Do not expose stale aggregate counts after a concurrent revocation.
