@@ -15,6 +15,16 @@ class MigrationManifestTests(unittest.TestCase):
             self.assertEqual(item.checksum, hashlib.sha256(item.sql.encode()).hexdigest())
             self.assertTrue(item.sql.strip())
 
+    def test_operations_guide_matches_manifest_range(self) -> None:
+        from pathlib import Path
+
+        guide = (
+            Path(__file__).resolve().parents[1]
+            / "docs/POSTGRES_MIGRATION_OPERATIONS.md"
+        ).read_text(encoding="utf-8")
+        self.assertIn("0001–0016", guide)
+        self.assertNotIn("0001–0015", guide)
+
     def test_manifest_rejects_unregistered_sql_files(self) -> None:
         registered = migrations.MIGRATION_FILES
         with patch.object(migrations, "MIGRATION_FILES", registered[:-1]):
