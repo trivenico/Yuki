@@ -4,18 +4,24 @@ from __future__ import annotations
 import hashlib
 from threading import RLock
 
+from core.authorization import AuthorizationRequest, AuthorizationPolicy, Principal
+from core.authorization_gateway import AuthorizationGateway
+
 
 class HybridProvider:
-    """Keep default and compatibility generation local; gate cloud by trusted authorization.
+    """Keep default and compatibility generation local; audit cloud authorization centrally.
 
-    A cloud task allowlist, caller-supplied classification, and boolean consent
-    are policy inputs, not proof of authorization. Cloud dispatch additionally
-    requires a host-injected authorizer bound to the exact prompt digest and
-    destination. Without that trusted dependency, cloud routing is disabled.
+    Classification and consent arguments are policy inputs, not credentials.
+    Cloud generation additionally requires a trusted Principal and the shared
+    AuthorizationGateway from host composition. The gateway audits every
+    decision and fails closed when its policy or audit writer is unavailable.
     """
 
-    def __init__(self, local_provider, cloud_provider=None, *, cloud_tasks=(),
-                 cloud_authorizer=None, owns_providers=False):
+    def __init__(
+        self, local_provider, cloud_provider=None, *, cloud_tasks=(),
+        cloud_authorization_gateway=None, cloud_principal=None,
+        cloud_policy_revision=None, owns_providers=False,
+    ):
         if not callable(getattr(local_provider, "generate", None)) or not callable(
             getattr(local_provider, "is_available", None)
         ):
@@ -32,14 +38,34 @@ class HybridProvider:
             if not isinstance(task, str) or not task.strip():
                 raise ValueError("Cloud task names must be non-empty strings.")
             normalized.add(task.strip().lower())
-        if cloud_authorizer is not None and not callable(cloud_authorizer):
-            raise TypeError("cloud_authorizer must be a trusted callable when provided.")
+        supplied = (
+            cloud_authorization_gateway is not None,
+            cloud_principal is not None,
+            cloud_policy_revision is not None,
+        )
+        if any(supplied) and not all(supplied):
+            raise TypeError("cloud authorization requires gateway, principal and policy revision together.")
+        if cloud_authorization_gateway is not None and not isinstance(
+            cloud_authorization_gateway, AuthorizationGateway
+        ):
+            raise TypeError("cloud_authorization_gateway must be an AuthorizationGateway.")
+        if cloud_principal is not None and not isinstance(cloud_principal, Principal):
+            raise TypeError("cloud_principal must be a trusted Principal.")
+        if cloud_policy_revision is not None and (
+            not isinstance(cloud_policy_revision, str)
+            or not cloud_policy_revision.strip()
+            or cloud_policy_revision != cloud_policy_revision.strip()
+            or len(cloud_policy_revision) > 128
+        ):
+            raise ValueError("cloud_policy_revision must be bounded, trimmed text.")
         if not isinstance(owns_providers, bool):
             raise TypeError("owns_providers must be a boolean.")
         self.local_provider = local_provider
         self.cloud_provider = cloud_provider
         self.cloud_tasks = frozenset(normalized)
-        self._cloud_authorizer = cloud_authorizer
+        self._cloud_authorization_gateway = cloud_authorization_gateway
+        self._cloud_principal = cloud_principal
+        self._cloud_policy_revision = cloud_policy_revision
         self._owns_providers = owns_providers
         self._closed = False
         self._close_lock = RLock()
@@ -86,6 +112,29 @@ class HybridProvider:
             endpoint or "unspecified-endpoint",
         ))
 
+    def _require_cloud_authorization(self, task: str, prompt: str, classification: str) -> None:
+        gateway = self._cloud_authorization_gateway
+        if gateway is None:
+            raise PermissionError("trusted_cloud_authorization_unavailable")
+        prompt_digest = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
+        provider_identity = self._cloud_provider_identity(self.cloud_provider)
+        provider_digest = hashlib.sha256(provider_identity.encode("utf-8")).hexdigest()
+        request = AuthorizationRequest(
+            principal=self._cloud_principal,
+            action="provider:cloud_generate",
+            resource=(
+                "cloud:provider-sha256:" + provider_digest
+                + ":prompt-sha256:" + prompt_digest
+            ),
+            risk="high",
+            task_id=task,
+            expected_policy_revision=self._cloud_policy_revision,
+        )
+        try:
+            gateway.require(request)
+        except Exception as exc:
+            raise PermissionError("trusted_cloud_authorization_denied") from exc
+
     def generate_classified(
         self,
         task: str,
@@ -97,12 +146,12 @@ class HybridProvider:
         local_capabilities=("text",),
         cloud_capabilities=("text",),
     ) -> str:
-        """Generate locally or use cloud only after trusted request-bound authorization.
+        """Generate locally or use cloud after a durable, request-bound policy decision.
 
-        The authorizer is supplied by trusted host composition. It must independently
-        validate the actor, task, classification, explicit consent, expiry and
-        destination, and bind approval to the supplied immutable prompt digest.
-        Ordinary call arguments alone never authorize cloud dispatch.
+        The host must inject the same audited AuthorizationGateway used by the
+        application runtime and a Principal resolved from trusted identity state.
+        The gateway policy must validate the user's explicit cloud-export consent,
+        task, classification, principal permissions and current policy revision.
         """
         from providers.routing_policy import decide_provider_route
 
@@ -139,22 +188,9 @@ class HybridProvider:
                 + decision.reason
             )
         if decision.provider == "cloud":
-            if self._cloud_authorizer is None:
-                raise PermissionError("trusted_cloud_authorization_unavailable")
-            prompt_digest = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
-            provider_identity = self._cloud_provider_identity(self.cloud_provider)
-            try:
-                authorized = self._cloud_authorizer(
-                    task=task.strip().lower(),
-                    prompt_sha256=prompt_digest,
-                    provider_identity=provider_identity,
-                    data_classification=decision.data_classification,
-                    cloud_consent=cloud_consent,
-                )
-            except Exception as exc:
-                raise PermissionError("trusted_cloud_authorization_failed") from exc
-            if authorized is not True:
-                raise PermissionError("trusted_cloud_authorization_denied")
+            self._require_cloud_authorization(
+                task.strip().lower(), prompt, decision.data_classification
+            )
             return self.cloud_provider.generate(prompt)
         return self.local_provider.generate(prompt)
 
