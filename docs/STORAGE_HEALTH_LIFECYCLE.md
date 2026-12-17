@@ -7,7 +7,7 @@ Storage registration is not a health check. A route marked healthy by a caller m
 - Registering a probe immediately marks its route unhealthy until a successful check.
 - Only the literal boolean `True` marks a route healthy. False, non-boolean results, and exceptions mark it unhealthy.
 - Probe failures do not revoke approval; approval and health are independent trust decisions.
-- `withdraw(route_id)` marks a route unhealthy before resource revocation or shutdown.
+- `withdraw(route_id)` serializes with any in-flight check, marks the route unhealthy, and removes its probe so it cannot later re-enable a revoked route.
 - The controller does not close resources, retry, schedule probes, or infer health from object construction.
 
 The owning Linux/Windows runtime must provide bounded, non-secret-leaking probes and invoke checks from its own lifecycle/monitoring system. Do not use a successful no-op probe as evidence of database connectivity.
