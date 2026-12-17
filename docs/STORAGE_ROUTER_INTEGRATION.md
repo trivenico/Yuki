@@ -56,3 +56,8 @@ The backend list is a contract allow-list, not proof that a specific adapter is 
 - Validate the route policy in Linux OCI and Windows companion compositions independently.
 
 The task adapter is a composition primitive and regression-tested source change; it is not yet a live runtime route. Until launcher/API injection, route-health lifecycle, and request-path integration are complete, callers must continue using their current owning services directly. The registry must not be treated as a runtime-wide storage abstraction or as proof that every domain is production-ready.
+
+
+## Owner coordinator adapter
+
+`register_owner_coordinator_storage` registers an already-constructed `PostgresOwnerOperationCoordinator` as cloud PostgreSQL. It exposes the coordinator facade, never the connection pool, and permits only READ/WRITE/COORDINATE. Approval and health default to false. Unit tests use an uninitialized concrete instance to verify registration policy without opening a database connection; they do not validate PostgreSQL connectivity or schema health.
