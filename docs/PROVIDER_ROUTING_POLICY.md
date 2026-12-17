@@ -58,15 +58,11 @@ terminal confirmation is an additional user interaction, not a substitute for
 central authorization.
 
 The authorization policy and grant service depend on the `CloudConsentStore`
-contract, not directly on SQLite. `SQLiteCloudConsentStore` is the current
+contract, not directly on a database. `SQLiteCloudConsentStore` is the current
 single-host reference implementation and provides atomic single-use consumption
 across processes sharing its database file. It is not a distributed-consensus
 store and must not be shared across independent hosts over a network filesystem.
-A multi-worker OCI deployment must supply a strongly consistent transactional
-backend (for example, a PostgreSQL implementation with conditional state
-transitions) and test concurrent consume/revoke behavior across workers before
-enabling cloud routing. No PostgreSQL backend is implemented or enabled by this
-PR.
+A multi-worker OCI deployment can use `PostgresCloudConsentStore`, which applies conditional state transitions in PostgreSQL and uses the database clock for expiry. It must be provisioned by trusted host composition and validated against the deployment database with concurrent consume/revoke tests before cloud routing is enabled. The adapter is not enabled by default.
 
 ## Limits
 
@@ -90,3 +86,17 @@ The consent lookup must be an atomic consume operation, not a read-only `consent
 ### Owner-approved grant lifecycle service
 
 `CloudConsentGrantService` is the trusted host-side issuance/revocation seam. It accepts only a human `Principal`, calls an injected verifier that must return literal `True` after checking authenticated UI/session evidence for the exact request binding, and writes a durable audit event before issuing the bearer grant. A caller-provided boolean is not accepted as approval evidence. Revocation is owner-scoped and audited. The verifier and audit sink are security-critical host integrations; this class is not itself an HTTP endpoint or identity provider. Do not expose it directly to untrusted request bodies. The SQLite store remains single-host only. `PostgresCloudConsentStore` is the shared multi-worker adapter; production must still supply authenticated PostgreSQL credentials, backups, network/TLS policy, migrations and operational monitoring through trusted host composition. Cloud routing remains disabled in the default application factory.
+
+
+### PostgreSQL multi-worker adapter
+
+`PostgresCloudConsentStore` implements the same contract using the optional
+`production-storage` dependency. Grant issuance, consumption and revocation
+use PostgreSQL transactions and conditional updates; the database clock is the
+authority for expiry, avoiding worker-clock skew. The integration tests in
+`tests/test_postgres_cloud_consent_store.py` are opt-in and require
+`YUKI_TEST_POSTGRES_URL` to reference a disposable PostgreSQL database. They
+exercise independent connection pools and competing consumers. These tests
+must pass against the actual OCI database configuration before cloud routing
+is enabled. This adapter does not itself provide credentials, TLS, backup,
+network isolation, identity resolution or host deployment composition.
