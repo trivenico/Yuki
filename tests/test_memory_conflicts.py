@@ -91,3 +91,23 @@ def test_accepts_bounded_confidence_and_metadata_without_mutating_claims():
     original = dict(claim)
     assert detect_memory_conflicts([claim]) == []
     assert claim == original
+
+
+
+def test_conflict_output_is_deterministic_across_input_order():
+    claims = [
+        {"id": "claim-c", "subject": "Yuki", "predicate": "mode", "value": "online"},
+        {"id": "claim-a", "subject": "Yuki", "predicate": "mode", "value": "offline"},
+        {"id": "claim-b", "subject": "Yuki", "predicate": "mode", "value": "hybrid"},
+    ]
+    forward = detect_memory_conflicts(claims)
+    reverse = detect_memory_conflicts(list(reversed(claims)))
+    assert forward == reverse
+    assert [
+        [claim["id"] for claim in conflict["claims"]]
+        for conflict in forward
+    ] == [
+        ["claim-a", "claim-b"],
+        ["claim-a", "claim-c"],
+        ["claim-b", "claim-c"],
+    ]
