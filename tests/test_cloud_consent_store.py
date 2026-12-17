@@ -2,6 +2,7 @@ import hashlib
 import tempfile
 import threading
 import unittest
+from unittest.mock import MagicMock
 from pathlib import Path
 
 from core.authorization import AuthorizationDecision, AuthorizationRequest, Principal
@@ -302,6 +303,38 @@ class SQLiteCloudConsentStoreTests(unittest.TestCase):
 
 
 class PostgresCloudConsentStoreContractTests(unittest.TestCase):
+    def test_health_check_executes_minimal_round_trip(self):
+        from core.cloud_consent_store import PostgresCloudConsentStore
+
+        store = object.__new__(PostgresCloudConsentStore)
+        store._pool = MagicMock()
+        connection = store._pool.connection.return_value.__enter__.return_value
+        connection.execute.return_value.fetchone.return_value = (1,)
+
+        self.assertTrue(store.check_health())
+        connection.execute.assert_called_once_with("SELECT 1")
+
+    def test_health_check_does_not_hide_database_failures(self):
+        from core.cloud_consent_store import PostgresCloudConsentStore
+
+        store = object.__new__(PostgresCloudConsentStore)
+        store._pool = MagicMock()
+        connection = store._pool.connection.return_value.__enter__.return_value
+        connection.execute.side_effect = RuntimeError("database unavailable")
+
+        with self.assertRaisesRegex(RuntimeError, "database unavailable"):
+            store.check_health()
+
+    def test_context_manager_closes_connection_pool(self):
+        from core.cloud_consent_store import PostgresCloudConsentStore
+
+        store = object.__new__(PostgresCloudConsentStore)
+        store._pool = MagicMock()
+
+        with store as entered:
+            self.assertIs(entered, store)
+
+        store._pool.close.assert_called_once_with()
     def test_database_url_rejects_non_postgresql_schemes_before_connecting(self):
         from core.cloud_consent_store import PostgresCloudConsentStore
 
