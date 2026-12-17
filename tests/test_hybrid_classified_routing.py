@@ -1,5 +1,8 @@
+import hashlib
 import unittest
 
+from core.authorization import AuthorizationDecision, Principal
+from core.authorization_gateway import AuthorizationGateway
 from providers.hybrid import HybridProvider
 
 
@@ -19,22 +22,41 @@ class FakeProvider:
         return f"{self.name}:{prompt}"
 
 
+class FakePolicy:
+    def __init__(self, allowed=True):
+        self.allowed = allowed
+        self.requests = []
+
+    def authorize(self, request):
+        self.requests.append(request)
+        return AuthorizationDecision(
+            self.allowed, "decision-1", "policy-v1",
+            "allowed" if self.allowed else "denied",
+        )
+
+
 class HybridClassifiedRoutingTests(unittest.TestCase):
     def setUp(self):
         self.local = FakeProvider("local")
         self.cloud = FakeProvider("cloud")
-        self.authorization_requests = []
-
-        def trusted_authorizer(**request):
-            self.authorization_requests.append(request)
-            return True
-
+        self.audit_events = []
+        self.policy = FakePolicy()
+        self.gateway = AuthorizationGateway(
+            self.policy,
+            audit=lambda request, decision: self.audit_events.append((request, decision)),
+        )
+        self.principal = Principal(
+            principal_id="owner-1", kind="human",
+            permissions=frozenset({"provider:cloud_generate"}),
+        )
         self.provider = HybridProvider(
             self.local, self.cloud, cloud_tasks=["summarize"],
-            cloud_authorizer=trusted_authorizer,
+            cloud_authorization_gateway=self.gateway,
+            cloud_principal=self.principal,
+            cloud_policy_revision="policy-v1",
         )
 
-    def test_public_allowlisted_task_requires_trusted_request_bound_authorization(self):
+    def test_public_allowlisted_task_requires_audited_request_bound_authorization(self):
         result = self.provider.generate_classified(
             "summarize", "hello", data_classification="public",
             cloud_consent=True,
@@ -42,14 +64,22 @@ class HybridClassifiedRoutingTests(unittest.TestCase):
         self.assertEqual(result, "cloud:hello")
         self.assertEqual(self.local.calls, [])
         self.assertEqual(self.cloud.calls, ["hello"])
-        request = self.authorization_requests[0]
-        self.assertEqual(request["task"], "summarize")
-        self.assertEqual(len(request["prompt_sha256"]), 64)
-        self.assertIn("cloud.example", request["provider_identity"])
-        self.assertEqual(request["data_classification"], "public")
-        self.assertIs(request["cloud_consent"], True)
+        request = self.policy.requests[0]
+        self.assertEqual(request.principal, self.principal)
+        self.assertEqual(request.action, "provider:cloud_generate")
+        self.assertEqual(request.task_id, "summarize")
+        self.assertEqual(request.expected_policy_revision, "policy-v1")
+        self.assertIn(hashlib.sha256(b"hello").hexdigest(), request.resource)
+        self.assertIn(
+            hashlib.sha256(
+                HybridProvider._cloud_provider_identity(self.cloud).encode("utf-8")
+            ).hexdigest(),
+            request.resource,
+        )
+        self.assertEqual(len(self.audit_events), 1)
+        self.assertIs(self.audit_events[0][0], request)
 
-    def test_caller_supplied_public_and_consent_cannot_authorize_without_host_verifier(self):
+    def test_caller_supplied_public_and_consent_cannot_authorize_without_gateway(self):
         provider = HybridProvider(self.local, self.cloud, cloud_tasks=["summarize"])
         with self.assertRaisesRegex(PermissionError, "trusted_cloud_authorization_unavailable"):
             provider.generate_classified(
@@ -58,24 +88,46 @@ class HybridClassifiedRoutingTests(unittest.TestCase):
         self.assertEqual(self.cloud.calls, [])
         self.assertEqual(self.local.calls, [])
 
-    def test_authorizer_denial_and_errors_never_send_to_cloud(self):
-        denied = HybridProvider(
+    def test_gateway_policy_denial_never_sends_data_to_cloud(self):
+        denied_policy = FakePolicy(allowed=False)
+        denied_gateway = AuthorizationGateway(
+            denied_policy, audit=lambda *_: self.audit_events.append("denied")
+        )
+        provider = HybridProvider(
             self.local, self.cloud, cloud_tasks=["summarize"],
-            cloud_authorizer=lambda **_: False,
+            cloud_authorization_gateway=denied_gateway,
+            cloud_principal=self.principal,
+            cloud_policy_revision="policy-v1",
         )
         with self.assertRaisesRegex(PermissionError, "trusted_cloud_authorization_denied"):
-            denied.generate_classified(
-                "summarize", "hello", data_classification="public", cloud_consent=True,
-            )
-        broken = HybridProvider(
-            self.local, self.cloud, cloud_tasks=["summarize"],
-            cloud_authorizer=lambda **_: (_ for _ in ()).throw(RuntimeError("offline")),
-        )
-        with self.assertRaisesRegex(PermissionError, "trusted_cloud_authorization_failed"):
-            broken.generate_classified(
+            provider.generate_classified(
                 "summarize", "hello", data_classification="public", cloud_consent=True,
             )
         self.assertEqual(self.cloud.calls, [])
+
+    def test_audit_failure_never_sends_data_to_cloud(self):
+        gateway = AuthorizationGateway(
+            FakePolicy(),
+            audit=lambda *_: (_ for _ in ()).throw(RuntimeError("audit offline")),
+        )
+        provider = HybridProvider(
+            self.local, self.cloud, cloud_tasks=["summarize"],
+            cloud_authorization_gateway=gateway,
+            cloud_principal=self.principal,
+            cloud_policy_revision="policy-v1",
+        )
+        with self.assertRaisesRegex(PermissionError, "trusted_cloud_authorization_denied"):
+            provider.generate_classified(
+                "summarize", "hello", data_classification="public", cloud_consent=True,
+            )
+        self.assertEqual(self.cloud.calls, [])
+
+    def test_gateway_principal_and_revision_must_be_injected_together(self):
+        with self.assertRaisesRegex(TypeError, "gateway, principal and policy revision"):
+            HybridProvider(
+                self.local, self.cloud,
+                cloud_authorization_gateway=self.gateway,
+            )
 
     def test_confidential_data_never_routes_to_cloud(self):
         result = self.provider.generate_classified(
@@ -116,6 +168,7 @@ class HybridClassifiedRoutingTests(unittest.TestCase):
             cloud_consent=True,
         )
         self.assertEqual(result, "local:hello")
+        self.assertEqual(self.policy.requests, [])
 
     def test_text_capability_is_required_by_default(self):
         with self.assertRaisesRegex(RuntimeError, "No provider is authorized"):
