@@ -194,3 +194,30 @@ automatically restarted. The adapter is a host trust boundary: production
 must supply and validate a real OS process implementation, process isolation,
 environment/secret policy, and platform-specific behavior. The fake adapter
 used in unit tests is not a production process implementation.
+
+
+## Explicit specialist worker deployment composition
+
+`build_specialist_worker_deployment` composes the task runtime, trusted
+handler mapping, activation registry, heartbeat store, worker, finite-cycle
+supervisor and host-injected process manager into one deployment object.
+Construction verifies that every configured specialist currently resolves
+through the supplied activation registry and has no process/task side effects.
+The same activation registry is enforced at worker execution and process
+startup; the same health store is used by the worker supervisor.
+
+The returned deployment exposes explicit `start()`, cooperative `stop()`
+and process-liveness `health()` operations. Construction does not start a
+thread or process. `health()` reports only process-manager liveness and must
+not be interpreted as provider readiness, task success or security
+attestation. The supplied process adapter remains a host trust boundary and
+must provide actual process isolation and secret/configuration policy.
+
+
+## Explicit worker deployment composition
+
+`build_specialist_worker_deployment()` is the single composition entry point for a host-managed specialist worker. It receives the existing `TaskRuntime`, approved activation registry, health store, trusted host handler mapping and host process adapter. It wires one `SpecialistTaskWorker`, one `WorkerSupervisor` and one `WorkerProcessManager` around those exact shared dependencies. Construction is side-effect free: no process is started and no task is claimed until the host explicitly calls `deployment.start()`.
+
+The deployment exposes explicit `start()`, cooperative `stop()` and process-liveness `health()` methods. `health()` reports process-manager state only; it does not assert task, provider or application readiness. The process adapter must start an isolated host process and invoke the worker target with the supplied stop event. The stop event must be process-shareable. No generic adapter is shipped because process creation, spawn semantics, resource limits, secret handling and OS isolation are host-specific. A fake adapter in tests is not a production process implementation.
+
+The canonical `main.py` remains a lightweight dispatcher. It selects the CLI or integrated terminal and does not import or start optional worker processes at import time. Worker deployment is composed in this dedicated host boundary; a future production service entry point must explicitly provide the real process adapter and durable storage configuration before starting workers.

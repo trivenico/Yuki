@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 from yuki_cli import build_parser, run_cli
 from companion.memory import MemoryConsentStore
 import tempfile
+from contextlib import closing
 from pathlib import Path
 from automation.agent_coordinator import AgentPlan, PlannedSubtask
 from automation.task_runtime import TaskSummary
@@ -36,6 +37,45 @@ class FakeReport:
 
 
 class YukiCliTests(unittest.TestCase):
+    def test_device_agent_command_is_exposed_in_canonical_cli(self):
+        parser = build_parser()
+        choices = parser._subparsers._group_actions[0].choices
+        self.assertIn("device-agent", choices)
+
+    def test_device_agent_command_uses_outbound_client_without_provider_startup(self):
+        output = []
+        fake_client = Mock()
+        with patch.dict("os.environ", {"YUKI_DEVICE_TOKEN": ""}), patch(
+            "core.device_agent_client.DeviceAgentClient", return_value=fake_client
+        ) as factory:
+            code = run_cli(
+                ["device-agent", "--endpoint", "https://yuki.example", "--once"],
+                config_loader=lambda: (_ for _ in ()).throw(
+                    AssertionError("device heartbeat must not initialize cloud/provider runtime")
+                ),
+                output_fn=output.append,
+            )
+        self.assertEqual(code, 2)
+        self.assertIn("YUKI_DEVICE_ENDPOINT and YUKI_DEVICE_TOKEN", output[0])
+        factory.assert_not_called()
+
+    def test_device_agent_dispatches_to_client_when_credential_is_present(self):
+        output = []
+        fake_client = Mock()
+        with patch.dict("os.environ", {"YUKI_DEVICE_TOKEN": "t" * 32}), patch(
+            "core.device_agent_client.DeviceAgentClient", return_value=fake_client
+        ) as factory:
+            code = run_cli(
+                ["device-agent", "--endpoint", "https://yuki.example", "--once"],
+                config_loader=lambda: (_ for _ in ()).throw(
+                    AssertionError("device heartbeat must not initialize provider runtime")
+                ),
+                output_fn=output.append,
+            )
+        self.assertEqual(code, 0)
+        factory.assert_called_once()
+        fake_client.run.assert_called_once_with(interval_seconds=30, once=True)
+
     def test_skills_audit_is_static_and_does_not_initialize_provider(self):
         report = {
             "skill_module_count": 2,
@@ -907,11 +947,12 @@ class YukiCliTests(unittest.TestCase):
             def generate(self, prompt):
                 raise RuntimeError("private API response and secret")
 
+        provider = FailingProvider()
         output = []
         code = run_cli(
             ["provider-test"],
             config_loader=lambda: {},
-            provider_factory=lambda config: FailingProvider(),
+            provider_factory=lambda config: provider,
             output_fn=output.append,
         )
         self.assertEqual(code, 4)
@@ -1063,15 +1104,16 @@ class YukiCliTests(unittest.TestCase):
                 output = []
                 self.assertEqual(run_cli(["knowledge", "init"], output_fn=output.append), 0)
                 database = Path(json.loads(output[0])["database"])
-                with sqlite3.connect(database) as connection:
+                with closing(sqlite3.connect(database)) as connection:
                     connection.execute("PRAGMA user_version=999")
+                    connection.commit()
                 output.clear()
                 code = run_cli(["knowledge", "verify"], output_fn=output.append)
                 self.assertEqual(code, 3)
                 report = json.loads(output[0])
                 self.assertEqual(report["status"], "needs_attention")
                 self.assertEqual(report["schema_version"], 999)
-                with sqlite3.connect(database) as connection:
+                with closing(sqlite3.connect(database)) as connection:
                     self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 999)
 
     def test_knowledge_verify_reports_missing_database_without_creating_it(self):

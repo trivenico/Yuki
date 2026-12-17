@@ -12,6 +12,9 @@ from api.runtime import build_conversation_runtime
 from core.auth import BuiltInAuthService
 from core.config import load_config
 from core.device_pairing import DevicePairingService
+from core.device_agent import DeviceAgentService
+from core.device_task_queue import DeviceTaskQueue
+from core.device_capability_grants import DeviceCapabilityGrantStore
 from core.income_opportunities import SQLiteIncomeOpportunityStore
 from core.inference_jobs import InferenceJobService
 from core.provider_application_runtime import build_provider_application_runtime
@@ -55,6 +58,17 @@ def create_app():
         inference_database = workspace / "inference.sqlite3"
         device_pairing = DevicePairingService(inference_database)
         inference_jobs = InferenceJobService(inference_database, device_pairing)
+        device_agent = DeviceAgentService(workspace / "device-agent.sqlite3", device_pairing)
+        # The store is composed with an intentionally empty reviewed allowlist.
+        # Owners can inspect/manage grants, but every capability remains denied
+        # until a versioned handler manifest and restricted executor are reviewed.
+        device_capability_grants = DeviceCapabilityGrantStore(
+            inference_database, device_pairing, allowed_capabilities=(),
+        )
+        device_task_queue = DeviceTaskQueue(
+            inference_database, device_pairing,
+            capability_authorizer=device_capability_grants,
+        )
         income_opportunities = SQLiteIncomeOpportunityStore(
             str(workspace / "income-opportunities.sqlite3")
         )
@@ -66,6 +80,9 @@ def create_app():
             provider_selector=provider_runtime.select,
             device_pairing=device_pairing,
             inference_jobs=inference_jobs,
+            device_agent=device_agent,
+            device_task_queue=device_task_queue,
+            device_capability_grants=device_capability_grants,
             income_opportunities=income_opportunities,
             memory_for_owner=memory_for_owner,
             memory_consent_store=memory_consent_store,

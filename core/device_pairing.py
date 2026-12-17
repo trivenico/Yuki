@@ -14,6 +14,7 @@ import secrets
 import sqlite3
 import uuid
 from pathlib import Path
+from typing import Callable
 
 from core.sqlite_file_security import prepare_private_sqlite_path
 
@@ -124,7 +125,6 @@ class DevicePairingService:
                 "INSERT INTO device_pairing_challenges(code_hash,owner_id,created_at,expires_at) VALUES(?,?,?,?)",
                 (_digest(code), owner_id, _stamp(now), _stamp(expires)),
             )
-            # Bound abandoned challenges per owner; expired rows are not credentials.
             db.execute("""
                 DELETE FROM device_pairing_challenges
                 WHERE owner_id=? AND (expires_at<=? OR code_hash IN (
@@ -167,11 +167,7 @@ class DevicePairingService:
         return DeviceCredential(token=token, device=self._device(device_row))
 
     def authenticate_device_in_transaction(self, db, token: str) -> PairedDevice | None:
-        """Resolve and touch a device using the caller's active SQLite transaction.
-
-        Inference job claims/completions use this against the same database as
-        revocation so credential validation and the state transition serialize.
-        """
+        """Resolve and touch a device using the caller's active SQLite transaction."""
         if not isinstance(token, str) or not 20 <= len(token) <= 256:
             return None
         row = db.execute("""
@@ -187,10 +183,65 @@ class DevicePairingService:
                              (row["device_id"],)).fetchone()
         return self._device(updated) if updated is not None else None
 
-    def authenticate_device(self, token: str) -> PairedDevice | None:
-        """Resolve a device token without returning its stored hash or owner secrets."""
+    def with_authenticated_device(self, token: str, operation: Callable[[PairedDevice], object]):
+        """Run a device operation under the same write lock used by revocation."""
+        if not isinstance(token, str) or not 20 <= len(token) <= 256:
+            return None
         with self._connect() as db:
-            return self.authenticate_device_in_transaction(db, token)
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("""
+                SELECT * FROM paired_devices
+                WHERE token_hash=? AND revoked_at IS NULL
+            """, (_digest(token),)).fetchone()
+            if row is None:
+                return None
+            now = _stamp(_now())
+            changed = db.execute("""
+                UPDATE paired_devices SET last_seen_at=?
+                WHERE device_id=? AND revoked_at IS NULL
+            """, (now, row["device_id"])).rowcount
+            if changed != 1:
+                return None
+            updated = db.execute(
+                "SELECT * FROM paired_devices WHERE device_id=? AND revoked_at IS NULL",
+                (row["device_id"],),
+            ).fetchone()
+            if updated is None:
+                return None
+            return operation(self._device(updated))
+
+    def with_active_device(self, owner_id: str, device_id: str,
+                           operation: Callable[[PairedDevice], object]):
+        """Serialize an owner-scoped operation against device revocation."""
+        owner_id = self._owner(owner_id)
+        if not isinstance(device_id, str) or not 1 <= len(device_id) <= 128:
+            raise ValueError("invalid_device_id")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("""
+                SELECT * FROM paired_devices
+                WHERE owner_id=? AND device_id=? AND revoked_at IS NULL
+            """, (owner_id, device_id)).fetchone()
+            if row is None:
+                raise DevicePairingError("Invalid or revoked paired device.")
+            return operation(self._device(row))
+
+    def with_active_device_ids(self, owner_id: str,
+                               operation: Callable[[set[str]], object]):
+        """Read active device IDs under the same lock used by revocation."""
+        owner_id = self._owner(owner_id)
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            rows = db.execute(
+                "SELECT device_id FROM paired_devices WHERE owner_id=? AND revoked_at IS NULL",
+                (owner_id,),
+            ).fetchall()
+            return operation({row["device_id"] for row in rows})
+
+    def authenticate_device(self, token: str) -> PairedDevice | None:
+        """Resolve and touch a device atomically with respect to revocation."""
+        result = self.with_authenticated_device(token, lambda device: device)
+        return result if isinstance(result, PairedDevice) else None
 
     def owns_active_device_in_transaction(self, db, owner_id: str, device_id: str) -> bool:
         owner_id = self._owner(owner_id)
@@ -223,16 +274,58 @@ class DevicePairingService:
             """, (owner_id,)).fetchall()
             return [self._device(row) for row in rows]
 
-    def revoke_device(self, owner_id: str, device_id: str) -> bool:
+    def revoke_device(self, owner_id: str, device_id: str, *,
+                      before_commit: Callable[[], object] | None = None) -> bool:
         owner_id = self._owner(owner_id)
         if not isinstance(device_id, str) or not 1 <= len(device_id) <= 128:
             return False
         with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
             changed = db.execute("""
                 UPDATE paired_devices SET revoked_at=?
                 WHERE owner_id=? AND device_id=? AND revoked_at IS NULL
             """, (_stamp(_now()), owner_id, device_id)).rowcount
-            return changed == 1
+            if changed != 1:
+                return False
+            jobs_table = db.execute("""
+                SELECT 1 FROM sqlite_master
+                WHERE type='table' AND name='inference_jobs'
+            """).fetchone()
+            if jobs_table is not None:
+                now = _stamp(_now())
+                db.execute("""
+                    UPDATE inference_jobs
+                    SET status='cancelled', lease_expires_at=NULL,
+                        lease_token_hash=NULL, updated_at=?
+                    WHERE device_id=? AND status IN ('queued','running')
+                """, (now, device_id))
+            tasks_table = db.execute("""
+                SELECT 1 FROM sqlite_master
+                WHERE type='table' AND name='device_tasks'
+            """).fetchone()
+            if tasks_table is not None:
+                now = _stamp(_now())
+                db.execute("""
+                    UPDATE device_tasks
+                    SET status=CASE WHEN status='queued' THEN 'cancelled' ELSE 'failed' END,
+                        error_code=CASE WHEN status='running' THEN 'device_revoked_outcome_unknown' ELSE NULL END,
+                        leased_device_id=NULL, lease_expires_at=NULL,
+                        lease_token_hash=NULL, updated_at=?
+                    WHERE device_id=? AND status IN ('queued','running')
+                """, (now, device_id))
+                db.execute("""
+                    UPDATE device_tasks
+                    SET status='failed', error_code='device_revoked_outcome_unknown',
+                        leased_device_id=NULL, lease_expires_at=NULL,
+                        lease_token_hash=NULL, updated_at=?
+                    WHERE target_mode='any_approved' AND device_id IS NULL
+                      AND leased_device_id=? AND status='running'
+                """, (now, device_id))
+            if before_commit is not None:
+                if not callable(before_commit):
+                    raise TypeError("before_commit_must_be_callable")
+                before_commit()
+            return True
 
 
 class _Connection:

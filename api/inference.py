@@ -8,6 +8,7 @@ from typing import Any
 
 from core.device_pairing import DevicePairingError, DevicePairingService
 from core.inference_jobs import InferenceJobService
+from core.device_agent import DeviceAgentService, heartbeat_to_dict
 
 _MAX_BODY = 70_000
 _JOB_ID = re.compile(r"^[0-9a-f]{32}$")
@@ -22,7 +23,7 @@ class AuthenticatedInferenceAPI:
     """
 
     def __init__(self, app, auth_service, pairing: DevicePairingService,
-                 jobs: InferenceJobService):
+                 jobs: InferenceJobService, *, device_agent: DeviceAgentService | None = None):
         if not isinstance(pairing, DevicePairingService):
             raise TypeError("pairing must be a DevicePairingService")
         if not isinstance(jobs, InferenceJobService):
@@ -31,6 +32,11 @@ class AuthenticatedInferenceAPI:
         self.auth = auth_service
         self.pairing = pairing
         self.jobs = jobs
+        if device_agent is not None and not isinstance(device_agent, DeviceAgentService):
+            raise TypeError("device_agent must be a DeviceAgentService")
+        if device_agent is not None and device_agent.pairing is not pairing:
+            raise ValueError("device_agent must use the configured device pairing service")
+        self.device_agent = device_agent
 
     def __getattr__(self, name):
         """Preserve the wrapped conversation API's existing runtime surface."""
@@ -62,11 +68,35 @@ class AuthenticatedInferenceAPI:
                     "device": self._device(credential.device),
                 })
 
+            if path == "/v1/devices/heartbeat" and method == "POST":
+                token = self._bearer(scope)
+                if token is None:
+                    return await self._respond(send, 401, {"error": "device_authentication_required"})
+                if self.device_agent is None:
+                    return await self._respond(send, 503, {"error": "device_agent_not_configured"})
+                payload = await self._body(receive)
+                if set(payload) != {"sequence", "status", "capabilities"}:
+                    return await self._respond(send, 400, {"error": "invalid_request"})
+                try:
+                    heartbeat = await asyncio.to_thread(
+                        self.device_agent.heartbeat, token,
+                        sequence=payload["sequence"], status=payload["status"],
+                        capabilities=payload["capabilities"],
+                    )
+                except PermissionError:
+                    return await self._respond(send, 401, {"error": "invalid_device_credential"})
+                except (ValueError, TypeError):
+                    return await self._respond(send, 400, {"error": "invalid_heartbeat"})
+                return await self._respond(send, 200, heartbeat_to_dict(heartbeat))
+
             worker_claim = path in {"/v1/inference/claim", "/v1/inference/worker/jobs/claim"}
             worker_completion = re.fullmatch(
                 r"/v1/inference/(?:worker/jobs/|jobs/)?([0-9a-f]{32})/complete", path
             )
-            if path.startswith("/v1/inference/worker/") or worker_claim or worker_completion:
+            worker_renewal = re.fullmatch(
+                r"/v1/inference/(?:worker/jobs/|jobs/)?([0-9a-f]{32})/renew", path
+            )
+            if path.startswith("/v1/inference/worker/") or worker_claim or worker_completion or worker_renewal:
                 token = self._bearer(scope)
                 if token is None:
                     return await self._respond(send, 401, {"error": "device_authentication_required"})
@@ -86,6 +116,20 @@ class AuthenticatedInferenceAPI:
                         "lease_expires_at": job.lease_expires_at,
                         "lease_token": job.lease_token,
                     }})
+                if worker_renewal and method == "POST":
+                    payload = await self._body(receive)
+                    if set(payload) != {"lease_token"}:
+                        return await self._respond(send, 400, {"error": "invalid_request"})
+                    try:
+                        expires_at = await asyncio.to_thread(
+                            self.jobs.renew_job, token, worker_renewal.group(1),
+                            lease_token=payload["lease_token"],
+                        )
+                    except PermissionError:
+                        return await self._respond(send, 401, {"error": "invalid_device_credential"})
+                    except ValueError:
+                        return await self._respond(send, 409, {"error": "lease_rejected"})
+                    return await self._respond(send, 200, {"lease_expires_at": expires_at})
                 match = worker_completion
                 if match and method == "POST":
                     payload = await self._body(receive)
@@ -127,6 +171,11 @@ class AuthenticatedInferenceAPI:
                 })
 
             if path == "/v1/devices" and method == "GET":
+                if self.device_agent is not None:
+                    devices = await asyncio.to_thread(self.device_agent.list_devices, user.user_id)
+                    return await self._respond(send, 200, {
+                        "devices": [heartbeat_to_dict(d) for d in devices],
+                    })
                 devices = await asyncio.to_thread(self.pairing.list_devices, user.user_id)
                 return await self._respond(send, 200, {
                     "devices": [self._device(d) for d in devices],
@@ -136,8 +185,9 @@ class AuthenticatedInferenceAPI:
             if match and method == "DELETE":
                 if not _DEVICE_ID.fullmatch(match.group(1)):
                     return await self._respond(send, 404, {"error": "not_found"})
+                revoker = self.device_agent.revoke_device if self.device_agent is not None else self.pairing.revoke_device
                 revoked = await asyncio.to_thread(
-                    self.pairing.revoke_device, user.user_id, match.group(1)
+                    revoker, user.user_id, match.group(1)
                 )
                 return await self._respond(send, 200 if revoked else 404,
                                            {"revoked": True} if revoked else {"error": "not_found"})
@@ -163,6 +213,24 @@ class AuthenticatedInferenceAPI:
                 return await self._respond(send, 200, {
                     "jobs": [self._job_summary(job) for job in jobs],
                 })
+
+            retry_match = re.fullmatch(r"/v1/inference/jobs/([0-9a-f]{32})/retry", path)
+            if retry_match and method == "POST":
+                payload = await self._body(receive)
+                if set(payload) != {"confirm"} or payload["confirm"] is not True:
+                    return await self._respond(send, 400, {"error": "explicit_confirmation_required"})
+                try:
+                    job = await asyncio.to_thread(
+                        self.jobs.retry_job, user.user_id, retry_match.group(1),
+                        owner_confirmed=True,
+                    )
+                except LookupError:
+                    return await self._respond(send, 404, {"error": "not_found"})
+                except PermissionError:
+                    return await self._respond(send, 404, {"error": "device_not_found"})
+                except ValueError:
+                    return await self._respond(send, 409, {"error": "job_not_retryable"})
+                return await self._respond(send, 201, {"job": job.public_dict()})
 
             match = re.fullmatch(r"/v1/inference/jobs/([0-9a-f]{32})(/cancel)?", path)
             if match and method == "GET" and not match.group(2):

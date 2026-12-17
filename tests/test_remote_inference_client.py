@@ -28,7 +28,14 @@ class RemoteClientTests(unittest.TestCase):
     def test_idle_claim(self):
         with patch("urllib.request.build_opener",return_value=FakeOpener(b'{"job":null}')):
             self.assertIsNone(self.client.claim_next())
-    def test_complete_sends_only_result(self):
+    def test_renew_sends_exact_claim_token_and_returns_expiry(self):
+  opener=FakeOpener(b'{"lease_expires_at":"2030-01-01T00:02:00+00:00"}')
+  with patch("urllib.request.build_opener",return_value=opener):
+   expiry=self.client.renew_job("x"*32,"a"*32,lease_token="y"*43)
+  self.assertEqual(expiry,"2030-01-01T00:02:00+00:00")
+  self.assertEqual(json.loads(opener.request.data),{"lease_token":"y"*43})
+  self.assertTrue(opener.request.full_url.endswith("/v1/inference/worker/jobs/"+"a"*32+"/renew"))
+ def test_complete_sends_only_result(self):
         opener=FakeOpener(b'{"job":{"status":"succeeded"}}')
         with patch("urllib.request.build_opener",return_value=opener):
             self.client.complete_job("x"*32,"a"*32,lease_token="t"*43,result_text="ok")

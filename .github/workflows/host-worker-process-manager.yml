@@ -3,26 +3,84 @@ on:
   pull_request:
     paths:
       - 'automation/worker_process_manager.py'
+      - 'automation/specialist_worker_deployment.py'
       - 'automation/worker_supervisor.py'
       - 'automation/specialist_worker.py'
       - 'automation/agent_activation.py'
       - 'automation/agent_catalog.py'
       - 'automation/agent_health.py'
       - 'tests/test_worker_process_manager.py'
+      - 'tests/test_specialist_worker_deployment.py'
       - 'tests/test_worker_supervisor_service.py'
+      - 'api/runtime.py'
+      - 'api/device_tasks.py'
+      - 'api/device_capabilities.py'
+      - 'api/launcher.py'
+      - 'tests/test_api_runtime.py'
+      - 'core/device_agent.py'
+      - 'core/device_agent_client.py'
+      - 'core/device_task_queue.py'
+      - 'core/device_task_handlers.py'
+      - 'core/device_workspace_policy.py'
+      - 'tests/test_device_workspace_policy.py'
+      - 'docs/DEVICE_TASK_HANDLER_REGISTRY.md'
+      - 'tests/test_device_task_handlers.py'
+      - 'core/device_capability_grants.py'
+      - 'core/device_pairing.py'
+      - 'core/inference_jobs.py'
+      - 'tests/test_device_capability_grants.py'
+      - 'tests/test_device_capabilities_api.py'
+      - 'tests/test_device_capabilities_runtime.py'
+      - 'docs/DEVICE_CAPABILITY_GRANTS.md'
+      - 'tests/test_device_agent.py'
+      - 'tests/test_device_agent_api.py'
+      - 'tests/test_device_agent_client.py'
+      - 'tests/test_device_task_queue.py'
+      - 'tests/test_device_tasks_api.py'
+      - 'tests/test_device_tasks_runtime.py'
+      - 'yuki_cli.py'
+      - 'tests/test_yuki_cli.py'
       - 'docs/AGENT_MANIFEST_CATALOG.md'
       - '.github/workflows/host-worker-process-manager.yml'
   push:
-    branches: [main, integration/host-worker-process-manager]
+    branches: [main, integration/host-worker-process-manager, integration/specialist-worker-deployment-composition]
     paths:
       - 'automation/worker_process_manager.py'
+      - 'automation/specialist_worker_deployment.py'
       - 'automation/worker_supervisor.py'
       - 'automation/specialist_worker.py'
       - 'automation/agent_activation.py'
       - 'automation/agent_catalog.py'
       - 'automation/agent_health.py'
       - 'tests/test_worker_process_manager.py'
+      - 'tests/test_specialist_worker_deployment.py'
       - 'tests/test_worker_supervisor_service.py'
+      - 'api/runtime.py'
+      - 'api/device_tasks.py'
+      - 'api/device_capabilities.py'
+      - 'tests/test_device_capabilities_api.py'
+      - 'tests/test_device_capabilities_runtime.py'
+      - 'api/launcher.py'
+      - 'tests/test_api_runtime.py'
+      - 'core/device_agent.py'
+      - 'core/device_agent_client.py'
+      - 'core/device_task_queue.py'
+      - 'core/device_task_handlers.py'
+      - 'core/device_workspace_policy.py'
+      - 'tests/test_device_workspace_policy.py'
+      - 'docs/DEVICE_TASK_HANDLER_REGISTRY.md'
+      - 'tests/test_device_task_handlers.py'
+      - 'core/device_capability_grants.py'
+      - 'tests/test_device_capability_grants.py'
+      - 'docs/DEVICE_CAPABILITY_GRANTS.md'
+      - 'tests/test_device_agent.py'
+      - 'tests/test_device_agent_api.py'
+      - 'tests/test_device_agent_client.py'
+      - 'tests/test_device_task_queue.py'
+      - 'tests/test_device_tasks_api.py'
+      - 'tests/test_device_tasks_runtime.py'
+      - 'yuki_cli.py'
+      - 'tests/test_yuki_cli.py'
       - 'docs/AGENT_MANIFEST_CATALOG.md'
       - '.github/workflows/host-worker-process-manager.yml'
   workflow_dispatch:
@@ -33,14 +91,35 @@ concurrency:
   cancel-in-progress: true
 jobs:
   process-manager:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ['3.11', '3.12']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
-      - name: Run process manager and supervisor lifecycle tests
+          python-version: ${{ matrix.python-version }}
+      - name: Install project runtime dependencies
+        run: python -m pip install -e .
+      - name: Run process manager, device task API and supervisor lifecycle tests
         run: |
           python -m unittest discover -s tests -p 'test_worker_process_manager.py' -v
+          python -m unittest discover -s tests -p 'test_specialist_worker_deployment.py' -v
           python -m unittest discover -s tests -p 'test_worker_supervisor_service.py' -v
+          python -m unittest discover -s tests -p 'test_api_runtime.py' -v
+          python -m unittest discover -s tests -p 'test_device_agent.py' -v
+          python -m unittest discover -s tests -p 'test_device_agent_api.py' -v
+          python -m unittest discover -s tests -p 'test_device_agent_client.py' -v
+          python -m unittest discover -s tests -p 'test_device_task_queue.py' -v
+          python -m unittest discover -s tests -p 'test_device_task_handlers.py' -v
+          python -m unittest discover -s tests -p 'test_device_workspace_policy.py' -v
+          python -m unittest discover -s tests -p 'test_device_capability_grants.py' -v
+          python -m unittest discover -s tests -p 'test_device_capabilities_api.py' -v
+          python -m unittest discover -s tests -p 'test_device_capabilities_runtime.py' -v
+          python -m unittest discover -s tests -p 'test_device_tasks_api.py' -v
+          python -m unittest discover -s tests -p 'test_device_tasks_runtime.py' -v
+          python -m unittest discover -s tests -p 'test_yuki_cli.py' -v
