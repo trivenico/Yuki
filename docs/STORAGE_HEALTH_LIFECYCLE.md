@@ -84,8 +84,8 @@ production mode, `/health/ready` now requires both authorization-audit integrity
 and a configured, non-empty storage-health snapshot in which every route is
 healthy. Missing storage monitoring is reported as `not_configured` and returns
 HTTP 503 rather than presenting audit integrity alone as full readiness. The
-launcher still needs to compose trusted probes for its actual repositories and
-inject the supervisor; this reporting change does not fabricate that wiring.
+the runtime composes trusted probes only for repositories actually supplied to
+it; absent optional subsystems are not treated as failed dependencies.
 
 
 ## Actual conversation-store composition
