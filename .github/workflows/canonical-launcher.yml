@@ -1,0 +1,56 @@
+name: Canonical launcher and CLI dispatch
+on:
+  pull_request:
+    paths:
+      - 'main.py'
+      - 'yuki_cli.py'
+      - 'api/launcher.py'
+      - 'integrated_terminal.py'
+      - 'core/yuki_application_runtime.py'
+      - 'core/local_brain_application_runtime.py'
+      - 'tests/test_cli_packaging.py'
+      - 'tests/test_yuki_cli.py'
+      - 'tests/test_api_launcher.py'
+      - 'docs/LOCAL_MVP_QUICKSTART.md'
+      - '.github/workflows/canonical-launcher.yml'
+  push:
+    branches: [main, integration/canonical-launcher-with-hosted-brain]
+    paths:
+      - 'main.py'
+      - 'yuki_cli.py'
+      - 'api/launcher.py'
+      - 'integrated_terminal.py'
+      - 'core/yuki_application_runtime.py'
+      - 'core/local_brain_application_runtime.py'
+      - 'tests/test_cli_packaging.py'
+      - 'tests/test_yuki_cli.py'
+      - 'tests/test_api_launcher.py'
+      - 'docs/LOCAL_MVP_QUICKSTART.md'
+      - '.github/workflows/canonical-launcher.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: canonical-launcher-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install declared dependencies
+        run: python -m pip install --requirement requirements.txt
+      - name: Check dependency consistency
+        run: python -m pip check
+      - name: Compile launchers and runtime composition
+        run: python -m compileall -q main.py yuki_cli.py api/launcher.py integrated_terminal.py core/yuki_application_runtime.py core/local_brain_application_runtime.py
+      - name: Test import-safe canonical launcher
+        run: python -m unittest discover -s tests -p 'test_cli_packaging.py' -v
+      - name: Test CLI dispatch
+        run: python -m unittest discover -s tests -p 'test_yuki_cli.py' -v
+      - name: Test hosted web runtime composition
+        run: python -m unittest discover -s tests -p 'test_api_launcher.py' -v

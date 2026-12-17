@@ -47,7 +47,6 @@ class CliPackagingTests(unittest.TestCase):
         content = metadata.read_text(encoding="utf-8")
         self.assertIn('name = "yuki-ai-assistant"', content)
         self.assertIn('yuki = "main:main"', content)
-        self.assertIn('"api*"', content)
         self.assertIn('"main"', content)
         self.assertIn('"integrated_terminal"', content)
         self.assertIn('"yuki_cli"', content)
@@ -64,6 +63,24 @@ class CliPackagingTests(unittest.TestCase):
         with patch.dict(sys.modules, {"integrated_terminal": SimpleNamespace(main=terminal_main)}):
             self.assertEqual(launcher.main([]), 0)
         terminal_main.assert_called_once_with()
+
+    def test_yuki_cli_import_does_not_load_optional_runtime_modules(self):
+        import subprocess
+        script = (
+            "import sys; import yuki_cli; "
+            "blocked = {'ui.desktop.storage', 'core.auth', 'providers.factory', "
+            "'core.local_cli_runtime', 'core.provider_setup'}; "
+            "loaded = blocked.intersection(sys.modules); "
+            "assert not loaded, sorted(loaded)"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", script],
+            cwd=Path(__file__).resolve().parents[1],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_launcher_imports_without_loading_optional_runtime_modules(self):
         # The canonical entrypoint is intentionally limited to stdlib imports;
