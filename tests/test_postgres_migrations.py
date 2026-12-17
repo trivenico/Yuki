@@ -10,10 +10,22 @@ from core import postgres_migrations as migrations
 class MigrationManifestTests(unittest.TestCase):
     def test_manifest_is_contiguous_and_checksums_are_sha256(self) -> None:
         items = migrations.load_migrations()
-        self.assertEqual([item.version for item in items], list(range(1, 24)))
+        self.assertEqual([item.version for item in items], list(range(1, 25)))
         for item in items:
             self.assertEqual(item.checksum, hashlib.sha256(item.sql.encode()).hexdigest())
             self.assertTrue(item.sql.strip())
+
+    def test_cloud_consent_migration_is_versioned_and_constrained(self) -> None:
+        items = migrations.load_migrations()
+        item = items[-1]
+        self.assertEqual(item.name, "0024_cloud_consent_grants.sql")
+        self.assertIn("yuki_cloud_consent_grants", item.sql)
+        self.assertIn("classification = 'public'", item.sql)
+        self.assertIn("state IN ('active', 'consumed', 'revoked')", item.sql)
+        self.assertIn("prompt_digest ~", item.sql)
+        self.assertIn("destination_digest ~", item.sql)
+        self.assertIn("yuki_cloud_consent_owner_idx", item.sql)
+        self.assertNotIn("GRANT ALL", item.sql.upper())
 
     def test_manifest_rejects_unregistered_sql_files(self) -> None:
         registered = migrations.MIGRATION_FILES
