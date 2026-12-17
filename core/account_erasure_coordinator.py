@@ -930,6 +930,27 @@ class AccountErasureCoordinator:
                 "status": "completed", "evidence_ref": stage["evidence_ref"],
                 "idempotent_replay": True,
             }
+        # Freeze this category set in the same registry transaction that
+        # verifies its inventory. Late exports, replicas or log writes must not
+        # appear after a deletion stage has been marked complete.
+        try:
+            self.artifact_registry.seal_categories(
+                owner_id=owner_id, request_id=request_id, categories=categories,
+            )
+        except Exception:
+            summary = self.artifact_registry.summary(
+                owner_id=owner_id, request_id=request_id, categories=categories,
+            )
+            if not summary["verified"]:
+                return {
+                    "request_id": request_id, "stage_name": stage_name,
+                    "status": "pending", "reason_code": "derived_artifact_inventory_or_deletion_pending",
+                    "inventory_complete": summary["inventory_complete"],
+                    "destinations_incomplete": summary["destinations_incomplete"],
+                    "required_pending": summary["required_pending"],
+                    "expired_holds": summary["expired_holds"],
+                }
+            raise
         summary = self.artifact_registry.summary(
             owner_id=owner_id, request_id=request_id, categories=categories,
         )
