@@ -260,7 +260,10 @@ class WorkerSupervisor:
                 wait_fn(delay)
 
         if stopped_reason is None:
-            stopped_reason = "stop_requested"
+            stopped_reason = (
+                "supervisor_closed" if self._closing.is_set() or self._closed
+                else "stop_requested"
+            )
         status = "stopped"
         publish()
         return snapshot()
