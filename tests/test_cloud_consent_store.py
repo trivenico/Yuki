@@ -309,10 +309,10 @@ class PostgresCloudConsentStoreContractTests(unittest.TestCase):
         store = object.__new__(PostgresCloudConsentStore)
         store._pool = MagicMock()
         connection = store._pool.connection.return_value.__enter__.return_value
-        connection.execute.return_value.fetchone.return_value = (1,)
+        connection.execute.return_value.fetchone.return_value = {"healthy": 1}
 
         self.assertTrue(store.check_health())
-        connection.execute.assert_called_once_with("SELECT 1")
+        connection.execute.assert_called_once_with("SELECT 1 AS healthy")
 
     def test_health_check_does_not_hide_database_failures(self):
         from core.cloud_consent_store import PostgresCloudConsentStore
