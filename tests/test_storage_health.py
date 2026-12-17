@@ -239,10 +239,7 @@ def test_production_composition_monitors_the_actual_sqlite_conversation_store(tm
     assert registration.approved is False
     assert registration.capabilities == frozenset({StorageOperation.READ})
     assert supervisor.stop(timeout_seconds=2) is True
-    store.close()
-
-
-def test_production_composition_rejects_unknown_conversation_store():
+\n\ndef test_production_composition_rejects_unknown_conversation_store():
     from core.storage_health_composition import build_conversation_storage_health_supervisor
 
     with pytest.raises(TypeError, match="unsupported_conversation_store"):
