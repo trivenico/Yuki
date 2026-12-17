@@ -71,3 +71,8 @@ The task adapter is a composition primitive and regression-tested source change;
 ## Knowledge Core adapter
 
 `register_knowledge_storage` registers the concrete `KnowledgeGenerationRepository` facade as local SQLite. It exposes READ/WRITE/SEARCH only, not DELETE, and never exposes the caller-owned SQLite connection. The repository's fresh-session authorization, workspace/source grants, secure-reader verification, and trusted parser callbacks remain mandatory at operation time. Unit tests use an uninitialized concrete instance to verify routing metadata only; they do not validate schema v4, callback behavior, or database health.
+
+
+## Specialist control-plane adapter
+
+`register_specialist_control_storage` registers the concrete `SpecialistAgentCoordinator` facade as local SQLite. It exposes READ/WRITE/COORDINATE only; it does not expose the database connection, start workers, or grant tool execution. The coordinator retains its own authorization gateway/callback, delegation checks and task-runtime boundaries. Tests validate facade identity and fail-closed routing using an uninitialized concrete instance; they do not validate the database, worker fleet, or hosted runtime lifecycle.
