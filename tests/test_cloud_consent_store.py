@@ -6,7 +6,7 @@ from pathlib import Path
 
 from core.authorization import AuthorizationDecision, AuthorizationRequest, Principal
 from core.authorization_gateway import AuthorizationGateway
-from core.cloud_consent_store import CloudConsentAuthorizationPolicy, CloudConsentGrantService, SQLiteCloudConsentStore
+from core.cloud_consent_store import CloudConsentAuthorizationPolicy, CloudConsentGrantService, CloudConsentStore, SQLiteCloudConsentStore
 
 
 class SQLiteCloudConsentStoreTests(unittest.TestCase):
@@ -143,6 +143,31 @@ class SQLiteCloudConsentStoreTests(unittest.TestCase):
         base.allowed = True
         self.assertTrue(policy.authorize(request).allowed)
 
+
+    def test_cloud_consent_store_contract_accepts_non_sqlite_backend(self):
+        class BackendAdapter:
+            def issue(self, **kwargs):
+                return "opaque-token"
+            def consume(self, **kwargs):
+                return True
+            def revoke(self, **kwargs):
+                return True
+
+        backend = BackendAdapter()
+        self.assertIsInstance(backend, CloudConsentStore)
+        service = CloudConsentGrantService(
+            backend,
+            verify_owner_approval=lambda **kwargs: True,
+            audit=lambda event: None,
+        )
+        token = service.issue(
+            principal=Principal("owner-1", "human"),
+            task_id="summarize", classification="public",
+            prompt_digest=self.binding["prompt_digest"],
+            destination_digest=self.binding["destination_digest"],
+            approval_reference="approval-1",
+        )
+        self.assertEqual(token, "opaque-token")
 
     def test_grant_service_requires_verified_explicit_owner_approval_and_audits(self):
         events = []
