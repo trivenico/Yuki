@@ -58,6 +58,32 @@ class EncryptedMemoryTests(unittest.TestCase):
             self.store.export_key_for_encrypted_backup("profile")
         self.assertNotIn("must not be written", self.path.read_text(encoding="utf-8"))
 
+    def test_invalidation_waits_for_an_in_process_operation_lock(self):
+        import threading
+
+        entered = threading.Event()
+        finished = threading.Event()
+
+        def invalidate():
+            entered.set()
+            self.store.invalidate()
+            finished.set()
+
+        # Simulate an operation that has entered the MemoryStore critical section.
+        self.store._lock.acquire()
+        worker = threading.Thread(target=invalidate)
+        try:
+            worker.start()
+            self.assertTrue(entered.wait(1))
+            self.assertFalse(finished.is_set())
+        finally:
+            self.store._lock.release()
+        worker.join(2)
+        self.assertFalse(worker.is_alive())
+        self.assertTrue(finished.is_set())
+        with self.assertRaisesRegex(RuntimeError, "handle_invalidated"):
+            self.store.list()
+
     def test_tampering_fails_closed_and_preserves_ciphertext(self):
         self.store.add("do not lose me")
         envelope = json.loads(self.path.read_text(encoding="utf-8"))
