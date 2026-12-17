@@ -96,6 +96,25 @@ class AccountErasureAPITests(unittest.TestCase):
         with self.assertRaises(Exception):
             self.auth.authenticate("owner-a", "CorrectHorseBatteryStaple!2026")
 
+    def test_session_revocation_adapter_error_releases_stage_lease(self):
+        def fail_revocation(owner_id, request_id):
+            raise RuntimeError("simulated auth storage failure")
+        self.auth.disable_and_revoke_sessions_for_erasure = fail_revocation
+        body = b'{"confirm":true,"idempotency_key":"delete-a","recovery_token":"0123456789abcdef0123456789abcdef"}'
+        status, payload = self._call(
+            "/v1/account/erasure", method="POST", token=self.token_a, body=body,
+        )
+        self.assertEqual(status, 503)
+        request = self.ledger.list_owner_requests(owner_id=self.owner_id, limit=1)[0]
+        stage = self.ledger.get_stage(
+            owner_id=self.owner_id, request_id=request["request_id"],
+            stage_name="session_revocation",
+        )
+        self.assertEqual(stage["status"], "failed")
+        self.assertEqual(stage["reason_code"], "session_revocation_adapter_error")
+        self.assertIsNone(stage["lease_owner"])
+        self.assertIsNone(stage["lease_token"])
+
     def test_owner_identity_cannot_be_spoofed_in_request_body(self):
         status, _ = self._call(
             "/v1/account/erasure", method="POST", token=self.token_a,
