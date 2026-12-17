@@ -66,6 +66,14 @@ class ControllerTests(unittest.TestCase):
         )
         self.controller = DesktopCompanionController(self.app, self.identity, self.sessions)
 
+    def _account_backup_controller(self):
+        ledger = AccountErasureLedger(Path(self.temp.name) / "backup-erasure.sqlite3")
+        service = AccountBackupService(ledger)
+        return DesktopCompanionController(
+            self.app, self.identity, self.sessions,
+            account_backup_service=service,
+        )
+
     def test_account_backup_operations_fail_closed_without_erasure_service(self):
         with patch("ui.desktop.controller.desktop_data_root", return_value=Path(self.temp.name) / ".yuki"):
             with self.assertRaisesRegex(RuntimeError, "backup is blocked"):
@@ -331,10 +339,11 @@ class ControllerTests(unittest.TestCase):
         (profile / "settings.json").write_text('{"theme":"dark"}', encoding="utf-8")
         backup = Path(self.temp.name) / "profile.yukibak"
         restored = Path(self.temp.name) / "restored-profile"
+        controller = self._account_backup_controller()
         with patch("ui.desktop.controller.desktop_data_root", return_value=profile):
-            created = self.controller.create_backup(backup, "a secure backup passphrase")
+            created = controller.create_backup(backup, "a secure backup passphrase")
             self.assertEqual(created["file_count"], 1)
-            result = self.controller.restore_backup(
+            result = controller.restore_backup(
                 backup, restored, "a secure backup passphrase"
             )
         self.assertEqual(result["file_count"], 1)
@@ -373,8 +382,9 @@ class ControllerTests(unittest.TestCase):
         profile = Path(self.temp.name) / "empty-profile"
         profile.mkdir()
         backup = Path(self.temp.name) / "empty-profile.yukibak"
+        controller = self._account_backup_controller()
         with patch("ui.desktop.controller.desktop_data_root", return_value=profile):
-            result = self.controller.create_backup(
+            result = controller.create_backup(
                 backup, "a secure backup passphrase", include_memory_key=True,
             )
         self.assertFalse(result["memory_key_included"])
