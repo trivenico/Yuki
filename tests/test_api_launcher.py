@@ -296,6 +296,23 @@ class ApiLauncherTests(unittest.TestCase):
             self.assertEqual(captured["agent_health_store"].snapshot(), ())
             self.assertEqual(captured["specialist_tool_audit_store"].get_status()["entries"], 0)
 
+    def test_production_environment_requires_trusted_host_security_before_config(self):
+        environment = {
+            "YUKI_ENVIRONMENT": "production",
+            "YUKI_WEB_HOST": "127.0.0.1",
+        }
+        with patch.dict(os.environ, environment, clear=True), patch.object(
+            launcher, "load_config"
+        ) as load_config, patch.object(
+            launcher, "build_provider_application_runtime"
+        ) as build_provider:
+            with self.assertRaisesRegex(
+                RuntimeError, "production_web_requires_trusted_central_security_bootstrap"
+            ):
+                launcher.create_app()
+        load_config.assert_not_called()
+        build_provider.assert_not_called()
+
     def test_default_bind_is_loopback_and_uses_configured_port(self):
         app = object()
         run = Mock()
