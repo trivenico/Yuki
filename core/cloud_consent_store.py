@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
+from core.authorization import AuthorizationDecision, AuthorizationRequest, AuthorizationPolicy, evaluate_authorization
 from core.sqlite_file_security import prepare_private_sqlite_path
 
 _HEX = re.compile(r"^[0-9a-f]{64}$")
@@ -141,3 +142,41 @@ class SQLiteCloudConsentStore:
             except Exception:
                 db.rollback()
                 raise
+
+
+class CloudConsentAuthorizationPolicy:
+    """Consume an exact one-shot grant after base policy approval, before audit."""
+
+    def __init__(self, policy: AuthorizationPolicy, store: SQLiteCloudConsentStore):
+        if not isinstance(policy, AuthorizationPolicy):
+            raise TypeError("base_policy_must_implement_authorization_policy")
+        if not isinstance(store, SQLiteCloudConsentStore):
+            raise TypeError("consent_store_must_be_sqlite_cloud_consent_store")
+        self._policy = policy
+        self._store = store
+
+    def authorize(self, request: AuthorizationRequest) -> AuthorizationDecision:
+        decision = evaluate_authorization(self._policy, request)
+        if decision.allowed is not True:
+            return decision
+        if (request.action != "provider:cloud_generate" or request.risk != "high"
+                or request.principal.kind != "human" or not request.task_id or not request.approval_id):
+            return AuthorizationDecision(False, "cloud-consent-request-invalid",
+                decision.policy_revision, "cloud_consent_request_invalid")
+        match = re.fullmatch(
+            r"cloud:class:public:provider-sha256:([0-9a-f]{64}):prompt-sha256:([0-9a-f]{64})",
+            request.resource)
+        if match is None:
+            return AuthorizationDecision(False, "cloud-consent-binding-invalid",
+                decision.policy_revision, "cloud_consent_binding_invalid")
+        try:
+            consumed = self._store.consume(
+                token=request.approval_id, owner_id=request.principal.principal_id,
+                task_id=request.task_id, classification="public",
+                prompt_digest=match.group(2), destination_digest=match.group(1))
+        except Exception:
+            consumed = False
+        if not consumed:
+            return AuthorizationDecision(False, "cloud-consent-not-consumable",
+                decision.policy_revision, "cloud_consent_invalid_replayed_or_expired")
+        return decision
