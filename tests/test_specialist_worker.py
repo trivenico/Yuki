@@ -188,13 +188,19 @@ class SpecialistWorkerTests(unittest.TestCase):
         task_id = self.create_task()
         renewal_started = Event()
         release_renewal = Event()
+        renewal_finished = Event()
         original_renew = self.runtime.renew_lease
 
         def blocked_renew(*args, **kwargs):
             renewal_started.set()
-            if not release_renewal.wait(timeout=5):
-                raise TimeoutError("test renewal timeout")
-            return original_renew(*args, **kwargs)
+            try:
+                if not release_renewal.wait(timeout=5):
+                    raise TimeoutError("test renewal timeout")
+                return original_renew(*args, **kwargs)
+            finally:
+                # Do not tear down the temporary SQLite database while the
+                # deliberately blocked heartbeat still owns its connection.
+                renewal_finished.set()
 
         self.runtime.renew_lease = blocked_renew
         worker = self.worker(
@@ -219,7 +225,10 @@ class SpecialistWorkerTests(unittest.TestCase):
         # no competing terminal write may mark the task failed.
         self.assertEqual(self.store.get(task_id).state, "running")
         release_renewal.set()
-        time.sleep(0.05)
+        self.assertTrue(
+            renewal_finished.wait(timeout=3),
+            "blocked heartbeat did not finish before SQLite teardown",
+        )
 
     def test_cancellation_during_handler_prevents_late_completion(self):
         task_id = self.create_task()
