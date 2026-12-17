@@ -155,6 +155,46 @@ class EventInboxStoreTests(unittest.TestCase):
         self.assertEqual(row["state"], "claimed")
         self.assertTrue(row["claim_token"])
 
+    def test_owner_scoped_reclaim_fences_stale_worker_with_same_id(self):
+        self.accept()
+        original_create = self.workflows.create
+        calls = 0
+
+        def create_with_owner_reclaim(**kwargs):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                run = original_create(**kwargs)
+                with self.inbox._connection() as db:
+                    db.execute(
+                        "UPDATE event_inbox SET lease_expires_at=? WHERE state='claimed'",
+                        ("2000-01-01T00:00:00+00:00",),
+                    )
+                self.workflows.create = lambda **_ignored: (_ for _ in ()).throw(RuntimeError("temporary"))
+                try:
+                    self.inbox.dispatch_pending(
+                        self.workflows, worker_id="shared-owner-dispatcher",
+                        owner_id="user-a",
+                    )
+                finally:
+                    self.workflows.create = create_with_owner_reclaim
+                return run
+            return original_create(**kwargs)
+
+        self.workflows.create = create_with_owner_reclaim
+        try:
+            result = self.inbox.dispatch_pending(
+                self.workflows, worker_id="shared-owner-dispatcher",
+                owner_id="user-a",
+            )
+        finally:
+            self.workflows.create = original_create
+        self.assertEqual(result[0]["state"], "lease_lost")
+        with self.inbox._connection() as db:
+            row = db.execute("SELECT state,claim_token FROM event_inbox").fetchone()
+        self.assertEqual(row["state"], "claimed")
+        self.assertTrue(row["claim_token"])
+
     def test_dispatched_event_is_not_enqueued_twice(self):
         self.accept()
         first = self.inbox.dispatch_pending(self.workflows, worker_id="dispatcher")[0]
