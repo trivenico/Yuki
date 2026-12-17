@@ -203,6 +203,17 @@ class PostgresAlertOutboxRoleIsolationTests(unittest.TestCase):
                     (self.role, privilege),
                 ).fetchone()[0], privilege)
 
+    def test_login_role_cannot_execute_public_security_definer_functions(self):
+        with psycopg.connect(self.admin_url) as conn:
+            executable = conn.execute(
+                "SELECT p.oid::regprocedure::text FROM pg_proc p "
+                "JOIN pg_namespace n ON n.oid=p.pronamespace "
+                "WHERE n.nspname='public' AND p.prosecdef "
+                "AND has_function_privilege(%s,p.oid,'EXECUTE')",
+                (self.role,),
+            ).fetchall()
+            self.assertEqual(executable, [])
+
 
 if __name__ == "__main__":
     unittest.main()
