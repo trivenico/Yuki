@@ -58,6 +58,7 @@ def build_conversation_storage_health_supervisor(
         raise TypeError("unsupported_conversation_store_for_health_monitor")
 
     registry = StorageRegistry()
+    auth_probe = sqlite_auth_service_probe(auth_service)
     probes = {
         "conversation-primary-health": probe,
         "authentication-primary-health": auth_probe,
@@ -73,7 +74,6 @@ def build_conversation_storage_health_supervisor(
         approved=False,
         healthy=False,
     ))
-    auth_probe = sqlite_auth_service_probe(auth_service)
     registry.register(StorageRegistration(
         route_id="authentication-primary-health",
         domain=StorageDomain.AUTHENTICATION,
