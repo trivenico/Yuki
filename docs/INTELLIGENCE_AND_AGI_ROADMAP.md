@@ -535,3 +535,70 @@ base-model training. They do not teach a frozen model new general knowledge,
 prove autonomous general intelligence, or establish AGI/ASI. Any future model
 training remains an isolated, consented, reproducible and human-reviewed
 research process.
+
+## Implementation stack and accelerator policy
+
+Yuki should not require training a foundation model from scratch to become useful.
+Reuse appropriately licensed, independently evaluated foundation models and build
+Yuki's differentiating intelligence in its orchestration, memory, retrieval,
+planning, verification, tools, personalization, and evaluation layers. This does
+not mean that model capability improves automatically from every conversation:
+only explicitly consented feedback may enter a reviewed learning pipeline, and
+production model weights are immutable between approved releases.
+
+Use each language/runtime where it earns its operational cost:
+
+| Technology | Intended Yuki responsibility | Adoption gate |
+|---|---|---|
+| Python | Primary application, APIs, orchestration, evaluation, ML integration | Default implementation language; typed contracts and tests |
+| TypeScript | Web workspace, desktop/web UI integration, typed client SDKs | Generated or contract-tested API schemas |
+| Rust | High-assurance local services, parsers, sandbox boundaries, performance-sensitive utilities | Stable FFI/protocol boundary, fuzzing and cross-platform builds |
+| C++ | Native inference/runtime integrations and hardware-specific kernels | Only where profiling proves a need; memory-safety review |
+| CUDA C++ | NVIDIA GPU kernels and low-level accelerator integrations | Supported hardware matrix, deterministic correctness tests, measured speedup |
+| Triton | GPU kernels for tensor-heavy operations | Benchmark against maintained framework kernels; bounded fallback |
+| JAX | Research experiments, differentiable algorithms, training/evaluation prototypes | Reproducible environments and isolated experiment artifacts |
+| Mojo / MAX | Experimental high-performance inference or kernels | Experimental feature flag until toolchain, compatibility and deployment support are proven |
+
+Do not add all runtimes to the mandatory installation. Keep the base application
+portable and Python-first; optional native/accelerator extras must be independently
+versioned, capability-probed, signed where distributed, and safely unavailable
+when the host lacks compatible hardware. Avoid maintaining duplicate kernels
+without a measured workload and a maintenance owner.
+
+### Learning without uncontrolled online weight updates
+
+1. Persist conversation memory only under the owner's retention and consent policy.
+2. Convert explicit corrections and confirmed task outcomes into typed, provenance-
+   carrying feedback records; do not treat every utterance as training consent.
+3. Separate preference memory, retrieval indexes, task history, and training
+   datasets. Each has its own access, retention, export, and erasure lifecycle.
+4. Evaluate retrieval, prompting, routing, and planning changes against fixed
+   held-out tasks before considering any model adaptation.
+5. If fine-tuning is justified, run it offline using a reviewed consented dataset,
+   reproducible job specification, immutable base-model reference, evaluation
+   gates, signed artifact metadata, and an explicit human promotion decision.
+6. Keep the prior model and configuration available for rollback. Never allow a
+   conversation, agent, benchmark score, or generated patch to deploy a model.
+
+### Delivery sequence
+
+- **Portable MVP:** complete and verify the Python control plane, Windows companion,
+  authenticated API, owner-scoped storage, task recovery, memory controls, and
+  installation/update lifecycle.
+- **Production operations:** finish OCI service composition, database migrations
+  and roles, TLS/secrets, monitoring, backups, restore drills, release provenance,
+  incident response, and recovery exercises.
+- **Measured intelligence:** ship benchmark runners, evaluation datasets with
+  provenance, retrieval and memory quality metrics, latency/resource profiles,
+  and model regression gates.
+- **Optional acceleration:** introduce Rust/C++/CUDA/Triton/JAX/Mojo components
+  only after a representative benchmark identifies a bottleneck and the fallback
+  path is tested.
+- **Long-horizon research:** isolated interpretability, oversight, robustness,
+  and scalable-evaluation research. No research result grants production authority.
+
+A release is production-ready only when the actual packaged application passes
+its acceptance suite on supported Windows and OCI targets, its operational
+controls have been exercised, and its evidence is attached to the exact release
+commit. An open PR, a green unit-test workflow, a roadmap, or a configured
+provider is not by itself production readiness.
