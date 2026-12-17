@@ -577,5 +577,103 @@ class ConversationRuntimeTests(unittest.TestCase):
             self.assertIs(runtime.app.agent_deployment_supervisor, deployment)
             runtime.close()
 
+
+
+    def test_runtime_starts_storage_monitor_and_stops_it_before_resources(self):
+        from core.storage_health import StorageHealthController
+        from core.storage_health_supervisor import StorageHealthSupervisor
+        from core.storage_routing import (
+            DataClassification, DataLocality, StorageDomain, StorageOperation,
+            StorageRegistration, StorageRegistry, StorageRequest, StorageRouteUnavailable,
+            StorageRouter,
+        )
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            registry = StorageRegistry()
+            registry.register(StorageRegistration(
+                route_id="conversation", domain=StorageDomain.CONVERSATION,
+                service="conversation_repository", backend="sqlite",
+                locality=DataLocality.LOCAL, repository=object(),
+                capabilities=frozenset({StorageOperation.READ}),
+                approved=True, healthy=True,
+            ))
+            request = StorageRequest(
+                StorageDomain.CONVERSATION, DataClassification.LOCAL_ONLY,
+                StorageOperation.READ, owner_id="owner-1",
+            )
+            router = StorageRouter(registry)
+            supervisor = StorageHealthSupervisor(
+                StorageHealthController(registry), {"conversation": lambda: True},
+            )
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                storage_health_supervisor=supervisor,
+            )
+            runtime.start()
+            self.assertEqual(router.route(request).route_id, "conversation")
+            runtime.close()
+            with self.assertRaisesRegex(StorageRouteUnavailable, "not_healthy"):
+                router.route(request)
+            self.assertTrue(runtime._closed)
+
+    def test_runtime_does_not_close_resources_when_health_monitor_cannot_stop(self):
+        from core.storage_health import StorageHealthController
+        from core.storage_health_supervisor import StorageHealthSupervisor
+        from core.storage_routing import (
+            DataLocality, StorageDomain, StorageOperation, StorageRegistration, StorageRegistry,
+        )
+
+        class Resource:
+            def __init__(self):
+                self.closed = False
+            def close(self):
+                self.closed = True
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            registry = StorageRegistry()
+            registry.register(StorageRegistration(
+                route_id="conversation", domain=StorageDomain.CONVERSATION,
+                service="conversation_repository", backend="sqlite",
+                locality=DataLocality.LOCAL, repository=object(),
+                capabilities=frozenset({StorageOperation.READ}),
+                approved=True, healthy=True,
+            ))
+            # A deliberately blocked probe exercises the retryable shutdown gate.
+            from threading import Event
+            entered, release = Event(), Event()
+            def probe():
+                entered.set()
+                release.wait(3)
+                return True
+            supervisor = StorageHealthSupervisor(
+                StorageHealthController(registry), {"conversation": probe},
+                interval_seconds=1,
+            )
+            resource = Resource()
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                storage_health_supervisor=supervisor,
+                owned_resources=(resource,),
+            )
+            runtime.start()
+            # Wait for the periodic probe to enter, then let the first shutdown
+            # time out while the worker is still using its dependency.
+            self.assertTrue(entered.wait(2))
+            original_stop = supervisor.stop
+            with patch.object(supervisor, "stop", return_value=False):
+                with self.assertRaisesRegex(RuntimeError, "did_not_stop"):
+                    runtime.close()
+            self.assertFalse(resource.closed)
+            release.set()
+            with patch.object(supervisor, "stop", wraps=original_stop):
+                runtime.close()
+            self.assertTrue(resource.closed)
+
 if __name__ == "__main__":
     unittest.main()
