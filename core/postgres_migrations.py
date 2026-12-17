@@ -40,6 +40,7 @@ MIGRATION_FILES = (
     "0021_distributed_workflow_goals.sql",
     "0022_workflow_dependency_readiness.sql",
     "0023_workflow_lease_generation_nullable.sql",
+    "0024_cloud_consent_grants.sql",
 )
 LEDGER_TABLE = "public.yuki_schema_migrations"
 # Stable, application-specific two-key advisory lock namespace.
