@@ -1,0 +1,143 @@
+"""Single-use, request-bound cloud export consent storage.
+
+The host must issue grants only after an authenticated owner explicitly approves
+an export. This store persists only digests of grant and binding identifiers.
+"""
+from __future__ import annotations
+
+from contextlib import closing
+import hashlib
+import math
+import re
+import secrets
+import sqlite3
+import time
+from pathlib import Path
+from typing import Callable
+
+from core.sqlite_file_security import prepare_private_sqlite_path
+
+_HEX = re.compile(r"^[0-9a-f]{64}$")
+
+
+class SQLiteCloudConsentStore:
+    """Cross-process single-use consent grants with atomic consumption."""
+
+    def __init__(self, database_path: str | Path, *, clock: Callable[[], float] = time.time):
+        if not callable(clock):
+            raise TypeError("clock_must_be_callable")
+        self.database_path = prepare_private_sqlite_path(database_path)
+        self._clock = clock
+        with closing(self._connect()) as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS cloud_consent_grants (
+                grant_hash TEXT PRIMARY KEY,
+                owner_hash TEXT NOT NULL,
+                task_hash TEXT NOT NULL,
+                classification TEXT NOT NULL,
+                prompt_digest TEXT NOT NULL,
+                destination_digest TEXT NOT NULL,
+                expires_at REAL NOT NULL,
+                state TEXT NOT NULL CHECK (state IN ('active','consumed','revoked')),
+                created_at REAL NOT NULL,
+                consumed_at REAL
+            )""")
+            db.execute("""CREATE INDEX IF NOT EXISTS cloud_consent_owner_idx
+                ON cloud_consent_grants(owner_hash, state, expires_at)""")
+
+    @staticmethod
+    def _text(value: str, label: str, maximum: int = 256) -> str:
+        if not isinstance(value, str) or not value or value != value.strip() or len(value) > maximum:
+            raise ValueError(label + "_invalid")
+        return value
+
+    @staticmethod
+    def _digest(value: str) -> str:
+        return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _binding(owner_id: str, task_id: str, classification: str,
+                 prompt_digest: str, destination_digest: str) -> tuple[str, ...]:
+        owner_id = SQLiteCloudConsentStore._text(owner_id, "owner_id")
+        task_id = SQLiteCloudConsentStore._text(task_id, "task_id", 128)
+        if classification != "public":
+            raise ValueError("cloud_consent_requires_public_classification")
+        for value, label in ((prompt_digest, "prompt_digest"),
+                             (destination_digest, "destination_digest")):
+            if not isinstance(value, str) or not _HEX.fullmatch(value):
+                raise ValueError(label + "_invalid")
+        return (SQLiteCloudConsentStore._digest(owner_id),
+                SQLiteCloudConsentStore._digest(task_id), classification,
+                prompt_digest, destination_digest)
+
+    def _connect(self):
+        db = sqlite3.connect(self.database_path, timeout=10.0, isolation_level=None)
+        db.execute("PRAGMA busy_timeout=10000")
+        return db
+
+    def _now(self) -> float:
+        now = float(self._clock())
+        if not math.isfinite(now) or now <= 0:
+            raise ValueError("consent_clock_invalid")
+        return now
+
+    def issue(self, *, owner_id: str, task_id: str, classification: str,
+              prompt_digest: str, destination_digest: str, ttl_seconds: int = 300) -> str:
+        binding = self._binding(owner_id, task_id, classification, prompt_digest, destination_digest)
+        if type(ttl_seconds) is not int or not 1 <= ttl_seconds <= 900:
+            raise ValueError("consent_ttl_out_of_range")
+        now = self._now()
+        token = secrets.token_urlsafe(32)
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                db.execute("""INSERT INTO cloud_consent_grants
+                    (grant_hash, owner_hash, task_hash, classification, prompt_digest,
+                     destination_digest, expires_at, state, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?)""",
+                    (self._digest(token), *binding, now + ttl_seconds, now))
+                db.commit()
+            except Exception:
+                db.rollback()
+                raise
+        return token
+
+    def consume(self, *, token: str, owner_id: str, task_id: str,
+                classification: str, prompt_digest: str, destination_digest: str) -> bool:
+        if not isinstance(token, str) or not token or len(token) > 256:
+            return False
+        binding = self._binding(owner_id, task_id, classification, prompt_digest, destination_digest)
+        now = self._now()
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                cursor = db.execute("""UPDATE cloud_consent_grants
+                    SET state='consumed', consumed_at=?
+                    WHERE grant_hash=? AND owner_hash=? AND task_hash=?
+                      AND classification=? AND prompt_digest=? AND destination_digest=?
+                      AND state='active' AND expires_at>?""",
+                    (now, self._digest(token), *binding, now))
+                accepted = cursor.rowcount == 1
+                db.commit()
+                return accepted
+            except Exception:
+                db.rollback()
+                raise
+
+    def revoke(self, *, token: str, owner_id: str) -> bool:
+        self._text(owner_id, "owner_id")
+        if not isinstance(token, str) or not token or len(token) > 256:
+            return False
+        now = self._now()
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                cursor = db.execute("""UPDATE cloud_consent_grants
+                    SET state='revoked'
+                    WHERE grant_hash=? AND owner_hash=? AND state='active' AND expires_at>?""",
+                    (self._digest(token), self._digest(owner_id), now))
+                changed = cursor.rowcount == 1
+                db.commit()
+                return changed
+            except Exception:
+                db.rollback()
+                raise
