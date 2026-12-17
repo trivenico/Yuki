@@ -71,6 +71,26 @@ class OwnerMemoryOperationFenceTests(unittest.TestCase):
             )
             self.assertEqual(coordinator.events[0][2], "memory.write")
 
+    def test_context_snapshot_reads_consent_entries_and_conflicts_under_one_lease(self):
+        with tempfile.TemporaryDirectory() as directory:
+            consent = MemoryConsentStore(Path(directory) / "consent.json")
+            consent.set_enabled("owner-1", True)
+            coordinator = FakeCoordinator()
+            service = OwnerMemoryService(
+                Path(directory) / "owners", consent,
+                operation_coordinator=coordinator,
+            )
+            service._store = lambda owner: FakeStore()
+            snapshot = service.context_for_owner("owner-1").context_snapshot(query="saved")
+            self.assertTrue(snapshot["enabled"])
+            self.assertEqual(snapshot["entries"][0]["text"], "saved")
+            self.assertEqual(snapshot["conflicts"], [])
+            self.assertEqual(
+                [event[0] for event in coordinator.events],
+                ["acquire", "enter", "exit", "release"],
+            )
+            self.assertEqual(coordinator.events[0][2], "memory.context.snapshot")
+
     def test_context_adapter_rechecks_consent_inside_each_protected_read(self):
         with tempfile.TemporaryDirectory() as directory:
             consent = MemoryConsentStore(Path(directory) / "consent.json")
