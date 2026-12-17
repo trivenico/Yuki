@@ -168,3 +168,17 @@ def test_context_gate_rejects_stale_lease_after_reopen(coordinator):
     coordinator.reopen_context_gate(drain)
     with pytest.raises(StaleOwnerLease):
         coordinator.renew_context_use(lease, ttl_seconds=30)
+
+
+
+def test_terminal_owner_erasure_also_waits_for_context_leases(coordinator):
+    owner = _owner()
+    context_lease = coordinator.acquire_context_use(owner, ttl_seconds=30)
+    fence = coordinator.begin_fence(owner)
+    with pytest.raises(OwnerDrainTimeout):
+        coordinator.wait_for_drain(fence, timeout_seconds=1, poll_interval_seconds=1)
+    with pytest.raises(StaleOwnerLease):
+        coordinator.renew_context_use(context_lease, ttl_seconds=30)
+    coordinator.release_context_use(context_lease)
+    coordinator.wait_for_drain(fence, timeout_seconds=2, poll_interval_seconds=0.1)
+    assert coordinator.mark_erased(fence).status == "erased"
