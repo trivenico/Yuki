@@ -11,6 +11,8 @@ on:
       - "tests/test_account_erasure_api.py"
       - "core/account_erasure_ledger.py"
       - "core/account_erasure_coordinator.py"
+      - "core/account_erasure_worker.py"
+      - "tests/test_account_erasure_worker.py"
       - "core/device_pairing.py"
       - "core/erasure_artifact_registry.py"
       - "core/auth.py"
@@ -132,6 +134,7 @@ jobs:
           python -m unittest discover -s tests -p "test_desktop_backup.py" -v
           python -m unittest discover -s tests -p "test_desktop_controller.py" -v
           python -m unittest discover -s tests -p "test_account_erasure_coordinator.py" -v
+          python -m unittest discover -s tests -p "test_account_erasure_worker.py" -v
           python -m unittest discover -s tests -p "test_device_pairing_erasure.py" -v
           python -m unittest discover -s tests -p "test_erasure_artifact_registry.py" -v
           python -m unittest discover -s tests -p "test_oauth_credential_vault.py" -v
