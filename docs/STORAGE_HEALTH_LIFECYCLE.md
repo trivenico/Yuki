@@ -69,9 +69,11 @@ injected. The composition accepts only the concrete SQLite
 `ConversationStore` or PostgreSQL `PostgresConversationStore` plus the
 `BuiltInAuthService`. It probes the actual conversation and authentication
 SQLite databases with read-only `SELECT 1` checks, registers both observations,
-and keeps router approval disabled. It does not
-redirect conversation traffic or grant storage-router access. Non-strict
-runtimes remain opt-in. The monitor runs before ASGI startup completes and is
+and keeps router approval disabled. If task runtime, specialist coordinator, or
+PostgreSQL owner-operation coordinator dependencies are configured, their actual
+stores are also registered as optional health observations. Missing optional
+services are omitted, not marked failed. It does not redirect traffic or grant
+storage-router access. The monitor runs before ASGI startup completes and is
 stopped before the application store closes.
 
 
@@ -98,8 +100,9 @@ store's existing pool for `SELECT 1`, bounded by that pool's configured
 acquisition timeout. Unknown store implementations fail composition rather
 than receiving a synthetic probe.
 
-The health-only registration uses the conversation domain contract, exposes
-only the READ capability, and remains `approved=False`. Its purpose is
-observability of the already-configured application dependency, not activation
-of the separate storage router. Strict readiness requires this monitor and all
-registered health results to be healthy.
+The health-only registrations use their matching domain contracts, expose
+only the READ capability, and remain `approved=False`. Their purpose is
+observability of already-configured application dependencies, not activation
+of the separate storage router. ASGI startup requires every configured probe to
+succeed; strict readiness additionally requires the complete current snapshot
+to remain healthy.
