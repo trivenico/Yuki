@@ -102,7 +102,6 @@ def register_owner_coordinator_storage(
 
 
 from core.conversation_store import ConversationStore
-from core.postgres_conversation_store import PostgresConversationStore
 
 
 def register_conversation_storage(
@@ -128,7 +127,11 @@ def register_conversation_storage(
     if type(approved) is not bool or type(healthy) is not bool:
         raise ValueError("storage_approval_and_health_must_be_boolean")
 
-    if isinstance(conversation_store, PostgresConversationStore):
+    try:
+        from core.postgres_conversation_store import PostgresConversationStore
+    except ImportError:
+        PostgresConversationStore = None
+    if PostgresConversationStore is not None and isinstance(conversation_store, PostgresConversationStore):
         backend, locality = "postgres", DataLocality.CLOUD
     elif type(conversation_store) is ConversationStore:
         backend, locality = "sqlite", DataLocality.LOCAL
