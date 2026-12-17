@@ -49,7 +49,8 @@ result means the worker stopped and routes were withdrawn. A `False` result
 means a probe is still in flight: the caller must keep those resources open
 and retry shutdown rather than closing them underneath the probe. The
 supervisor is single-use and cannot be restarted. It does not grant route
-approval, create resources, or integrate itself into the API launcher.
+approval or create resources. The API runtime composes it around actual
+configured repositories and owns its start/stop lifecycle.
 
 
 ## ASGI runtime lifecycle integration
@@ -68,9 +69,10 @@ closed. In every runtime composition, the runtime builds a monitor from the actu
 `ConversationStore` or PostgreSQL `PostgresConversationStore` plus the
 `BuiltInAuthService`. It probes the actual conversation and authentication
 SQLite databases with read-only `SELECT 1` checks, registers both observations,
-and keeps router approval disabled. If task runtime, specialist coordinator, or
-PostgreSQL owner-operation coordinator dependencies are configured, their actual
-stores are also registered as optional health observations. Missing optional
+and keeps router approval disabled. If task runtime or specialist coordinator dependencies are configured, their actual
+stores are registered as optional health observations. A concrete PostgreSQL
+owner-operation coordinator is also monitored through its owned pool; unsupported
+adapters and test doubles are not assigned synthetic health status. Missing optional
 services are omitted, not marked failed. It does not redirect traffic or grant
 storage-router access. The monitor runs before ASGI startup completes and is
 stopped before the application store closes.
