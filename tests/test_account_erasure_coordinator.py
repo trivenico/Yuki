@@ -375,5 +375,45 @@ class AccountErasureCoordinatorTests(unittest.TestCase):
             )
 
 
+    def test_artifact_stage_does_not_seal_inventory_before_prior_stages(self):
+        from core.erasure_artifact_registry import ErasureArtifactRegistry
+
+        store = ConversationStore(str(Path(self.tempdir.name) / "conversations.sqlite3"))
+        store.fence_owner_work(
+            owner_id=self.owner.user_id, request_id=self.request["request_id"],
+        )
+        registry = ErasureArtifactRegistry(
+            Path(self.tempdir.name) / "artifacts.sqlite3",
+            work_fence_store=store,
+            inventory_verifier=lambda *_args: True,
+            deletion_receipt_verifier=lambda *_args: True,
+            destination_fence_verifier=lambda *_args: True,
+            destination_fence_status_verifier=lambda *_args: True,
+        )
+        coordinator = AccountErasureCoordinator(
+            self.ledger, self.auth, worker_id="trusted-erasure-worker",
+            conversation_store=store, artifact_registry=registry,
+        )
+
+        # Session revocation is still pending, so the ledger must reject the
+        # exports stage before the registry can irreversibly seal its category.
+        with self.assertRaises(ErasureConflict):
+            coordinator.run_exports_stage(
+                owner_id=self.owner.user_id, request_id=self.request["request_id"],
+            )
+        summary = registry.summary(
+            owner_id=self.owner.user_id, request_id=self.request["request_id"],
+            categories={"export"},
+        )
+        self.assertEqual(summary["sealed_categories"], [])
+        self.assertEqual(
+            self.ledger.get_request(
+                owner_id=self.owner.user_id, request_id=self.request["request_id"],
+            )["stages"][9]["status"],
+            "pending",
+        )
+
+
+
 if __name__ == "__main__":
     unittest.main()
