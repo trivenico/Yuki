@@ -83,6 +83,7 @@ class YukiConversationAPI:
             for name in (
                 "get_consent", "set_consent", "record_user_feedback", "summary",
                 "insights", "delete_all", "record_preference", "preference_summary",
+                "preference_recommendation",
             )
         ):
             raise TypeError("learning_service must expose consent, summary and deletion operations.")
@@ -294,6 +295,23 @@ class YukiConversationAPI:
                 except Exception:
                     return await self._respond(send, 503, {"error": "learning_unavailable"})
                 return await self._respond(send, 200, summary)
+
+            if method == "GET" and path.startswith("/v1/learning/recommendations/"):
+                if self.learning_service is None:
+                    return await self._respond(send, 503, {"error": "learning_unavailable"})
+                task_type = path.rsplit("/", 1)[-1]
+                if not re.fullmatch(r"[a-z][a-z0-9_]{0,39}", task_type):
+                    return await self._respond(send, 400, {"error": "invalid_task_type"})
+                try:
+                    recommendation = await asyncio.to_thread(
+                        self.learning_service.preference_recommendation,
+                        user, task_type=task_type,
+                    )
+                except ValueError:
+                    return await self._respond(send, 400, {"error": "invalid_task_type"})
+                except Exception:
+                    return await self._respond(send, 503, {"error": "learning_unavailable"})
+                return await self._respond(send, 200, {"recommendation": recommendation})
 
             if path == "/v1/learning/preferences" and method == "POST":
                 if self.learning_service is None:
