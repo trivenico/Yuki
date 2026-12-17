@@ -14,6 +14,7 @@ import sqlite3
 import time
 from pathlib import Path
 from typing import Callable, Protocol, runtime_checkable
+from urllib.parse import urlsplit
 
 from core.authorization import AuthorizationDecision, AuthorizationRequest, AuthorizationPolicy, evaluate_authorization
 from core.sqlite_file_security import prepare_private_sqlite_path
@@ -174,8 +175,20 @@ class PostgresCloudConsentStore:
         max_pool_size: int = 10,
         pool_timeout: float = 10.0,
     ) -> None:
-        if not isinstance(database_url, str) or not database_url.strip() or len(database_url) > 4096:
+        if (
+            not isinstance(database_url, str)
+            or not database_url
+            or database_url != database_url.strip()
+            or len(database_url) > 4096
+            or any(ord(char) < 32 for char in database_url)
+        ):
             raise ValueError("database_url_must_be_non_empty_postgresql_connection_text")
+        try:
+            parsed_database_url = urlsplit(database_url)
+        except ValueError as exc:
+            raise ValueError("database_url_must_be_a_valid_postgresql_uri") from exc
+        if parsed_database_url.scheme not in {"postgres", "postgresql"}:
+            raise ValueError("database_url_must_use_postgresql_scheme")
         if type(min_pool_size) is not int or type(max_pool_size) is not int:
             raise ValueError("pool_sizes_must_be_integers")
         if not 1 <= min_pool_size <= max_pool_size <= 50:
