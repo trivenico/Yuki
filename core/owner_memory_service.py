@@ -257,14 +257,6 @@ class OwnerMemoryService:
         if owner_fenced is not True:
             raise PermissionError("owner_memory_erasure_requires_active_work_fence")
 
-        # Revoke model-context use before touching stored material.
-        delete_consent = getattr(self.consent, "delete_owner", None)
-        if callable(delete_consent):
-            delete_consent(owner)
-        else:
-            # Compatibility for injected consent stores without an erasure API.
-            self.consent.set_enabled(owner, False)
-
         key = hashlib.sha256(owner.encode("utf-8")).hexdigest()
         namespace = self.root / key
         if namespace.is_symlink():
@@ -295,6 +287,16 @@ class OwnerMemoryService:
                     continue
                 if not stat.S_ISREG(child_info.st_mode) or child_info.st_nlink != 1:
                     raise RuntimeError("owner_memory_file_unsafe")
+
+        # Do not mutate consent until the namespace has passed its complete
+        # preflight. An unmanaged or unsafe file must cause a no-op rather than
+        # leaving the owner's consent state changed after an aborted erasure.
+        delete_consent = getattr(self.consent, "delete_owner", None)
+        if callable(delete_consent):
+            delete_consent(owner)
+        else:
+            # Compatibility for injected consent stores without an erasure API.
+            self.consent.set_enabled(owner, False)
 
         keyring = self._keyring()
         account = "owner-" + key
