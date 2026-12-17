@@ -275,3 +275,58 @@ def test_fails_closed_when_final_live_session_lookup_raises():
     tool, _, repository = build(auth=auth)
     assert tool.invoke_with_context('{"query":"x"}', context()) == "Knowledge search denied."
     assert len(repository.calls) == 1
+
+
+
+def test_user_schema_resolver_exposes_knowledge_search_only_with_explicit_capability():
+    from automation.knowledge_search_tool_adapter import build_user_tool_schema_resolver
+
+    base = [{"type": "function", "function": {
+        "name": "public.echo", "description": "Echo", "parameters": {"type": "object"}
+    }}]
+    allowed = build_user_tool_schema_resolver(
+        lambda user: base,
+        lambda user: user == "owner",
+    )
+    denied = build_user_tool_schema_resolver(
+        lambda user: base,
+        lambda user: False,
+    )
+    owner_tools = allowed("owner")
+    other_tools = denied("other")
+    assert [item["function"]["name"] for item in owner_tools] == [
+        "public.echo", "knowledge.search"
+    ]
+    assert [item["function"]["name"] for item in other_tools] == ["public.echo"]
+    assert "knowledge.search" not in [item["function"]["name"] for item in base]
+    owner_tools[-1]["function"]["parameters"]["properties"]["query"]["maxLength"] = 1
+    assert KNOWLEDGE_SEARCH_TOOL["function"]["parameters"]["properties"]["query"]["maxLength"] == 2000
+
+
+def test_user_schema_resolver_fails_closed_on_ambiguous_capability_or_duplicate_schema():
+    from automation.knowledge_search_tool_adapter import build_user_tool_schema_resolver
+
+    ambiguous = build_user_tool_schema_resolver(lambda user: [], lambda user: 1)
+    with pytest.raises(TypeError, match="explicit boolean"):
+        ambiguous("owner")
+
+    duplicate = build_user_tool_schema_resolver(
+        lambda user: [
+            {"function": {"name": "same"}},
+            {"function": {"name": "same"}},
+        ],
+        lambda user: True,
+    )
+    with pytest.raises(ValueError, match="unique"):
+        duplicate("owner")
+
+
+def test_user_schema_resolver_rejects_pre_registered_knowledge_schema():
+    from automation.knowledge_search_tool_adapter import build_user_tool_schema_resolver
+
+    resolver = build_user_tool_schema_resolver(
+        lambda user: [KNOWLEDGE_SEARCH_TOOL],
+        lambda user: True,
+    )
+    with pytest.raises(ValueError, match="owned by this resolver"):
+        resolver("owner")
