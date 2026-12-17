@@ -130,6 +130,25 @@ class OwnerMemoryContextTests(unittest.TestCase):
             entries = store.context_entries(query="краткие ответы", limit=10)
             self.assertEqual(entries[0]["id"], saved["id"])
 
+    def test_memory_retrieval_prefers_exact_phrase_over_broad_keyword_overlap(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MemoryStore(Path(directory) / "memory.json")
+            broad = store.add(
+                "Deployment notes mention staging, release checks, logs, dashboards, and alerts."
+            )
+            exact = store.add("Deploy staging before production", category="preference")
+            entries = store.context_entries(query="deploy staging", limit=10)
+            self.assertEqual(entries[0]["id"], exact["id"])
+            self.assertIn(broad["id"], [entry["id"] for entry in entries])
+
+    def test_memory_retrieval_returns_no_unrelated_keyword_match(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MemoryStore(Path(directory) / "memory.json")
+            store.add("I prefer quiet mornings", category="preference")
+            store.add("The deployment uses a staging environment")
+            entries = store.context_entries(query="quantum entanglement", limit=10)
+            self.assertEqual(entries, [])
+
 
 if __name__ == "__main__":
     unittest.main()
