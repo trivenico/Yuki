@@ -348,9 +348,14 @@ class PostgresOwnerOperationCoordinator:
                 if state is None or state["generation"] != fence.generation or state["status"] != fence.status:
                     raise StaleOwnerLease("owner_fence_stale")
                 row = conn.execute(
-                    """SELECT COUNT(*) AS active_count FROM yuki_owner_operation_leases
-                    WHERE owner_id = %s AND generation < %s AND expires_at > clock_timestamp()""",
-                    (fence.owner_id, fence.generation),
+                    """SELECT
+                        (SELECT COUNT(*) FROM yuki_owner_operation_leases
+                         WHERE owner_id = %s AND generation < %s
+                           AND expires_at > clock_timestamp()) +
+                        (SELECT COUNT(*) FROM yuki_owner_context_leases
+                         WHERE owner_id = %s AND expires_at > clock_timestamp())
+                        AS active_count""",
+                    (fence.owner_id, fence.generation, fence.owner_id),
                 ).fetchone()
                 return int(row["active_count"])
 
@@ -389,9 +394,14 @@ class PostgresOwnerOperationCoordinator:
                 if state is None or state["generation"] != fence.generation or state["status"] != "fencing":
                     raise StaleOwnerLease("owner_fence_stale")
                 active = conn.execute(
-                    """SELECT COUNT(*) AS active_count FROM yuki_owner_operation_leases
-                    WHERE owner_id = %s AND generation < %s AND expires_at > clock_timestamp()""",
-                    (fence.owner_id, fence.generation),
+                    """SELECT
+                        (SELECT COUNT(*) FROM yuki_owner_operation_leases
+                         WHERE owner_id = %s AND generation < %s
+                           AND expires_at > clock_timestamp()) +
+                        (SELECT COUNT(*) FROM yuki_owner_context_leases
+                         WHERE owner_id = %s AND expires_at > clock_timestamp())
+                        AS active_count""",
+                    (fence.owner_id, fence.generation, fence.owner_id),
                 ).fetchone()["active_count"]
                 if active:
                     raise OwnerOperationError("owner_operations_still_active")
@@ -458,6 +468,12 @@ class PostgresOwnerOperationCoordinator:
         ttl = self._duration(ttl_seconds, "ttl_seconds")
         with self._pool.connection() as conn:
             with conn.transaction():
+                owner = conn.execute(
+                    """SELECT status FROM yuki_owner_operation_state
+                    WHERE owner_id = %s FOR SHARE""", (owner_id,)
+                ).fetchone()
+                if owner is None or owner["status"] != "open":
+                    raise StaleOwnerLease("owner_context_lease_stale")
                 gate = conn.execute(
                     """SELECT generation, status FROM yuki_owner_context_gate
                     WHERE owner_id = %s FOR UPDATE""", (owner_id,)
