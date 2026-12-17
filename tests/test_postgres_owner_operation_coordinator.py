@@ -16,6 +16,7 @@ import pytest
 from core.postgres_owner_operation_coordinator import (
     OwnerAdmissionClosed,
     OwnerDrainTimeout,
+    OwnerOperationError,
     PostgresOwnerOperationCoordinator,
     StaleOwnerLease,
 )
