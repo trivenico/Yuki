@@ -858,6 +858,10 @@ class PostgresOwnerOperationCoordinator:
                     event_hash, created_at FROM yuki_owner_audit_events
                     WHERE owner_id = %s ORDER BY sequence ASC""", (owner_id,)
                 ).fetchall()
+                head = conn.execute(
+                    "SELECT sequence, event_hash FROM yuki_owner_audit_heads WHERE owner_id = %s",
+                    (owner_id,),
+                ).fetchone()
         previous_hash = "0" * 64
         expected_sequence = 1
         for row in rows:
@@ -874,6 +878,10 @@ class PostgresOwnerOperationCoordinator:
                 return {"valid": False, "verified_events": expected_sequence - 1, "reason": "event_hash_mismatch"}
             previous_hash = row["event_hash"]
             expected_sequence += 1
+        head_sequence = 0 if head is None else int(head["sequence"])
+        head_hash = "0" * 64 if head is None else head["event_hash"]
+        if head_sequence != len(rows) or head_hash != previous_hash:
+            return {"valid": False, "verified_events": len(rows), "reason": "head_mismatch"}
         return {"valid": True, "verified_events": len(rows), "head_hash": previous_hash}
 
     def close(self) -> None:
