@@ -28,6 +28,7 @@ class StorageHealthController:
         self._registry = registry
         self._lock = RLock()
         self._probes: dict[str, Callable[[], bool]] = {}
+        self._results: dict[str, StorageHealthResult] = {}
 
     def register_probe(self, route_id: str, probe: Callable[[], bool]) -> None:
         if not isinstance(route_id, str) or not route_id.strip() or route_id != route_id.strip() or len(route_id) > 128:
@@ -39,6 +40,9 @@ class StorageHealthController:
                 raise ValueError("storage_health_probe_already_registered")
             self._registry.set_health(route_id, False)
             self._probes[route_id] = probe
+            self._results[route_id] = StorageHealthResult(
+                route_id=route_id, healthy=False, reason="not_checked",
+            )
 
     def check(self, route_id: str) -> StorageHealthResult:
         # Serialize completion with withdrawal so a stale successful probe
@@ -57,7 +61,9 @@ class StorageHealthController:
                 healthy = False
                 reason = "probe_failed"
             self._registry.set_health(route_id, healthy)
-            return StorageHealthResult(route_id=route_id, healthy=healthy, reason=reason)
+            result = StorageHealthResult(route_id=route_id, healthy=healthy, reason=reason)
+            self._results[route_id] = result
+            return result
 
     def withdraw(self, route_id: str) -> None:
         """Fail closed before a resource is revoked or closed."""
@@ -66,6 +72,14 @@ class StorageHealthController:
                 raise KeyError("storage_health_probe_not_registered")
             self._registry.set_health(route_id, False)
             del self._probes[route_id]
+            self._results[route_id] = StorageHealthResult(
+                route_id=route_id, healthy=False, reason="withdrawn",
+            )
+
+    def snapshot(self) -> tuple[StorageHealthResult, ...]:
+        """Return the latest immutable health result for every registered route."""
+        with self._lock:
+            return tuple(self._results[key] for key in sorted(self._results))
 
 
 def sqlite_conversation_store_probe(store: object) -> Callable[[], bool]:
