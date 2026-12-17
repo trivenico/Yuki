@@ -269,6 +269,24 @@ class OAuthErasureServiceTests(unittest.TestCase):
                 actor_id=owner.user_id, policy_version="privacy-v1",
             )
             conversations = ConversationStore(str(root / "fence.sqlite3"))
+            registry = SQLiteOAuthConnectionRegistry(str(root / "connections.sqlite3"))
+            vault = SQLiteOAuthCredentialVault(
+                str(root / "credentials.sqlite3"), cipher=TestOnlyCipher(),
+                hmac_key=b"h" * 32, clock=lambda: 1000,
+            )
+            registry.bind_owner_work_fence_store(conversations)
+            vault.bind_owner_work_fence_store(conversations)
+            # Seed pre-erasure credentials while owner writes are still admitted.
+            # Once the durable fence is committed, even fixture setup must be denied.
+            registry.register(
+                owner_id=owner.user_id, provider_id="provider-a",
+                account_id="account-a", scopes=("profile:read",),
+            )
+            vault.store(
+                owner_id=owner.user_id, provider_id="provider-a", account_id="account-a",
+                access_token="access.token.secret", refresh_token="refresh.token.secret",
+                expires_at=2000, scopes=("profile:read",),
+            )
             conversations.fence_owner_work(
                 owner_id=owner.user_id, request_id=request["request_id"],
             )
@@ -283,22 +301,6 @@ class OAuthErasureServiceTests(unittest.TestCase):
                     lease_token=claim["lease_token"], adapter_version="test-prior-stage-v1",
                     evidence_ref="test-prior-stage:" + stage_name,
                 )
-            registry = SQLiteOAuthConnectionRegistry(str(root / "connections.sqlite3"))
-            vault = SQLiteOAuthCredentialVault(
-                str(root / "credentials.sqlite3"), cipher=TestOnlyCipher(),
-                hmac_key=b"h" * 32, clock=lambda: 1000,
-            )
-            registry.bind_owner_work_fence_store(conversations)
-            vault.bind_owner_work_fence_store(conversations)
-            registry.register(
-                owner_id=owner.user_id, provider_id="provider-a",
-                account_id="account-a", scopes=("profile:read",),
-            )
-            vault.store(
-                owner_id=owner.user_id, provider_id="provider-a", account_id="account-a",
-                access_token="access.token.secret", refresh_token="refresh.token.secret",
-                expires_at=2000, scopes=("profile:read",),
-            )
             service = OAuthErasureService(
                 registry, vault, work_fence_store=conversations,
                 revoker=lambda _credential: {
@@ -367,12 +369,12 @@ class OAuthErasureServiceTests(unittest.TestCase):
         service = self._service(self._revoker)
         self._fence()
 
-        with self.assertRaisesRegex(PermissionError, "oauth_owner_work_fenced"):
+        with self.assertRaisesRegex(PermissionError, "owner_work_fenced"):
             self.registry.register(
                 owner_id=self.owner, provider_id="provider-a", account_id="new-metadata",
                 scopes=("profile:read",),
             )
-        with self.assertRaisesRegex(PermissionError, "oauth_owner_work_fenced"):
+        with self.assertRaisesRegex(PermissionError, "owner_work_fenced"):
             self.vault.store(
                 owner_id=self.owner, provider_id="provider-a", account_id="new-token",
                 access_token="new.access.token", refresh_token=None,
