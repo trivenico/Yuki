@@ -322,10 +322,16 @@ class OwnerMemoryService:
             coordinator.wait_for_context_drain(drain, timeout_seconds=30.0)
             # Consent is persisted only after all prior-generation context
             # scopes have exited. Never reopen if this write fails.
-            self.consent.set_enabled(owner, enabled)
-            if self.consent.is_enabled(owner) is not enabled:
-                raise RuntimeError("memory_consent_persistence_unverified")
-            coordinator.reopen_context_gate(drain)
+            atomic_commit = getattr(coordinator, "commit_memory_context_transition", None)
+            if callable(atomic_commit):
+                # PostgreSQL consent and gate reopening commit in one transaction.
+                atomic_commit(drain, enabled)
+            else:
+                # Compatibility path for test doubles and legacy local stores.
+                self.consent.set_enabled(owner, enabled)
+                if self.consent.is_enabled(owner) is not enabled:
+                    raise RuntimeError("memory_consent_persistence_unverified")
+                coordinator.reopen_context_gate(drain)
         return {"enabled": enabled}
 
     def recover_context_admission(self, user: Any, *, timeout_seconds: float = 30.0) -> dict[str, bool]:
