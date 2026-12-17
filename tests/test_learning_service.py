@@ -50,6 +50,21 @@ class OwnerLearningServiceTests(unittest.TestCase):
         self.service.record_task_outcome("alice", "failure")
         self.assertEqual(self.service.summary("alice")["training_eligible_signals"], 1)
 
+    def test_experience_source_event_id_rejects_secret_bearing_identifiers(self):
+        from learning.experience_store import ExperienceStore, ExperienceStoreError
+
+        store = ExperienceStore(Path(self.temp.name) / "experience.json")
+        with self.assertRaisesRegex(ExperienceStoreError, "source_event_id"):
+            store.record(
+                task_type="workflow", outcome="success", strategy_id="task_runtime_v1",
+                allow_local_learning=True, source_event_id="event:ghp_abcdefghijklmnopqrstuvwxyz123456",
+            )
+        self.assertTrue(store.record(
+            task_type="workflow", outcome="success", strategy_id="task_runtime_v1",
+            allow_local_learning=True, source_event_id="task:12345:completed:v1",
+        ))
+        self.assertEqual(store.summary()["total"], 1)
+
     def test_learning_consent_store_rejects_symlink(self):
         from learning.consent import LearningConsentError, LearningConsentStore
 
