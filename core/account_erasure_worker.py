@@ -40,6 +40,8 @@ class AccountErasureWorker:
         request = self.coordinator.ledger.get_request(
             owner_id=owner_id, request_id=request_id,
         )
+        if not isinstance(request, dict):
+            raise RuntimeError("erasure_request_invalid")
         stages = request.get("stages")
         if not isinstance(stages, list) or len(stages) != len(ERASURE_STAGES):
             raise RuntimeError("erasure_stage_inventory_invalid")
