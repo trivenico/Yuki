@@ -575,9 +575,16 @@ class YukiConversationAPI:
                 await send({"type": "http.response.body", "body": frame.encode("utf-8"), "more_body": True})
             await worker
             await send({"type": "http.response.body", "body": b"", "more_body": False})
+        except asyncio.CancelledError:
+            cancellation.set()
+            # ASGI servers may cancel the request task directly rather than
+            # delivering http.disconnect. Keep the context-use scope alive
+            # until the synchronous generation worker has actually exited.
+            await worker
+            raise
         except Exception:
             cancellation.set()
-            # A disconnected client must not turn the worker into an unobserved task.
+            # A failed send/disconnected client must not orphan the worker.
             await worker
             raise
         finally:
