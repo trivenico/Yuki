@@ -412,6 +412,34 @@ class PostgresOwnerOperationCoordinator:
                 )
                 return OwnerFence(fence.owner_id, fence.generation, "erased")
 
+    @contextmanager
+    def context_transition_lock(self, owner_id: str):
+        """Serialize consent transitions across API workers for one owner.
+
+        A session-level advisory lock is intentionally independent of the
+        context-gate row lock, so admitted requests can renew while a drain
+        waits. The lock is held on one pooled connection for the full workflow.
+        """
+        owner_id = self._validate_owner(owner_id)
+        with self._pool.connection() as conn:
+            conn.execute(
+                "SELECT pg_advisory_lock(hashtextextended(%s, %s))",
+                (owner_id, 7319421),
+            )
+            conn.commit()
+            try:
+                yield
+            finally:
+                try:
+                    conn.execute(
+                        "SELECT pg_advisory_unlock(hashtextextended(%s, %s))",
+                        (owner_id, 7319421),
+                    )
+                    conn.commit()
+                except Exception:
+                    # Closing/returning the session releases its session lock.
+                    raise
+
     def _ensure_context_gate_row(self, conn: Any, owner_id: str) -> Any:
         self._ensure_owner_row(conn, owner_id)
         conn.execute(
