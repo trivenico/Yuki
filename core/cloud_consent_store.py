@@ -13,12 +13,25 @@ import secrets
 import sqlite3
 import time
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Protocol, runtime_checkable
 
 from core.authorization import AuthorizationDecision, AuthorizationRequest, AuthorizationPolicy, evaluate_authorization
 from core.sqlite_file_security import prepare_private_sqlite_path
 
 _HEX = re.compile(r"^[0-9a-f]{64}$")
+
+
+@runtime_checkable
+class CloudConsentStore(Protocol):
+    """Durable store contract shared by local and future distributed backends."""
+
+    def issue(self, *, owner_id: str, task_id: str, classification: str,
+              prompt_digest: str, destination_digest: str, ttl_seconds: int = 300) -> str: ...
+
+    def consume(self, *, token: str, owner_id: str, task_id: str,
+                classification: str, prompt_digest: str, destination_digest: str) -> bool: ...
+
+    def revoke(self, *, token: str, owner_id: str) -> bool: ...
 
 
 class SQLiteCloudConsentStore:
@@ -147,11 +160,11 @@ class SQLiteCloudConsentStore:
 class CloudConsentAuthorizationPolicy:
     """Consume an exact one-shot grant after base policy approval, before audit."""
 
-    def __init__(self, policy: AuthorizationPolicy, store: SQLiteCloudConsentStore):
+    def __init__(self, policy: AuthorizationPolicy, store: CloudConsentStore):
         if not isinstance(policy, AuthorizationPolicy):
             raise TypeError("base_policy_must_implement_authorization_policy")
-        if not isinstance(store, SQLiteCloudConsentStore):
-            raise TypeError("consent_store_must_be_sqlite_cloud_consent_store")
+        if not isinstance(store, CloudConsentStore):
+            raise TypeError("consent_store_must_implement_cloud_consent_store")
         self._policy = policy
         self._store = store
 
@@ -190,11 +203,11 @@ class CloudConsentGrantService:
     boolean is deliberately not accepted as approval evidence.
     """
 
-    def __init__(self, store: SQLiteCloudConsentStore, *,
+    def __init__(self, store: CloudConsentStore, *,
                  verify_owner_approval: Callable[..., bool],
                  audit: Callable[[dict], object]):
-        if not isinstance(store, SQLiteCloudConsentStore):
-            raise TypeError("consent_store_invalid")
+        if not isinstance(store, CloudConsentStore):
+            raise TypeError("consent_store_must_implement_cloud_consent_store")
         if not callable(verify_owner_approval) or not callable(audit):
             raise TypeError("trusted_approval_verifier_and_audit_required")
         self._store = store
