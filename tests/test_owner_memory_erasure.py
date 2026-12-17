@@ -109,7 +109,8 @@ def test_delete_owner_preflights_unknown_files_before_key_deletion(tmp_path):
     with pytest.raises(RuntimeError, match="unmanaged_files"):
         service.delete_owner("owner-a", owner_fenced=True)
 
-    assert consent.is_enabled("owner-a") is False
+    # A rejected preflight must not partially mutate owner consent.
+    assert consent.is_enabled("owner-a") is True
     assert keyring.get_password("yuki-companion-memory", "owner-" + digest) == "encoded-key"
     assert (namespace / "unexpected.db").exists()
 
