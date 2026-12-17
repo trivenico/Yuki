@@ -324,7 +324,9 @@ class PostgresCloudConsentStore:
         Database exceptions intentionally propagate to the health boundary.
         """
         with self._pool.connection() as conn:
-            row = conn.execute("SELECT 1").fetchone()
+            row = conn.execute("SELECT 1 AS healthy").fetchone()
+            if isinstance(row, dict):
+                return row.get("healthy") == 1
             return bool(row and row[0] == 1)
 
     def close(self) -> None:
