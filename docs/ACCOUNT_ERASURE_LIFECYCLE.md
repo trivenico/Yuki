@@ -186,3 +186,8 @@ leave that destination incomplete. Provider adapters must keep the destination
 write freeze in force until the erasure workflow is conclusively finalized;
 the registry does not acquire, renew or release provider locks itself. A provider
 that cannot prove a still-active freeze cannot satisfy final verification.
+
+
+### Required provider-side fence adapter contract
+
+A production destination adapter must provide more than a signed freeze receipt. Its fence must be enforced by the destination provider (or by a trusted gateway through which every write is forced), be bound to the exact owner, erasure request, destination and artifact category, and carry a unique monotonic generation that cannot be reused after release or replacement. The adapter must retain durable evidence of that generation and expose authoritative status readback. `destination_fence_status_verifier` may return literal `True` only when the exact generation remains active and provider-side writes are still denied; expired, superseded, replayed, released, unavailable or ambiguous states must return `False` or raise. Fence release is permitted only after the erasure lifecycle reaches a separately verified terminal state and must itself be auditable. A lease in Yuki's SQLite registry, a callback that merely checks a previously signed receipt, or a deployment promise does not stop a remote writer. If the provider cannot enforce and prove this contract, do not register it as a verified destination; keep the erasure stage blocked. The registry's repeated status checks reduce stale-evidence acceptance but cannot eliminate the race between a remote provider changing state and a later readback, so the adapter must rely on provider-enforced fencing semantics rather than readback alone.
