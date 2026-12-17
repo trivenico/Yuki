@@ -250,3 +250,5 @@ For first use, bootstrap the local administrator, start the web interface, submi
 
 
 The local worker factory itself now requires an explicit `AgentActivationRegistry`; callers cannot construct an ungoverned local worker by omitting the registry. The application composition supplies the registry from the shared hosted specialist control plane, and the local worker tests construct the same real control-plane dependency.
+
+Revocation during an already-started provider call cannot forcibly cancel that remote request. The worker re-resolves the activation after the handler returns and before committing its result; if the activation was removed or its approved digest is no longer valid, the task fails with `agent_activation_revoked` and the returned output is not persisted as a successful result. Operators should still treat provider-side cancellation as unavailable unless a provider-specific cancellation adapter is explicitly configured.
