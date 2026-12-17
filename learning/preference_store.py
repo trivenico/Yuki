@@ -170,6 +170,39 @@ class PreferenceStore:
             "trains_models": False,
         }
 
+    def strategy_performance(self, task_type: str) -> list[dict[str, Any]]:
+        """Return aggregate pairwise outcomes for one task family.
+
+        A preferred strategy receives one win and a rejected strategy one loss
+        per comparison. Only identifiers and counts leave this method; no raw
+        comparison records or user content are returned.
+        """
+        if not isinstance(task_type, str) or task_type not in _TASK_TYPES:
+            raise PreferenceStoreError("unsupported task type")
+        with file_lock(self.path):
+            records = self._load_unlocked()["records"]
+        totals: dict[str, dict[str, int]] = {}
+        for item in records:
+            if item["task_type"] != task_type:
+                continue
+            preferred = item["preferred_strategy"]
+            rejected = item["rejected_strategy"]
+            totals.setdefault(preferred, {"wins": 0, "losses": 0})
+            totals.setdefault(rejected, {"wins": 0, "losses": 0})
+            totals[preferred]["wins"] += 1
+            totals[rejected]["losses"] += 1
+        result = []
+        for strategy_id, counts in totals.items():
+            samples = counts["wins"] + counts["losses"]
+            result.append({
+                "strategy_id": strategy_id,
+                "wins": counts["wins"],
+                "losses": counts["losses"],
+                "sample_count": samples,
+                "score": counts["wins"] / samples if samples else 0.0,
+            })
+        return sorted(result, key=lambda item: item["strategy_id"])
+
     def delete_all(self) -> None:
         """Erase all local preference records; call when consent is revoked."""
         with file_lock(self.path):
