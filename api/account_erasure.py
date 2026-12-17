@@ -113,10 +113,27 @@ class AuthenticatedAccountErasureAPI:
                     owner_id=user.user_id, request_id=request["request_id"],
                     stage_name="session_revocation", worker_id="trusted-api-erasure-intake",
                 )
-                receipt = await asyncio.to_thread(
-                    self.auth.disable_and_revoke_sessions_for_erasure,
-                    user.user_id, request["request_id"],
-                )
+                try:
+                    receipt = await asyncio.to_thread(
+                        self.auth.disable_and_revoke_sessions_for_erasure,
+                        user.user_id, request["request_id"],
+                    )
+                except Exception:
+                    # Preserve the adapter failure while releasing the durable
+                    # stage lease into a retryable failed state. A ledger failure
+                    # must not mask the original adapter exception.
+                    try:
+                        await asyncio.to_thread(
+                            self.ledger.fail_stage,
+                            owner_id=user.user_id, request_id=request["request_id"],
+                            stage_name="session_revocation",
+                            worker_id="trusted-api-erasure-intake",
+                            lease_token=claim["lease_token"],
+                            reason_code="session_revocation_adapter_error",
+                        )
+                    except Exception:
+                        pass
+                    raise
                 if not receipt.get("verified") or not receipt.get("evidence_ref"):
                     await asyncio.to_thread(
                         self.ledger.fail_stage,
