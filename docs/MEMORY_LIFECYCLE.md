@@ -286,3 +286,26 @@ withdrawal route has not yet been changed to drain this gate. Therefore this
 work does not enable production memory or establish a complete end-to-end
 withdrawal workflow. Streaming and disconnect behavior still require explicit
 API-level verification.
+
+
+## Consent transition implementation — fenced API path
+
+The owner-memory service now routes consent changes through the reversible
+context gate rather than writing the consent store directly. A per-owner
+PostgreSQL session advisory lock serializes competing consent transitions
+across API workers. The transition closes context admission, waits for prior
+generation leases to drain, persists the requested value, reads it back for
+verification, and only then reopens the matching gate generation. The API
+consent GET/PUT handlers now use the owner memory service and authenticated
+principal instead of calling the raw consent store.
+
+If draining times out, persistence fails, read-back mismatches, or reopening
+fails, the request returns unavailable and the context gate remains closed
+unless reopening itself had already succeeded. A retry can continue from the
+draining state, but automated crash-recovery/reconciliation is not yet
+implemented. The advisory lock serializes active transitions; it does not
+couple the JSON consent file and PostgreSQL transaction atomically. Strict
+production authorization/audit composition remains unavailable, and these
+changes do not enable strict production memory. The API-level race, competing
+request, process restart, and PostgreSQL integration tests must pass before
+this workflow can be considered production-ready.
