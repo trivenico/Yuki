@@ -50,9 +50,8 @@ class WorkflowRunStoreTests(unittest.TestCase):
             )
 
     def test_persisted_non_finite_json_fails_closed_on_reads_and_claims(self):
-        from contextlib import closing
         queued = self.create(key="tampered-definition")
-        with closing(self.store._connect()) as db, db:
+        with self.store._connect() as db:
             db.execute(
                 "UPDATE workflow_runs SET definition_json=? WHERE run_id=?",
                 ('[{"name":"review","action":"emit","argument":NaN,"requires_approval":true}]',
