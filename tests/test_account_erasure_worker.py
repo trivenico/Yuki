@@ -1,0 +1,90 @@
+import unittest
+from unittest.mock import Mock
+
+from core.account_erasure_coordinator import AccountErasureCoordinator
+from core.account_erasure_ledger import ERASURE_STAGES
+from core.account_erasure_worker import AccountErasureWorker
+
+
+class FakeCoordinator(AccountErasureCoordinator):
+    def __init__(self, ledger):
+        self.ledger = ledger
+        self.run_session_revocation_stage = Mock(return_value={
+            "stage_name": ERASURE_STAGES[0], "status": "completed",
+        })
+        self.run_active_work_fence_stage = Mock(return_value={
+            "stage_name": ERASURE_STAGES[1], "status": "completed",
+        })
+        self.run_conversations_stage = Mock(return_value={
+            "stage_name": ERASURE_STAGES[2], "status": "completed",
+        })
+
+
+class AccountErasureWorkerTests(unittest.TestCase):
+    def setUp(self):
+        self.ledger = Mock()
+        self.coordinator = FakeCoordinator(self.ledger)
+        self.worker = AccountErasureWorker(self.coordinator)
+
+    @staticmethod
+    def _request(statuses=None):
+        statuses = statuses or {}
+        return {"stages": [
+            {"stage_name": name, "status": statuses.get(name, "pending"),
+             "reason_code": "operator_review"}
+            for name in ERASURE_STAGES
+        ]}
+
+    def test_dispatches_only_first_eligible_stage_once(self):
+        self.ledger.get_request.return_value = self._request()
+
+        result = self.worker.run_once(owner_id="owner-1", request_id="request-1")
+
+        self.assertTrue(result["dispatched"])
+        self.coordinator.run_session_revocation_stage.assert_called_once_with(
+            owner_id="owner-1", request_id="request-1",
+        )
+        self.coordinator.run_active_work_fence_stage.assert_not_called()
+
+    def test_never_skips_blocked_stage(self):
+        self.ledger.get_request.return_value = self._request({
+            ERASURE_STAGES[0]: "completed", ERASURE_STAGES[1]: "blocked",
+        })
+
+        result = self.worker.run_once(owner_id="owner-1", request_id="request-1")
+
+        self.assertEqual(result["status"], "blocked")
+        self.assertFalse(result["dispatched"])
+        self.coordinator.run_conversations_stage.assert_not_called()
+
+    def test_does_not_steal_running_stage_lease(self):
+        self.ledger.get_request.return_value = self._request({
+            ERASURE_STAGES[0]: "completed", ERASURE_STAGES[1]: "running",
+        })
+
+        result = self.worker.run_once(owner_id="owner-1", request_id="request-1")
+
+        self.assertEqual(result["status"], "awaiting_worker_recovery")
+        self.assertFalse(result["dispatched"])
+        self.coordinator.run_active_work_fence_stage.assert_not_called()
+
+    def test_returns_completed_only_when_every_stage_is_completed(self):
+        self.ledger.get_request.return_value = self._request({
+            name: "completed" for name in ERASURE_STAGES
+        })
+
+        result = self.worker.run_once(owner_id="owner-1", request_id="request-1")
+
+        self.assertEqual(result["status"], "completed")
+        self.assertFalse(result["dispatched"])
+        self.coordinator.run_session_revocation_stage.assert_not_called()
+
+    def test_rejects_incomplete_or_duplicate_stage_inventory(self):
+        self.ledger.get_request.return_value = {"stages": []}
+
+        with self.assertRaisesRegex(RuntimeError, "erasure_stage_inventory_invalid"):
+            self.worker.run_once(owner_id="owner-1", request_id="request-1")
+
+
+if __name__ == "__main__":
+    unittest.main()
