@@ -408,7 +408,7 @@ entire transaction. The service retains the JSON-store compatibility path for
 legacy/test compositions that do not implement this atomic method.
 
 This removes the cross-store JSON/PostgreSQL split for the configured web
-launcher. It does not yet add a durable audit event for each consent revision,
+launcher. It does not yet provide complete audit coverage for every owner operation,
 central authorization for strict production, database backup/restore
 validation, or provider failover testing. Existing deployments must allow the
 coordinator to create the new table; migration is additive and advances the coordinator schema marker from version 1 to version 2. Strict/public production memory remains
@@ -420,9 +420,11 @@ disabled pending the shared authorization and audit integration.
 The PostgreSQL owner-operation coordinator now creates an owner-scoped
 append-only event table with a monotonically increasing per-owner sequence,
 unique event IDs, payload digests, previous-event hashes, and event hashes.
-The owner state row is the serialization point for appends, so concurrent
-writers for one owner cannot allocate the same sequence. Different owners
-have independent chains.
+A dedicated per-owner audit-head row is locked during each append, so
+concurrent writers for one owner cannot allocate the same sequence. Different
+owners have independent chains. Coordinator schema v3 adds the audit event and
+head tables; existing v2 databases are upgraded additively, and v1 databases
+advance through v2 to v3 in the same migration transaction.
 
 The public append method accepts a digest rather than raw event payloads.
 Callers must hash canonical, minimized metadata and must never place prompts,
