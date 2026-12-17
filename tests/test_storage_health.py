@@ -64,6 +64,8 @@ def test_withdraw_makes_route_unavailable_without_revoking_approval():
     controller.register_probe("conversation", lambda: True)
     controller.check("conversation")
     controller.withdraw("conversation")
+    with pytest.raises(KeyError, match="probe_not_registered"):
+        controller.check("conversation")
     with pytest.raises(StorageRouteUnavailable, match="not_healthy"):
         StorageRouter(registry).route(request)
     # Approval is independent of health and remains an explicit policy decision.
