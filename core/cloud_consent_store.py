@@ -167,6 +167,11 @@ class PostgresCloudConsentStore:
     dependencies and a shared PostgreSQL service; it is not enabled by default.
     """
 
+    @staticmethod
+    def _validate_database_url(database_url: str) -> str:
+        database_url = self._validate_database_url(database_url)
+        return database_url
+
     def __init__(
         self,
         database_url: str,
