@@ -266,3 +266,23 @@ Terminal owner erasure also counts outstanding context-use leases in its drain
 and prevents their renewal after owner admission is fenced. This prevents the
 new reversible context channel from becoming an untracked path around the
 existing terminal owner-generation fence.
+
+
+### Conversation-generation context lease integration
+
+OwnerMemoryContextAdapter.context_use_scope() now exposes a renewable
+lease with a loss signal. ConversationService enters that scope only after
+conversation ownership, optimistic-version, interrupted-generation and replay
+checks pass. It retains the scope across the consented memory snapshot and the
+complete synchronous agent/model execution, then releases it on success,
+provider failure, exception or cancellation cleanup. Renewal loss is fed into
+the agent loop's cancellation predicate and prevents the result from being
+persisted as a completed answer.
+
+This integration is conditional on the supplied memory adapter exposing the
+scope. The current strict production launcher still does not compose the
+PostgreSQL coordinator with encrypted owner memory, and the API consent
+withdrawal route has not yet been changed to drain this gate. Therefore this
+work does not enable production memory or establish a complete end-to-end
+withdrawal workflow. Streaming and disconnect behavior still require explicit
+API-level verification.
