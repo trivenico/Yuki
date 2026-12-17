@@ -221,6 +221,13 @@ and effective column/sequence privileges. These are test grants, not yet
 deployment provisioning.
 
 ### SECURITY DEFINER execution boundary
+The same catalog assertion is now applied to both audit/key reader identities,
+the ingestion cursor, security-work lease, alert-delivery, and alert-operator
+LOGIN roles, in addition to conversation, workflow, delegation, and audit
+writer roles. The audit-reader test checks both distinct principals. This
+broadens the executable role inventory; it does not imply that the PostgreSQL
+16 job has completed successfully.
+
 
 The disposable LOGIN-role tests also query the live PostgreSQL function catalog
 and assert that each service principal cannot execute any SECURITY DEFINER
