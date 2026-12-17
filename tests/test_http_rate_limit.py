@@ -73,8 +73,10 @@ class SensitiveEndpointRateLimitMiddlewareTests(unittest.TestCase):
                 calls.append(scope["path"])
                 await send({"type": "http.response.start", "status": 204, "headers": []})
                 await send({"type": "http.response.body", "body": b""})
+            clock = FakeClock()
             middleware = SensitiveEndpointRateLimitMiddleware(
                 app, database, bucket_hasher=auth.rate_limit_bucket_hash,
+                clock=clock,
             )
             async def request(path, method="POST"):
                 sent = []
