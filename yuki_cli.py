@@ -118,7 +118,7 @@ def build_parser() -> argparse.ArgumentParser:
     learning_commands.add_parser("status", help="Show learning consent and aggregate-only status")
     learning_commands.add_parser("insights", help="Show deterministic advisory insights from consented aggregate outcomes")
     recommendations = learning_commands.add_parser("recommendations", help="Show offline advisory strategy recommendations")
-    recommendations.add_argument("--task-type", required=True, choices=sorted(_LEARNING_TASK_TYPES))
+    recommendations.add_argument("--task-type", required=True, choices=("coding", "research", "writing", "planning", "file_management", "question_answering", "workflow", "other"))
     learning_commands.add_parser("enable", help="Enable local outcome learning after confirmation")
     learning_commands.add_parser("training-enable", help="Separately opt eligible signals into future reviewed offline training")
     learning_commands.add_parser("training-disable", help="Revoke model-training consent and erase collected signals")
