@@ -681,7 +681,6 @@ class ConversationRuntimeTests(unittest.TestCase):
         import tempfile
         from pathlib import Path
         from core.storage_health_composition import build_conversation_storage_health_supervisor
-        from core.conversation_store import ConversationStore
 
         with tempfile.TemporaryDirectory() as directory:
             auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
