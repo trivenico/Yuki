@@ -211,7 +211,7 @@ class WorkerSupervisor:
 
         status = "running"
         publish()
-        while not stop.is_set():
+        while not stop.is_set() and not self._closed:
             try:
                 report = self.run_cycle(stop_event=stop)
                 cycles += 1
@@ -227,6 +227,12 @@ class WorkerSupervisor:
                 if report.idle:
                     wait_fn(float(idle_interval_seconds))
             except Exception as exc:
+                # close() may win the race after the loop condition but before
+                # run_cycle acquires its lock. Treat that as orderly shutdown,
+                # not a worker failure or a reason to enter retry backoff.
+                if self._closed:
+                    stopped_reason = "supervisor_closed"
+                    break
                 consecutive += 1
                 last_error_code = (
                     "authorization_denied" if isinstance(exc, PermissionError)
