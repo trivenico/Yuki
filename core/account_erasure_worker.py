@@ -70,7 +70,10 @@ class AccountErasureWorker:
             if status not in {"pending", "failed"}:
                 raise RuntimeError("erasure_stage_status_invalid")
 
-            method = getattr(self.coordinator, _STAGE_METHODS[stage_name], None)
+            method_name = _STAGE_METHODS.get(stage_name)
+            if method_name is None:
+                raise RuntimeError("erasure_stage_adapter_unavailable")
+            method = getattr(self.coordinator, method_name, None)
             if not callable(method):
                 raise RuntimeError("erasure_stage_adapter_unavailable")
             # Exactly one dispatch. claim_stage inside the coordinator remains
