@@ -1,11 +1,12 @@
 """Owner-scoped, expiring capability grants for paired Yuki devices.
 
-from contextlib import closing
 This store records narrow authorization decisions. It does not execute tasks,
 provide an OS sandbox, or make an untrusted handler safe. Callers must supply
 an explicit allowlist of capabilities backed by reviewed task handlers.
 """
 from __future__ import annotations
+
+from contextlib import closing
 
 from datetime import datetime, timedelta, timezone
 import re
