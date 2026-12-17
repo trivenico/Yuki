@@ -66,3 +66,15 @@ and the resource lifecycle remains retryable; dependent resources are not
 closed. This integration is opt-in: the launcher does not yet construct or
 supply a storage registry, route approvals, or probes. The readiness endpoint
 does not yet report storage-route health. Those are separate composition tasks.
+
+
+## Readiness reporting
+
+The controller and supervisor expose immutable snapshots of the latest per-route
+observations, including explicit `not_checked` and `withdrawn` states. In strict
+production mode, `/health/ready` now requires both authorization-audit integrity
+and a configured, non-empty storage-health snapshot in which every route is
+healthy. Missing storage monitoring is reported as `not_configured` and returns
+HTTP 503 rather than presenting audit integrity alone as full readiness. The
+launcher still needs to compose trusted probes for its actual repositories and
+inject the supervisor; this reporting change does not fabricate that wiring.
