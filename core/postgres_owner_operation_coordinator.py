@@ -827,7 +827,11 @@ class PostgresOwnerOperationCoordinator:
             (owner_id, sequence, event_id, event_type, actor_id, correlation_id,
              payload_digest, previous_hash, event_hash, created_at),
         )
-        conn.execute(\n            "UPDATE yuki_owner_audit_heads SET sequence = %s, event_hash = %s WHERE owner_id = %s",\n            (sequence, event_hash, owner_id),\n        )\n        return {**fields, "event_hash": event_hash}
+        conn.execute(
+            "UPDATE yuki_owner_audit_heads SET sequence = %s, event_hash = %s WHERE owner_id = %s",
+            (sequence, event_hash, owner_id),
+        )
+        return {**fields, "event_hash": event_hash}
 
     def append_owner_audit_event(
         self, owner_id: str, event_type: str, *, payload_digest: str,
