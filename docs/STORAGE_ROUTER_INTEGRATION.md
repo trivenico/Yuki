@@ -1,0 +1,57 @@
+# Storage Router integration contract
+
+**Status:** The policy and deterministic registry primitives exist. The router is not yet wired into the default launcher, task runtime, conversation runtime, or device executor. No database migration or new dependency is introduced by this module.
+
+## Module boundary
+
+- `core/storage_routing.py` defines typed data domains, privacy classifications, operations, registration contracts, a thread-safe registry and a fail-closed resolver.
+- The registry holds repository objects explicitly supplied by trusted composition code. It does not discover arbitrary modules, inspect prompts, open connections or execute SQL.
+- A route is returned only when exactly one registration matches the domain and locality policy, is approved, is marked healthy and explicitly exposes the requested operation.
+- Registration rejects a second authoritative repository for a domain. Device inference is the exception: one registration per exact device identity is permitted.
+- Health is set by trusted composition/health-monitor code. The router does not claim that a successful registration means the database is reachable.
+- A missing, ambiguous, unhealthy, unapproved or incapable route raises a typed error. There is no fallback path.
+
+## Canonical domain contracts
+
+| Domain | Required service | Allowed backend(s) |
+|---|---|---|
+| conversation | conversation_repository | postgres, sqlite |
+| task_lifecycle | task_runtime | sqlite |
+| owner_coordination | owner_coordinator | postgres |
+| personal_memory | owner_memory | encrypted_files |
+| knowledge | knowledge_core | sqlite |
+| specialist_control | specialist_control_plane | sqlite |
+| device_inference | device_inference | device_local |
+| cache | derived_cache | local_files, sqlite |
+
+The backend list is a contract allow-list, not proof that a specific adapter is configured. In particular, the conversation repository's concrete backend must be verified in runtime composition. The personal-memory adapter must continue to enforce encryption, owner scope, consent and operation fencing outside this resolver.
+
+## Privacy enforcement
+
+- `local_only`: selects only local or device-local registrations. It cannot route to a cloud registration.
+- `cloud_only`: selects only cloud registrations. It cannot silently fall back to a local database.
+- `this_device_only`: requires an exact target device ID and a registration bound to that device. It can be used for device-local personal memory as well as device inference.
+- `any_approved`: considers only explicitly approved registrations. It does not permit the model to override domain ownership or select an unapproved service.
+- Device-inference requests always require a target device ID, even when the classification is `local_only` or `any_approved`.
+- Owner-scoped domains require an owner ID in the request. The owning repository/service must still authenticate and authorize that owner; the router is not an authorization substitute.
+
+## Trusted composition sequence
+
+1. Construct the concrete repository through its existing owning service and lifecycle manager.
+2. Verify configuration, credentials, schema version and the repository's authorization boundary.
+3. Register the repository using the exact canonical domain, service name, backend kind and locality.
+4. Mark the registration approved only after policy review and mark it healthy only after the real health check succeeds.
+5. Pass typed `StorageRequest` values from trusted application code. Do not accept raw domain, backend, SQL, connection string or repository names from model output.
+6. Pass the resolved repository only to the owning service operation. Keep owner checks, parameterized SQL, transaction boundaries and audit behavior in that service.
+7. On shutdown or credential revocation, stop admission and withdraw/mark unhealthy the registration before closing its resource.
+
+## Remaining integration work
+
+- Add repository adapters for existing task, specialist, Knowledge Core and conversation services without bypassing their existing APIs.
+- Compose the PostgreSQL owner coordinator and encrypted-memory service only after their respective security prerequisites are satisfied.
+- Connect health state to actual startup probes and runtime failure monitoring.
+- Add API/task-runtime integration tests proving that classified requests resolve to the correct service and that unavailable stores do not trigger fallback.
+- Define outbox/reconciliation contracts before any cross-store propagation.
+- Validate the route policy in Linux OCI and Windows companion compositions independently.
+
+Until those steps are complete, callers must continue using their current owning services directly. The registry must not be treated as a runtime-wide storage abstraction or as proof that every domain is production-ready.
