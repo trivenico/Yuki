@@ -64,10 +64,13 @@ class AuthenticatedSkillProposalAPITests(unittest.TestCase):
             headers = []
             if token is not None:
                 headers.append((b"authorization", ("Bearer " + token).encode()))
+            async def send(message):
+                messages.append(message)
+
             await self.api(
                 {"type": "http", "method": method, "path": path,
                  "query_string": query, "headers": headers},
-                receive, messages.append,
+                receive, send,
             )
             start = next((m for m in messages if m["type"] == "http.response.start"), None)
             response = next((m for m in messages if m["type"] == "http.response.body"), None)
