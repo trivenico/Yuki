@@ -462,7 +462,10 @@ class PostgresOwnerOperationCoordinator:
                     """SELECT generation, status FROM yuki_owner_context_gate
                     WHERE owner_id = %s FOR UPDATE""", (owner_id,)
                 ).fetchone()
-                if gate is None or gate["status"] != "open" or gate["generation"] != generation:
+                if gate is None or not (
+                    (gate["status"] == "open" and gate["generation"] == generation)
+                    or (gate["status"] == "draining" and gate["generation"] == generation + 1)
+                ):
                     raise StaleOwnerLease("owner_context_lease_stale")
                 row = conn.execute(
                     """UPDATE yuki_owner_context_leases
