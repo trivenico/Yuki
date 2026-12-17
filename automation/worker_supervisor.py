@@ -95,6 +95,13 @@ class WorkerSupervisor:
 
     def _run_cycle(self, *, stop_event=None) -> WorkerCycleReport:
         """Recover and process a bounded batch for the current authenticated owner."""
+        # A stop may arrive after run_forever's loop condition but before this
+        # cycle starts. Do not mutate task state once shutdown is already requested.
+        if stop_event is not None and stop_event.is_set():
+            return WorkerCycleReport(
+                recovered_task_ids=(), processed_count=0,
+                succeeded_count=0, failed_count=0, idle=True,
+            )
         owner_id = None
         if self.worker.owner_id_provider is not None:
             owner_id = self.worker.owner_id_provider()
