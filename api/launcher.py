@@ -20,11 +20,11 @@ from core.device_pairing import DevicePairingService
 from core.income_opportunities import SQLiteIncomeOpportunityStore
 from core.inference_runtime import build_inference_job_service
 from core.provider_application_runtime import build_provider_application_runtime
-from companion.memory import MemoryConsentStore
 from automation.hosted_specialist_runtime import build_hosted_specialist_runtime
 from learning.service import OwnerLearningService
 from core.resource_lifecycle import rollback_resources
 from core.postgres_owner_operation_coordinator import PostgresOwnerOperationCoordinator
+from core.postgres_memory_consent_store import PostgresMemoryConsentStore
 from core.portable_paths import ensure_private_directory
 
 
@@ -83,8 +83,8 @@ def create_app(*, production_security: ProductionSecurityContext | None = None):
                     coordinator_dsn
                 )
                 startup_resources.append(memory_operation_coordinator)
-                memory_consent_store = MemoryConsentStore(
-                    workspace / "memory-consent.json"
+                memory_consent_store = PostgresMemoryConsentStore(
+                    memory_operation_coordinator
                 )
             learning_service = OwnerLearningService(workspace / "learning")
         provider_runtime = build_provider_application_runtime(
