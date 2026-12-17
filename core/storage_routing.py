@@ -226,24 +226,25 @@ class StorageRegistry:
                 item for item in self._registrations.values()
                 if item.domain is request.domain
             ]
-        if request.domain is StorageDomain.DEVICE_INFERENCE:
+        if request.classification is DataClassification.THIS_DEVICE_ONLY:
             if not isinstance(request.target_device_id, str) or not request.target_device_id.strip():
-                raise ValueError("device_inference_requires_explicit_target_device")
-            candidates = [item for item in candidates if item.device_id == request.target_device_id]
-        elif request.target_device_id is not None:
-            raise ValueError("target_device_only_valid_for_device_inference")
-
-        if request.classification is DataClassification.LOCAL_ONLY:
-            candidates = [item for item in candidates if item.locality in {DataLocality.LOCAL, DataLocality.DEVICE}]
-        elif request.classification is DataClassification.CLOUD_ONLY:
-            candidates = [item for item in candidates if item.locality is DataLocality.CLOUD]
-        elif request.classification is DataClassification.THIS_DEVICE_ONLY:
-            if not request.target_device_id:
                 raise ValueError("this_device_only_requires_explicit_target_device")
             candidates = [
                 item for item in candidates
                 if item.locality is DataLocality.DEVICE and item.device_id == request.target_device_id
             ]
+        else:
+            if request.domain is StorageDomain.DEVICE_INFERENCE:
+                if not isinstance(request.target_device_id, str) or not request.target_device_id.strip():
+                    raise ValueError("device_inference_requires_explicit_target_device")
+                candidates = [item for item in candidates if item.device_id == request.target_device_id]
+            elif request.target_device_id is not None:
+                raise ValueError("target_device_only_valid_for_device_inference")
+
+            if request.classification is DataClassification.LOCAL_ONLY:
+                candidates = [item for item in candidates if item.locality in {DataLocality.LOCAL, DataLocality.DEVICE}]
+            elif request.classification is DataClassification.CLOUD_ONLY:
+                candidates = [item for item in candidates if item.locality is DataLocality.CLOUD]
         elif request.classification is DataClassification.ANY_APPROVED:
             candidates = [item for item in candidates if item.approved]
 
