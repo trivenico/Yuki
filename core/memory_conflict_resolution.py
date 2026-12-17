@@ -33,7 +33,8 @@ def build_resolution_record(
         raise MemoryConflictResolutionError("conflict must be a mapping.")
     if owner_confirmed is not True:
         raise PermissionError("explicit_owner_confirmation_required")
-    if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 256:
+    if (not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 256
+            or any(ord(char) < 32 or ord(char) == 127 for char in owner_id)):
         raise MemoryConflictResolutionError("owner_id is invalid.")
     if not isinstance(decision, str) or decision not in {"acknowledge_both", "select_claim", "defer"}:
         raise MemoryConflictResolutionError("unsupported decision.")
@@ -49,7 +50,9 @@ def build_resolution_record(
             or any(not isinstance(value, str) or not value.strip() or len(value) > 128
                    for value in expected_claim_ids)):
         raise MemoryConflictResolutionError("expected_claim_ids must be an exact two-ID tuple.")
-    if set(ids) != set(expected_claim_ids) or ids[0] == ids[1]:
+    if len(set(ids)) != 2 or len(set(expected_claim_ids)) != 2:
+        raise MemoryConflictResolutionError("conflict claim IDs must be distinct.")
+    if set(ids) != set(expected_claim_ids):
         raise MemoryConflictResolutionError("conflict changed since it was reviewed.")
     if decision == "select_claim":
         if selected_claim_id not in ids:
@@ -66,6 +69,14 @@ def build_resolution_record(
     timestamp = resolved_at or datetime.now(timezone.utc).isoformat()
     if not isinstance(timestamp, str) or not timestamp.strip() or len(timestamp) > 64:
         raise MemoryConflictResolutionError("resolved_at is invalid.")
+    try:
+        parsed_timestamp = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+        if parsed_timestamp.tzinfo is None or parsed_timestamp.utcoffset() is None:
+            raise ValueError("timestamp must include a timezone")
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise MemoryConflictResolutionError(
+            "resolved_at must be a timezone-aware ISO-8601 timestamp."
+        ) from exc
 
     canonical_pair = json.dumps(
         {"subject": subject, "predicate": predicate, "claim_ids": sorted(ids)},
