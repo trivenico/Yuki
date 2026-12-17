@@ -57,6 +57,17 @@ verified host authorization and consent lifecycle is integrated. Interactive
 terminal confirmation is an additional user interaction, not a substitute for
 central authorization.
 
+The authorization policy and grant service depend on the `CloudConsentStore`
+contract, not directly on SQLite. `SQLiteCloudConsentStore` is the current
+single-host reference implementation and provides atomic single-use consumption
+across processes sharing its database file. It is not a distributed-consensus
+store and must not be shared across independent hosts over a network filesystem.
+A multi-worker OCI deployment must supply a strongly consistent transactional
+backend (for example, a PostgreSQL implementation with conditional state
+transitions) and test concurrent consume/revoke behavior across workers before
+enabling cloud routing. No PostgreSQL backend is implemented or enabled by this
+PR.
+
 ## Limits
 
 This module does not inspect prompt contents, authenticate a consent event,
