@@ -74,3 +74,8 @@ by stable claim ID before pairs are generated. Reordering the same input claim
 set therefore produces the same pair orientation and result ordering. This is
 for reproducible review and testing only; it does not rank claims by authority
 or truth.
+
+
+### Erasure preflight atomicity
+
+Owner-memory erasure validates the complete namespace before revoking consent or deleting the encryption key. If an unknown, unsafe, or unmanaged file is present, the operation fails without changing consent, keyring state, or files. After a successful preflight, consent is revoked before key destruction and file unlinking. This ordering avoids a partial consent mutation on a rejected preflight; it does not make the multi-system erasure transaction atomic, so retries and durable coordinator evidence remain required.
