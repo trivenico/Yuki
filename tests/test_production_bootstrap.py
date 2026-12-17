@@ -45,7 +45,15 @@ class ProductionBootstrapTests(unittest.TestCase):
             )
             self.assertEqual(context.require_actor("owner").kind, "human")
             self.assertEqual(context.require_worker("worker").kind, "workload")
+            decision = context.authorization_gateway.require(AuthorizationRequest(
+                principal=context.require_actor("owner"),
+                action="conversation.read",
+                resource="conversation:owner:1",
+                expected_policy_revision="policy-v1",
+            ))
+            self.assertTrue(decision.allowed)
             self.assertTrue(context.authorization_gateway.audit_writer.verify_chain())
+            self.assertEqual(context.authorization_gateway.audit_writer.checkpoint().event_id, 1)
 
     def test_rejects_relative_audit_path_before_creating_context(self):
         with self.assertRaisesRegex(ValueError, "must_be_absolute"):
