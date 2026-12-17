@@ -183,6 +183,44 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(result.task_id, task_id)
         self.assertEqual(result.state, "succeeded")
 
+    def test_stuck_heartbeat_never_races_terminal_failure_write(self):
+        import time
+        task_id = self.create_task()
+        renewal_started = Event()
+        release_renewal = Event()
+        original_renew = self.runtime.renew_lease
+
+        def blocked_renew(*args, **kwargs):
+            renewal_started.set()
+            if not release_renewal.wait(timeout=5):
+                raise TimeoutError("test renewal timeout")
+            return original_renew(*args, **kwargs)
+
+        self.runtime.renew_lease = blocked_renew
+        worker = self.worker(
+            {"code-review": lambda _: (renewal_started.wait(timeout=3), "finished")[1]},
+            lease_seconds=5, heartbeat_interval_seconds=0.05,
+        )
+        outcome = {}
+
+        def run():
+            try:
+                outcome["result"] = worker.run_once()
+            except Exception as exc:
+                outcome["error"] = exc
+
+        thread = Thread(target=run)
+        thread.start()
+        thread.join(timeout=4)
+        self.assertFalse(thread.is_alive(), "worker did not return after heartbeat shutdown timeout")
+        self.assertIsInstance(outcome.get("error"), RuntimeError)
+        self.assertIn("left to lease expiry", str(outcome["error"]))
+        # The in-flight heartbeat was deliberately held beyond both bounded joins;
+        # no competing terminal write may mark the task failed.
+        self.assertEqual(self.store.get(task_id).state, "running")
+        release_renewal.set()
+        time.sleep(0.05)
+
     def test_cancellation_during_handler_prevents_late_completion(self):
         task_id = self.create_task()
         started = Event()
