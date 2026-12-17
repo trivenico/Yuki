@@ -510,6 +510,13 @@ class SpecialistTaskWorker:
         except Exception:
             heartbeat_stop.set()
             heartbeat.join(timeout=max(1.0, self.heartbeat_interval_seconds + 1.0))
+            # Never race a still-running renewal against terminal failure. If the
+            # heartbeat call is stuck in storage/credential I/O, leave the lease
+            # to expire rather than writing with a version that may immediately
+            # become stale. The daemon heartbeat observes the stop event once its
+            # in-flight call returns.
+            if heartbeat.is_alive():
+                raise RuntimeError("worker lease heartbeat did not stop; task left to lease expiry.")
             # Redact provider/handler details; never persist secrets or prompt contents
             # from exception messages into task error state.
             current = self.runtime.store.get(claimed.run_id)
