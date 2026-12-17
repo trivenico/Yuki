@@ -1,0 +1,59 @@
+"""Trusted composition adapters for concrete Yuki storage-owning services.
+
+These helpers register existing services; they do not construct databases,
+change ownership, or bypass the service's authorization and lifecycle APIs.
+"""
+from __future__ import annotations
+
+from automation.task_runtime import TaskRuntime
+from automation.workflow_store import WorkflowRunStore
+from core.storage_routing import (
+    DataLocality,
+    StorageDomain,
+    StorageOperation,
+    StorageRegistration,
+    StorageRegistry,
+)
+
+
+def register_task_runtime_storage(
+    registry: StorageRegistry,
+    task_runtime: TaskRuntime,
+    *,
+    route_id: str = "task-runtime",
+    approved: bool = False,
+    healthy: bool = False,
+) -> StorageRegistration:
+    """Register the real task facade backed by its durable SQLite journal.
+
+    The route returns the TaskRuntime facade, never its raw SQLite store. Every
+    operation must still pass through TaskRuntime's actor authorization,
+    owner-scoped lookups, lease checks and state-transition rules.
+
+    Approval and health default to false. Trusted composition must set them
+    explicitly after policy review and an actual storage health check.
+    """
+    if not isinstance(registry, StorageRegistry):
+        raise TypeError("registry must be a StorageRegistry")
+    if not isinstance(task_runtime, TaskRuntime):
+        raise TypeError("task_runtime must be a TaskRuntime")
+    if not isinstance(task_runtime.store, WorkflowRunStore):
+        raise TypeError("task_runtime must own a WorkflowRunStore")
+    if not isinstance(route_id, str) or not route_id.strip() or route_id != route_id.strip() or len(route_id) > 128:
+        raise ValueError("invalid_storage_route_id")
+    if type(approved) is not bool or type(healthy) is not bool:
+        raise ValueError("storage_approval_and_health_must_be_boolean")
+
+    registration = StorageRegistration(
+        route_id=route_id,
+        domain=StorageDomain.TASK_LIFECYCLE,
+        service="task_runtime",
+        backend="sqlite",
+        locality=DataLocality.LOCAL,
+        repository=task_runtime,
+        capabilities=frozenset({StorageOperation.READ, StorageOperation.WRITE}),
+        approved=approved,
+        healthy=healthy,
+    )
+    registry.register(registration)
+    return registration
