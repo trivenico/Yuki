@@ -455,3 +455,19 @@ def test_consent_transition_and_audit_event_commit_together(coordinator):
     verification = coordinator.verify_owner_audit_chain(owner)
     assert verification["valid"] is True
     assert verification["verified_events"] == 1
+
+
+
+def test_owner_audit_chain_detects_tail_truncation(coordinator):
+    owner = _owner()
+    coordinator.append_owner_audit_event(owner, "memory.read", payload_digest="d" * 64)
+    coordinator.append_owner_audit_event(owner, "memory.write", payload_digest="e" * 64)
+    with coordinator._pool.connection() as conn:
+        with conn.transaction():
+            conn.execute(
+                "DELETE FROM yuki_owner_audit_events WHERE owner_id = %s AND sequence = 2",
+                (owner,),
+            )
+    result = coordinator.verify_owner_audit_chain(owner)
+    assert result["valid"] is False
+    assert result["reason"] == "head_mismatch"
