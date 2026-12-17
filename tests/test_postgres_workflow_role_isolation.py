@@ -241,5 +241,32 @@ class PostgresWorkflowRoleIsolationTests(unittest.TestCase):
             ).fetchone()[0])
 
 
+    def test_login_role_has_no_escalation_attributes_or_memberships(self):
+        with psycopg.connect(self.admin_url) as conn:
+            attributes = conn.execute(
+                "SELECT rolsuper, rolcreatedb, rolcreaterole, rolreplication, "
+                "rolbypassrls, rolinherit, rolcanlogin "
+                "FROM pg_roles WHERE rolname=%s",
+                (self.role,),
+            ).fetchone()
+            self.assertEqual(
+                attributes,
+                (False, False, False, False, False, False, True),
+            )
+            memberships = conn.execute(
+                "SELECT parent.rolname FROM pg_auth_members membership "
+                "JOIN pg_roles parent ON parent.oid=membership.roleid "
+                "JOIN pg_roles member ON member.oid=membership.member "
+                "WHERE member.rolname=%s",
+                (self.role,),
+            ).fetchall()
+            self.assertEqual(memberships, [])
+            self.assertFalse(conn.execute(
+                "SELECT has_schema_privilege(%s,'public','CREATE')",
+                (self.role,),
+            ).fetchone()[0])
+
+
+
 if __name__ == "__main__":
     unittest.main()
