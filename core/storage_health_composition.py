@@ -1,4 +1,4 @@
-"""Trusted health composition for the configured conversation repository."""
+"""Trusted health composition for required strict-API repositories."""
 from __future__ import annotations
 
 from typing import Any
@@ -7,6 +7,7 @@ from core.storage_health import (
     StorageHealthController,
     postgres_conversation_store_probe,
     sqlite_conversation_store_probe,
+    sqlite_auth_service_probe,
 )
 from core.storage_health_supervisor import StorageHealthSupervisor
 from core.storage_routing import (
@@ -19,7 +20,7 @@ from core.storage_routing import (
 
 
 def build_conversation_storage_health_supervisor(
-    store: Any, *, interval_seconds: float = 30.0,
+    store: Any, auth_service: Any, *, interval_seconds: float = 30.0,
 ) -> StorageHealthSupervisor:
     """Compose a read-only health monitor around the application's real store.
 
@@ -28,6 +29,10 @@ def build_conversation_storage_health_supervisor(
     it does not redirect requests or grant a new data-access capability.
     """
     from core.conversation_store import ConversationStore
+    from core.auth import BuiltInAuthService
+
+    if not isinstance(auth_service, BuiltInAuthService):
+        raise TypeError("unsupported_auth_service_for_health_monitor")
 
     if type(store) is ConversationStore:
         backend = "sqlite"
@@ -59,9 +64,24 @@ def build_conversation_storage_health_supervisor(
         approved=False,
         healthy=False,
     ))
+    auth_probe = sqlite_auth_service_probe(auth_service)
+    registry.register(StorageRegistration(
+        route_id="authentication-primary-health",
+        domain=StorageDomain.AUTHENTICATION,
+        service="authentication_service",
+        backend="sqlite",
+        locality=DataLocality.LOCAL,
+        repository=auth_service,
+        capabilities=frozenset({StorageOperation.READ}),
+        approved=False,
+        healthy=False,
+    ))
     controller = StorageHealthController(registry)
     return StorageHealthSupervisor(
         controller,
-        {"conversation-primary-health": probe},
+        {
+            "conversation-primary-health": probe,
+            "authentication-primary-health": auth_probe,
+        },
         interval_seconds=interval_seconds,
     )
