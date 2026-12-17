@@ -419,7 +419,6 @@ class ErasureArtifactRegistry:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
-                self._ensure_categories_open(db, owner, request, {prior["category"]})
                 row = db.execute(
                     "SELECT state,legal_hold_ref FROM erasure_artifacts WHERE owner_id=? AND request_id=? "
                     "AND destination_id=? AND artifact_digest=?",
@@ -427,6 +426,10 @@ class ErasureArtifactRegistry:
                 ).fetchone()
                 if row is None:
                     raise ErasureArtifactError("artifact_not_in_owner_inventory")
+                if row["state"] == "deleted":
+                    db.commit()
+                    return {"state": "deleted", "idempotent_replay": True}
+                self._ensure_categories_open(db, owner, request, {prior["category"]})
                 if row["legal_hold_ref"]:
                     hold = db.execute(
                         "SELECT retention_until FROM erasure_artifacts WHERE owner_id=? AND request_id=? "
