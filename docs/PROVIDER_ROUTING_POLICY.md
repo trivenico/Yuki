@@ -68,3 +68,8 @@ probe providers, or enforce OS/network boundaries. The host-supplied policy
 must perform consent and identity validation. This PR does not claim that a
 production cloud-consent UI, expiry/revocation store, or OCI identity bootstrap
 has been deployed.
+
+
+### One-shot consent and replay control
+
+The host policy's consent lookup must be an atomic consume/reserve operation, not a read-only `consent exists` check. The opaque `approval_id` must identify a single-use consent grant. Before returning an allow, the policy must atomically transition that grant from active to consumed/reserved for this exact request binding (principal, task, public classification, prompt digest and provider destination digest), and reject expired, revoked, previously consumed, mismatched or concurrently claimed grants. The reservation must be durable and replay-resistant across processes and restarts. If the subsequent mandatory authorization audit fails, cloud dispatch remains denied; burning the one-shot grant in that case is acceptable and safer than making it reusable. The host must define a bounded reservation expiry and an audited recovery path for abandoned reservations. A boolean consent flag or a reusable opaque ID is insufficient. This PR defines the enforcement seam but does not include that durable consent store or implement atomic consumption; until the host policy does so, cloud routing must remain disabled in production composition.
