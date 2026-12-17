@@ -90,8 +90,9 @@ inject the supervisor; this reporting change does not fabricate that wiring.
 ## Actual conversation-store composition
 
 `build_conversation_storage_health_supervisor` receives the repository instance
-owned by `ConversationApplicationRuntime`; it does not reconstruct a store from
-configuration or create a parallel connection pool. SQLite uses the concrete
+owned by `ConversationApplicationRuntime` and the actual `BuiltInAuthService`
+owned by the API runtime; it does not reconstruct stores from configuration or
+create parallel connection pools. SQLite uses the concrete
 store's existing connection path for `SELECT 1`. PostgreSQL uses the concrete
 store's existing pool for `SELECT 1`, bounded by that pool's configured
 acquisition timeout. Unknown store implementations fail composition rather
