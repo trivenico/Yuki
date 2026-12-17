@@ -85,29 +85,29 @@ class ConversationRuntime:
                 and scope.get("method") == "GET"
                 and scope.get("path") == "/health/ready"
             ):
+                checks = {}
                 try:
                     self.production_security.verify_audit_integrity()
-                    checks = {"authorization_audit": "ok"}
-                    if self.storage_health_supervisor is None:
-                        checks["storage_routes"] = "not_configured"
-                    else:
+                    checks["authorization_audit"] = "ok"
+                except Exception:
+                    checks["authorization_audit"] = "failed"
+                if self.storage_health_supervisor is None:
+                    checks["storage_routes"] = "not_configured"
+                else:
+                    try:
                         storage_results = self.storage_health_supervisor.snapshot()
                         storage_ok = bool(storage_results) and all(
                             result.healthy is True for result in storage_results
                         )
                         checks["storage_routes"] = "ok" if storage_ok else "failed"
-                    ready = all(value == "ok" for value in checks.values())
-                    status = 200 if ready else 503
-                    payload = {
-                        "status": "ready" if ready else "not_ready",
-                        "checks": checks,
-                    }
-                except Exception:
-                    status = 503
-                    payload = {
-                        "status": "not_ready",
-                        "checks": {"authorization_audit": "failed"},
-                    }
+                    except Exception:
+                        checks["storage_routes"] = "failed"
+                ready = all(value == "ok" for value in checks.values())
+                status = 200 if ready else 503
+                payload = {
+                    "status": "ready" if ready else "not_ready",
+                    "checks": checks,
+                }
                 body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
                 await send({
                     "type": "http.response.start",
