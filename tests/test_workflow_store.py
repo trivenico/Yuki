@@ -1,3 +1,4 @@
+import multiprocessing
 import tempfile
 import threading
 import unittest
@@ -7,6 +8,22 @@ from pathlib import Path
 from automation.workflow_store import (
     WorkflowConflict, WorkflowRunStore, WorkflowTransitionError,
 )
+
+
+
+def _claim_from_separate_process(database_path, worker_id, barrier, results):
+    """Open an independent SQLite connection in a child process and race a claim."""
+    try:
+        store = WorkflowRunStore(database_path)
+        barrier.wait(timeout=10)
+        claim = store.claim_next(worker_id=worker_id)
+        results.put((worker_id, None if claim is None else {
+            "run_id": claim.run_id,
+            "state": claim.state,
+            "attempts": claim.attempts,
+        }))
+    except Exception as exc:
+        results.put((worker_id, "ERROR:" + type(exc).__name__))
 
 
 class WorkflowRunStoreTests(unittest.TestCase):
@@ -77,6 +94,50 @@ class WorkflowRunStoreTests(unittest.TestCase):
         self.assertEqual(winners[0].run_id, queued.run_id)
         self.assertEqual(winners[0].state, "running")
         self.assertEqual(winners[0].attempts, 1)
+
+
+    def test_claim_next_is_atomic_across_processes(self):
+        queued = self.create(key="multi-process-single-claim")
+        self.store.approve(
+            queued.run_id, actor_id="reviewer-1", session_id="session-1",
+            expected_version=queued.version,
+        )
+        context = multiprocessing.get_context("spawn")
+        barrier = context.Barrier(6)
+        results = context.Queue()
+        database_path = str(Path(self.tmp.name) / "workflows.sqlite3")
+        processes = [
+            context.Process(
+                target=_claim_from_separate_process,
+                args=(database_path, f"process-worker-{index}", barrier, results),
+            )
+            for index in range(6)
+        ]
+        for process in processes:
+            process.start()
+        for process in processes:
+            process.join(timeout=20)
+        try:
+            self.assertTrue(all(not process.is_alive() for process in processes))
+            self.assertEqual([process.exitcode for process in processes], [0] * len(processes))
+            outcomes = [results.get(timeout=3) for _ in processes]
+            self.assertFalse(
+                [outcome for _, outcome in outcomes
+                 if isinstance(outcome, str) and outcome.startswith("ERROR:")],
+                outcomes,
+            )
+            winners = [(worker, outcome) for worker, outcome in outcomes if outcome is not None]
+            self.assertEqual(len(winners), 1, outcomes)
+            self.assertEqual(winners[0][1]["run_id"], queued.run_id)
+            self.assertEqual(winners[0][1]["state"], "running")
+            self.assertEqual(winners[0][1]["attempts"], 1)
+        finally:
+            for process in processes:
+                if process.is_alive():
+                    process.terminate()
+                    process.join(timeout=3)
+            results.close()
+            results.join_thread()
 
     def test_lease_renewal_is_owner_and_version_bound(self):
         queued = self.create(key="renew")
