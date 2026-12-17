@@ -141,6 +141,15 @@ class OwnerMemoryContextTests(unittest.TestCase):
             self.assertEqual(entries[0]["id"], exact["id"])
             self.assertIn(broad["id"], [entry["id"] for entry in entries])
 
+    def test_memory_retrieval_uses_repeated_term_frequency(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MemoryStore(Path(directory) / "memory.json")
+            weak = store.add("Python deployment notes")
+            strong = store.add("Python Python Python deployment")
+            entries = store.context_entries(query="Python deployment", limit=10)
+            self.assertEqual(entries[0]["id"], strong["id"])
+            self.assertIn(weak["id"], [entry["id"] for entry in entries])
+
     def test_memory_retrieval_returns_no_unrelated_keyword_match(self):
         with tempfile.TemporaryDirectory() as directory:
             store = MemoryStore(Path(directory) / "memory.json")
