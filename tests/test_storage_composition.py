@@ -218,3 +218,57 @@ def test_conversation_adapter_does_not_claim_delete(tmp_path):
 def test_conversation_adapter_rejects_unknown_store_implementation():
     with pytest.raises(TypeError, match="ConversationStore"):
         register_conversation_storage(StorageRegistry(), object())
+
+
+from knowledge.sqlite_generation_repository import KnowledgeGenerationRepository
+from core.storage_composition import register_knowledge_storage
+
+
+def test_knowledge_adapter_registers_authorized_repository_facade():
+    # Avoid opening a DB; the adapter accepts only the concrete trusted service.
+    repository = object.__new__(KnowledgeGenerationRepository)
+    registry = StorageRegistry()
+    registration = register_knowledge_storage(
+        registry, repository, approved=True, healthy=True,
+    )
+    resolved = StorageRouter(registry).route(StorageRequest(
+        StorageDomain.KNOWLEDGE,
+        DataClassification.LOCAL_ONLY,
+        StorageOperation.SEARCH,
+        owner_id="owner-1",
+    ))
+    assert registration.repository is repository
+    assert resolved.repository is repository
+    assert resolved.backend == "sqlite"
+    assert resolved.locality is DataLocality.LOCAL
+
+
+def test_knowledge_adapter_defaults_to_denied():
+    repository = object.__new__(KnowledgeGenerationRepository)
+    registry = StorageRegistry()
+    register_knowledge_storage(registry, repository)
+    with pytest.raises(StorageRouteUnavailable, match="not_approved"):
+        StorageRouter(registry).route(StorageRequest(
+            StorageDomain.KNOWLEDGE,
+            DataClassification.LOCAL_ONLY,
+            StorageOperation.READ,
+            owner_id="owner-1",
+        ))
+
+
+def test_knowledge_adapter_does_not_claim_delete():
+    repository = object.__new__(KnowledgeGenerationRepository)
+    registry = StorageRegistry()
+    register_knowledge_storage(registry, repository, approved=True, healthy=True)
+    with pytest.raises(StorageRouteUnavailable, match="lacks_requested_capability"):
+        StorageRouter(registry).route(StorageRequest(
+            StorageDomain.KNOWLEDGE,
+            DataClassification.LOCAL_ONLY,
+            StorageOperation.DELETE,
+            owner_id="owner-1",
+        ))
+
+
+def test_knowledge_adapter_rejects_unknown_repository():
+    with pytest.raises(TypeError, match="KnowledgeGenerationRepository"):
+        register_knowledge_storage(StorageRegistry(), object())
