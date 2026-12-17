@@ -945,59 +945,90 @@ class AccountErasureCoordinator:
                 "status": "completed", "evidence_ref": stage["evidence_ref"],
                 "idempotent_replay": True, "artifact_summary": replay_summary,
             }
-        # Freeze this category set in the same registry transaction that
-        # verifies its inventory. Late exports, replicas or log writes must not
-        # appear after a deletion stage has been marked complete.
-        try:
-            self.artifact_registry.seal_categories(
-                owner_id=owner_id, request_id=request_id, categories=categories,
-            )
-        except Exception:
-            summary = self.artifact_registry.summary(
-                owner_id=owner_id, request_id=request_id, categories=categories,
-            )
-            if not summary["verified"]:
-                return {
-                    "request_id": request_id, "stage_name": stage_name,
-                    "status": "pending", "reason_code": "derived_artifact_inventory_or_deletion_pending",
-                    "inventory_complete": summary["inventory_complete"],
-                    "destinations_incomplete": summary["destinations_incomplete"],
-                    "missing_categories": summary["missing_categories"],
-                    "required_pending": summary["required_pending"],
-                    "expired_holds": summary["expired_holds"],
-                }
-            raise
-        summary = self.artifact_registry.summary(
-            owner_id=owner_id, request_id=request_id, categories=categories,
-        )
-        if not summary["verified"]:
-            return {
-                "request_id": request_id, "stage_name": stage_name,
-                "status": "pending", "reason_code": "derived_artifact_inventory_or_deletion_pending",
-                "inventory_complete": summary["inventory_complete"],
-                "destinations_incomplete": summary["destinations_incomplete"],
-                "required_pending": summary["required_pending"],
-                "expired_holds": summary["expired_holds"],
-            }
+
+        # Claim first: the ledger atomically enforces all prerequisite stages.
+        # Never seal a category inventory for a stage that is not yet eligible.
         claim = self.ledger.claim_stage(
             owner_id=owner_id, request_id=request_id,
             stage_name=stage_name, worker_id=self.worker_id,
         )
-        import hashlib
-        evidence_ref = "derived-erasure:" + hashlib.sha256(
-            (owner_id + ":" + request_id + ":" + stage_name).encode("utf-8")
-        ).hexdigest()
-        completed = self.ledger.complete_stage(
-            owner_id=owner_id, request_id=request_id, stage_name=stage_name,
-            worker_id=self.worker_id, lease_token=claim["lease_token"],
-            adapter_version=adapter_version, evidence_ref=evidence_ref,
-        )
-        return {
-            "request_id": request_id, "stage_name": stage_name,
-            "status": "completed", "request_status": completed["request_status"],
-            "evidence_ref": evidence_ref, "idempotent_replay": False,
-            "artifact_summary": summary,
-        }
+        try:
+            # Freeze this category set only after the ordered stage claim.
+            # The registry verifies the inventory and writer fences in its
+            # transaction, preventing late artifacts from appearing afterward.
+            try:
+                self.artifact_registry.seal_categories(
+                    owner_id=owner_id, request_id=request_id, categories=categories,
+                )
+            except Exception:
+                summary = self.artifact_registry.summary(
+                    owner_id=owner_id, request_id=request_id, categories=categories,
+                )
+                if not summary["verified"]:
+                    self.ledger.fail_stage(
+                        owner_id=owner_id, request_id=request_id, stage_name=stage_name,
+                        worker_id=self.worker_id, lease_token=claim["lease_token"],
+                        reason_code="derived_artifact_inventory_or_deletion_pending",
+                    )
+                    return {
+                        "request_id": request_id, "stage_name": stage_name,
+                        "status": "pending",
+                        "reason_code": "derived_artifact_inventory_or_deletion_pending",
+                        "inventory_complete": summary["inventory_complete"],
+                        "destinations_incomplete": summary["destinations_incomplete"],
+                        "missing_categories": summary["missing_categories"],
+                        "required_pending": summary["required_pending"],
+                        "expired_holds": summary["expired_holds"],
+                    }
+                raise
+
+            summary = self.artifact_registry.summary(
+                owner_id=owner_id, request_id=request_id, categories=categories,
+            )
+            if not summary["verified"]:
+                self.ledger.fail_stage(
+                    owner_id=owner_id, request_id=request_id, stage_name=stage_name,
+                    worker_id=self.worker_id, lease_token=claim["lease_token"],
+                    reason_code="derived_artifact_verification_changed",
+                    blocked=True,
+                )
+                return {
+                    "request_id": request_id, "stage_name": stage_name,
+                    "status": "blocked",
+                    "reason_code": "derived_artifact_verification_changed",
+                    "inventory_complete": summary["inventory_complete"],
+                    "destinations_incomplete": summary["destinations_incomplete"],
+                    "required_pending": summary["required_pending"],
+                    "expired_holds": summary["expired_holds"],
+                }
+
+            import hashlib
+            evidence_ref = "derived-erasure:" + hashlib.sha256(
+                (owner_id + ":" + request_id + ":" + stage_name).encode("utf-8")
+            ).hexdigest()
+            completed = self.ledger.complete_stage(
+                owner_id=owner_id, request_id=request_id, stage_name=stage_name,
+                worker_id=self.worker_id, lease_token=claim["lease_token"],
+                adapter_version=adapter_version, evidence_ref=evidence_ref,
+            )
+            return {
+                "request_id": request_id, "stage_name": stage_name,
+                "status": "completed", "request_status": completed["request_status"],
+                "evidence_ref": evidence_ref, "idempotent_replay": False,
+                "artifact_summary": summary,
+            }
+        except Exception:
+            # Release only this worker's current lease. Preserve the original
+            # failure if ledger cleanup itself is unavailable.
+            try:
+                self.ledger.fail_stage(
+                    owner_id=owner_id, request_id=request_id, stage_name=stage_name,
+                    worker_id=self.worker_id, lease_token=claim["lease_token"],
+                    reason_code="derived_artifact_erasure_adapter_error",
+                )
+            except Exception:
+                pass
+            raise
 
     def run_exports_stage(self, *, owner_id: str, request_id: str) -> dict:
         return self._run_artifact_inventory_stage(
