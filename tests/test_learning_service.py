@@ -24,6 +24,13 @@ class OwnerLearningServiceTests(unittest.TestCase):
             )
         self.assertFalse(self.service.record_task_outcome("alice", "success"))
 
+    def test_owner_identifiers_are_canonicalized_before_storage_access(self):
+        self.service.set_consent(
+            " alice ", local_learning=True, model_training=False, confirm=True,
+        )
+        self.assertTrue(self.service.record_task_outcome("alice", "success"))
+        self.assertEqual(self.service.summary(" alice ")["total"], 1)
+
     def test_owner_isolation_and_explicit_dual_consent(self):
         self.service.set_consent(
             "alice", local_learning=True, model_training=False, confirm=True,
