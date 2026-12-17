@@ -38,3 +38,21 @@ must be bounded strings; optional confidence must be a finite number in the
 inclusive range 0–1. Confidence is metadata only and never selects a winning
 claim. These checks protect the detector primitive; callers must still bound
 and authorize upstream claim extraction and persistence.
+
+
+## Owner-confirmed conflict decisions
+
+`core.memory_conflict_resolution.build_resolution_record` validates an
+explicit owner decision against the exact two claim IDs previously reviewed.
+Supported decisions are `select_claim`, `acknowledge_both`, and `defer`.
+Selection records the owner's choice; it is not a machine determination of
+truth. Every record retains both original claim IDs, a stable digest of the
+reviewed pair, the owner's reason, and a timestamp. A stale pair is rejected.
+The builder never changes or deletes source claims.
+
+This is a decision-record contract, not yet a durable ledger or UI/API
+workflow. Production integration must persist records inside the authenticated
+owner's encrypted memory boundary, append rather than overwrite, serialize
+concurrent decisions with a version/CAS check, and verify ownership on every
+read/write. Until that adapter exists, these records must not be treated as
+persisted resolutions or used to suppress retrieval.
