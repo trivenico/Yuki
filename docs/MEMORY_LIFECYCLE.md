@@ -364,3 +364,15 @@ repeats its own TTL validation at the persistence boundary. This is input
 hardening only: it does not replace database statement/network timeouts,
 worker cancellation, lease renewal monitoring, or PostgreSQL crash-recovery
 tests.
+
+### PostgreSQL process-boundary validation
+
+The opt-in coordinator integration suite includes independent-process contention
+for the per-owner advisory transition lock, process-termination lock release,
+and expiry of owner-operation and model-context leases. Run it only against a
+disposable PostgreSQL database by setting `YUKI_TEST_POSTGRES_URL`. The suite
+creates unique owner IDs and intentionally retains their coordinator
+tombstones. A skipped suite is not evidence of PostgreSQL correctness; CI must
+provide an isolated disposable database before these checks can be a release
+gate. These tests do not yet simulate arbitrary network partitions or validate
+the behavior of every managed PostgreSQL provider's failover mode.
