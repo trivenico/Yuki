@@ -424,5 +424,41 @@ class OwnerMemoryOperationFenceTests(unittest.TestCase):
         self.assertFalse(coordinator.reopened)
 
 
+    def test_postgres_style_atomic_transition_persists_and_reopens_together(self):
+        class AtomicCoordinator(FakeCoordinator):
+            def __init__(self):
+                super().__init__()
+                self.committed = None
+            @contextmanager
+            def context_transition_lock(self, owner):
+                yield
+            def begin_context_drain(self, owner):
+                self.events.append(("drain", owner))
+                return {"owner_id": owner, "generation": 21, "status": "draining"}
+            def wait_for_context_drain(self, drain, *, timeout_seconds):
+                self.events.append(("wait", drain["generation"]))
+            def commit_memory_context_transition(self, drain, enabled):
+                self.events.append(("atomic_commit", drain["generation"], enabled))
+                self.committed = enabled
+
+        class NoWriteConsent:
+            def is_enabled(self, owner):
+                return False
+            def set_enabled(self, owner, enabled):
+                raise AssertionError("atomic coordinator path must not write legacy consent")
+
+        coordinator = AtomicCoordinator()
+        with tempfile.TemporaryDirectory() as directory:
+            service = OwnerMemoryService(
+                Path(directory) / "owners", NoWriteConsent(),
+                operation_coordinator=coordinator,
+            )
+            result = service.set_enabled(SimpleNamespace(user_id="owner-1"), True)
+        self.assertEqual(result, {"enabled": True})
+        self.assertTrue(coordinator.committed)
+        self.assertEqual([event[0] for event in coordinator.events],
+                         ["drain", "wait", "atomic_commit"])
+
+
 if __name__ == "__main__":
     unittest.main()
