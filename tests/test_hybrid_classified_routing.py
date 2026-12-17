@@ -1,8 +1,11 @@
 import hashlib
+import tempfile
 import unittest
+from pathlib import Path
 
 from core.authorization import AuthorizationDecision, Principal
 from core.authorization_gateway import AuthorizationGateway
+from core.cloud_consent_store import CloudConsentAuthorizationPolicy, SQLiteCloudConsentStore
 from providers.hybrid import HybridProvider
 
 
@@ -80,6 +83,41 @@ class HybridClassifiedRoutingTests(unittest.TestCase):
         )
         self.assertEqual(len(self.audit_events), 1)
         self.assertIs(self.audit_events[0][0], request)
+
+
+    def test_real_single_use_consent_store_guards_actual_cloud_dispatch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = SQLiteCloudConsentStore(str(Path(directory) / "consent.sqlite3"))
+            prompt = "hello"
+            destination = hashlib.sha256(
+                HybridProvider._cloud_provider_identity(self.cloud).encode("utf-8")
+            ).hexdigest()
+            token = store.issue(
+                owner_id="owner-1", task_id="summarize", classification="public",
+                prompt_digest=hashlib.sha256(prompt.encode("utf-8")).hexdigest(),
+                destination_digest=destination, ttl_seconds=120,
+            )
+            policy = CloudConsentAuthorizationPolicy(self.policy, store)
+            gateway = AuthorizationGateway(
+                policy, audit=lambda request, decision: self.audit_events.append((request, decision))
+            )
+            provider = HybridProvider(
+                self.local, self.cloud, cloud_tasks=["summarize"],
+                cloud_authorization_gateway=gateway, cloud_principal=self.principal,
+                cloud_policy_revision="policy-v1",
+            )
+            self.assertEqual(provider.generate_classified(
+                "summarize", prompt, data_classification="public",
+                cloud_consent=True, cloud_consent_id=token,
+            ), "cloud:hello")
+            with self.assertRaisesRegex(PermissionError, "trusted_cloud_authorization_denied"):
+                provider.generate_classified(
+                    "summarize", prompt, data_classification="public",
+                    cloud_consent=True, cloud_consent_id=token,
+                )
+            self.assertEqual(self.cloud.calls, ["hello"])
+            self.assertEqual(len(self.audit_events), 2)
+            self.assertFalse(self.audit_events[1][1].allowed)
 
     def test_cloud_dispatch_requires_opaque_consent_reference(self):
         with self.assertRaisesRegex(PermissionError, "trusted_cloud_consent_reference_required"):
