@@ -11,8 +11,22 @@ from automation.specialist_catalog import specialist_catalog
 from automation.local_worker_runtime import (
     LOCAL_OPERATOR_ACTOR,
     WORKER_SERVICE_ACTOR,
-    build_local_worker_runtime,
+    build_local_worker_runtime as _build_local_worker_runtime,
 )
+
+
+def build_local_worker_runtime(workspace, provider=None, **kwargs):
+    """Test helper: compose a real governance registry unless one is supplied."""
+    if kwargs.get("activation_registry") is None:
+        if provider is None:
+            raise ValueError("test helper requires a provider for registry composition")
+        hosted = build_hosted_specialist_runtime(
+            workspace, SimpleNamespace(provider=provider),
+        )
+        kwargs["activation_registry"] = hosted.activation_registry
+        kwargs.setdefault("health_store", hosted.health_store)
+    return _build_local_worker_runtime(workspace, provider, **kwargs)
+
 
 
 class FakeProvider:
