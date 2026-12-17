@@ -82,6 +82,21 @@ class StorageHealthController:
             return tuple(self._results[key] for key in sorted(self._results))
 
 
+def sqlite_auth_service_probe(auth_service: object) -> Callable[[], bool]:
+    """Build a read-only SELECT 1 probe for the concrete authentication service."""
+    from core.auth import BuiltInAuthService
+
+    if not isinstance(auth_service, BuiltInAuthService):
+        raise TypeError("probe_requires_builtin_auth_service")
+
+    def probe() -> bool:
+        with auth_service._connect() as connection:
+            row = connection.execute("SELECT 1").fetchone()
+            return row is not None and row[0] == 1
+
+    return probe
+
+
 def sqlite_conversation_store_probe(store: object) -> Callable[[], bool]:
     """Build a read-only SELECT 1 probe for a concrete ConversationStore."""
     from core.conversation_store import ConversationStore
