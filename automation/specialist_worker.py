@@ -389,6 +389,7 @@ class SpecialistTaskWorker:
                 owner_id_provider=self.owner_id_provider,
                 lease_seconds=self.lease_seconds,
                 heartbeat_interval_seconds=self.heartbeat_interval_seconds,
+                workload_credential_provider=self.workload_credential_provider,
             )
             while permits.acquire(blocking=False):
                 result = worker.run_once(task_ids=task_ids)
