@@ -10,7 +10,7 @@ import hashlib
 import os
 import stat
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from companion.memory import MemoryContextAdapter, MemoryStore
 from companion.secure_memory import EncryptedMemoryStore, _SERVICE as _MEMORY_KEYRING_SERVICE
@@ -55,6 +55,7 @@ class OwnerMemoryService:
         self, root: str | Path, consent_store: Any, *,
         keyring_module: Any | None = None, aesgcm_class: Any | None = None,
         legacy_path: str | Path | None = None,
+        owner_fence_verifier: Callable[[str], bool] | None = None,
     ):
         if not all(callable(getattr(consent_store, name, None))
                    for name in ("is_enabled", "set_enabled")):
@@ -74,6 +75,8 @@ class OwnerMemoryService:
         self.legacy_path = Path(legacy_path).expanduser() if legacy_path is not None else None
         self._keyring_module = keyring_module
         self._aesgcm_class = aesgcm_class
+        # Trusted coordinator hook; absent means erasure is deliberately unavailable.
+        self._owner_fence_verifier = owner_fence_verifier
 
     @staticmethod
     def _validate_owner_id(owner_id: Any) -> str:
@@ -243,19 +246,28 @@ class OwnerMemoryService:
         return MemoryContextAdapter(store, enabled=enabled)
 
 
-    def delete_owner(self, owner_id: str, *, owner_fenced: bool) -> dict[str, int | bool]:
-        """Erase this owner's local memory after the caller has fenced all writers.
+    def delete_owner(self, owner_id: str) -> dict[str, int | bool]:
+        """Erase memory only after a trusted coordinator verifies the owner fence.
 
-        The caller must first prevent new owner work and drain active memory
-        operations. This primitive disables model-context consent, removes the
+        The injected verifier must confirm that new owner work is blocked and
+        active memory operations are drained. A caller-supplied boolean is not
+        accepted as proof. Without a verifier, erasure fails closed. This
+        primitive disables model-context consent, removes the
         per-owner OS keyring key (making surviving ciphertext undecryptable),
         then unlinks only the two known owner-namespace files. It deliberately
         does not touch the shared legacy file, other owners, backups, exports,
         logs, or other subsystems.
         """
         owner = self._validate_owner_id(owner_id)
-        if owner_fenced is not True:
-            raise PermissionError("owner_memory_erasure_requires_active_work_fence")
+        verifier = self._owner_fence_verifier
+        if not callable(verifier):
+            raise PermissionError("owner_memory_erasure_fence_verifier_unavailable")
+        try:
+            verified = verifier(owner)
+        except Exception as exc:
+            raise PermissionError("owner_memory_erasure_fence_verification_failed") from exc
+        if verified is not True:
+            raise PermissionError("owner_memory_erasure_requires_verified_active_work_fence")
 
         key = hashlib.sha256(owner.encode("utf-8")).hexdigest()
         namespace = self.root / key
