@@ -336,8 +336,9 @@ class PostgresCloudConsentStoreContractTests(unittest.TestCase):
         from core.cloud_consent_store import PostgresCloudConsentStore
 
         with self.assertRaisesRegex(ValueError, "initialize_schema_must_be_boolean"):
-            PostgresCloudConsentStore._validate_database_url(
-                "postgresql://localhost/yuki?sslmode=verify-full"
+            PostgresCloudConsentStore(
+                "postgresql://localhost/yuki?sslmode=verify-full",
+                initialize_schema=1,
             )
 
     def test_database_url_can_disable_tls_requirement_only_explicitly(self):
