@@ -6,7 +6,7 @@ from pathlib import Path
 
 from core.authorization import AuthorizationDecision, AuthorizationRequest, Principal
 from core.authorization_gateway import AuthorizationGateway
-from core.cloud_consent_store import CloudConsentAuthorizationPolicy, SQLiteCloudConsentStore
+from core.cloud_consent_store import CloudConsentAuthorizationPolicy, CloudConsentGrantService, SQLiteCloudConsentStore
 
 
 class SQLiteCloudConsentStoreTests(unittest.TestCase):
@@ -142,6 +142,75 @@ class SQLiteCloudConsentStoreTests(unittest.TestCase):
         self.assertFalse(policy.authorize(request).allowed)
         base.allowed = True
         self.assertTrue(policy.authorize(request).allowed)
+
+
+    def test_grant_service_requires_verified_explicit_owner_approval_and_audits(self):
+        events = []
+        service = CloudConsentGrantService(
+            self.store,
+            verify_owner_approval=lambda **kwargs: kwargs["approval_reference"] == "ui-approval-1",
+            audit=lambda event: events.append(event),
+        )
+        token = service.issue(
+            principal=Principal("owner-1", "human"),
+            task_id="summarize", classification="public",
+            prompt_digest=self.binding["prompt_digest"],
+            destination_digest=self.binding["destination_digest"],
+            approval_reference="ui-approval-1",
+        )
+        self.assertTrue(token)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["event"], "cloud_consent_grant_issue")
+        self.assertNotIn(token, str(events))
+
+    def test_grant_service_rejects_boolean_claim_without_verified_approval(self):
+        service = CloudConsentGrantService(
+            self.store, verify_owner_approval=lambda **kwargs: False,
+            audit=lambda event: None,
+        )
+        with self.assertRaisesRegex(PermissionError, "explicit_owner_approval_required"):
+            service.issue(
+                principal=Principal("owner-1", "human"),
+                task_id="summarize", classification="public",
+                prompt_digest=self.binding["prompt_digest"],
+                destination_digest=self.binding["destination_digest"],
+                approval_reference="unverified",
+            )
+
+    def test_grant_service_requires_human_principal_and_audit_before_issue(self):
+        service = CloudConsentGrantService(
+            self.store, verify_owner_approval=lambda **kwargs: True,
+            audit=lambda event: (_ for _ in ()).throw(RuntimeError("audit down")),
+        )
+        with self.assertRaisesRegex(PermissionError, "authenticated_human_owner_required"):
+            service.issue(
+                principal=Principal("worker-1", "workload"),
+                task_id="summarize", classification="public",
+                prompt_digest=self.binding["prompt_digest"],
+                destination_digest=self.binding["destination_digest"],
+                approval_reference="approval-1",
+            )
+        with self.assertRaisesRegex(PermissionError, "cloud_consent_audit_unavailable"):
+            service.issue(
+                principal=Principal("owner-1", "human"),
+                task_id="summarize", classification="public",
+                prompt_digest=self.binding["prompt_digest"],
+                destination_digest=self.binding["destination_digest"],
+                approval_reference="approval-1",
+            )
+
+    def test_grant_service_revoke_is_owner_scoped_and_audited(self):
+        events = []
+        service = CloudConsentGrantService(
+            self.store, verify_owner_approval=lambda **kwargs: True,
+            audit=lambda event: events.append(event),
+        )
+        token = self.issue()
+        self.assertFalse(service.revoke(
+            principal=Principal("other-owner", "human"), token=token))
+        self.assertTrue(service.revoke(
+            principal=Principal("owner-1", "human"), token=token))
+        self.assertEqual(events[-1]["event"], "cloud_consent_grant_revoke")
 
     def test_raw_owner_and_token_are_not_stored(self):
         token = self.issue()
