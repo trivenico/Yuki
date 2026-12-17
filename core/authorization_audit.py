@@ -39,10 +39,13 @@ class AuthorizationAuditAnchor(Protocol):
 
     Production implementations must provide linearizable monotonic publication:
     reject lower event IDs and conflicting hashes for an existing event ID,
-    treat an identical (event_id, event_hash) publication as idempotent, and
-    provide read-after-write visibility from latest(). The backing control plane
-    must be independently administered from the host and local audit database.
-    A Protocol/type check cannot prove these operational guarantees.
+    treat an identical (event_id, event_hash) publication as the same chain
+    head, refresh/return its service-assigned publication timestamp, and provide
+    read-after-write visibility from latest(). Callers compare event ID/hash for
+    chain identity; they must not assume the remote timestamp equals the local
+    request timestamp. The backing control plane must be independently
+    administered from the host and local audit database. A Protocol/type check
+    cannot prove these operational guarantees.
     """
 
     def publish(self, checkpoint: AuthorizationAuditCheckpoint) -> None: ...
