@@ -97,6 +97,8 @@ def detect_memory_conflicts(
 
     conflicts: list[dict[str, Any]] = []
     for key, grouped in buckets.items():
+        # Stable claim ordering makes pair orientation independent of ingestion order.
+        grouped.sort(key=lambda item: item["id"])
         for index, left in enumerate(grouped):
             for right in grouped[index + 1:]:
                 if left["normalized_value"] == right["normalized_value"]:
