@@ -8,14 +8,29 @@ from getpass import getpass
 from pathlib import Path
 from collections.abc import Callable, Sequence
 
-from core.config import load_config
-from core.local_cli_runtime import build_local_conversation_runtime
-from core.portable_paths import desktop_data_root
-from core.auth import BuiltInAuthService
-from ui.desktop.storage import prepare_private_desktop_root
-from core.readiness import build_readiness_report
-from providers.factory import create_provider
-from core.provider_setup import run_provider_setup
+def load_config(*args, **kwargs):
+    from core.config import load_config as implementation
+    return implementation(*args, **kwargs)
+
+
+def create_provider(*args, **kwargs):
+    from providers.factory import create_provider as implementation
+    return implementation(*args, **kwargs)
+
+
+def build_readiness_report(*args, **kwargs):
+    from core.readiness import build_readiness_report as implementation
+    return implementation(*args, **kwargs)
+
+
+def build_local_conversation_runtime(*args, **kwargs):
+    from core.local_cli_runtime import build_local_conversation_runtime as implementation
+    return implementation(*args, **kwargs)
+
+
+def run_provider_setup(*args, **kwargs):
+    from core.provider_setup import run_provider_setup as implementation
+    return implementation(*args, **kwargs)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -165,6 +180,10 @@ def run_cli(
 
     if args.command == "auth" and args.auth_command == "bootstrap-admin":
         try:
+            from core.portable_paths import desktop_data_root
+            from core.auth import BuiltInAuthService
+            from ui.desktop.storage import prepare_private_desktop_root
+
             root = prepare_private_desktop_root(desktop_data_root())
             auth_service = BuiltInAuthService(str(root / "auth.sqlite3"))
             username = input_fn("Choose Yuki owner username: ").strip()
