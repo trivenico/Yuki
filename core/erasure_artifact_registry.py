@@ -460,7 +460,7 @@ class ErasureArtifactRegistry:
     ) -> dict:
         owner = _identifier(owner_id, "owner_id")
         request = _identifier(request_id, "request_id")
-        selected = tuple(sorted(categories or CATEGORIES))
+        selected = tuple(sorted(CATEGORIES if categories is None else categories))
         if not selected or any(category not in CATEGORIES for category in selected):
             raise ErasureArtifactValidationError("categories_invalid")
         marks = ",".join("?" for _ in selected)
