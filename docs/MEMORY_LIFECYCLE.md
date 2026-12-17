@@ -79,3 +79,15 @@ or truth.
 ### Erasure preflight atomicity
 
 Owner-memory erasure validates the complete namespace before revoking consent or deleting the encryption key. If an unknown, unsafe, or unmanaged file is present, the operation fails without changing consent, keyring state, or files. After a successful preflight, consent is revoked before key destruction and file unlinking. This ordering avoids a partial consent mutation on a rejected preflight; it does not make the multi-system erasure transaction atomic, so retries and durable coordinator evidence remain required.
+
+
+### Erasure fence verification boundary
+
+`OwnerMemoryService.delete_owner` no longer accepts a caller-supplied boolean as
+proof that writers are fenced. It requires an injected trusted coordinator
+verifier bound to the service; the verifier must return the literal boolean
+`True` for the exact owner after blocking new work and draining active memory
+operations. Missing, false, or raising verifiers fail closed before consent,
+keyring, or file mutation. This is still an integration seam, not a distributed
+fence implementation: production must inject a coordinator whose fence is
+atomic with writer admission and whose evidence is durable and auditable.
