@@ -37,30 +37,33 @@ class StorageHealthController:
         with self._lock:
             if route_id in self._probes:
                 raise ValueError("storage_health_probe_already_registered")
-            self._probes[route_id] = probe
-            # A route without a completed health check must remain unavailable.
+            # Validate the route and fail closed before publishing the probe.
             self._registry.set_health(route_id, False)
+            self._probes[route_id] = probe
 
     def check(self, route_id: str) -> StorageHealthResult:
+        # Serialize probe completion with withdrawal so an in-flight successful
+        # probe cannot re-enable a route after its resource has been revoked.
         with self._lock:
             probe = self._probes.get(route_id)
-        if probe is None:
-            raise KeyError("storage_health_probe_not_registered")
-        try:
-            outcome = probe()
-            healthy = outcome if type(outcome) is bool else False
-            reason = "probe_ok" if healthy else (
-                "probe_returned_false" if type(outcome) is bool else "probe_result_not_boolean"
-            )
-        except Exception:
-            healthy = False
-            reason = "probe_failed"
-        self._registry.set_health(route_id, healthy)
-        return StorageHealthResult(route_id=route_id, healthy=healthy, reason=reason)
+            if probe is None:
+                raise KeyError("storage_health_probe_not_registered")
+            try:
+                outcome = probe()
+                healthy = outcome if type(outcome) is bool else False
+                reason = "probe_ok" if healthy else (
+                    "probe_returned_false" if type(outcome) is bool else "probe_result_not_boolean"
+                )
+            except Exception:
+                healthy = False
+                reason = "probe_failed"
+            self._registry.set_health(route_id, healthy)
+            return StorageHealthResult(route_id=route_id, healthy=healthy, reason=reason)
 
     def withdraw(self, route_id: str) -> None:
         """Fail closed before a resource is revoked or closed."""
         with self._lock:
             if route_id not in self._probes:
                 raise KeyError("storage_health_probe_not_registered")
-        self._registry.set_health(route_id, False)
+            self._registry.set_health(route_id, False)
+            del self._probes[route_id]
