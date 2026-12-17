@@ -134,7 +134,7 @@ class OwnerMemoryContextTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             store = MemoryStore(Path(directory) / "memory.json")
             broad = store.add(
-                "Deployment notes mention staging, release checks, logs, dashboards, and alerts."
+                "Deploy notes mention staging, release checks, logs, dashboards, and alerts."
             )
             exact = store.add("Deploy staging before production", category="preference")
             entries = store.context_entries(query="deploy staging", limit=10)
