@@ -422,23 +422,38 @@ class PostgresOwnerOperationCoordinator:
         """
         owner_id = self._validate_owner(owner_id)
         with self._pool.connection() as conn:
-            conn.execute(
-                "SELECT pg_advisory_lock(hashtextextended(%s, %s))",
-                (owner_id, 7319421),
-            )
-            conn.commit()
+            acquired = False
             try:
+                conn.execute(
+                    "SELECT pg_advisory_lock(hashtextextended(%s, %s))",
+                    (owner_id, 7319421),
+                )
+                conn.commit()
+                acquired = True
                 yield
             finally:
-                try:
-                    conn.execute(
-                        "SELECT pg_advisory_unlock(hashtextextended(%s, %s))",
-                        (owner_id, 7319421),
-                    )
-                    conn.commit()
-                except Exception:
-                    # Closing/returning the session releases its session lock.
-                    raise
+                if acquired:
+                    try:
+                        unlocked = conn.execute(
+                            "SELECT pg_advisory_unlock(hashtextextended(%s, %s))",
+                            (owner_id, 7319421),
+                        ).fetchone()
+                        conn.commit()
+                        if not unlocked or unlocked[0] is not True:
+                            raise OwnerOperationError("owner_context_transition_lock_not_released")
+                    except Exception:
+                        # Never return a possibly lock-owning session to the pool.
+                        try:
+                            conn.close()
+                        finally:
+                            raise
+                else:
+                    # Acquisition/commit may have failed after PostgreSQL granted
+                    # the session lock; discard the session to release any lock.
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
 
     def _ensure_context_gate_row(self, conn: Any, owner_id: str) -> Any:
         self._ensure_owner_row(conn, owner_id)
