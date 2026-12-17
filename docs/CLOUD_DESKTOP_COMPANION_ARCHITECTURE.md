@@ -192,6 +192,17 @@ Omit `--once` to send periodic heartbeat updates (default interval 30 seconds). 
 
 This command currently establishes device presence only. It does not start the remote inference worker, execute general device tasks, or establish cloud-backed desktop conversations.
 
+### Device task transport foundation — implementation update
+
+The paired-device client now has fixed HTTPS request methods for the existing task protocol:
+- `claim_task()` posts only to `/v1/device-tasks/claim` using the paired-device bearer credential.
+- `complete_task()` posts only to the task-specific completion endpoint and requires exactly one bounded JSON result or sanitized error code.
+- Claim responses are schema-checked for task ID, task kind, capability, payload size, lease expiry and lease token before being returned to a caller.
+- Redirects remain disabled, response bodies are bounded, and task API errors do not expose response bodies or credentials.
+- Cross-platform CI includes the device client test module; focused tests cover claim, malformed lease rejection, authenticated completion and input validation.
+
+This is transport only. The heartbeat loop does not claim or execute tasks, and the new methods are not automatically invoked. The handler registry remains empty by default; it is not an OS sandbox. No task handler is enabled in the launcher. Before execution is enabled, Yuki still needs a reviewed handler manifest, explicit owner/device capability grants and approvals, an OS-isolated executor with Windows ACL/handle-based path protections, cancellation and progress semantics, and end-to-end revocation/lease-expiry tests. Do not treat the transport methods as production-ready remote execution.
+
 ## Non-goals and safety boundaries
 
 - No unrestricted remote shell or silent remote control of the Windows desktop.
