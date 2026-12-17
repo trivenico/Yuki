@@ -6,7 +6,6 @@ an explicit allowlist of capabilities backed by reviewed task handlers.
 """
 from __future__ import annotations
 
-from contextlib import closing
 
 from datetime import datetime, timedelta, timezone
 import re
@@ -74,7 +73,7 @@ class DeviceCapabilityGrantStore:
             raise ValueError("wildcard_or_administrative_capabilities_are_forbidden")
         self.allowed_capabilities = capabilities
         Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
-        with closing(self._connect()) as db, db:
+        with self._connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("""
                 CREATE TABLE IF NOT EXISTS device_capability_grants (
@@ -154,7 +153,7 @@ class DeviceCapabilityGrantStore:
         created = _stamp(now)
         expires = _stamp(now + timedelta(seconds=expires_in_seconds))
         grant_id = uuid.uuid4().hex
-        with closing(self._connect()) as db, db:
+        with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             active = db.execute("""
                 SELECT 1 FROM paired_devices
@@ -181,7 +180,7 @@ class DeviceCapabilityGrantStore:
         if not isinstance(grant_id, str) or not _GRANT_ID.fullmatch(grant_id):
             return False
         now = _stamp(_now())
-        with closing(self._connect()) as db, db:
+        with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("""
                 SELECT * FROM device_capability_grants WHERE owner_id=? AND grant_id=?
@@ -233,7 +232,7 @@ class DeviceCapabilityGrantStore:
 
     def is_authorized(self, owner_id: str, device_id: str, capability: str) -> bool:
         """Return true only for a current grant and an active device owned by owner_id."""
-        with closing(self._connect()) as db, db:
+        with self._connect() as db:
             return self.is_authorized_in_transaction(db, owner_id, device_id, capability)
 
     def list_grants(self, owner_id: str, *, include_revoked: bool = False) -> list[dict]:
@@ -242,7 +241,7 @@ class DeviceCapabilityGrantStore:
         if not include_revoked:
             query += " AND revoked_at IS NULL"
         query += " ORDER BY created_at DESC,grant_id"
-        with closing(self._connect()) as db, db:
+        with self._connect() as db:
             rows = db.execute(query, (owner_id,)).fetchall()
         return [dict(row) for row in rows]
 
@@ -250,7 +249,7 @@ class DeviceCapabilityGrantStore:
         self._validate_identity(owner_id, "owner_id")
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
             raise ValueError("invalid_audit_limit")
-        with closing(self._connect()) as db, db:
+        with self._connect() as db:
             rows = db.execute("""
                 SELECT * FROM device_capability_audit
                 WHERE owner_id=? ORDER BY occurred_at DESC,event_id DESC LIMIT ?
