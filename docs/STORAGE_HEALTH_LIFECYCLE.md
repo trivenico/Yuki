@@ -78,3 +78,20 @@ healthy. Missing storage monitoring is reported as `not_configured` and returns
 HTTP 503 rather than presenting audit integrity alone as full readiness. The
 launcher still needs to compose trusted probes for its actual repositories and
 inject the supervisor; this reporting change does not fabricate that wiring.
+
+
+## Actual conversation-store composition
+
+`build_conversation_storage_health_supervisor` receives the repository instance
+owned by `ConversationApplicationRuntime`; it does not reconstruct a store from
+configuration or create a parallel connection pool. SQLite uses the concrete
+store's existing connection path for `SELECT 1`. PostgreSQL uses the concrete
+store's existing pool for `SELECT 1`, bounded by that pool's configured
+acquisition timeout. Unknown store implementations fail composition rather
+than receiving a synthetic probe.
+
+The health-only registration uses the conversation domain contract, exposes
+only the READ capability, and remains `approved=False`. Its purpose is
+observability of the already-configured application dependency, not activation
+of the separate storage router. Strict readiness requires this monitor and all
+registered health results to be healthy.
