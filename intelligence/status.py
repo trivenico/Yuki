@@ -7,11 +7,78 @@ labels Yuki as AGI/ASI.
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping
 from typing import Any, Callable
 
 from core.resource_profile import build_resource_profile
 from providers.catalog import build_provider_catalog
+
+_PROVIDER_ID = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+_CAPABILITY_ID = re.compile(r"^[a-z][a-z0-9_.:-]{0,63}$")
+_PROFILE_NAMES = {"unknown", "micro", "lite", "standard", "workstation"}
+_PROFILE_INTEGER_BOUNDS = {
+    "total_memory_bytes": (1, 1 << 60),
+    "recommended_model_memory_bytes": (0, 1 << 60),
+    "max_context_tokens": (1, 10_000_000),
+    "max_concurrent_tasks": (1, 1024),
+}
+
+
+def _safe_profile(profile: Any) -> dict[str, Any]:
+    """Project resource data onto a small, typed, bounded public schema."""
+    to_dict = getattr(profile, "to_dict", None)
+    raw = to_dict() if callable(to_dict) else None
+    if not isinstance(raw, dict):
+        raise TypeError("resource profile must expose to_dict()")
+
+    name = raw.get("name")
+    if name not in _PROFILE_NAMES:
+        name = "unknown"
+    safe: dict[str, Any] = {"name": name}
+    for key, (minimum, maximum) in _PROFILE_INTEGER_BOUNDS.items():
+        value = raw.get(key)
+        safe[key] = value if type(value) is int and minimum <= value <= maximum else None
+    for key in ("model_loading_allowed", "voice_recommended"):
+        value = raw.get(key)
+        safe[key] = value if type(value) is bool else False
+    detection = raw.get("detection")
+    if isinstance(detection, str) and len(detection) <= 160 and not any(ord(c) < 32 for c in detection):
+        safe["detection"] = detection
+    else:
+        safe["detection"] = "unavailable"
+    return safe
+
+
+def _safe_provider_text(value: Any, *, limit: int = 96) -> str:
+    if not isinstance(value, str):
+        return "unknown"
+    value = value.strip()
+    if not value or len(value) > limit or any(ord(char) < 32 for char in value):
+        return "unknown"
+    return value
+
+
+def _safe_provider(item: dict[str, Any]) -> dict[str, Any] | None:
+    name = item.get("name")
+    if not isinstance(name, str) or not _PROVIDER_ID.fullmatch(name):
+        return None
+    raw_capabilities = item.get("capabilities", [])
+    capabilities = []
+    if isinstance(raw_capabilities, (list, tuple)):
+        for capability in raw_capabilities[:16]:
+            if isinstance(capability, str) and _CAPABILITY_ID.fullmatch(capability):
+                capabilities.append(capability)
+    return {
+        "name": name,
+        "label": _safe_provider_text(item.get("label")),
+        "implemented": item.get("implemented") is True,
+        "catalog_ready": item.get("ready") is True,
+        "selected": item.get("selected") is True,
+        "privacy": _safe_provider_text(item.get("privacy"), limit=64),
+        "capabilities": capabilities,
+        "status": _safe_provider_text(item.get("status")),
+    }
 
 
 def build_intelligence_status(
@@ -28,36 +95,28 @@ def build_intelligence_status(
         raise TypeError("status builders must be callable")
 
     environment = os.environ if environ is None else environ
-    profile = resource_profile_builder()
-    profile_dict = profile.to_dict() if callable(getattr(profile, "to_dict", None)) else None
-    if not isinstance(profile_dict, dict):
-        raise TypeError("resource profile must expose to_dict()")
+    profile_dict = _safe_profile(resource_profile_builder())
 
     catalog = provider_catalog_builder(config=config, environ=environment)
-    if not isinstance(catalog, list):
-        raise TypeError("provider catalog must be a list")
+    if not isinstance(catalog, list) or len(catalog) > 64:
+        raise TypeError("provider catalog must be a bounded list")
 
     safe_providers = []
     for item in catalog:
-        if not isinstance(item, dict):
-            continue
-        safe_providers.append({
-            "name": item.get("name"),
-            "label": item.get("label"),
-            "implemented": item.get("implemented") is True,
-            "catalog_ready": item.get("ready") is True,
-            "selected": item.get("selected") is True,
-            "privacy": item.get("privacy", "unknown"),
-            "capabilities": list(item.get("capabilities", []))
-            if isinstance(item.get("capabilities", []), (list, tuple)) else [],
-            "status": item.get("status", "unknown"),
-        })
+        if isinstance(item, dict):
+            safe_item = _safe_provider(item)
+            if safe_item is not None:
+                safe_providers.append(safe_item)
 
-    selected = str(config.get("provider", "unconfigured")).strip().lower()
+    raw_selected = config.get("provider", "unconfigured")
+    selected = raw_selected.strip().lower() if isinstance(raw_selected, str) else "unconfigured"
+    if not _PROVIDER_ID.fullmatch(selected):
+        selected = "unconfigured"
     selected_entry = next((item for item in safe_providers if item["name"] == selected), None)
     if selected_entry is None:
         selected_entry = {
             "name": selected,
+            "label": "unknown",
             "implemented": False,
             "catalog_ready": False,
             "selected": True,
@@ -104,3 +163,6 @@ def build_intelligence_status(
             "capability_matching": "caller_supplied_verified_capability_sets",
         },
     }
+
+
+__all__ = ["build_intelligence_status"]
