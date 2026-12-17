@@ -88,6 +88,7 @@ def test_rejects_identity_scope_and_invalid_argument_overrides(payload):
     '{"query":"safe","limit":2,"limit":20}',
     '{"query":"safe","limit":NaN}',
     '{"query":"safe","limit":Infinity}',
+    '{"query":"safe","metadata":{"scope":"one","scope":"two"}}',
 ])
 def test_rejects_ambiguous_or_non_finite_json_before_authorization(argument):
     tool, auth, repository = build()
