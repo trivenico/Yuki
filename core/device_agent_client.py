@@ -22,9 +22,15 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
+import re
 
 
 MAX_RESPONSE_BYTES = 16_384
+_TASK_ID = re.compile(r\"^[0-9a-f]{32}$\")
+_TASK_KIND = re.compile(r\"^[a-z][a-z0-9_.-]{0,63}$\")
+_CAPABILITY = re.compile(r\"^[a-z][a-z0-9_.-]{0,95}$\")
+_LEASE_TOKEN = re.compile(r\"^[A-Za-z0-9_-]{32,256}$\")
+_ERROR_CODE = re.compile(r\"^[a-z][a-z0-9_.-]{0,63}$\")
 
 
 def _positive_int(value: Any) -> int | None:
@@ -316,6 +322,115 @@ class DeviceAgentClient:
         if not isinstance(result, dict) or result.get("sequence") != payload["sequence"]:
             raise RuntimeError("device API returned an invalid heartbeat acknowledgement")
         return result
+
+    def _post_json(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
+        """POST bounded JSON to one fixed, authenticated Yuki API path."""
+        if path not in {"/v1/device-tasks/claim"} and not re.fullmatch(
+            r"/v1/device-tasks/[0-9a-f]{32}/complete", path
+        ):
+            raise ValueError("unsupported_device_api_path")
+        body = json.dumps(
+            payload, separators=(",", ":"), ensure_ascii=False, allow_nan=False,
+        ).encode("utf-8")
+        if len(body) > 64_000:
+            raise ValueError("device API request too large")
+        request = urllib.request.Request(
+            self.base_url + path, data=body, method="POST",
+            headers={
+                "Authorization": "Bearer " + self.token,
+                "Content-Type": "application/json",
+            },
+        )
+        try:
+            response = self.opener.open(request, timeout=self.timeout_seconds)
+            try:
+                data = response.read(MAX_RESPONSE_BYTES + 1)
+                if len(data) > MAX_RESPONSE_BYTES:
+                    raise RuntimeError("device API response too large")
+                result = json.loads(data.decode("utf-8"))
+            finally:
+                response.close()
+        except urllib.error.HTTPError as exc:
+            if exc.code in {400, 401, 403, 404, 409, 413, 429}:
+                raise RuntimeError(f"device task API rejected request ({exc.code})") from None
+            raise RuntimeError(f"device task API unavailable ({exc.code})") from None
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise RuntimeError("device task API connection failed") from exc
+        if not isinstance(result, dict):
+            raise RuntimeError("device task API returned an invalid response")
+        return result
+
+    def claim_task(self) -> dict[str, Any] | None:
+        """Claim at most one task; this transport does not execute task code."""
+        response = self._post_json("/v1/device-tasks/claim", {})
+        if set(response) != {"task"}:
+            raise RuntimeError("device task API returned an invalid claim")
+        task = response["task"]
+        if task is None:
+            return None
+        required = {
+            "task_id", "task_kind", "required_capability", "payload",
+            "lease_expires_at", "lease_token",
+        }
+        if (
+            not isinstance(task, dict) or set(task) != required
+            or not isinstance(task.get("task_id"), str)
+            or not _TASK_ID.fullmatch(task["task_id"])
+            or not isinstance(task.get("task_kind"), str)
+            or not _TASK_KIND.fullmatch(task["task_kind"])
+            or not isinstance(task.get("required_capability"), str)
+            or not _CAPABILITY.fullmatch(task["required_capability"])
+            or not isinstance(task.get("payload"), dict)
+            or not isinstance(task.get("lease_expires_at"), str)
+            or not isinstance(task.get("lease_token"), str)
+            or not _LEASE_TOKEN.fullmatch(task["lease_token"])
+        ):
+            raise RuntimeError("device task API returned an invalid task lease")
+        try:
+            encoded = json.dumps(
+                task["payload"], ensure_ascii=False, allow_nan=False,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        except (TypeError, ValueError, UnicodeError) as exc:
+            raise RuntimeError("device task API returned an invalid payload") from exc
+        if len(encoded) > 64_000:
+            raise RuntimeError("device task API returned an oversized payload")
+        return task
+
+    def complete_task(
+        self, task_id: str, lease_token: str, *,
+        result: dict[str, Any] | None = None,
+        error_code: str | None = None,
+    ) -> dict[str, Any]:
+        """Submit one bounded result or a sanitized error against its lease."""
+        if not isinstance(task_id, str) or not _TASK_ID.fullmatch(task_id):
+            raise ValueError("invalid_task_id")
+        if not isinstance(lease_token, str) or not _LEASE_TOKEN.fullmatch(lease_token):
+            raise ValueError("invalid_lease_token")
+        if (result is None) == (error_code is None):
+            raise ValueError("provide_exactly_one_result_or_error")
+        if result is not None and not isinstance(result, dict):
+            raise ValueError("task_result_must_be_object")
+        if error_code is not None and (
+            not isinstance(error_code, str) or not _ERROR_CODE.fullmatch(error_code)
+        ):
+            raise ValueError("invalid_task_error_code")
+        payload = {"lease_token": lease_token}
+        if result is not None:
+            payload["result"] = result
+        else:
+            payload["error_code"] = error_code
+        response = self._post_json(
+            f"/v1/device-tasks/{task_id}/complete", payload,
+        )
+        task = response.get("task")
+        if (
+            set(response) != {"task"} or not isinstance(task, dict)
+            or task.get("task_id") != task_id
+            or task.get("status") not in {"succeeded", "failed"}
+        ):
+            raise RuntimeError("device task API returned an invalid completion")
+        return task
 
     def run(self, *, interval_seconds: int = 30, once: bool = False) -> None:
         if not 15 <= interval_seconds <= 300:
