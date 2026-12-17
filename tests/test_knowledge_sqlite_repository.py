@@ -306,6 +306,9 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
             BEGIN SELECT RAISE(ABORT,'generation_must_be_published_through_activation'); END
         """)
         db.execute("PRAGMA user_version=2")
+        # The migration API deliberately rejects caller-owned open transactions.
+        # Commit the legacy fixture before asking it to inspect/migrate the schema.
+        db.commit()
         with self.assertRaisesRegex(KnowledgeSchemaError, "activation_state_inconsistent"):
             initialize_knowledge_schema(db)
         self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 2)
