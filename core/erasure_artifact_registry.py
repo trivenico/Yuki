@@ -119,6 +119,14 @@ class ErasureArtifactRegistry:
                     updated_at REAL NOT NULL,
                     PRIMARY KEY(owner_id, request_id, destination_id)
                 );
+                CREATE TABLE IF NOT EXISTS erasure_artifact_category_seals (
+                    owner_id TEXT NOT NULL,
+                    request_id TEXT NOT NULL,
+                    category TEXT NOT NULL CHECK(category IN
+                        ('export','log','backup','snapshot','replica','wal','journal')),
+                    sealed_at REAL NOT NULL,
+                    PRIMARY KEY(owner_id, request_id, category)
+                );
             """)
             destination_columns = {row["name"] for row in db.execute(
                 "PRAGMA table_info(erasure_artifact_destinations)"
@@ -147,6 +155,79 @@ class ErasureArtifactRegistry:
         ) is not True:
             raise PermissionError("matching_owner_work_fence_required")
 
+    @staticmethod
+    def _ensure_categories_open(db, owner: str, request: str, categories) -> None:
+        selected = tuple(sorted(set(categories)))
+        if not selected:
+            raise ErasureArtifactValidationError("categories_invalid")
+        marks = ",".join("?" for _ in selected)
+        sealed = db.execute(
+            f"SELECT category FROM erasure_artifact_category_seals "
+            f"WHERE owner_id=? AND request_id=? AND category IN ({marks}) LIMIT 1",
+            (owner, request, *selected),
+        ).fetchone()
+        if sealed is not None:
+            raise ErasureArtifactError("artifact_category_inventory_sealed")
+
+    def seal_categories(
+        self, *, owner_id: str, request_id: str,
+        categories: set[str] | frozenset[str],
+    ) -> dict:
+        """Atomically freeze verified categories against late inventory mutation."""
+        owner = _identifier(owner_id, "owner_id")
+        request = _identifier(request_id, "request_id")
+        selected = tuple(sorted(set(categories)))
+        if not selected or any(category not in CATEGORIES for category in selected):
+            raise ErasureArtifactValidationError("categories_invalid")
+        self._fenced(owner, request)
+        marks = ",".join("?" for _ in selected)
+        now = self._clock()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                destinations = db.execute(
+                    f"SELECT e.destination_id,e.category,d.inventory_complete,"
+                    f"d.writer_fence_evidence_digest FROM erasure_artifact_expected_destinations e "
+                    f"LEFT JOIN erasure_artifact_destinations d "
+                    f"ON d.owner_id=e.owner_id AND d.request_id=e.request_id "
+                    f"AND d.destination_id=e.destination_id "
+                    f"WHERE e.owner_id=? AND e.request_id=? AND e.category IN ({marks}) "
+                    f"AND e.required=1",
+                    (owner, request, *selected),
+                ).fetchall()
+                if not destinations:
+                    raise ErasureArtifactError("artifact_inventory_not_verified")
+                for destination in destinations:
+                    fence_digest = destination["writer_fence_evidence_digest"]
+                    if (not destination["inventory_complete"] or not fence_digest):
+                        raise ErasureArtifactError("artifact_inventory_not_verified")
+                    try:
+                        current = self.destination_fence_status_verifier(
+                            owner, request, destination["destination_id"],
+                            destination["category"], fence_digest,
+                        ) is True
+                    except Exception:
+                        current = False
+                    if not current:
+                        raise ErasureArtifactError("artifact_inventory_not_verified")
+                pending = db.execute(
+                    f"SELECT COUNT(*) FROM erasure_artifacts WHERE owner_id=? AND request_id=? "
+                    f"AND category IN ({marks}) AND required=1 AND state!='deleted'",
+                    (owner, request, *selected),
+                ).fetchone()[0]
+                if pending:
+                    raise ErasureArtifactError("artifact_deletion_not_verified")
+                db.executemany(
+                    "INSERT OR IGNORE INTO erasure_artifact_category_seals "
+                    "(owner_id,request_id,category,sealed_at) VALUES(?,?,?,?)",
+                    [(owner, request, category, now) for category in selected],
+                )
+                db.commit()
+            except Exception:
+                db.rollback()
+                raise
+        return {"sealed_categories": list(selected), "verified": True}
+
     def expect_destination(
         self, *, owner_id: str, request_id: str, destination_id: str,
         category: str, required: bool = True,
@@ -161,6 +242,7 @@ class ErasureArtifactRegistry:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
+                self._ensure_categories_open(db, owner, request, {category})
                 row = db.execute(
                     "SELECT category,required FROM erasure_artifact_expected_destinations "
                     "WHERE owner_id=? AND request_id=? AND destination_id=?",
@@ -213,6 +295,7 @@ class ErasureArtifactRegistry:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
+                self._ensure_categories_open(db, owner, request, {category})
                 prior = db.execute(
                     "SELECT category,inventory_evidence_digest,writer_fence_evidence_digest FROM erasure_artifact_destinations "
                     "WHERE owner_id=? AND request_id=? AND destination_id=?",
@@ -271,6 +354,7 @@ class ErasureArtifactRegistry:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
+                self._ensure_categories_open(db, owner, request, {category})
                 destination_row = db.execute(
                     "SELECT category FROM erasure_artifact_destinations "
                     "WHERE owner_id=? AND request_id=? AND destination_id=?",
@@ -314,7 +398,7 @@ class ErasureArtifactRegistry:
             raise ErasureArtifactValidationError("artifact_digest_invalid")
         with self._connect() as db:
             prior = db.execute(
-                "SELECT state FROM erasure_artifacts WHERE owner_id=? AND request_id=? "
+                "SELECT state,category FROM erasure_artifacts WHERE owner_id=? AND request_id=? "
                 "AND destination_id=? AND artifact_digest=?",
                 (owner, request, destination, artifact_digest),
             ).fetchone()
@@ -335,6 +419,7 @@ class ErasureArtifactRegistry:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
+                self._ensure_categories_open(db, owner, request, {prior["category"]})
                 row = db.execute(
                     "SELECT state,legal_hold_ref FROM erasure_artifacts WHERE owner_id=? AND request_id=? "
                     "AND destination_id=? AND artifact_digest=?",
