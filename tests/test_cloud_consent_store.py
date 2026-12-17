@@ -305,7 +305,7 @@ class PostgresCloudConsentStoreContractTests(unittest.TestCase):
     def test_database_url_rejects_non_postgresql_schemes_before_connecting(self):
         from core.cloud_consent_store import PostgresCloudConsentStore
 
-        for value in ("sqlite:///tmp/consent.db", "https://example.invalid/db", " postgres://db", "postgresql://db\\n"):
+        for value in ("sqlite:///tmp/consent.db", "https://example.invalid/db", " postgres://db", "postgresqlx://db"):
             with self.subTest(value=value):
                 with self.assertRaises(ValueError):
                     PostgresCloudConsentStore._validate_database_url(value)
