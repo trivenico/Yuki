@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import time
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 from uuid import uuid4
@@ -81,3 +82,36 @@ def test_postgres_grants_are_bound_to_owner_task_and_destination(stores):
     wrong = values | {"task_id": "different-task"}
     assert second.consume(token=token, **wrong) is False
     assert second.consume(token=token, **values) is True
+
+
+
+def test_postgres_binding_mismatches_do_not_consume_valid_grant(stores):
+    first, second = stores
+    values = binding()
+    token = first.issue(**values)
+    mismatches = (
+        values | {"owner_id": "different-owner"},
+        values | {"task_id": "different-task"},
+        values | {"classification": "internal"},
+        values | {"prompt_digest": hashlib.sha256(b"different prompt").hexdigest()},
+        values | {"destination_digest": hashlib.sha256(b"different destination").hexdigest()},
+    )
+    for wrong in mismatches:
+        assert second.consume(token=token, **wrong) is False
+    assert second.consume(token=token, **values) is True
+
+
+def test_postgres_revocation_is_owner_scoped(stores):
+    first, second = stores
+    values = binding()
+    token = first.issue(**values)
+    assert second.revoke(token=token, owner_id="different-owner") is False
+    assert first.consume(token=token, **values) is True
+
+
+def test_postgres_expired_grant_cannot_be_consumed(stores):
+    first, second = stores
+    values = binding()
+    token = first.issue(**values, ttl_seconds=1)
+    time.sleep(1.1)
+    assert second.consume(token=token, **values) is False
