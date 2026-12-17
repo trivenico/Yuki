@@ -166,3 +166,22 @@ def test_this_device_only_can_route_owner_memory_to_the_named_device():
     ))
     assert result.device_id == "windows-1"
     assert result.locality is DataLocality.DEVICE
+
+
+def test_device_local_backend_cannot_be_registered_as_cloud_storage():
+    registry = StorageRegistry()
+    with pytest.raises(ValueError, match="device_local_backend_requires_device_locality"):
+        registry.register(registration(
+            StorageDomain.DEVICE_INFERENCE, "device_local", "device_inference",
+            locality=DataLocality.CLOUD, route_id="invalid-device",
+        ))
+
+
+def test_owner_identity_with_surrounding_whitespace_is_rejected():
+    registry = StorageRegistry()
+    registry.register(registration(StorageDomain.TASK_LIFECYCLE, "sqlite", "task_runtime"))
+    with pytest.raises(ValueError, match="owner_id_required"):
+        StorageRouter(registry).route(StorageRequest(
+            StorageDomain.TASK_LIFECYCLE, DataClassification.LOCAL_ONLY,
+            StorageOperation.READ, owner_id=" owner-1 ",
+        ))
