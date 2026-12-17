@@ -84,6 +84,36 @@ class EncryptedMemoryTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "handle_invalidated"):
             self.store.list()
 
+    def test_backup_key_export_serializes_with_invalidation(self):
+        import threading
+
+        started = threading.Event()
+        finished = threading.Event()
+        errors = []
+
+        def export():
+            started.set()
+            try:
+                self.store.export_key_for_encrypted_backup("not-this-profile")
+            except Exception as exc:
+                errors.append(exc)
+            finally:
+                finished.set()
+
+        self.store._lock.acquire()
+        worker = threading.Thread(target=export)
+        try:
+            worker.start()
+            self.assertTrue(started.wait(1))
+            self.assertFalse(finished.is_set())
+        finally:
+            self.store._lock.release()
+        worker.join(2)
+        self.assertFalse(worker.is_alive())
+        self.assertTrue(finished.is_set())
+        self.assertEqual(len(errors), 1)
+        self.assertRegex(str(errors[0]), "does not belong")
+
     def test_tampering_fails_closed_and_preserves_ciphertext(self):
         self.store.add("do not lose me")
         envelope = json.loads(self.path.read_text(encoding="utf-8"))
