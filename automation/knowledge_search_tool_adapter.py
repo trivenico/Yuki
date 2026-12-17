@@ -170,3 +170,47 @@ def build_knowledge_search_protocol(
         legacy_tools=set(legacy_tools),
     )
     return StructuredToolProtocol(runtime), KNOWLEDGE_SEARCH_TOOL
+
+
+
+def build_user_tool_schema_resolver(
+    base_tools_for_user: Callable[[Any], list[dict[str, Any]]],
+    can_use_knowledge_search: Callable[[Any], bool],
+) -> Callable[[Any], list[dict[str, Any]]]:
+    """Expose Knowledge Search schema only under a host-owned capability decision.
+
+    This is a presentation gate, not the execution authorization boundary:
+    the guarded runtime, live session resolver, workspace grants and source
+    verifier still independently authorize every invocation.
+    """
+    import copy
+
+    if not callable(base_tools_for_user) or not callable(can_use_knowledge_search):
+        raise TypeError("base schema and capability resolvers are required")
+
+    def resolve(user: Any) -> list[dict[str, Any]]:
+        base = base_tools_for_user(user)
+        if not isinstance(base, list) or len(base) > 31:
+            raise ValueError("base tool schemas must be a list of at most 31 entries")
+        schemas = copy.deepcopy(base)
+        names = []
+        for schema in schemas:
+            if not isinstance(schema, dict):
+                raise TypeError("tool schemas must be dictionaries")
+            function = schema.get("function")
+            name = function.get("name") if isinstance(function, dict) else None
+            if not isinstance(name, str) or not name.strip():
+                raise ValueError("tool schema name is invalid")
+            names.append(name)
+        if len(names) != len(set(names)):
+            raise ValueError("tool schema names must be unique")
+        if "knowledge.search" in names:
+            raise ValueError("knowledge.search schema is owned by this resolver")
+        permitted = can_use_knowledge_search(user)
+        if permitted is True:
+            schemas.append(copy.deepcopy(KNOWLEDGE_SEARCH_TOOL))
+        elif permitted is not False:
+            raise TypeError("capability resolver must return an explicit boolean")
+        return schemas
+
+    return resolve
