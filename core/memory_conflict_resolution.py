@@ -35,7 +35,7 @@ def build_resolution_record(
         raise PermissionError("explicit_owner_confirmation_required")
     if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 256:
         raise MemoryConflictResolutionError("owner_id is invalid.")
-    if decision not in {"acknowledge_both", "select_claim", "defer"}:
+    if not isinstance(decision, str) or decision not in {"acknowledge_both", "select_claim", "defer"}:
         raise MemoryConflictResolutionError("unsupported decision.")
     if not isinstance(reason, str) or not reason.strip() or len(reason) > 1000:
         raise MemoryConflictResolutionError("reason must be 1-1000 characters.")
@@ -45,7 +45,9 @@ def build_resolution_record(
     ids = tuple(item.get("id") if isinstance(item, Mapping) else None for item in claims)
     if any(not isinstance(value, str) or not value.strip() or len(value) > 128 for value in ids):
         raise MemoryConflictResolutionError("conflict claim IDs are invalid.")
-    if not isinstance(expected_claim_ids, tuple) or len(expected_claim_ids) != 2:
+    if (not isinstance(expected_claim_ids, tuple) or len(expected_claim_ids) != 2
+            or any(not isinstance(value, str) or not value.strip() or len(value) > 128
+                   for value in expected_claim_ids)):
         raise MemoryConflictResolutionError("expected_claim_ids must be an exact two-ID tuple.")
     if set(ids) != set(expected_claim_ids) or ids[0] == ids[1]:
         raise MemoryConflictResolutionError("conflict changed since it was reviewed.")
