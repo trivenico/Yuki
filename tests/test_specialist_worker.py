@@ -1,4 +1,5 @@
 import tempfile
+from dataclasses import replace
 import unittest
 from threading import Barrier, Event, Lock, Thread
 from pathlib import Path
@@ -109,6 +110,25 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(result.result["execution"], "text-only")
         self.assertEqual(self.runtime.events(actor_id="worker-service", task_id=task_id)[-1].kind,
                          "task.completed")
+
+    def test_unknown_specialist_claim_fails_without_leaving_task_running(self):
+        task_id = self.create_task()
+        worker = self.worker({"code-review": lambda _: "should not execute"})
+        original_claim = self.runtime.store.claim_next
+
+        def claim_with_unknown_specialist(*, worker_id):
+            claimed = original_claim(worker_id=worker_id)
+            return replace(claimed, workflow_name="agent-unregistered-task") if claimed else None
+
+        self.runtime.store.claim_next = claim_with_unknown_specialist
+        try:
+            result = worker.run_once()
+        finally:
+            self.runtime.store.claim_next = original_claim
+
+        self.assertEqual(result.task_id, task_id)
+        self.assertEqual(result.state, "failed")
+        self.assertEqual(result.error_code, "unknown_specialist")
 
     def test_revocation_during_handler_prevents_result_commit(self):
         holder = {}
