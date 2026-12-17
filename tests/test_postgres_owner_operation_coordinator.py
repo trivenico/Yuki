@@ -321,3 +321,51 @@ def test_expired_context_lease_does_not_block_context_gate_recovery(coordinator)
     coordinator.release_context_use(next_lease)
 
 
+
+
+def test_memory_consent_defaults_disabled_and_persists_revision(coordinator):
+    owner = _owner()
+    assert coordinator.memory_context_enabled(owner) is False
+    coordinator.set_memory_context_enabled(owner, True)
+    assert coordinator.memory_context_enabled(owner) is True
+    coordinator.set_memory_context_enabled(owner, False)
+    assert coordinator.memory_context_enabled(owner) is False
+
+
+def test_memory_consent_and_gate_reopen_commit_atomically(coordinator):
+    owner = _owner()
+    coordinator.memory_context_enabled(owner)
+    drain = coordinator.begin_context_drain(owner)
+    coordinator.wait_for_context_drain(drain, timeout_seconds=3, poll_interval_seconds=0.05)
+    coordinator.commit_memory_context_transition(drain, True)
+    assert coordinator.memory_context_enabled(owner) is True
+    lease = coordinator.acquire_context_use(owner, ttl_seconds=30)
+    coordinator.release_context_use(lease)
+
+
+def test_atomic_consent_transition_refuses_active_context_lease(coordinator):
+    owner = _owner()
+    lease = coordinator.acquire_context_use(owner, ttl_seconds=30)
+    drain = coordinator.begin_context_drain(owner)
+    with pytest.raises(OwnerOperationError, match="owner_context_operations_still_active"):
+        coordinator.commit_memory_context_transition(drain, True)
+    assert coordinator.memory_context_enabled(owner) is False
+    assert coordinator.context_drain_count(drain) == 1
+    coordinator.release_context_use(lease)
+    coordinator.wait_for_context_drain(drain, timeout_seconds=3, poll_interval_seconds=0.05)
+    coordinator.commit_memory_context_transition(drain, True)
+    assert coordinator.memory_context_enabled(owner) is True
+
+
+def test_atomic_consent_transition_rejects_stale_drain_without_mutation(coordinator):
+    owner = _owner()
+    stale = coordinator.begin_context_drain(owner)
+    coordinator.begin_context_drain(owner)  # idempotent current drain token
+    coordinator.reopen_context_gate(stale)
+    # Start a fresh generation; the old token must no longer be accepted.
+    current = coordinator.begin_context_drain(owner)
+    assert current["generation"] > stale["generation"]
+    with pytest.raises(StaleOwnerLease):
+        coordinator.commit_memory_context_transition(stale, True)
+    assert coordinator.memory_context_enabled(owner) is False
+    coordinator.reopen_context_gate(current)
