@@ -15,3 +15,14 @@ Deletion remains explicit. Any future expiry policy must be separately
 configurable, visible to the owner, and must not override legal holds or
 backup/replica deletion obligations. Retrieval freshness may influence ranking,
 but must never rewrite the underlying fact or claim truth.
+
+## Structured contradiction detection
+
+`core.memory_conflicts.detect_memory_conflicts` compares explicitly structured
+claims using normalized subject + predicate keys. Different normalized values
+are surfaced as unresolved conflicts. It deliberately does not infer claims
+from prose, decide which value is true, rank by recency/confidence, mutate
+memory, or discard either source. The owner-facing resolution workflow must
+retain both claim IDs and record an explicit owner decision before any
+supersession occurs. This detector is a conservative primitive, not a complete
+natural-language contradiction engine.
