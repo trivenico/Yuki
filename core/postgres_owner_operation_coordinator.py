@@ -685,13 +685,6 @@ class PostgresOwnerOperationCoordinator:
                 ).fetchone()["active_count"]
                 if active:
                     raise OwnerOperationError("owner_context_operations_still_active")
-                self._append_owner_audit_event_in_transaction(
-                    conn, owner_id=owner_id, event_type="memory.consent.changed",
-                    actor_id=owner_id, correlation_id=None,
-                    payload_digest=hashlib.sha256(
-                        json.dumps({"enabled": enabled}, sort_keys=True, separators=(",", ":")).encode("utf-8")
-                    ).hexdigest(),
-                )
                 conn.execute(
                     """UPDATE yuki_owner_context_gate SET status = 'open',
                     updated_at = clock_timestamp() WHERE owner_id = %s""", (owner_id,)
@@ -762,6 +755,13 @@ class PostgresOwnerOperationCoordinator:
                       revision = yuki_owner_memory_consent.revision + 1,
                       updated_at = clock_timestamp()""",
                     (owner_id, enabled),
+                )
+                self._append_owner_audit_event_in_transaction(
+                    conn, owner_id=owner_id, event_type="memory.consent.changed",
+                    actor_id=owner_id, correlation_id=None,
+                    payload_digest=hashlib.sha256(
+                        json.dumps({"enabled": enabled}, sort_keys=True, separators=(",", ":")).encode("utf-8")
+                    ).hexdigest(),
                 )
                 conn.execute(
                     """UPDATE yuki_owner_context_gate SET status = 'open',
