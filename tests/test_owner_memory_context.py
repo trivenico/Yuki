@@ -116,6 +116,20 @@ class OwnerMemoryContextTests(unittest.TestCase):
             with self.assertRaisesRegex(TypeError, "boolean"):
                 MemoryContextAdapter(MemoryStore(Path(directory) / "memory.json"), enabled=1)
 
+    def test_memory_retrieval_supports_japanese_cjk_text(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MemoryStore(Path(directory) / "memory.json")
+            saved = store.add("私は東京が好きです", category="preference")
+            entries = store.context_entries(query="東京が好き", limit=10)
+            self.assertEqual(entries[0]["id"], saved["id"])
+
+    def test_memory_retrieval_supports_cyrillic_text(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MemoryStore(Path(directory) / "memory.json")
+            saved = store.add("Я предпочитаю краткие ответы", category="preference")
+            entries = store.context_entries(query="краткие ответы", limit=10)
+            self.assertEqual(entries[0]["id"], saved["id"])
+
 
 if __name__ == "__main__":
     unittest.main()
