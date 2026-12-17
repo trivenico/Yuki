@@ -98,5 +98,13 @@ authority for expiry, avoiding worker-clock skew. The integration tests in
 `YUKI_TEST_POSTGRES_URL` to reference a disposable PostgreSQL database. They
 exercise independent connection pools and competing consumers. These tests
 must pass against the actual OCI database configuration before cloud routing
-is enabled. This adapter does not itself provide credentials, TLS, backup,
-network isolation, identity resolution or host deployment composition.
+is enabled. The adapter requires `sslmode=verify-full` in its PostgreSQL URI by
+default, so libpq validates both the server certificate chain and hostname.
+The optional `require_tls=False` constructor override exists for isolated
+local tests or explicitly trusted local development only; production host
+composition must not use it. Provision the CA trust bundle through the host
+environment (for example, libpq's `sslrootcert`) and keep credentials in the
+OS/deployment secret store rather than source control.
+
+This adapter does not itself provide credentials, TLS certificate issuance,
+backup, network isolation, identity resolution or host deployment composition.
