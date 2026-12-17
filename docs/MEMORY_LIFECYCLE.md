@@ -326,3 +326,29 @@ reopen gates: deployment wiring needs a controlled recovery phase after the
 consent store and PostgreSQL coordinator are both healthy. Recovery tests cover
 a persisted disabled value and invalid consent state. PostgreSQL process-crash,
 advisory-lock disconnect, and multi-instance integration tests remain required.
+
+## Web launcher memory admission boundary
+
+The default web launcher now leaves model-context memory and its consent API
+disabled unless `YUKI_OWNER_COORDINATOR_DATABASE_URL` is explicitly configured
+with a PostgreSQL database for the durable owner-operation coordinator. When
+configured in non-strict/local web mode, the launcher constructs the
+PostgreSQL coordinator, creates the consent store, and transfers coordinator
+ownership to the API runtime for orderly shutdown. The runtime then constructs
+OwnerMemoryService and its fenced context adapter; the legacy
+process-local OwnerMemoryContextFactory is not used by this launcher.
+
+Without that environment variable, the launcher passes no memory consent
+store, no coordinator, and no memory context factory. The runtime therefore
+does not expose memory consent or retrieval through the web API. This is an
+intentional fail-closed behavior, not a transient fallback. Strict/public
+production mode continues to reject memory dependencies until the shared
+central authorization and durable audit adapters are composed.
+
+The configured PostgreSQL database must be a dedicated, managed database with
+appropriate TLS, credentials, backups, availability, and schema-migration
+controls. The environment variable contains a secret and must be supplied via
+the deployment secret manager, never committed to configuration files or
+logs. This configuration enables the fenced local-web memory composition; it
+does not by itself establish strict production authorization, durable audit,
+or full account-erasure coverage.
