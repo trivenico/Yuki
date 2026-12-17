@@ -316,8 +316,25 @@ class PostgresCloudConsentStore:
                 )
                 return result.rowcount == 1
 
+    def check_health(self) -> bool:
+        """Verify the pool can execute a minimal database round trip.
+
+        Call explicitly from readiness probes; this method never exposes the
+        connection string or turns a failed probe into a successful result.
+        Database exceptions intentionally propagate to the health boundary.
+        """
+        with self._pool.connection() as conn:
+            row = conn.execute("SELECT 1").fetchone()
+            return bool(row and row[0] == 1)
+
     def close(self) -> None:
         self._pool.close()
+
+    def __enter__(self) -> "PostgresCloudConsentStore":
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback) -> None:
+        self.close()
 
 
 class CloudConsentAuthorizationPolicy:
