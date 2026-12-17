@@ -28,13 +28,16 @@ def build_conversation_storage_health_supervisor(
     it does not redirect requests or grant a new data-access capability.
     """
     from core.conversation_store import ConversationStore
-    from core.postgres_conversation_store import PostgresConversationStore
 
     if type(store) is ConversationStore:
         backend = "sqlite"
         locality = DataLocality.LOCAL
         probe = sqlite_conversation_store_probe(store)
-    elif type(store) is PostgresConversationStore:
+    else:
+        # Keep psycopg optional for SQLite-only installations.
+        from core.postgres_conversation_store import PostgresConversationStore
+        if type(store) is not PostgresConversationStore:
+            raise TypeError("unsupported_conversation_store_for_health_monitor")
         backend = "postgres"
         locality = DataLocality.CLOUD
         probe = postgres_conversation_store_probe(store)
