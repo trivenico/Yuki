@@ -4,6 +4,17 @@ This registry records exports, logs, backups, snapshots, WAL files and replicas.
 It never deletes remote objects itself. Trusted storage adapters must supply
 inventory and deletion evidence while the matching account-erasure work fence
 is active. Raw paths, URLs and object names are never persisted.
+
+Destination fence callbacks are security-critical host integrations, not
+ordinary receipt validators. They must bind evidence to the exact owner,
+request, destination and category; identify a unique, non-reusable monotonic
+fence generation; and verify against the provider's authoritative state that
+writes are denied for that generation. The status verifier must reject stale,
+replayed, superseded, released or ambiguous generations and return literal
+True only while the provider-side deny-write control remains effective.
+A local registry digest or callback result cannot itself fence a remote writer.
+Providers without enforceable generation fencing and authoritative status
+readback are unsupported and must remain unregistered.
 """
 from __future__ import annotations
 
