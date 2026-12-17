@@ -35,7 +35,7 @@ class Keyring:
         self.values.pop((service, account), None)
 
 
-def _service(tmp_path, owner="owner-a"):
+def _service(tmp_path, owner="owner-a", *, fence_verifier=lambda owner_id: True):
     digest = hashlib.sha256(owner.encode("utf-8")).hexdigest()
     keyring = Keyring({("yuki-companion-memory", "owner-" + digest): "encoded-key"})
     consent = Consent()
@@ -44,18 +44,19 @@ def _service(tmp_path, owner="owner-a"):
         tmp_path / "owner-memory",
         consent,
         keyring_module=keyring,
+        owner_fence_verifier=fence_verifier,
     )
     return service, consent, keyring, digest
 
 
-def test_delete_owner_requires_work_fence_and_does_not_mutate(tmp_path):
-    service, consent, keyring, digest = _service(tmp_path)
+def test_delete_owner_requires_verified_work_fence_and_does_not_mutate(tmp_path):
+    service, consent, keyring, digest = _service(tmp_path, fence_verifier=lambda owner_id: False)
     namespace = service.root / digest
     namespace.mkdir()
     (namespace / "memory.enc.json").write_text("ciphertext", encoding="utf-8")
 
     with pytest.raises(PermissionError, match="active_work_fence"):
-        service.delete_owner("owner-a", owner_fenced=False)
+        service.delete_owner("owner-a")
 
     assert consent.is_enabled("owner-a") is True
     assert keyring.get_password("yuki-companion-memory", "owner-" + digest) == "encoded-key"
@@ -76,7 +77,7 @@ def test_delete_owner_removes_only_target_namespace_and_key(tmp_path):
     shared_legacy = service.root.parent / "yuki_memory.json"
     shared_legacy.write_text("unassigned legacy data", encoding="utf-8")
 
-    result = service.delete_owner("owner-a", owner_fenced=True)
+    result = service.delete_owner("owner-a")
 
     assert result == {
         "consent_disabled": True,
