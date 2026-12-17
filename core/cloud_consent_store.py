@@ -14,7 +14,7 @@ import sqlite3
 import time
 from pathlib import Path
 from typing import Callable, Protocol, runtime_checkable
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from core.authorization import AuthorizationDecision, AuthorizationRequest, AuthorizationPolicy, evaluate_authorization
 from core.sqlite_file_security import prepare_private_sqlite_path
@@ -168,7 +168,7 @@ class PostgresCloudConsentStore:
     """
 
     @staticmethod
-    def _validate_database_url(database_url: str) -> str:
+    def _validate_database_url(database_url: str, *, require_tls: bool = True) -> str:
         if (
             not isinstance(database_url, str)
             or not database_url
@@ -183,6 +183,13 @@ class PostgresCloudConsentStore:
             raise ValueError("database_url_must_be_a_valid_postgresql_uri") from exc
         if parsed_database_url.scheme not in {"postgres", "postgresql"}:
             raise ValueError("database_url_must_use_postgresql_scheme")
+        if type(require_tls) is not bool:
+            raise ValueError("require_tls_must_be_boolean")
+        if require_tls:
+            query = parse_qs(parsed_database_url.query, keep_blank_values=True)
+            ssl_modes = query.get("sslmode", [])
+            if ssl_modes != ["verify-full"]:
+                raise ValueError("postgresql_tls_requires_sslmode_verify_full")
         return database_url
 
     def __init__(
@@ -192,8 +199,9 @@ class PostgresCloudConsentStore:
         min_pool_size: int = 1,
         max_pool_size: int = 10,
         pool_timeout: float = 10.0,
+        require_tls: bool = True,
     ) -> None:
-        database_url = self._validate_database_url(database_url)
+        database_url = self._validate_database_url(database_url, require_tls=require_tls)
         if type(min_pool_size) is not int or type(max_pool_size) is not int:
             raise ValueError("pool_sizes_must_be_integers")
         if not 1 <= min_pool_size <= max_pool_size <= 50:
