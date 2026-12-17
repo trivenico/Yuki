@@ -113,6 +113,22 @@ class AccountErasureCoordinatorTests(unittest.TestCase):
         self.assertEqual(stage["reason_code"], "auth_adapter_error")
         self.assertNotIn("sensitive-provider-detail", str(stage))
 
+    def test_auth_adapter_error_is_preserved_when_ledger_cleanup_fails(self):
+        original = RuntimeError("auth adapter failed")
+        with patch.object(
+            self.auth, "disable_and_revoke_sessions_for_erasure",
+            side_effect=original,
+        ), patch.object(
+            self.ledger, "fail_stage",
+            side_effect=RuntimeError("ledger cleanup failed"),
+        ):
+            with self.assertRaises(RuntimeError) as raised:
+                self.coordinator.run_session_revocation_stage(
+                    owner_id=self.owner.user_id,
+                    request_id=self.request["request_id"],
+                )
+        self.assertIs(raised.exception, original)
+
     def test_active_work_fence_blocks_new_leases_and_waits_for_existing_lease(self):
         self.coordinator.run_session_revocation_stage(
             owner_id=self.owner.user_id, request_id=self.request["request_id"],
