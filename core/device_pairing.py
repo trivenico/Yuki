@@ -1,12 +1,12 @@
 """One-time, owner-bound pairing for trusted Yuki compute devices.
 
-from contextlib import closing
 This service stores only hashes of pairing codes and device bearer tokens.
 It does not expose a network listener; the embedding API must authenticate the
 user, display the code securely, and deliver device tokens over TLS.
 """
 from __future__ import annotations
 
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import hashlib
@@ -126,7 +126,6 @@ class DevicePairingService:
                 "INSERT INTO device_pairing_challenges(code_hash,owner_id,created_at,expires_at) VALUES(?,?,?,?)",
                 (_digest(code), owner_id, _stamp(now), _stamp(expires)),
             )
-            # Bound abandoned challenges per owner; expired rows are not credentials.
             db.execute("""
                 DELETE FROM device_pairing_challenges
                 WHERE owner_id=? AND (expires_at<=? OR code_hash IN (
@@ -169,11 +168,7 @@ class DevicePairingService:
         return DeviceCredential(token=token, device=self._device(device_row))
 
     def authenticate_device_in_transaction(self, db, token: str) -> PairedDevice | None:
-        """Resolve and touch a device using the caller's active SQLite transaction.
-
-        Inference job claims/completions use this against the same database as
-        revocation so credential validation and the state transition serialize.
-        """
+        """Resolve and touch a device using the caller's active SQLite transaction."""
         if not isinstance(token, str) or not 20 <= len(token) <= 256:
             return None
         row = db.execute("""
@@ -286,9 +281,6 @@ class DevicePairingService:
         if not isinstance(device_id, str) or not 1 <= len(device_id) <= 128:
             return False
         with closing(self._connect()) as db, db:
-            # Revocation and cancellation share one transaction with device
-            # authentication/lease transitions. A revoked endpoint must never
-            # leave queued work permanently assigned to an unreachable device.
             db.execute("BEGIN IMMEDIATE")
             changed = db.execute("""
                 UPDATE paired_devices SET revoked_at=?
