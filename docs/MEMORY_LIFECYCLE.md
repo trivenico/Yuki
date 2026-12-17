@@ -260,3 +260,9 @@ materialized context. Production integration still requires bounded request
 lifetimes, reliable renewal, cancellation on renewal failure, authorization
 and durable audit at the API boundary, and multi-process race tests. No
 strict production memory path is enabled by this primitive.
+
+
+Terminal owner erasure also counts outstanding context-use leases in its drain
+and prevents their renewal after owner admission is fenced. This prevents the
+new reversible context channel from becoming an untracked path around the
+existing terminal owner-generation fence.
