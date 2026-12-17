@@ -6,6 +6,7 @@ is deliberately no plaintext fallback.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 import hashlib
 import os
 import stat
@@ -20,33 +21,47 @@ from core.portable_paths import ensure_private_directory
 
 
 class OwnerMemoryStoreAdapter:
-    """Lazy owner-bound memory facade for explicit CLI note operations."""
+    """Lazy owner-bound memory facade; each call is independently fenced."""
 
     def __init__(self, service: "OwnerMemoryService", owner_id: str):
         self._service = service
         self._owner_id = service._validate_owner_id(owner_id)
 
     def add(self, text: str, *, category: str = "note") -> dict:
-        return self._service._store(self._owner_id).add(text, category=category)
+        return self._service._run(self._owner_id, "memory.write",
+            lambda: self._service._store(self._owner_id).add(text, category=category))
 
     def list(self, limit: int = 50) -> list[dict]:
-        return self._service._store(self._owner_id).list(limit=limit)
+        return self._service._run(self._owner_id, "memory.read",
+            lambda: self._service._store(self._owner_id).list(limit=limit))
 
-    def update(self, memory_id: str, text: str, *, category: str | None = None, confidence: float | None = None) -> dict | None:
-        return self._service._store(self._owner_id).update(
-            memory_id, text, category=category, confidence=confidence,
-        )
+    def update(self, memory_id: str, text: str, *, category: str | None = None,
+               confidence: float | None = None) -> dict | None:
+        return self._service._run(self._owner_id, "memory.correct",
+            lambda: self._service._store(self._owner_id).update(
+                memory_id, text, category=category, confidence=confidence))
 
     def delete(self, memory_id: str) -> bool:
-        return self._service._store(self._owner_id).delete(memory_id)
+        return self._service._run(self._owner_id, "memory.delete",
+            lambda: self._service._store(self._owner_id).delete(memory_id))
 
     def clear(self) -> int:
-        return self._service._store(self._owner_id).clear()
+        return self._service._run(self._owner_id, "memory.clear",
+            lambda: self._service._store(self._owner_id).clear())
 
     def context_entries(self, *, query: str, limit: int = 10) -> list[dict]:
-        if not self._service.consent.is_enabled(self._owner_id):
-            return []
-        return self._service._store(self._owner_id).context_entries(query=query, limit=limit)
+        return self._service.context_entries(self._owner_id, query=query, limit=limit)
+
+
+class OwnerMemoryContextAdapter:
+    """Resolve consent and memory under a fresh owner-operation fence per read."""
+
+    def __init__(self, service: "OwnerMemoryService", owner_id: str):
+        self._service = service
+        self._owner_id = owner_id
+
+    def context_entries(self, *, query: str, limit: int = 10) -> list[dict]:
+        return self._service.context_entries(self._owner_id, query=query, limit=limit)
 
 
 class OwnerMemoryService:
@@ -57,6 +72,7 @@ class OwnerMemoryService:
         keyring_module: Any | None = None, aesgcm_class: Any | None = None,
         legacy_path: str | Path | None = None,
         owner_fence_verifier: Callable[[str], bool] | None = None,
+        operation_coordinator: Any | None = None,
     ):
         if not all(callable(getattr(consent_store, name, None))
                    for name in ("is_enabled", "set_enabled")):
@@ -76,8 +92,14 @@ class OwnerMemoryService:
         self.legacy_path = Path(legacy_path).expanduser() if legacy_path is not None else None
         self._keyring_module = keyring_module
         self._aesgcm_class = aesgcm_class
-        # Trusted coordinator hook; absent means erasure is deliberately unavailable.
+        # Transitional verifier for erasure; not a substitute for a complete erasure workflow.
         self._owner_fence_verifier = owner_fence_verifier
+        if operation_coordinator is not None and not all(
+            callable(getattr(operation_coordinator, name, None))
+            for name in ("acquire", "protect", "release")
+        ):
+            raise TypeError("operation_coordinator must provide acquire(), protect() and release().")
+        self.operation_coordinator = operation_coordinator
         # Tracks only this process's open handles; not a distributed fence.
         self._open_stores: dict[str, weakref.WeakSet] = {}
 
@@ -199,53 +221,69 @@ class OwnerMemoryService:
         self._migrate_global_legacy_file(store)
         return store
 
+    def _run(self, owner_id: str, purpose: str, operation: Callable[[], Any]) -> Any:
+        """Run a short memory operation inside its coordinator resource fence."""
+        owner = self._validate_owner_id(owner_id)
+        if self.operation_coordinator is None:
+            return operation()
+        lease = self.operation_coordinator.acquire(owner, purpose, ttl_seconds=300)
+        try:
+            with self.operation_coordinator.protect(lease):
+                return operation()
+        finally:
+            self.operation_coordinator.release(lease)
+
+    def context_entries(self, owner_id: str, *, query: str, limit: int = 10) -> list[dict]:
+        def read() -> list[dict]:
+            if not bool(self.consent.is_enabled(owner_id)):
+                return []
+            return self._store(owner_id).context_entries(query=query, limit=limit)
+        return self._run(owner_id, "memory.context.read", read)
+
     def store_for_owner(self, owner_id: str) -> OwnerMemoryStoreAdapter:
         """Return a lazy encrypted store facade for explicit owner actions."""
         owner = self._validate_owner_id(owner_id)
         return OwnerMemoryStoreAdapter(self, owner)
 
     def status(self, user: Any) -> dict[str, bool]:
-        return {"enabled": bool(self.consent.is_enabled(self._owner_id(user)))}
+        owner = self._owner_id(user)
+        return self._run(owner, "memory.consent.read", lambda: {"enabled": bool(self.consent.is_enabled(owner))})
 
     def set_enabled(self, user: Any, enabled: bool) -> dict[str, bool]:
         if type(enabled) is not bool:
             raise ValueError("memory_consent_must_be_boolean")
-        self.consent.set_enabled(self._owner_id(user), enabled)
+        owner = self._owner_id(user)
+        self._run(owner, "memory.consent.write", lambda: self.consent.set_enabled(owner, enabled))
         return {"enabled": enabled}
 
     def remember(self, user: Any, text: str, *, category: str = "note") -> dict:
         # The caller must be an authenticated owner and the API requires an
         # explicit confirmation field. Saving a note does not enable model context.
-        return self._store(self._owner_id(user)).add(text, category=category)
+        owner = self._owner_id(user)
+        return self._run(owner, "memory.write", lambda: self._store(owner).add(text, category=category))
 
     def list(self, user: Any, *, limit: int = 50) -> list[dict]:
         owner_id = self._owner_id(user)
         if type(limit) is not int or not 1 <= limit <= 50:
             raise ValueError("memory_list_limit_invalid")
         # Listing is an explicit owner action, independent of model-context consent.
-        return self._store(owner_id).list(limit=limit)
+        return self._run(owner_id, "memory.read", lambda: self._store(owner_id).list(limit=limit))
 
     def correct(self, user: Any, memory_id: str, text: str, *, category: str | None = None, confidence: float | None = None) -> dict | None:
         """Correct an owner's encrypted memory while retaining its audit history."""
-        return self._store(self._owner_id(user)).update(
+        owner = self._owner_id(user)
+        return self._run(owner, "memory.correct", lambda: self._store(owner).update(
             memory_id, text, category=category, confidence=confidence,
-        )
+        ))
 
     def forget(self, user: Any, memory_id: str) -> bool:
         # Deletion remains available after consent withdrawal.
-        return self._store(self._owner_id(user)).delete(memory_id)
+        owner = self._owner_id(user)
+        return self._run(owner, "memory.delete", lambda: self._store(owner).delete(memory_id))
 
-    def context_for_owner(self, owner_id: str) -> MemoryContextAdapter:
-        owner_id = self._validate_owner_id(owner_id)
-        enabled = bool(self.consent.is_enabled(owner_id))
-        if enabled:
-            store = self._store(owner_id)
-        else:
-            # Do not require keyring availability merely to serve a conversation
-            # when memory is disabled; this adapter cannot read its backing file.
-            key = hashlib.sha256(owner_id.encode("utf-8")).hexdigest()
-            store = MemoryStore(self.root / key / "memory.enc.json")
-        return MemoryContextAdapter(store, enabled=enabled)
+    def context_for_owner(self, owner_id: str) -> OwnerMemoryContextAdapter:
+        owner = self._validate_owner_id(owner_id)
+        return OwnerMemoryContextAdapter(self, owner)
 
 
     def delete_owner(self, owner_id: str) -> dict[str, int | bool]:
