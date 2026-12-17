@@ -35,7 +35,15 @@ class AuthorizationAuditCheckpoint:
 
 @runtime_checkable
 class AuthorizationAuditAnchor(Protocol):
-    """Independent append-only checkpoint service; implementation is host supplied."""
+    """Host-supplied independent monotonic checkpoint service.
+
+    Production implementations must provide linearizable monotonic publication:
+    reject lower event IDs and conflicting hashes for an existing event ID,
+    treat an identical (event_id, event_hash) publication as idempotent, and
+    provide read-after-write visibility from latest(). The backing control plane
+    must be independently administered from the host and local audit database.
+    A Protocol/type check cannot prove these operational guarantees.
+    """
 
     def publish(self, checkpoint: AuthorizationAuditCheckpoint) -> None: ...
     def latest(self) -> AuthorizationAuditCheckpoint | None: ...
