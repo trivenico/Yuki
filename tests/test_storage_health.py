@@ -217,3 +217,33 @@ def test_health_snapshot_tracks_check_and_withdrawal():
     withdrawn = controller.snapshot()
     assert withdrawn[0].healthy is False
     assert withdrawn[0].reason == "withdrawn"
+
+
+def test_production_composition_monitors_the_actual_sqlite_conversation_store(tmp_path):
+    from core.conversation_store import ConversationStore
+    from core.storage_health_composition import build_conversation_storage_health_supervisor
+
+    store = ConversationStore(tmp_path / "conversation.sqlite3")
+    supervisor = build_conversation_storage_health_supervisor(store, interval_seconds=30)
+    assert supervisor.snapshot() == ()
+    results = supervisor.start()
+    assert len(results) == 1
+    assert results[0].route_id == "conversation-primary-health"
+    assert results[0].healthy is True
+    registration = supervisor._controller._registry._registrations[
+        "conversation-primary-health"
+    ]
+    assert registration.repository is store
+    assert registration.backend == "sqlite"
+    assert registration.locality is DataLocality.LOCAL
+    assert registration.approved is False
+    assert registration.capabilities == frozenset({StorageOperation.READ})
+    assert supervisor.stop(timeout_seconds=2) is True
+    store.close()
+
+
+def test_production_composition_rejects_unknown_conversation_store():
+    from core.storage_health_composition import build_conversation_storage_health_supervisor
+
+    with pytest.raises(TypeError, match="unsupported_conversation_store"):
+        build_conversation_storage_health_supervisor(object())
