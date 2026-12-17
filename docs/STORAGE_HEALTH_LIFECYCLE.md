@@ -34,3 +34,19 @@ expected owned pool. It does not expose the pool or perform schema migrations.
 Its connection acquisition is bounded by the finite pool timeout configured
 when the coordinator is constructed. A successful connectivity probe does not
 replace schema-version, audit-integrity, authorization, or operational checks.
+
+
+## Explicit periodic supervisor
+
+`StorageHealthSupervisor` is an opt-in lifecycle helper. Construction is inert.
+The owner runtime must call `start()` after all resources and route approvals
+are established. It registers probes, marks routes unhealthy, performs
+synchronous initial checks, then starts a daemon thread for periodic checks.
+The configured interval is bounded to 1–3600 seconds.
+
+During shutdown, call `stop()` before closing any probed resource. A `True`
+result means the worker stopped and routes were withdrawn. A `False` result
+means a probe is still in flight: the caller must keep those resources open
+and retry shutdown rather than closing them underneath the probe. The
+supervisor is single-use and cannot be restarted. It does not grant route
+approval, create resources, or integrate itself into the API launcher.
