@@ -393,6 +393,39 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertTrue(all(result.state == "succeeded" for result in results))
         self.assertEqual(peak_active, 2)
 
+    def test_parallel_worker_pool_stops_claiming_and_drains_in_flight_work(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="graceful-stop-plan",
+            subtasks=[
+                SubtaskSpec("first", "First task", ("coding",), requires_approval=False),
+                SubtaskSpec("second", "Second task", ("coding",), requires_approval=False),
+            ],
+        )
+        plan = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        stop = Event()
+        calls = []
+
+        def handler(argument):
+            calls.append(argument)
+            stop.set()
+            return "finished: " + argument
+
+        results = self.worker({"code-review": handler}).run_concurrently(
+            max_workers=1, max_tasks=2, stop_event=stop,
+        )
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0].state, "succeeded")
+        self.assertEqual(len(calls), 1)
+        states = [self.store.get(item.task_id).state for item in plan.subtasks]
+        self.assertEqual(states.count("succeeded"), 1)
+        self.assertEqual(states.count("queued"), 1)
+
+    def test_parallel_worker_pool_rejects_invalid_stop_event(self):
+        with self.assertRaises(TypeError):
+            self.worker({"code-review": lambda _: "ok"}).run_concurrently(
+                stop_event=object(),
+            )
+
     def test_parallel_worker_pool_preserves_workload_credential_provider(self):
         class Verifier:
             def verify(self, token, *, expected_audience, expected_task_id,
