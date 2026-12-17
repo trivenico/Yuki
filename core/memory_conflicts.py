@@ -6,6 +6,7 @@ Callers must extract/confirm structured claims before invoking it.
 """
 from __future__ import annotations
 
+import math
 import unicodedata
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
@@ -24,6 +25,7 @@ def _canonical(value: str, *, field: str) -> str:
 
 def detect_memory_conflicts(
     claims: Sequence[Mapping[str, Any]], *, max_claims: int = 2000,
+    max_conflicts: int = 10000,
 ) -> list[dict[str, Any]]:
     """Return pairs with same subject/predicate but distinct asserted values.
 
@@ -37,6 +39,9 @@ def detect_memory_conflicts(
         raise MemoryConflictError("max_claims must be between 1 and 5000.")
     if len(claims) > max_claims:
         raise MemoryConflictError("claim count exceeds configured bound.")
+    if (isinstance(max_conflicts, bool) or not isinstance(max_conflicts, int)
+            or not 0 <= max_conflicts <= 100000):
+        raise MemoryConflictError("max_conflicts must be between 0 and 100000.")
 
     buckets: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     seen_ids: set[str] = set()
@@ -52,17 +57,42 @@ def detect_memory_conflicts(
         subject = _canonical(claim.get("subject"), field="subject")
         predicate = _canonical(claim.get("predicate"), field="predicate")
         value = _canonical(claim.get("value"), field="value")
+        metadata = {}
+        for field in ("provenance", "created_at", "updated_at"):
+            value_meta = claim.get(field)
+            if value_meta is not None and (
+                not isinstance(value_meta, str) or len(value_meta) > 256
+            ):
+                raise MemoryConflictError(f"{field} must be text up to 256 characters.")
+            metadata[field] = value_meta
+        confidence = claim.get("confidence")
+        if confidence is not None and (
+            isinstance(confidence, bool) or not isinstance(confidence, (int, float))
+            or not math.isfinite(confidence) or not 0.0 <= confidence <= 1.0
+        ):
+            raise MemoryConflictError("confidence must be a finite number between 0 and 1.")
         buckets[(subject, predicate)].append({
             "id": claim_id,
             "subject": str(claim["subject"]).strip(),
             "predicate": str(claim["predicate"]).strip(),
             "value": str(claim["value"]).strip(),
             "normalized_value": value,
-            "provenance": claim.get("provenance"),
-            "created_at": claim.get("created_at"),
-            "updated_at": claim.get("updated_at"),
+            **metadata,
+            "confidence": float(confidence) if confidence is not None else None,
             "_key": (subject, predicate),
         })
+
+    # Preflight the output cardinality before allocating any conflict pairs.
+    # For each bucket, count pairs whose normalized values differ.
+    conflict_count = 0
+    for grouped in buckets.values():
+        value_counts: dict[str, int] = defaultdict(int)
+        for item in grouped:
+            value_counts[item["normalized_value"]] += 1
+        size = len(grouped)
+        conflict_count += (size * size - sum(count * count for count in value_counts.values())) // 2
+        if conflict_count > max_conflicts:
+            raise MemoryConflictError("conflict count exceeds configured bound.")
 
     conflicts: list[dict[str, Any]] = []
     for key, grouped in buckets.items():
