@@ -227,9 +227,11 @@ class CloudConsentGrantService:
             raise PermissionError("owner_approval_verification_failed") from exc
         if verified is not True:
             raise PermissionError("explicit_owner_approval_required")
-        # Audit the exact request before creating a usable bearer grant.
+        # Persist an intent record before creating a usable bearer grant.
+        # Then record successful issuance. If that second audit write fails,
+        # revoke the still-unreturned token so an unaudited grant cannot be used.
         event = {
-            "event": "cloud_consent_grant_issue",
+            "event": "cloud_consent_grant_issue_requested",
             "owner_hash": binding[0],
             "task_hash": binding[1],
             "classification": classification,
@@ -248,6 +250,25 @@ class CloudConsentGrantService:
             owner_id=owner_id, task_id=task_id, classification=classification,
             prompt_digest=prompt_digest, destination_digest=destination_digest,
             ttl_seconds=ttl_seconds)
+        issued_event = {
+            "event": "cloud_consent_grant_issued",
+            "owner_hash": binding[0],
+            "task_hash": binding[1],
+            "grant_hash": hashlib.sha256(token.encode("utf-8")).hexdigest(),
+            "expires_in_seconds": ttl_seconds,
+        }
+        try:
+            result = self._audit(issued_event)
+            if result is False:
+                raise RuntimeError("audit_writer_rejected_event")
+        except Exception as exc:
+            try:
+                self._store.revoke(token=token, owner_id=owner_id)
+            except Exception:
+                # The token has not been returned to the caller; its random
+                # value is not present in durable storage, only its digest.
+                pass
+            raise PermissionError("cloud_consent_audit_unavailable") from exc
         return token
 
     def revoke(self, *, principal, token: str) -> bool:
