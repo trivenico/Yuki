@@ -195,7 +195,9 @@ class ErasureArtifactRegistry:
                     f"AND e.required=1",
                     (owner, request, *selected),
                 ).fetchall()
-                if not destinations:
+                covered_categories = {destination["category"] for destination in destinations}
+                missing_categories = set(selected) - covered_categories
+                if missing_categories:
                     raise ErasureArtifactError("artifact_inventory_not_verified")
                 for destination in destinations:
                     fence_digest = destination["writer_fence_evidence_digest"]
@@ -488,6 +490,8 @@ class ErasureArtifactRegistry:
                 f"AND category IN ({marks}) AND state='retained' AND retention_until IS NOT NULL AND retention_until<=?",
                 (owner, request, *selected, self._clock()),
             ).fetchone()[0]
+        covered_categories = {row["category"] for row in destination_rows}
+        missing_categories = sorted(set(selected) - covered_categories)
         total_destinations = len(destination_rows)
         complete_destinations = 0
         for destination_row in destination_rows:
@@ -503,9 +507,13 @@ class ErasureArtifactRegistry:
                 fence_current = False
             if fence_current:
                 complete_destinations += 1
-        inventory_complete = total_destinations > 0 and total_destinations == complete_destinations
+        inventory_complete = (
+            not missing_categories and total_destinations > 0
+            and total_destinations == complete_destinations
+        )
         return {
             "inventory_complete": inventory_complete,
+            "missing_categories": missing_categories,
             "destinations": total_destinations,
             "destinations_incomplete": total_destinations - complete_destinations,
             **counts,
