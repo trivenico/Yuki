@@ -77,3 +77,34 @@ def test_missing_probe_is_not_silently_healthy():
     controller = StorageHealthController(registry)
     with pytest.raises(KeyError, match="probe_not_registered"):
         controller.check("conversation")
+
+
+def test_sqlite_conversation_probe_executes_read_only_select_one(tmp_path):
+    from core.conversation_store import ConversationStore
+    from core.storage_health import sqlite_conversation_store_probe
+
+    store = ConversationStore(tmp_path / "conversation.sqlite3")
+    probe = sqlite_conversation_store_probe(store)
+    assert probe() is True
+    # The probe must not create domain records.
+    assert store.list_conversations(owner_id="owner-1") == []
+
+
+def test_sqlite_workflow_probe_executes_read_only_select_one(tmp_path):
+    from automation.workflow_store import WorkflowRunStore
+    from core.storage_health import sqlite_workflow_store_probe
+
+    store = WorkflowRunStore(str(tmp_path / "workflow.sqlite3"))
+    probe = sqlite_workflow_store_probe(store)
+    assert probe() is True
+
+
+def test_sqlite_probes_reject_untrusted_store_implementations():
+    from core.storage_health import (
+        sqlite_conversation_store_probe, sqlite_workflow_store_probe,
+    )
+
+    with pytest.raises(TypeError, match="concrete_sqlite_conversation_store"):
+        sqlite_conversation_store_probe(object())
+    with pytest.raises(TypeError, match="concrete_sqlite_workflow_store"):
+        sqlite_workflow_store_probe(object())
