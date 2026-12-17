@@ -17,6 +17,7 @@ from typing import Callable
 from uuid import uuid4
 
 from core.json_file_store import atomic_write_json, file_lock
+from core.semantic_memory import rank_semantic_memories
 
 _CJK_RUN = re.compile("[" + chr(0x3040) + "-" + chr(0x30ff) + chr(0x3400) + "-" + chr(0x9fff) + chr(0xac00) + "-" + chr(0xd7af) + "]+")
 
@@ -215,18 +216,33 @@ class MemoryConsentStore:
 class MemoryContextAdapter:
     """Expose a store to conversations only when explicit consent is enabled."""
 
-    def __init__(self, store: MemoryStore, *, enabled: bool):
+    def __init__(self, store: MemoryStore, *, enabled: bool, semantic_embedder=None):
         if not isinstance(store, MemoryStore):
             raise TypeError("store must be a MemoryStore.")
         if type(enabled) is not bool:
             raise TypeError("enabled must be a boolean consent decision.")
         self.store = store
         self.context_enabled = enabled
+        self.semantic_embedder = semantic_embedder
 
     def context_entries(self, *, query: str, limit: int = 10) -> list[dict]:
         if not self.context_enabled:
             return []
-        return self.store.context_entries(query=query, limit=limit)
+        lexical = self.store.context_entries(query=query, limit=limit)
+        if not lexical or self.semantic_embedder is None:
+            return lexical
+        lexical_scores = {
+            item["id"]: float(len(lexical) - position)
+            for position, item in enumerate(lexical)
+            if isinstance(item.get("id"), str)
+        }
+        try:
+            return rank_semantic_memories(
+                query, lexical, embedder=self.semantic_embedder,
+                lexical_scores=lexical_scores, limit=limit,
+            )
+        except Exception:
+            return lexical
 
 
 class OwnerMemoryContextFactory:
@@ -241,11 +257,15 @@ class OwnerMemoryContextFactory:
         root: str | Path,
         *,
         consent_for_owner: Callable[[str], bool],
+        semantic_embedder_for_owner: Callable[[str], object | None] | None = None,
     ):
         if not callable(consent_for_owner):
             raise TypeError("consent_for_owner must be callable.")
         self.root = Path(root).expanduser().resolve()
         self.consent_for_owner = consent_for_owner
+        if semantic_embedder_for_owner is not None and not callable(semantic_embedder_for_owner):
+            raise TypeError("semantic_embedder_for_owner must be callable.")
+        self.semantic_embedder_for_owner = semantic_embedder_for_owner
 
     def __call__(self, owner_id: str) -> MemoryContextAdapter:
         if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 256:
@@ -255,4 +275,8 @@ class OwnerMemoryContextFactory:
             raise TypeError("owner memory consent must resolve to a boolean.")
         owner_key = hashlib.sha256(owner_id.encode("utf-8")).hexdigest()
         store = MemoryStore(self.root / owner_key / "memory.json")
-        return MemoryContextAdapter(store, enabled=enabled)
+        embedder = (
+            self.semantic_embedder_for_owner(owner_id)
+            if enabled and self.semantic_embedder_for_owner is not None else None
+        )
+        return MemoryContextAdapter(store, enabled=enabled, semantic_embedder=embedder)
