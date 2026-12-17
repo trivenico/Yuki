@@ -26,3 +26,15 @@ memory, or discard either source. The owner-facing resolution workflow must
 retain both claim IDs and record an explicit owner decision before any
 supersession occurs. This detector is a conservative primitive, not a complete
 natural-language contradiction engine.
+
+
+### Contradiction detector resource and metadata bounds
+
+The structured contradiction detector also bounds its output (10,000 pairs by
+default, configurable up to 100,000). It preflights pair cardinality before
+allocating result records and rejects oversized conflict sets rather than
+returning a truncated or partial answer. Optional provenance and timestamps
+must be bounded strings; optional confidence must be a finite number in the
+inclusive range 0–1. Confidence is metadata only and never selects a winning
+claim. These checks protect the detector primitive; callers must still bound
+and authorize upstream claim extraction and persistence.
