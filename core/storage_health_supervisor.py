@@ -85,6 +85,10 @@ class StorageHealthSupervisor:
                 raise
             return results
 
+    def snapshot(self) -> tuple[StorageHealthResult, ...]:
+        """Return the controller's latest per-route health observations."""
+        return self._controller.snapshot()
+
     def _run(self) -> None:
         while not self._stop_event.wait(self._interval):
             for route_id in self._probes:
