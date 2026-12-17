@@ -102,6 +102,46 @@ class EventInboxStoreTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "structural limits"):
             self.accept(key="wide-payload", payload={"items": [None] * 2_000})
 
+    def test_stale_worker_cannot_acknowledge_reclaimed_lease_with_same_worker_id(self):
+        self.accept()
+        original_create = self.workflows.create
+        calls = 0
+
+        def create_with_reclaim(**kwargs):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                run = original_create(**kwargs)
+                with self.inbox._connection() as db:
+                    db.execute(
+                        "UPDATE event_inbox SET lease_expires_at=? WHERE state='claimed'",
+                        ("2000-01-01T00:00:00+00:00",),
+                    )
+                # Simulate a second process using the same configured worker ID.
+                # It reclaims the event, then fails before creating/acknowledging.
+                self.workflows.create = lambda **_ignored: (_ for _ in ()).throw(RuntimeError("temporary"))
+                try:
+                    self.inbox.dispatch_pending(
+                        self.workflows, worker_id="shared-dispatcher",
+                    )
+                finally:
+                    self.workflows.create = create_with_reclaim
+                return run
+            return original_create(**kwargs)
+
+        self.workflows.create = create_with_reclaim
+        try:
+            result = self.inbox.dispatch_pending(
+                self.workflows, worker_id="shared-dispatcher",
+            )
+        finally:
+            self.workflows.create = original_create
+        self.assertEqual(result[0]["state"], "lease_lost")
+        with self.inbox._connection() as db:
+            row = db.execute("SELECT state,claim_token FROM event_inbox").fetchone()
+        self.assertEqual(row["state"], "claimed")
+        self.assertTrue(row["claim_token"])
+
     def test_dispatched_event_is_not_enqueued_twice(self):
         self.accept()
         first = self.inbox.dispatch_pending(self.workflows, worker_id="dispatcher")[0]
