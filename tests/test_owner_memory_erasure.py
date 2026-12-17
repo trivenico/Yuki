@@ -88,6 +88,45 @@ def test_delete_owner_fails_closed_without_trusted_fence_verifier(tmp_path):
     assert memory_file.read_text(encoding="utf-8") == "ciphertext"
 
 
+
+def test_delete_owner_rejects_non_boolean_truthy_fence_result(tmp_path):
+    service, consent, keyring, digest = _service(
+        tmp_path, fence_verifier=lambda owner_id: 1,
+    )
+    namespace = service.root / digest
+    namespace.mkdir()
+    memory_file = namespace / "memory.enc.json"
+    memory_file.write_text("ciphertext", encoding="utf-8")
+
+    with pytest.raises(PermissionError, match="verified_active_work_fence"):
+        service.delete_owner("owner-a")
+
+    assert consent.is_enabled("owner-a") is True
+    assert keyring.get_password("yuki-companion-memory", "owner-" + digest) == "encoded-key"
+    assert memory_file.read_text(encoding="utf-8") == "ciphertext"
+
+
+def test_delete_owner_wraps_fence_verifier_failure_without_mutation(tmp_path):
+    def fail_verification(owner_id):
+        raise RuntimeError("coordinator unavailable")
+
+    service, consent, keyring, digest = _service(
+        tmp_path, fence_verifier=fail_verification,
+    )
+    namespace = service.root / digest
+    namespace.mkdir()
+    memory_file = namespace / "memory.enc.json"
+    memory_file.write_text("ciphertext", encoding="utf-8")
+
+    with pytest.raises(PermissionError, match="verification_failed"):
+        service.delete_owner("owner-a")
+
+    assert consent.is_enabled("owner-a") is True
+    assert keyring.get_password("yuki-companion-memory", "owner-" + digest) == "encoded-key"
+    assert memory_file.read_text(encoding="utf-8") == "ciphertext"
+
+
+
 def test_delete_owner_removes_only_target_namespace_and_key(tmp_path):
     service, consent, keyring, digest = _service(tmp_path)
     namespace = service.root / digest
@@ -117,7 +156,7 @@ def test_delete_owner_removes_only_target_namespace_and_key(tmp_path):
     assert shared_legacy.read_text(encoding="utf-8") == "unassigned legacy data"
 
     # Repeated erasure is safe and reports that no additional files were removed.
-    second = service.delete_owner("owner-a", owner_fenced=True)
+    second = service.delete_owner("owner-a")
     assert second == {
         "consent_disabled": True,
         "key_deleted_or_absent": True,
