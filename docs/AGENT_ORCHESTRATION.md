@@ -24,6 +24,8 @@ The approval gate is a policy checkpoint, not process isolation. High-risk handl
 
 The orchestrator validates every handler result before marking its task complete or exposing it to dependent tasks. Results must use exact built-in JSON types (`null`, booleans, bounded integers, finite floats, strings, lists, and dictionaries with string keys). Tuples, sets, custom objects, non-finite numbers, invalid Unicode, and circular references are rejected. The default limits are 64 KiB of compact UTF-8 JSON, nesting depth 8, and 1,000 visited values. Invalid output fails the task with a sanitized reason and stops the plan. The validated result is detached through a JSON round trip; callers must still apply context-specific escaping and authorization before displaying or persisting it.
 
+Every specialist handler invocation requires a fresh approval decision bound to the exact agent, task ID, description, capabilities and dependencies. A plan's `requires_approval` field is descriptive metadata only; setting it to `false` cannot waive the execution gate. The permission gate fails closed when no approver is configured or the callback errors.
+
 ## Integration gates
 
 Before connecting this primitive to the runtime:
