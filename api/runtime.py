@@ -132,6 +132,7 @@ def build_conversation_runtime(
     agent_loop_for_owner: Callable[[str], AgentExecutionLoop] | None = None,
     memory_for_owner: Callable[[str], Any] | None = None,
     memory_consent_store: Any | None = None,
+    memory_operation_coordinator: Any | None = None,
     learning_service: Any | None = None,
     tools_for_user: Callable[[Any], list[dict[str, Any]]] | None = None,
     provider_catalog: Callable[[], list[dict[str, Any]]] | None = None,
@@ -188,7 +189,8 @@ def build_conversation_runtime(
         if sandbox_execution_runtime is not None:
             raise ValueError("production_sandbox_runtime_requires_shared_central_authorization")
         if any(value is not None for value in (
-            tools_for_user, memory_for_owner, memory_consent_store, learning_service,
+            tools_for_user, memory_for_owner, memory_consent_store,
+            memory_operation_coordinator, learning_service,
             device_pairing, inference_jobs, income_opportunities, oauth_connections,
             oauth_disconnect_service_for_provider, oauth_authorization_service_for_provider,
             oauth_provider_catalog, prepared_oauth_provider_registry, evaluation_service,
@@ -233,6 +235,10 @@ def build_conversation_runtime(
         raise TypeError("agent_loop must be an AgentExecutionLoop.")
     if memory_for_owner is not None and not callable(memory_for_owner):
         raise TypeError("memory_for_owner must be callable.")
+    if memory_consent_store is not None and memory_operation_coordinator is None:
+        raise ValueError("authenticated_memory_requires_owner_operation_coordinator")
+    if memory_operation_coordinator is not None and memory_consent_store is None:
+        raise ValueError("memory_operation_coordinator_requires_memory_consent_store")
     if (device_pairing is None) != (inference_jobs is None):
         raise ValueError("device_pairing and inference_jobs must be configured together")
     if inference_jobs is not None and not isinstance(inference_jobs, InferenceJobService):
@@ -331,6 +337,7 @@ def build_conversation_runtime(
             memory_service = OwnerMemoryService(
                 Path(workspace_value).expanduser() / "owner-memory",
                 memory_consent_store,
+                operation_coordinator=memory_operation_coordinator,
             )
             # CRUD and model context share one owner-isolated store and consent.
             memory_for_owner = memory_service.context_for_owner
