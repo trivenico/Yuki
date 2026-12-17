@@ -228,6 +228,10 @@ class PostgresCloudConsentStore:
             raise
 
     @staticmethod
+    def _digest(value: str) -> str:
+        return SQLiteCloudConsentStore._digest(value)
+
+    @staticmethod
     def _binding(owner_id: str, task_id: str, classification: str,
                  prompt_digest: str, destination_digest: str) -> tuple[str, ...]:
         return SQLiteCloudConsentStore._binding(
