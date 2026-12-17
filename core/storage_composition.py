@@ -99,3 +99,52 @@ def register_owner_coordinator_storage(
     )
     registry.register(registration)
     return registration
+
+
+from core.conversation_store import ConversationStore
+from core.postgres_conversation_store import PostgresConversationStore
+
+
+def register_conversation_storage(
+    registry: StorageRegistry,
+    conversation_store: ConversationStore,
+    *,
+    route_id: str = "conversation-store",
+    approved: bool = False,
+    healthy: bool = False,
+) -> StorageRegistration:
+    """Register the concrete SQLite or PostgreSQL conversation-store facade.
+
+    PostgreSQL is tested before its ConversationStore base class. The adapter
+    exposes only READ/WRITE because the store API has no permanent-delete
+    operation; deletion must continue through its dedicated owner-erasure path.
+    """
+    if not isinstance(registry, StorageRegistry):
+        raise TypeError("registry must be a StorageRegistry")
+    if not isinstance(conversation_store, ConversationStore):
+        raise TypeError("conversation_store must be a ConversationStore")
+    if not isinstance(route_id, str) or not route_id.strip() or route_id != route_id.strip() or len(route_id) > 128:
+        raise ValueError("invalid_storage_route_id")
+    if type(approved) is not bool or type(healthy) is not bool:
+        raise ValueError("storage_approval_and_health_must_be_boolean")
+
+    if isinstance(conversation_store, PostgresConversationStore):
+        backend, locality = "postgres", DataLocality.CLOUD
+    elif type(conversation_store) is ConversationStore:
+        backend, locality = "sqlite", DataLocality.LOCAL
+    else:
+        raise TypeError("unsupported_conversation_store_backend")
+
+    registration = StorageRegistration(
+        route_id=route_id,
+        domain=StorageDomain.CONVERSATION,
+        service="conversation_repository",
+        backend=backend,
+        locality=locality,
+        repository=conversation_store,
+        capabilities=frozenset({StorageOperation.READ, StorageOperation.WRITE}),
+        approved=approved,
+        healthy=healthy,
+    )
+    registry.register(registration)
+    return registration
