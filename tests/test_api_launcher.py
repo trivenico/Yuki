@@ -222,7 +222,9 @@ class ApiLauncherTests(unittest.TestCase):
             launcher.create_app()
 
         coordinator_factory.assert_called_once_with("postgresql://test/db")
-        self.assertIsNotNone(captured["memory_consent_store"])
+        from core.postgres_memory_consent_store import PostgresMemoryConsentStore
+        self.assertIsInstance(captured["memory_consent_store"], PostgresMemoryConsentStore)
+        self.assertIs(captured["memory_consent_store"]._coordinator, coordinator)
         self.assertIs(captured["memory_operation_coordinator"], coordinator)
         self.assertIsNone(captured["memory_for_owner"])
         self.assertEqual(captured["owned_resources"][0], coordinator)
