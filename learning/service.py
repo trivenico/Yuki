@@ -160,6 +160,7 @@ class OwnerLearningService:
         """Record an explicit, content-free human rating under owner consent."""
         owner_id = self._owner_id(owner)
         with file_lock(self._owner_namespace(owner_id) / ".lifecycle"):
+            self._assert_not_erased(owner_id)
             local, training = self.consent_for_owner(owner_id)
             if not local:
                 return False
@@ -189,7 +190,9 @@ class OwnerLearningService:
         self, owner_id: str, *, task_type: str, preferred_strategy: str,
         rejected_strategy: str, criterion: str = "other",
     ) -> bool:
+        owner_id = self._owner_id(owner_id)
         with file_lock(self._owner_namespace(owner_id) / ".lifecycle"):
+            self._assert_not_erased(owner_id)
             local, training = self.consent_for_owner(owner_id)
             if not local:
                 return False
