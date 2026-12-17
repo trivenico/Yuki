@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -64,6 +65,14 @@ class OwnerLearningServiceTests(unittest.TestCase):
             allow_local_learning=True, source_event_id="task:12345:completed:v1",
         ))
         self.assertEqual(store.summary()["total"], 1)
+
+        persisted = json.loads(store.path.read_text(encoding="utf-8"))
+        persisted["records"][0]["source_event_id"] = (
+            "event:ghp_abcdefghijklmnopqrstuvwxyz123456"
+        )
+        store.path.write_text(json.dumps(persisted), encoding="utf-8")
+        with self.assertRaisesRegex(ExperienceStoreError, "source event ID"):
+            store.summary()
 
     def test_learning_consent_store_rejects_symlink(self):
         from learning.consent import LearningConsentError, LearningConsentStore
