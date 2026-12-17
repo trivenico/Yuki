@@ -114,5 +114,70 @@ class DeviceAgentClientTests(unittest.TestCase):
             client.send_heartbeat({"os": "Windows"})
 
 
+    def test_claim_task_uses_fixed_authenticated_endpoint_and_validates_lease(self):
+        task_id = "a" * 32
+        lease = "L" * 40
+        body = json.dumps({"task": {
+            "task_id": task_id,
+            "task_kind": "workspace.inspect",
+            "required_capability": "workspace.read",
+            "payload": {"workspace_id": "selected"},
+            "lease_expires_at": "2026-12-17T12:00:00+00:00",
+            "lease_token": lease,
+        }}).encode("utf-8")
+        opener = _Opener(body)
+        client = DeviceAgentClient(
+            "https://yuki.example", "x" * 32,
+            sequence_path=self.sequence, opener=opener,
+        )
+        task = client.claim_task()
+        self.assertEqual(task["task_id"], task_id)
+        self.assertEqual(opener.request.full_url, "https://yuki.example/v1/device-tasks/claim")
+        self.assertEqual(opener.request.get_header("Authorization"), "Bearer " + "x" * 32)
+        self.assertEqual(json.loads(opener.request.data), {})
+
+    def test_claim_task_rejects_malformed_lease_before_execution(self):
+        body = json.dumps({"task": {
+            "task_id": "a" * 32,
+            "task_kind": "workspace.inspect",
+            "required_capability": "workspace.read",
+            "payload": {},
+            "lease_expires_at": "later",
+            "lease_token": "short",
+        }}).encode("utf-8")
+        client = DeviceAgentClient(
+            "https://yuki.example", "x" * 32,
+            sequence_path=self.sequence, opener=_Opener(body),
+        )
+        with self.assertRaisesRegex(RuntimeError, "invalid task lease"):
+            client.claim_task()
+
+    def test_complete_task_submits_only_result_or_sanitized_error(self):
+        task_id = "b" * 32
+        lease = "T" * 40
+        opener = _Opener(json.dumps({"task": {
+            "task_id": task_id, "status": "succeeded",
+        }}).encode("utf-8"))
+        client = DeviceAgentClient(
+            "https://yuki.example", "x" * 32,
+            sequence_path=self.sequence, opener=opener,
+        )
+        task = client.complete_task(
+            task_id, lease, result={"ok": True},
+        )
+        self.assertEqual(task["status"], "succeeded")
+        self.assertEqual(
+            opener.request.full_url,
+            "https://yuki.example/v1/device-tasks/" + task_id + "/complete",
+        )
+        self.assertEqual(json.loads(opener.request.data), {
+            "lease_token": lease, "result": {"ok": True},
+        })
+        with self.assertRaisesRegex(ValueError, "exactly_one"):
+            client.complete_task(task_id, lease, result={}, error_code="failed")
+        with self.assertRaisesRegex(ValueError, "invalid_task_error_code"):
+            client.complete_task(task_id, lease, error_code="raw exception: secret")
+
+
 if __name__ == "__main__":
     unittest.main()
