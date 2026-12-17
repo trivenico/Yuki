@@ -41,6 +41,18 @@ def _renew_from_separate_process(database_path, worker_id, run_id, version, gene
         results.put(("error", type(exc).__name__))
 
 
+
+def _recover_from_separate_process(database_path, actor_id, barrier, results):
+    """Run bounded expired-lease recovery from an independent process."""
+    try:
+        store = WorkflowRunStore(database_path)
+        barrier.wait(timeout=10)
+        recovered = store.recover_expired_with_events(actor_id=actor_id, limit=1)
+        results.put(("success", [item.run_id for item in recovered]))
+    except Exception as exc:
+        results.put(("error", type(exc).__name__))
+
+
 class WorkflowRunStoreTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -177,6 +189,60 @@ class WorkflowRunStoreTests(unittest.TestCase):
                 renewed.run_id, worker_id="worker-a", expected_version=claimed.version
             )
 
+
+
+    def test_expired_lease_recovery_is_single_writer_across_processes(self):
+        queued = self.create(key="multi-process-expired-recovery")
+        approved = self.store.approve(
+            queued.run_id, actor_id="reviewer-1", session_id="session-1",
+            expected_version=queued.version,
+        )
+        claimed = self.store.claim_next(worker_id="crashed-worker", lease_seconds=120)
+        self.assertEqual(claimed.run_id, approved.run_id)
+        expired_at = (datetime.now(timezone.utc) - timedelta(seconds=5)).isoformat()
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE workflow_runs SET lease_expires_at=? WHERE run_id=?",
+                (expired_at, claimed.run_id),
+            )
+        context = multiprocessing.get_context("spawn")
+        barrier = context.Barrier(6)
+        results = context.Queue()
+        database_path = str(Path(self.tmp.name) / "workflows.sqlite3")
+        processes = [
+            context.Process(
+                target=_recover_from_separate_process,
+                args=(database_path, f"recovery-worker-{index}", barrier, results),
+            )
+            for index in range(6)
+        ]
+        for process in processes:
+            process.start()
+        for process in processes:
+            process.join(timeout=20)
+        try:
+            self.assertTrue(all(not process.is_alive() for process in processes))
+            self.assertEqual([process.exitcode for process in processes], [0] * len(processes))
+            outcomes = [results.get(timeout=3) for _ in processes]
+            self.assertFalse([item for item in outcomes if item[0] == "error"], outcomes)
+            recovered = [run_id for status, run_ids in outcomes if status == "success" for run_id in run_ids]
+            self.assertEqual(recovered, [claimed.run_id])
+            final = self.store.get(claimed.run_id)
+            self.assertEqual(final.state, "interrupted")
+            self.assertIsNone(final.lease_owner)
+            self.assertIsNone(final.lease_expires_at)
+            self.assertIsNone(final.lease_generation)
+            events = self.store.list_task_events(claimed.run_id)
+            interrupted = [event for event in events if event.kind == "task.interrupted"]
+            self.assertEqual(len(interrupted), 1)
+            self.assertFalse(interrupted[0].payload["automatic_replay"])
+        finally:
+            for process in processes:
+                if process.is_alive():
+                    process.terminate()
+                    process.join(timeout=3)
+            results.close()
+            results.join_thread()
 
     def test_lease_renewal_is_fenced_across_processes(self):
         queued = self.create(key="multi-process-lease-renewal")
