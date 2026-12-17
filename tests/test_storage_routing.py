@@ -151,3 +151,18 @@ def test_device_registry_allows_distinct_device_routes_but_not_duplicate_device(
             locality=DataLocality.DEVICE, device_id="windows-1",
             capabilities={StorageOperation.EXECUTE}, route_id="windows-duplicate",
         ))
+
+
+def test_this_device_only_can_route_owner_memory_to_the_named_device():
+    registry = StorageRegistry()
+    registry.register(registration(
+        StorageDomain.PERSONAL_MEMORY, "encrypted_files", "owner_memory",
+        locality=DataLocality.DEVICE, device_id="windows-1",
+        capabilities={StorageOperation.READ}, route_id="windows-memory",
+    ))
+    result = StorageRouter(registry).route(StorageRequest(
+        StorageDomain.PERSONAL_MEMORY, DataClassification.THIS_DEVICE_ONLY,
+        StorageOperation.READ, owner_id="owner-1", target_device_id="windows-1",
+    ))
+    assert result.device_id == "windows-1"
+    assert result.locality is DataLocality.DEVICE
