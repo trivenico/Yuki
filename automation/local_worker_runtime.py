@@ -66,10 +66,8 @@ def build_local_worker_runtime(
         raise ValueError("provider_preferences and allow_cloud require provider_manager.")
     if type(allow_cloud) is not bool:
         raise ValueError("allow_cloud must be a boolean.")
-    if activation_registry is not None and not isinstance(
-        activation_registry, AgentActivationRegistry
-    ):
-        raise TypeError("activation_registry must be an AgentActivationRegistry")
+    if not isinstance(activation_registry, AgentActivationRegistry):
+        raise ValueError("activation_registry_required")
     if health_store is not None and not isinstance(health_store, AgentHealthStore):
         raise TypeError("health_store must be an AgentHealthStore")
     root = Path(workspace).expanduser()
@@ -124,9 +122,7 @@ def build_local_worker_runtime(
         **role_handlers,
         **build_specialist_handlers(role_handlers),
     }
-    if activation_registry is not None and set(handlers) != set(
-        activation_registry.handler_bindings
-    ):
+    if set(handlers) != set(activation_registry.handler_bindings):
         raise ValueError("activation_registry_handler_catalog_mismatch")
     worker = SpecialistTaskWorker(
         runtime,
