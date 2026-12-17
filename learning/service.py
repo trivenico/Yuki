@@ -38,7 +38,7 @@ class OwnerLearningService:
         if (not isinstance(value, str) or not value.strip() or len(value) > 256
                 or any(ord(char) < 32 or ord(char) == 127 for char in value)):
             raise ValueError("learning_owner_invalid")
-        return value
+        return value.strip()
 
     def consent_for_owner(self, owner_id: str) -> tuple[bool, bool]:
         return self.consent_store.get(self._owner_id(owner_id))
