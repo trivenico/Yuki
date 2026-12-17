@@ -26,3 +26,6 @@ dispatcher is started by web startup. A production event processing service
 still needs owner-scoped task execution, explicit approval, a real worker
 deployment and durable retry/lease monitoring. SQLite storage is local and
 single-host.
+
+
+Dispatch claims now carry a fresh random fencing token per lease acquisition. Acknowledgement requires the exact claim token as well as the worker ID and unexpired lease; reusing a configured worker ID cannot let a stale process acknowledge a later process's claim. Existing SQLite inbox files are upgraded additively with the nullable claim-token column.
