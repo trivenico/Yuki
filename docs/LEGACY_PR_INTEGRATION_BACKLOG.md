@@ -1090,3 +1090,29 @@ No test suite is reported green based on queued or partial runs. No local test e
 6. Complete production release evidence and exact-head acceptance before any production-ready claim.
 
 Do not expand main.py. The canonical launcher remains a lazy dispatcher; feature integration belongs in yuki_cli.py, application composition and subsystem modules.
+
+
+## Follow-up audit — 2026-12-17 07:34 +04:00
+
+This refresh corrects the earlier snapshot using live PR metadata and exact-head workflow-run results. It is a targeted review of the current privacy/learning work and selected legacy dependencies, not a complete source audit of every historical PR.
+
+### Current clean-base privacy and learning PRs
+
+- **#1599** (`privacy/owner-memory-erasure-clean`) currently points to `57665053d7bff20ac1d263b29afc276ff0ba4505`, is open/draft and reports mergeable. The branch is exactly based on `365bdea6a0b682ae357bb361a80829db3429deb1` (62 commits ahead, zero behind). The source now includes bounded structured conflict detection, deterministic pair ordering, explicit owner-confirmed decision-record construction, lexical/optional local semantic retrieval, correction history, and owner-scoped encrypted memory erasure. These are primitives, not a complete memory product: conflict decisions are not durably persisted, and erasure still depends on a truthful caller-supplied owner-work fence. The exact-head workflow snapshot contains 19 runs: 17 queued and 2 pending; no completed result was present in this snapshot.
+- **#1595** (`learning/preference-feedback-clean`) is open/draft and mergeable at `ccd4232f6f8e6089f7c9ada0d477499570d352d3`. Its sampled exact-head run list contains 27 runs: 10 success, 1 cancelled, and 16 queued. This is partial CI evidence only. Its consent-gated structured preference learning does not train model weights.
+- **#1598** (`privacy/account-erasure-contract-clean`) is open/draft and mergeable at `3ebf56469216a05605f20692224d37a2f752b255`. Its exact-head snapshot contains 27 queued runs. The coordinator and seven local stages are still incomplete as an account-wide deletion product: remote/backup/export/log/replica/key and restore-time tombstone obligations remain explicitly outstanding.
+- **#1597** adds owner-scoped permanent conversation deletion; **#1600** adds local owner-scoped OAuth credential and connection-registry erasure. Neither is a full account deletion workflow. Preserve their distinct boundaries and integrate through #1598 only after dependency and exact-head validation.
+- **#1596** remains the documentation/reconciliation PR. This update is committed there to keep the recovery ledger current without creating another PR.
+
+### Historical capability reconciliation
+
+- **#1589** (native intelligence assessment) remains open/draft and currently reports non-mergeable. Do not merge or stack new work on it. Its intelligence roadmap/assessment slices were selectively recovered into **#1593**; consent-aware preference learning slices are in **#1595**. Reconcile any remaining unique code by file and behavior before closing or superseding the old branch.
+- **#1593** is the current intelligence roadmap/evidence-catalog candidate. Treat benchmark scores as diagnostic evidence, not proof of AGI/ASI, and never as authority to grant tools, permissions, or autonomous deployment.
+- **#1510** carries approved built-in skill composition and quarantined external skill metadata. External Python remains non-executable until independent OS isolation, resource/network/filesystem controls, revocation, and escape testing are evidenced.
+- **#1498** remains a very large shared application-runtime integration parent; #1555/#1578 and #1585 descend through the specialist control-plane and approval-bound sandbox lineages. Do not cherry-pick entire old branches or merge descendants before their parents and dependency graph are reviewed.
+- **#1376** remains a Knowledge Core historical candidate. Its secure source-verification and request-context work must be compared with the current #1590 workspace-resolution path and integrated only with fresh owner/workspace authorization on every retrieval.
+- Closed historical **#1348** was not merged. Its authentication/OAuth/device-revocation protections have been selectively ported as recorded above; do not infer that every change from that PR is present.
+
+### Engineering decision
+
+Continue consolidation on existing branches. Before adding a new encrypted conflict-resolution ledger, design its schema and lifecycle together with owner namespace preflight, encryption-key ownership, atomic compare-and-swap, backup/restore, and account-erasure inventory. A sidecar file must not be introduced until every reader, writer, backup, restore, and deletion path recognizes it. No local test run is claimed here, and queued/pending/cancelled workflow runs are not passes.
