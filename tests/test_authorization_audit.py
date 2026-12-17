@@ -163,6 +163,29 @@ class SQLiteAuthorizationAuditLogTests(unittest.TestCase):
             self.assertEqual(advanced.event_id, 1)
             self.assertTrue(audit.verify_anchor(anchor, max_age_seconds=30))
 
+    def test_checkpoint_publisher_accepts_anchor_assigned_publication_timestamp(self):
+        class TimestampingAnchor:
+            def __init__(self, checkpoint):
+                self.value = checkpoint
+            def publish(self, checkpoint):
+                # Simulate a remote service assigning its own publication time.
+                self.value = checkpoint.__class__(
+                    checkpoint.event_id, checkpoint.event_hash,
+                    datetime.now(timezone.utc).isoformat(),
+                )
+            def latest(self):
+                return self.value
+
+        with tempfile.TemporaryDirectory() as directory:
+            audit = SQLiteAuthorizationAuditLog(str(Path(directory) / "audit.sqlite3"))
+            anchor = TimestampingAnchor(audit.checkpoint())
+            publisher = AuthorizationAuditCheckpointPublisher(audit, anchor)
+            published = publisher.run_once()
+            confirmed = anchor.latest()
+            self.assertEqual(confirmed.event_id, published.event_id)
+            self.assertEqual(confirmed.event_hash, published.event_hash)
+            self.assertNotEqual(confirmed.published_at, published.published_at)
+
     def test_checkpoint_publisher_rejects_local_history_behind_anchor(self):
         class MemoryAnchor:
             def __init__(self, checkpoint):
