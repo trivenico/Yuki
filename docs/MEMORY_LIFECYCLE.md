@@ -18,6 +18,15 @@ case; it serializes the operation against fencing while the resource operation
 runs. Key destruction and owner erasure still require a dedicated fenced,
 retryable workflow and durable audit receipts.
 
+The context adapter also exposes `context_snapshot()`. It reads the consent
+flag, ranked entries and contradiction metadata inside one owner-operation
+lease and one protected resource transaction. The memory-context builder uses
+this atomic snapshot when available, preventing a consent toggle or memory
+write from interleaving between separate consent, entry and conflict reads.
+This snapshot protects retrieval consistency only; the lease still ends before
+model dispatch. It is not evidence that consent withdrawal drains an already
+running model request.
+
 # Memory correction and lifecycle contract
 
 Owner memory has no implicit time-to-live: an old fact is not silently deleted
