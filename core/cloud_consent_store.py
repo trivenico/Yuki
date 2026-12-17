@@ -276,7 +276,7 @@ class CloudConsentGrantService:
         if not isinstance(token, str) or not token or len(token) > 256:
             return False
         event = {
-            "event": "cloud_consent_grant_revoke",
+            "event": "cloud_consent_grant_revoke_requested",
             "owner_hash": hashlib.sha256(owner_id.encode("utf-8")).hexdigest(),
             "grant_hash": hashlib.sha256(token.encode("utf-8")).hexdigest(),
         }
@@ -286,4 +286,20 @@ class CloudConsentGrantService:
                 return False
         except Exception:
             return False
-        return self._store.revoke(token=token, owner_id=owner_id)
+        try:
+            revoked = self._store.revoke(token=token, owner_id=owner_id)
+        except Exception:
+            revoked = False
+        outcome = {
+            "event": "cloud_consent_grant_revoked" if revoked
+                else "cloud_consent_grant_revoke_not_applied",
+            "owner_hash": hashlib.sha256(owner_id.encode("utf-8")).hexdigest(),
+            "grant_hash": hashlib.sha256(token.encode("utf-8")).hexdigest(),
+        }
+        try:
+            result = self._audit(outcome)
+            if result is False:
+                return False
+        except Exception:
+            return False
+        return revoked
