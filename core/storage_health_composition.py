@@ -46,8 +46,6 @@ def build_conversation_storage_health_supervisor(
         probe = postgres_conversation_store_probe(store)
     else:
         raise TypeError("unsupported_conversation_store_for_health_monitor")
-    else:
-        raise TypeError("unsupported_conversation_store_for_health_monitor")
 
     registry = StorageRegistry()
     registry.register(StorageRegistration(
