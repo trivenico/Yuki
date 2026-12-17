@@ -352,3 +352,15 @@ the deployment secret manager, never committed to configuration files or
 logs. This configuration enables the fenced local-web memory composition; it
 does not by itself establish strict production authorization, durable audit,
 or full account-erasure coverage.
+
+### Context lease timing input validation
+
+The owner-memory service validates context lease TTL and renewal intervals
+before asking the coordinator to create a lease. TTL must be a finite numeric
+value from 1 through 3,600 seconds; renewal must be finite, at least 0.01
+seconds, and strictly shorter than the TTL. Booleans, strings, non-finite
+values, and out-of-range values are rejected before admission. The coordinator
+repeats its own TTL validation at the persistence boundary. This is input
+hardening only: it does not replace database statement/network timeouts,
+worker cancellation, lease renewal monitoring, or PostgreSQL crash-recovery
+tests.
