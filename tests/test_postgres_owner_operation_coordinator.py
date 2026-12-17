@@ -369,3 +369,26 @@ def test_atomic_consent_transition_rejects_stale_drain_without_mutation(coordina
         coordinator.commit_memory_context_transition(stale, True)
     assert coordinator.memory_context_enabled(owner) is False
     coordinator.reopen_context_gate(current)
+
+
+def test_schema_v1_upgrades_additively_to_v2_without_losing_consent(coordinator):
+    owner = _owner()
+    coordinator.set_memory_context_enabled(owner, True)
+    with coordinator._pool.connection() as conn:
+        with conn.transaction():
+            conn.execute(
+                "UPDATE yuki_owner_coordinator_schema SET version = 1 WHERE singleton = TRUE"
+            )
+    upgraded = PostgresOwnerOperationCoordinator(
+        DATABASE_URL, min_pool_size=1, max_pool_size=2,
+    )
+    try:
+        assert upgraded.memory_context_enabled(owner) is True
+        with upgraded._pool.connection() as conn:
+            with conn.transaction():
+                row = conn.execute(
+                    "SELECT version FROM yuki_owner_coordinator_schema WHERE singleton = TRUE"
+                ).fetchone()
+                assert row["version"] == PostgresOwnerOperationCoordinator.SCHEMA_VERSION == 2
+    finally:
+        upgraded.close()
