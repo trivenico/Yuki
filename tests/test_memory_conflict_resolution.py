@@ -96,3 +96,34 @@ def test_rejects_missing_reason_and_invalid_owner(conflict):
             conflict, owner_id="owner", decision="defer", reason=" ",
             owner_confirmed=True, expected_claim_ids=("claim-a", "claim-b"),
         )
+
+
+
+def test_rejects_control_characters_in_owner_id(conflict):
+    with pytest.raises(MemoryConflictResolutionError, match="owner_id"):
+        build_resolution_record(
+            conflict, owner_id="owner\\nforged", decision="defer",
+            reason="reviewed", owner_confirmed=True,
+            expected_claim_ids=("claim-a", "claim-b"),
+        )
+
+
+@pytest.mark.parametrize("timestamp", [
+    "yesterday", "2026-12-17T00:00:00", "2026-99-99T00:00:00Z",
+])
+def test_requires_timezone_aware_iso_timestamp(conflict, timestamp):
+    with pytest.raises(MemoryConflictResolutionError, match="ISO-8601"):
+        build_resolution_record(
+            conflict, owner_id="owner", decision="defer",
+            reason="reviewed", owner_confirmed=True,
+            expected_claim_ids=("claim-a", "claim-b"), resolved_at=timestamp,
+        )
+
+
+def test_rejects_duplicate_claim_ids_in_expected_pair(conflict):
+    with pytest.raises(MemoryConflictResolutionError, match="distinct"):
+        build_resolution_record(
+            conflict, owner_id="owner", decision="defer",
+            reason="reviewed", owner_confirmed=True,
+            expected_claim_ids=("claim-a", "claim-a"),
+        )
