@@ -47,6 +47,7 @@ from core.mcp_runtime import MCPRuntimeService
 from evaluation.service import EvaluationService
 from providers.authorized_agent_adapter import AuthorizedProviderAgentAdapter
 from core.storage_health_supervisor import StorageHealthSupervisor
+from core.storage_health_composition import build_conversation_storage_health_supervisor
 
 
 class ConversationRuntime:
@@ -408,6 +409,11 @@ def build_conversation_runtime(
             config, agent_loop=agent_loop, agent_loop_for_owner=agent_loop_for_owner,
             memory_for_owner=memory_for_owner,
         )
+        effective_storage_health_supervisor = storage_health_supervisor
+        if require_central_authorization and effective_storage_health_supervisor is None:
+            effective_storage_health_supervisor = (
+                build_conversation_storage_health_supervisor(application.store)
+            )
         provider_selection_authorizer = None
         if require_central_authorization and provider_selector is not None:
             def provider_selection_authorizer(user, provider_name: str) -> None:
@@ -475,7 +481,7 @@ def build_conversation_runtime(
             rate_limit_bucket_hasher=auth_service.rate_limit_bucket_hash,
             owned_resources=tuple(owned_resources),
             production_security=(production_security if require_central_authorization else None),
-            storage_health_supervisor=storage_health_supervisor,
+            storage_health_supervisor=effective_storage_health_supervisor,
         )
     except Exception as startup_error:
         resources = tuple(owned_resources) + ((application,) if application is not None else ())
