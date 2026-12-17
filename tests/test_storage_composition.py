@@ -168,8 +168,10 @@ def test_conversation_adapter_registers_sqlite_as_local(tmp_path):
 def test_conversation_adapter_registers_postgres_as_cloud():
     # The adapter consumes an existing store. This verifies backend selection
     # without opening a PostgreSQL pool or asserting database health.
-    pytest.importorskip("psycopg")
-    from core.postgres_conversation_store import PostgresConversationStore
+    try:
+        from core.postgres_conversation_store import PostgresConversationStore
+    except ImportError:
+        pytest.skip("PostgreSQL storage extra is not installed")
     store = object.__new__(PostgresConversationStore)
     registry = StorageRegistry()
     registration = register_conversation_storage(
