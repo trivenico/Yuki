@@ -82,6 +82,21 @@ def test_rejects_identity_scope_and_invalid_argument_overrides(payload):
     assert auth.calls == 0
 
 
+
+@pytest.mark.parametrize("argument", [
+    '{"query":"safe","query":"ambiguous"}',
+    '{"query":"safe","limit":2,"limit":20}',
+    '{"query":"safe","limit":NaN}',
+    '{"query":"safe","limit":Infinity}',
+])
+def test_rejects_ambiguous_or_non_finite_json_before_authorization(argument):
+    tool, auth, repository = build()
+    assert tool.invoke_with_context(argument, context()) == "Knowledge search denied."
+    assert auth.calls == 0
+    assert repository.calls == []
+
+
+
 def test_rejects_missing_or_mismatched_context_before_repository_access():
     tool, auth, repository = build()
     assert tool.invoke_with_context('{"query":"x"}', None) == "Knowledge search denied."
