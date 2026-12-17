@@ -685,14 +685,13 @@ class ConversationRuntimeTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
-            store = ConversationStore(Path(directory) / "probe.sqlite")
-            supervisor = build_conversation_storage_health_supervisor(store)
-            supervisor._probes["conversation-primary-health"] = lambda: False
             runtime = build_conversation_runtime(
                 {"storage_backend": "sqlite", "workspace": directory},
                 auth_service=auth, agent_loop=_loop(),
-                storage_health_supervisor=supervisor,
             )
+            supervisor = build_conversation_storage_health_supervisor(runtime.store)
+            supervisor._probes["conversation-primary-health"] = lambda: False
+            runtime.storage_health_supervisor = supervisor
             events = [{"type": "lifespan.startup"}]
             sent = []
             async def receive():
