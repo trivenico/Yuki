@@ -56,7 +56,7 @@ class PostgresOwnerOperationCoordinator:
     inside an explicit PostgreSQL transaction and serializes on the owner row.
     """
 
-    SCHEMA_VERSION = 2
+    SCHEMA_VERSION = 3
 
     def __init__(
         self,
@@ -121,9 +121,9 @@ class PostgresOwnerOperationCoordinator:
                 ).fetchone()
                 if row is None:
                     raise OwnerOperationError("owner_coordinator_schema_version_missing")
-                if row["version"] == 1 and self.SCHEMA_VERSION == 2:
-                    # Explicit additive upgrade for databases initialized by
-                    # coordinator schema v1. Existing lease/gate data is kept.
+                version = int(row["version"])
+                if version == 1:
+                    # v1 -> v2: durable memory-consent state.
                     conn.execute(
                         """CREATE TABLE IF NOT EXISTS yuki_owner_memory_consent (
                             owner_id TEXT PRIMARY KEY REFERENCES yuki_owner_operation_state(owner_id),
@@ -132,11 +132,41 @@ class PostgresOwnerOperationCoordinator:
                             updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
                         )"""
                     )
+                    version = 2
                     conn.execute(
                         "UPDATE yuki_owner_coordinator_schema SET version = %s WHERE singleton = TRUE",
-                        (self.SCHEMA_VERSION,),
+                        (version,),
                     )
-                elif row["version"] != self.SCHEMA_VERSION:
+                if version == 2 and self.SCHEMA_VERSION == 3:
+                    # v2 -> v3: append-only owner audit chain and durable head.
+                    conn.execute(
+                        """CREATE TABLE IF NOT EXISTS yuki_owner_audit_events (
+                            owner_id TEXT NOT NULL REFERENCES yuki_owner_operation_state(owner_id),
+                            sequence BIGINT NOT NULL CHECK (sequence > 0),
+                            event_id UUID NOT NULL UNIQUE,
+                            event_type TEXT NOT NULL,
+                            actor_id TEXT,
+                            correlation_id TEXT,
+                            payload_digest TEXT NOT NULL CHECK (length(payload_digest) = 64),
+                            previous_hash TEXT NOT NULL CHECK (length(previous_hash) = 64),
+                            event_hash TEXT NOT NULL CHECK (length(event_hash) = 64),
+                            created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+                            PRIMARY KEY (owner_id, sequence)
+                        )"""
+                    )
+                    conn.execute(
+                        """CREATE TABLE IF NOT EXISTS yuki_owner_audit_heads (
+                            owner_id TEXT PRIMARY KEY REFERENCES yuki_owner_operation_state(owner_id),
+                            sequence BIGINT NOT NULL DEFAULT 0 CHECK (sequence >= 0),
+                            event_hash TEXT NOT NULL CHECK (length(event_hash) = 64)
+                        )"""
+                    )
+                    version = 3
+                    conn.execute(
+                        "UPDATE yuki_owner_coordinator_schema SET version = %s WHERE singleton = TRUE",
+                        (version,),
+                    )
+                if version != self.SCHEMA_VERSION:
                     raise OwnerOperationError("owner_coordinator_schema_version_mismatch")
 
                 conn.execute(
