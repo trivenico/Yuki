@@ -63,6 +63,9 @@ class OwnerMemoryContextAdapter:
     def context_enabled(self) -> bool:
         return self._service.status_for_owner(self._owner_id)
 
+    def context_snapshot(self, *, query: str, limit: int = 10) -> dict:
+        return self._service.context_snapshot(self._owner_id, query=query, limit=limit)
+
     def context_entries(self, *, query: str, limit: int = 10) -> list[dict]:
         return self._service.context_entries(self._owner_id, query=query, limit=limit)
 
@@ -245,6 +248,18 @@ class OwnerMemoryService:
     def status_for_owner(self, owner_id: str) -> bool:
         owner = self._validate_owner_id(owner_id)
         return self._run(owner, "memory.consent.read", lambda: bool(self.consent.is_enabled(owner)))
+
+    def context_snapshot(self, owner_id: str, *, query: str, limit: int = 10) -> dict:
+        """Read consent, matching entries and conflict metadata under one lease."""
+        def snapshot() -> dict:
+            if not bool(self.consent.is_enabled(owner_id)):
+                return {"enabled": False, "entries": [], "conflicts": []}
+            store = self._store(owner_id)
+            entries = store.context_entries(query=query, limit=limit)
+            find_conflicts = getattr(store, "contradiction_candidates", None)
+            conflicts = find_conflicts(min_overlap=0.5, limit=100) if callable(find_conflicts) else []
+            return {"enabled": True, "entries": entries, "conflicts": conflicts}
+        return self._run(owner_id, "memory.context.snapshot", snapshot)
 
     def context_entries(self, owner_id: str, *, query: str, limit: int = 10) -> list[dict]:
         def read() -> list[dict]:
