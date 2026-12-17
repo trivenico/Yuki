@@ -112,12 +112,15 @@ class ExperienceStore:
         if timestamp.tzinfo is None or timestamp.utcoffset() is None:
             raise ExperienceStoreError("experience record timestamp must include a timezone")
         source_event_id = item.get("source_event_id")
-        if source_event_id is not None and (
-            not isinstance(source_event_id, str) or not source_event_id
-            or len(source_event_id) > 256
-            or any(ord(char) < 33 or ord(char) > 126 for char in source_event_id)
-        ):
-            raise ExperienceStoreError("experience source event ID is malformed")
+        if source_event_id is not None:
+            try:
+                safe_event_id = ExperienceStore._validate_text(
+                    source_event_id, "source_event_id", 256,
+                )
+            except ExperienceStoreError as exc:
+                raise ExperienceStoreError("experience source event ID is malformed") from exc
+            if any(ord(char) < 33 or ord(char) > 126 for char in safe_event_id):
+                raise ExperienceStoreError("experience source event ID is malformed")
 
     @staticmethod
     def _validate_text(value: str, field: str, maximum: int) -> str:
@@ -155,12 +158,12 @@ class ExperienceStore:
             or not 1 <= user_rating <= 5
         ):
             raise ExperienceStoreError("user_rating must be an integer from 1 to 5")
-        if source_event_id is not None and (
-            not isinstance(source_event_id, str) or not source_event_id
-            or len(source_event_id) > 256
-            or any(ord(char) < 33 or ord(char) > 126 for char in source_event_id)
-        ):
-            raise ExperienceStoreError("source_event_id must be a bounded printable identifier")
+        if source_event_id is not None:
+            source_event_id = self._validate_text(
+                source_event_id, "source_event_id", 256,
+            )
+            if any(ord(char) < 33 or ord(char) > 126 for char in source_event_id):
+                raise ExperienceStoreError("source_event_id must be a bounded printable identifier")
         from datetime import datetime, timezone
         record = {
             "task_type": task_type,
