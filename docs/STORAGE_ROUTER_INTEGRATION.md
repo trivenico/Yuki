@@ -61,3 +61,8 @@ The task adapter is a composition primitive and regression-tested source change;
 ## Owner coordinator adapter
 
 `register_owner_coordinator_storage` registers an already-constructed `PostgresOwnerOperationCoordinator` as cloud PostgreSQL. It exposes the coordinator facade, never the connection pool, and permits only READ/WRITE/COORDINATE. Approval and health default to false. Unit tests use an uninitialized concrete instance to verify registration policy without opening a database connection; they do not validate PostgreSQL connectivity or schema health.
+
+
+## Conversation storage adapter
+
+`register_conversation_storage` verifies the concrete store selected by `create_conversation_store`: SQLite maps to LOCAL and PostgreSQL maps to CLOUD. PostgreSQL is checked before the shared `ConversationStore` base class. The adapter exposes READ/WRITE only; permanent deletion remains on its dedicated owner-erasure path because the store facade does not provide a delete operation. Unit tests validate backend classification and fail-closed routing without claiming live PostgreSQL health.
