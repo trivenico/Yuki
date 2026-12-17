@@ -7,6 +7,8 @@ is deliberately no plaintext fallback.
 from __future__ import annotations
 
 import hashlib
+import threading
+from contextlib import contextmanager
 import os
 import stat
 import weakref
@@ -65,6 +67,15 @@ class OwnerMemoryContextAdapter:
 
     def context_snapshot(self, *, query: str, limit: int = 10) -> dict:
         return self._service.context_snapshot(self._owner_id, query=query, limit=limit)
+
+    @contextmanager
+    def context_use_scope(self, *, ttl_seconds: float = 180.0, renew_interval_seconds: float = 30.0):
+        """Hold a renewable distributed lease for the complete downstream model use."""
+        with self._service.context_use_scope(
+            self._owner_id, ttl_seconds=ttl_seconds,
+            renew_interval_seconds=renew_interval_seconds,
+        ) as lease_lost:
+            yield lease_lost
 
     def context_entries(self, *, query: str, limit: int = 10) -> list[dict]:
         return self._service.context_entries(self._owner_id, query=query, limit=limit)
@@ -308,6 +319,45 @@ class OwnerMemoryService:
         # Deletion remains available after consent withdrawal.
         owner = self._owner_id(user)
         return self._run(owner, "memory.delete", lambda: self._store(owner).delete(memory_id))
+
+    @contextmanager
+    def context_use_scope(self, owner_id: str, *, ttl_seconds: float = 180.0,
+                          renew_interval_seconds: float = 30.0):
+        """Keep a durable context-use lease alive until downstream use finishes."""
+        owner = self._validate_owner_id(owner_id)
+        coordinator = self.operation_coordinator
+        if coordinator is None or not callable(getattr(coordinator, "acquire_context_use", None)):
+            raise RuntimeError("owner_context_coordinator_unavailable")
+        if (isinstance(renew_interval_seconds, bool)
+                or not isinstance(renew_interval_seconds, (int, float))
+                or not 0.01 <= renew_interval_seconds < ttl_seconds):
+            raise ValueError("renew_interval_seconds must be positive and less than the lease TTL")
+        lease = coordinator.acquire_context_use(owner, ttl_seconds=ttl_seconds)
+        stop = threading.Event()
+        lost = threading.Event()
+
+        def renew():
+            nonlocal lease
+            while not stop.wait(float(renew_interval_seconds)):
+                try:
+                    lease = coordinator.renew_context_use(lease, ttl_seconds=ttl_seconds)
+                except Exception:
+                    lost.set()
+                    return
+
+        worker = threading.Thread(target=renew, name="yuki-memory-context-lease", daemon=True)
+        try:
+            worker.start()
+        except Exception:
+            coordinator.release_context_use(lease)
+            raise
+        try:
+            yield lost
+        finally:
+            stop.set()
+            if worker.is_alive():
+                worker.join()
+            coordinator.release_context_use(lease)
 
     def context_for_owner(self, owner_id: str) -> OwnerMemoryContextAdapter:
         owner = self._validate_owner_id(owner_id)
