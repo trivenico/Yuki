@@ -392,3 +392,66 @@ def test_schema_v1_upgrades_additively_to_v2_without_losing_consent(coordinator)
                 assert row["version"] == PostgresOwnerOperationCoordinator.SCHEMA_VERSION == 2
     finally:
         upgraded.close()
+
+
+
+def test_owner_audit_chain_appends_and_verifies_per_owner(coordinator):
+    owner = _owner()
+    other = _owner()
+    digest = "a" * 64
+    first = coordinator.append_owner_audit_event(
+        owner, "memory.read", payload_digest=digest, actor_id=owner,
+        correlation_id="request-1",
+    )
+    second = coordinator.append_owner_audit_event(
+        owner, "memory.write", payload_digest="b" * 64, actor_id=owner,
+    )
+    isolated = coordinator.append_owner_audit_event(
+        other, "memory.read", payload_digest=digest,
+    )
+    assert first["sequence"] == 1
+    assert second["sequence"] == 2
+    assert second["previous_hash"] == first["event_hash"]
+    assert isolated["sequence"] == 1
+    assert coordinator.verify_owner_audit_chain(owner)["valid"] is True
+    assert coordinator.verify_owner_audit_chain(other)["valid"] is True
+
+
+def test_owner_audit_chain_detects_tampered_event(coordinator):
+    owner = _owner()
+    event = coordinator.append_owner_audit_event(
+        owner, "memory.read", payload_digest="c" * 64,
+    )
+    with coordinator._pool.connection() as conn:
+        with conn.transaction():
+            conn.execute(
+                """UPDATE yuki_owner_audit_events SET event_type = %s
+                WHERE owner_id = %s AND sequence = %s""",
+                ("memory.write", owner, event["sequence"]),
+            )
+    result = coordinator.verify_owner_audit_chain(owner)
+    assert result["valid"] is False
+    assert result["reason"] == "event_hash_mismatch"
+
+
+def test_concurrent_owner_audit_appends_have_unique_contiguous_sequences(coordinator):
+    owner = _owner()
+    def append(index):
+        return coordinator.append_owner_audit_event(
+            owner, "task.completed", payload_digest=(format(index, "064x")),
+        )
+    with ThreadPoolExecutor(max_workers=3) as executor:
+        events = list(executor.map(append, range(12)))
+    assert sorted(event["sequence"] for event in events) == list(range(1, 13))
+    assert coordinator.verify_owner_audit_chain(owner)["verified_events"] == 12
+
+
+def test_consent_transition_and_audit_event_commit_together(coordinator):
+    owner = _owner()
+    drain = coordinator.begin_context_drain(owner)
+    coordinator.wait_for_context_drain(drain, timeout_seconds=3, poll_interval_seconds=0.05)
+    coordinator.commit_memory_context_transition(drain, True)
+    assert coordinator.memory_context_enabled(owner) is True
+    verification = coordinator.verify_owner_audit_chain(owner)
+    assert verification["valid"] is True
+    assert verification["verified_events"] == 1
