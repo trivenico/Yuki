@@ -114,9 +114,15 @@ class ConversationRuntime:
                 try:
                     self.start()
                 except Exception as exc:
+                    try:
+                        self.close()
+                    except Exception as cleanup_error:
+                        add_note = getattr(exc, "add_note", None)
+                        if callable(add_note):
+                            add_note("Startup cleanup remains retryable: " + type(cleanup_error).__name__)
                     await send({
                         "type": "lifespan.startup.failed",
-                        "message": "Yuki storage health startup failed: " + type(exc).__name__,
+                        "message": "Yuki runtime startup failed: " + type(exc).__name__,
                     })
                     return
                 await send({"type": "lifespan.startup.complete"})
