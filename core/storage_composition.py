@@ -151,3 +151,46 @@ def register_conversation_storage(
     )
     registry.register(registration)
     return registration
+
+
+from knowledge.sqlite_generation_repository import KnowledgeGenerationRepository
+
+
+def register_knowledge_storage(
+    registry: StorageRegistry,
+    knowledge_repository: KnowledgeGenerationRepository,
+    *,
+    route_id: str = "knowledge-core",
+    approved: bool = False,
+    healthy: bool = False,
+) -> StorageRegistration:
+    """Register the authorized Knowledge Core repository facade, never SQLite.
+
+    The repository retains fresh-session authorization, workspace/source grants,
+    secure-reader verification, and trusted parser verification. Registration
+    does not initialize its schema or prove callback/database health.
+    """
+    if not isinstance(registry, StorageRegistry):
+        raise TypeError("registry must be a StorageRegistry")
+    if not isinstance(knowledge_repository, KnowledgeGenerationRepository):
+        raise TypeError("knowledge_repository must be a KnowledgeGenerationRepository")
+    if not isinstance(route_id, str) or not route_id.strip() or route_id != route_id.strip() or len(route_id) > 128:
+        raise ValueError("invalid_storage_route_id")
+    if type(approved) is not bool or type(healthy) is not bool:
+        raise ValueError("storage_approval_and_health_must_be_boolean")
+
+    registration = StorageRegistration(
+        route_id=route_id,
+        domain=StorageDomain.KNOWLEDGE,
+        service="knowledge_core",
+        backend="sqlite",
+        locality=DataLocality.LOCAL,
+        repository=knowledge_repository,
+        capabilities=frozenset({
+            StorageOperation.READ, StorageOperation.WRITE, StorageOperation.SEARCH,
+        }),
+        approved=approved,
+        healthy=healthy,
+    )
+    registry.register(registration)
+    return registration
