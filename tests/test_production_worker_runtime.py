@@ -49,8 +49,8 @@ class ProductionWorkerRuntimeTests(unittest.TestCase):
     def test_factory_rejects_non_owned_security_runtime(self):
         with self.assertRaisesRegex(TypeError, "deployment_owned_production_security_runtime_required"):
             create_production_worker_runtime(
-                workflow_database_url="postgresql://workflow:secret@db/yuki",
-                delegation_database_url="postgresql://delegation:secret@db/yuki",
+                workflow_database_url="postgresql://workflow:secret@db/yuki?sslmode=verify-full",
+                delegation_database_url="postgresql://delegation:secret@db/yuki?sslmode=verify-full",
                 security_runtime=object(),
                 policy_revision="revision-1",
                 workload_credential_verifier=object(),
@@ -63,14 +63,48 @@ class ProductionWorkerRuntimeTests(unittest.TestCase):
     def test_factory_rejects_missing_worker_identity_before_opening_pools(self):
         with self.assertRaisesRegex(ValueError, "production_worker_identity_invalid"):
             create_production_worker_runtime(
-                workflow_database_url="postgresql://workflow:secret@db/yuki",
-                delegation_database_url="postgresql://delegation:secret@db/yuki",
+                workflow_database_url="postgresql://workflow:secret@db/yuki?sslmode=verify-full",
+                delegation_database_url="postgresql://delegation:secret@db/yuki?sslmode=verify-full",
                 security_runtime=self.make_security_runtime(),
                 policy_revision="revision-1",
                 workload_credential_verifier=object(),
                 workload_audience="yuki-worker",
                 workload_credential_provider=lambda action, task, worker: "token",
                 worker_id=" ", service_actor_id="service-1",
+                handlers={"research": lambda value: value},
+            )
+
+    def test_factory_rejects_unverified_postgres_tls_before_opening_pools(self):
+        for url in (
+            "postgresql://workflow:secret@db/yuki",
+            "postgresql://workflow:secret@db/yuki?sslmode=require",
+            "postgresql://workflow:secret@db/yuki?sslmode=verify-ca",
+        ):
+            with self.subTest(url=url):
+                with self.assertRaisesRegex(ValueError, "database_tls_requires_verify_full"):
+                    create_production_worker_runtime(
+                        workflow_database_url=url,
+                        delegation_database_url="postgresql://delegation:secret@db/yuki?sslmode=verify-full",
+                        security_runtime=self.make_security_runtime(),
+                        policy_revision="revision-1",
+                        workload_credential_verifier=object(),
+                        workload_audience="yuki-worker",
+                        workload_credential_provider=lambda action, task, worker: "token",
+                        worker_id="worker-1", service_actor_id="service-1",
+                        handlers={"research": lambda value: value},
+                    )
+
+    def test_factory_requires_verified_tls_for_both_separate_database_roles(self):
+        with self.assertRaisesRegex(ValueError, "delegation_database_tls_requires_verify_full"):
+            create_production_worker_runtime(
+                workflow_database_url="postgresql://workflow:secret@db/yuki?sslmode=verify-full",
+                delegation_database_url="postgresql://delegation:secret@db/yuki?sslmode=require",
+                security_runtime=self.make_security_runtime(),
+                policy_revision="revision-1",
+                workload_credential_verifier=object(),
+                workload_audience="yuki-worker",
+                workload_credential_provider=lambda action, task, worker: "token",
+                worker_id="worker-1", service_actor_id="service-1",
                 handlers={"research": lambda value: value},
             )
 
@@ -126,8 +160,8 @@ class ProductionWorkerRuntimeTests(unittest.TestCase):
         delegation = FakeResource()
         workflow.database_identity = "cluster-a/yuki"
         delegation.database_identity = "cluster-a/yuki"
-        workflow_url = "postgresql://workflow:secret@db/yuki"
-        delegation_url = "postgresql://delegation:secret@db/yuki"
+        workflow_url = "postgresql://workflow:secret@db/yuki?sslmode=verify-full"
+        delegation_url = "postgresql://delegation:secret@db/yuki?sslmode=verify-full"
 
         with (
             patch(
@@ -177,8 +211,8 @@ class ProductionWorkerRuntimeTests(unittest.TestCase):
         ):
             with self.assertRaisesRegex(RuntimeError, "worker_and_security_database_mismatch"):
                 create_production_worker_runtime(
-                    workflow_database_url="postgresql://workflow:secret@db/yuki",
-                    delegation_database_url="postgresql://delegation:secret@db/yuki",
+                    workflow_database_url="postgresql://workflow:secret@db/yuki?sslmode=verify-full",
+                    delegation_database_url="postgresql://delegation:secret@db/yuki?sslmode=verify-full",
                     security_runtime=security,
                     policy_revision="revision-1",
                     workload_credential_verifier=type(
