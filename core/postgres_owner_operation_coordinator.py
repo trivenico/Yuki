@@ -108,15 +108,15 @@ class PostgresOwnerOperationCoordinator:
                         version INTEGER NOT NULL CHECK (version > 0)
                     )"""
                 )
+                conn.execute(
+                    """INSERT INTO yuki_owner_coordinator_schema(singleton, version)
+                    VALUES (TRUE, %s) ON CONFLICT(singleton) DO NOTHING""",
+                    (self.SCHEMA_VERSION,),
+                )
                 row = conn.execute(
                     "SELECT version FROM yuki_owner_coordinator_schema WHERE singleton = TRUE FOR UPDATE"
                 ).fetchone()
-                if row is None:
-                    conn.execute(
-                        "INSERT INTO yuki_owner_coordinator_schema(singleton, version) VALUES (TRUE, %s)",
-                        (self.SCHEMA_VERSION,),
-                    )
-                elif row["version"] != self.SCHEMA_VERSION:
+                if row is None or row["version"] != self.SCHEMA_VERSION:
                     raise OwnerOperationError("owner_coordinator_schema_version_mismatch")
 
                 conn.execute(
@@ -302,7 +302,14 @@ class PostgresOwnerOperationCoordinator:
     def wait_for_drain(self, fence: OwnerFence, *, timeout_seconds: float = 30.0,
                        poll_interval_seconds: float = 0.1) -> None:
         timeout = self._duration(timeout_seconds, "timeout_seconds")
-        interval = self._duration(poll_interval_seconds, "poll_interval_seconds")
+        if (
+            isinstance(poll_interval_seconds, bool)
+            or not isinstance(poll_interval_seconds, (int, float))
+            or not math.isfinite(poll_interval_seconds)
+            or not 0.01 <= poll_interval_seconds <= 30
+        ):
+            raise ValueError("poll_interval_seconds must be between 0.01 and 30 seconds")
+        interval = float(poll_interval_seconds)
         if interval > timeout:
             raise ValueError("poll interval cannot exceed timeout")
         deadline = time.monotonic() + timeout
