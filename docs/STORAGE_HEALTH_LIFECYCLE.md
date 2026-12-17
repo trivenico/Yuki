@@ -66,8 +66,10 @@ and the resource lifecycle remains retryable; dependent resources are not
 closed. In strict central-authorization production composition, the runtime now builds
 a monitor from the actual `application.store` when one is not explicitly
 injected. The composition accepts only the concrete SQLite
-`ConversationStore` or PostgreSQL `PostgresConversationStore`, registers a
-read-only health observation, and keeps router approval disabled. It does not
+`ConversationStore` or PostgreSQL `PostgresConversationStore` plus the
+`BuiltInAuthService`. It probes the actual conversation and authentication
+SQLite databases with read-only `SELECT 1` checks, registers both observations,
+and keeps router approval disabled. It does not
 redirect conversation traffic or grant storage-router access. Non-strict
 runtimes remain opt-in. The monitor runs before ASGI startup completes and is
 stopped before the application store closes.
