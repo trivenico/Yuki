@@ -246,7 +246,7 @@ class PostgresWorkflowRoleIsolationTests(unittest.TestCase):
             executable = conn.execute(
                 "SELECT p.oid::regprocedure::text FROM pg_proc p "
                 "JOIN pg_namespace n ON n.oid=p.pronamespace "
-                "WHERE n.nspname NOT IN ('information_schema') AND n.nspname NOT LIKE 'pg_%' AND p.prosecdef "
+                "WHERE n.nspname NOT IN ('information_schema') AND left(n.nspname, 3) <> 'pg_' AND p.prosecdef "
                 "AND has_function_privilege(%s,p.oid,'EXECUTE')",
                 (self.role,),
             ).fetchall()
