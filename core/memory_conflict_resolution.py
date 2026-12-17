@@ -66,7 +66,10 @@ def build_resolution_record(
         raise MemoryConflictResolutionError("conflict subject is invalid.")
     if not isinstance(predicate, str) or not predicate.strip() or len(predicate) > 1000:
         raise MemoryConflictResolutionError("conflict predicate is invalid.")
-    timestamp = resolved_at or datetime.now(timezone.utc).isoformat()
+    timestamp = (
+        resolved_at if resolved_at is not None
+        else datetime.now(timezone.utc).isoformat()
+    )
     if not isinstance(timestamp, str) or not timestamp.strip() or len(timestamp) > 64:
         raise MemoryConflictResolutionError("resolved_at is invalid.")
     try:
