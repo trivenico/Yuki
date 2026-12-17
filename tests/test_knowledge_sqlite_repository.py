@@ -57,7 +57,8 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         db.close()
 
     def test_failed_v1_to_v4_migration_rolls_back_and_can_retry(self):
-        db = sqlite3.connect(":memory:")
+        # Avoid reusing statements prepared while a temporary authorizer is installed.
+        db = sqlite3.connect(":memory:", cached_statements=0)
         db.execute("PRAGMA foreign_keys=ON")
         db.executescript(schema_module._SCHEMA_V1)
         db.execute("PRAGMA user_version=1")
@@ -79,7 +80,8 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         db.close()
 
     def test_failed_v2_to_v4_migration_rolls_back_and_can_retry(self):
-        db = sqlite3.connect(":memory:")
+        # Avoid reusing statements prepared while a temporary authorizer is installed.
+        db = sqlite3.connect(":memory:", cached_statements=0)
         db.execute("PRAGMA foreign_keys=ON")
         db.executescript(schema_module._SCHEMA_V1 + schema_module._SCHEMA_V2)
         db.execute("PRAGMA user_version=2")
@@ -117,7 +119,8 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         db.close()
 
     def test_failed_v3_to_v4_migration_rolls_back_and_can_retry(self):
-        db = sqlite3.connect(":memory:")
+        # Avoid reusing statements prepared while a temporary authorizer is installed.
+        db = sqlite3.connect(":memory:", cached_statements=0)
         db.execute("PRAGMA foreign_keys=ON")
         db.executescript(schema_module._SCHEMA_V1 + schema_module._SCHEMA_V2 + schema_module._SCHEMA_V3)
         db.execute("PRAGMA user_version=3")
@@ -196,7 +199,8 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         db.close()
 
     def test_failed_migration_rolls_back_all_schema_objects(self):
-        db = sqlite3.connect(":memory:")
+        # Avoid reusing statements prepared while a temporary authorizer is installed.
+        db = sqlite3.connect(":memory:", cached_statements=0)
 
         def deny_index(action, arg1, arg2, database, trigger):
             if action == sqlite3.SQLITE_CREATE_INDEX and arg1 == "knowledge_chunks_scope_generation":
