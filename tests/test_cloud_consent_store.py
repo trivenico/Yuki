@@ -159,9 +159,40 @@ class SQLiteCloudConsentStoreTests(unittest.TestCase):
             approval_reference="ui-approval-1",
         )
         self.assertTrue(token)
-        self.assertEqual(len(events), 1)
-        self.assertEqual(events[0]["event"], "cloud_consent_grant_issue")
+        self.assertEqual(
+            [event["event"] for event in events],
+            ["cloud_consent_grant_issue_requested", "cloud_consent_grant_issued"],
+        )
         self.assertNotIn(token, str(events))
+        self.assertEqual(events[-1]["grant_hash"], hashlib.sha256(token.encode()).hexdigest())
+
+    def test_grant_service_revokes_unreturned_grant_when_completion_audit_fails(self):
+        issued_tokens = []
+        original_issue = self.store.issue
+        def capture_issue(**kwargs):
+            token = original_issue(**kwargs)
+            issued_tokens.append(token)
+            return token
+        self.store.issue = capture_issue
+        audit_calls = []
+        def audit(event):
+            audit_calls.append(event)
+            if event["event"] == "cloud_consent_grant_issued":
+                raise RuntimeError("audit unavailable")
+        service = CloudConsentGrantService(
+            self.store, verify_owner_approval=lambda **kwargs: True, audit=audit,
+        )
+        with self.assertRaisesRegex(PermissionError, "cloud_consent_audit_unavailable"):
+            service.issue(
+                principal=Principal("owner-1", "human"),
+                task_id="summarize", classification="public",
+                prompt_digest=self.binding["prompt_digest"],
+                destination_digest=self.binding["destination_digest"],
+                approval_reference="approval-1",
+            )
+        self.assertEqual(len(issued_tokens), 1)
+        self.assertFalse(self.store.consume(token=issued_tokens[0], **self.binding))
+        self.assertEqual(len(audit_calls), 2)
 
     def test_grant_service_rejects_boolean_claim_without_verified_approval(self):
         service = CloudConsentGrantService(
