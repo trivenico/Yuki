@@ -83,7 +83,7 @@ class IntelligenceStatusTests(unittest.TestCase):
         self.assertEqual(provider["label"], "unknown")
         self.assertEqual(provider["privacy"], "unknown")
         self.assertEqual(provider["capabilities"], ["text", "safe:capability"])
-        self.assertEqual(provider["status"], "credential=secret")
+        self.assertEqual(provider["status"], "unknown")
         self.assertNotIn("secret-value", str(result))
 
     def test_malformed_provider_identifier_is_not_echoed(self):
