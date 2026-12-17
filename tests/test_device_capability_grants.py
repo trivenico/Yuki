@@ -29,6 +29,23 @@ class DeviceCapabilityGrantStoreTests(unittest.TestCase):
         challenge = self.pairing.create_pairing_challenge(owner)
         return self.pairing.pair_device(challenge.code, name)
 
+    def test_managed_connection_closes_after_commit_and_rollback(self):
+        committed = self.store._connect()
+        committed_raw = committed.connection
+        with committed as db:
+            db.execute("SELECT 1").fetchone()
+        with self.assertRaises(sqlite3.ProgrammingError):
+            committed_raw.execute("SELECT 1")
+
+        rolled_back = self.store._connect()
+        rolled_back_raw = rolled_back.connection
+        with self.assertRaisesRegex(RuntimeError, "rollback_probe"):
+            with rolled_back as db:
+                db.execute("SELECT 1").fetchone()
+                raise RuntimeError("rollback_probe")
+        with self.assertRaises(sqlite3.ProgrammingError):
+            rolled_back_raw.execute("SELECT 1")
+
     def test_grant_authorizes_only_exact_owner_device_and_capability(self):
         grant = self.store.grant(
             self.owner, self.device.device.device_id, "workspace.read",
