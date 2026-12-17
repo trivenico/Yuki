@@ -1,5 +1,6 @@
 """One-time, owner-bound pairing for trusted Yuki compute devices.
 
+from contextlib import closing
 This service stores only hashes of pairing codes and device bearer tokens.
 It does not expose a network listener; the embedding API must authenticate the
 user, display the code securely, and deliver device tokens over TLS.
@@ -68,7 +69,7 @@ class DevicePairingService:
         self.database_path = prepare_private_sqlite_path(database_path)
         self.pairing_ttl_seconds = pairing_ttl_seconds
         Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("""
                 CREATE TABLE IF NOT EXISTS device_pairing_challenges (
@@ -120,7 +121,7 @@ class DevicePairingService:
         code = secrets.token_urlsafe(32)
         now = _now()
         expires = now + timedelta(seconds=self.pairing_ttl_seconds)
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             db.execute(
                 "INSERT INTO device_pairing_challenges(code_hash,owner_id,created_at,expires_at) VALUES(?,?,?,?)",
                 (_digest(code), owner_id, _stamp(now), _stamp(expires)),
@@ -144,7 +145,7 @@ class DevicePairingService:
         code_hash = _digest(code)
         token = secrets.token_urlsafe(32)
         device_id = "dev_" + uuid.uuid4().hex
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("""
                 SELECT owner_id, expires_at, consumed_at
@@ -192,7 +193,7 @@ class DevicePairingService:
         """Run a device operation under the same write lock used by revocation."""
         if not isinstance(token, str) or not 20 <= len(token) <= 256:
             return None
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("""
                 SELECT * FROM paired_devices
@@ -221,7 +222,7 @@ class DevicePairingService:
         owner_id = self._owner(owner_id)
         if not isinstance(device_id, str) or not 1 <= len(device_id) <= 128:
             raise ValueError("invalid_device_id")
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("""
                 SELECT * FROM paired_devices
@@ -235,7 +236,7 @@ class DevicePairingService:
                                operation: Callable[[set[str]], object]):
         """Read active device IDs under the same lock used by revocation."""
         owner_id = self._owner(owner_id)
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             rows = db.execute(
                 "SELECT device_id FROM paired_devices WHERE owner_id=? AND revoked_at IS NULL",
@@ -263,7 +264,7 @@ class DevicePairingService:
         owner_id = self._owner(owner_id)
         if not isinstance(device_id, str) or not 1 <= len(device_id) <= 128:
             return False
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             row = db.execute(
                 "SELECT 1 FROM paired_devices WHERE device_id=? AND owner_id=? AND revoked_at IS NULL",
                 (device_id, owner_id),
@@ -272,7 +273,7 @@ class DevicePairingService:
 
     def list_devices(self, owner_id: str) -> list[PairedDevice]:
         owner_id = self._owner(owner_id)
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             rows = db.execute("""
                 SELECT * FROM paired_devices
                 WHERE owner_id=? AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 100
@@ -284,7 +285,7 @@ class DevicePairingService:
         owner_id = self._owner(owner_id)
         if not isinstance(device_id, str) or not 1 <= len(device_id) <= 128:
             return False
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             # Revocation and cancellation share one transaction with device
             # authentication/lease transitions. A revoked endpoint must never
             # leave queued work permanently assigned to an unreachable device.
