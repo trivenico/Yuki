@@ -207,6 +207,13 @@ class PostgresOwnerOperationCoordinator:
                         PRIMARY KEY (owner_id, sequence)
                     )"""
                 )
+                conn.execute(
+                    """CREATE TABLE IF NOT EXISTS yuki_owner_audit_heads (
+                        owner_id TEXT PRIMARY KEY REFERENCES yuki_owner_operation_state(owner_id),
+                        sequence BIGINT NOT NULL DEFAULT 0 CHECK (sequence >= 0),
+                        event_hash TEXT NOT NULL CHECK (length(event_hash) = 64)
+                    )"""
+                )
 
     @staticmethod
     def _validate_owner(owner_id: str) -> str:
@@ -792,13 +799,17 @@ class PostgresOwnerOperationCoordinator:
             int(payload_digest, 16)
         except ValueError as exc:
             raise ValueError("invalid_audit_payload_digest") from exc
-        self._ensure_owner_row(conn, owner_id)
+        conn.execute(
+            """INSERT INTO yuki_owner_audit_heads(owner_id, sequence, event_hash)
+            VALUES (%s, 0, %s) ON CONFLICT(owner_id) DO NOTHING""",
+            (owner_id, "0" * 64),
+        )
         head = conn.execute(
-            """SELECT sequence, event_hash FROM yuki_owner_audit_events
-            WHERE owner_id = %s ORDER BY sequence DESC LIMIT 1""", (owner_id,)
+            """SELECT sequence, event_hash FROM yuki_owner_audit_heads
+            WHERE owner_id = %s FOR UPDATE""", (owner_id,)
         ).fetchone()
-        sequence = 1 if head is None else int(head["sequence"]) + 1
-        previous_hash = "0" * 64 if head is None else head["event_hash"]
+        sequence = int(head["sequence"]) + 1
+        previous_hash = head["event_hash"]
         event_id = str(uuid4())
         created_at = conn.execute("SELECT clock_timestamp() AS created_at").fetchone()["created_at"]
         fields = {
@@ -816,7 +827,7 @@ class PostgresOwnerOperationCoordinator:
             (owner_id, sequence, event_id, event_type, actor_id, correlation_id,
              payload_digest, previous_hash, event_hash, created_at),
         )
-        return {**fields, "event_hash": event_hash}
+        conn.execute(\n            "UPDATE yuki_owner_audit_heads SET sequence = %s, event_hash = %s WHERE owner_id = %s",\n            (sequence, event_hash, owner_id),\n        )\n        return {**fields, "event_hash": event_hash}
 
     def append_owner_audit_event(
         self, owner_id: str, event_type: str, *, payload_digest: str,
@@ -826,6 +837,7 @@ class PostgresOwnerOperationCoordinator:
         owner_id = self._validate_owner(owner_id)
         with self._pool.connection() as conn:
             with conn.transaction():
+                self._ensure_owner_row(conn, owner_id)
                 return self._append_owner_audit_event_in_transaction(
                     conn, owner_id=owner_id, event_type=event_type,
                     actor_id=actor_id, correlation_id=correlation_id,
