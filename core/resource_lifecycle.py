@@ -17,7 +17,10 @@ class ResourceShutdownError(RuntimeError):
 class ResourceLifecycle:
     """Own closeable resources with deterministic, retryable teardown."""
 
-    def __init__(self, resources: Iterable[Any]) -> None:
+    def __init__(self, resources: Iterable[Any], *, stop_on_error: bool = False) -> None:
+        if type(stop_on_error) is not bool:
+            raise TypeError("stop_on_error must be a boolean.")
+        self._stop_on_error = stop_on_error
         self._resources = tuple(resources)
         self._closed_resources: set[int] = set()
         self._before_close_complete = False
@@ -62,6 +65,8 @@ class ResourceLifecycle:
                     self._closed_resources.add(id(resource))
                 except Exception as exc:
                     errors.append(exc)
+                    if self._stop_on_error:
+                        break
 
             expected = {id(resource) for resource in self._resources if resource is not None}
             self._closed = self._before_close_complete and expected.issubset(
