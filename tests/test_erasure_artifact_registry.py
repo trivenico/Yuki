@@ -41,11 +41,15 @@ class ErasureArtifactRegistryTests(unittest.TestCase):
             )
 
     def test_owner_and_request_identifiers_are_canonicalized_before_fence_lookup(self):
-        result = self.registry.summary(
-            owner_id=" owner-a ", request_id=" erase-a ", categories={"backup"},
+        result = self.registry.expect_destination(
+            owner_id=" owner-a ", request_id=" erase-a ",
+            destination_id="backup-canonical", category="backup",
         )
-        self.assertEqual(result["owner_id"], "owner-a")
-        self.assertEqual(result["request_id"], "erase-a")
+        self.assertEqual(result["destination_id"], "backup-canonical")
+        summary = self.registry.summary(
+            owner_id="owner-a", request_id="erase-a", categories={"backup"},
+        )
+        self.assertEqual(summary["destinations"], 1)
 
     def test_missing_expected_destination_never_verifies(self):
         result = self.registry.summary(
