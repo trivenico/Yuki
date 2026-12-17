@@ -135,3 +135,23 @@ def postgres_owner_coordinator_probe(coordinator: object) -> Callable[[], bool]:
             return row is not None and row[0] == 1
 
     return probe
+
+
+def postgres_conversation_store_probe(store: object) -> Callable[[], bool]:
+    """Build a bounded read-only SELECT 1 probe for PostgreSQL conversations."""
+    from core.postgres_conversation_store import PostgresConversationStore
+
+    if type(store) is not PostgresConversationStore:
+        raise TypeError("probe_requires_concrete_postgres_conversation_store")
+    pool = getattr(store, "pool", None)
+    if pool is None or not callable(getattr(pool, "connection", None)):
+        raise TypeError("postgres_conversation_store_pool_unavailable")
+
+    def probe() -> bool:
+        with pool.connection() as connection:
+            row = connection.execute("SELECT 1").fetchone()
+            if isinstance(row, dict):
+                return row.get("?column?") == 1 or next(iter(row.values()), None) == 1
+            return row is not None and row[0] == 1
+
+    return probe
