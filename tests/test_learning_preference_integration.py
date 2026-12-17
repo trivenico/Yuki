@@ -31,6 +31,55 @@ class OwnerPreferenceFeedbackIntegrationTests(unittest.TestCase):
         self.assertFalse(summary["trains_models"])
         self.assertFalse(summary["contains_conversation_content"])
 
+    def test_pairwise_preference_recommendation_requires_evidence_and_is_advisory(self):
+        self.assertIsNone(self.service.preference_recommendation(
+            "owner-a", task_type="coding", min_samples=2,
+        ))
+        self.service.set_consent(
+            "owner-a", local_learning=True, model_training=False, confirm=True,
+        )
+        self.service.record_preference(
+            "owner-a", task_type="coding", preferred_strategy="plan_first",
+            rejected_strategy="direct_edit", criterion="accuracy",
+        )
+        self.service.record_preference(
+            "owner-a", task_type="coding", preferred_strategy="plan_first",
+            rejected_strategy="direct_edit", criterion="completeness",
+        )
+        self.assertIsNone(self.service.preference_recommendation(
+            "owner-a", task_type="coding", min_samples=3,
+        ))
+        recommendation = self.service.preference_recommendation(
+            "owner-a", task_type="coding", min_samples=2,
+        )
+        self.assertEqual(recommendation["strategy_id"], "plan_first")
+        self.assertEqual(recommendation["wins"], 2)
+        self.assertEqual(recommendation["losses"], 0)
+        self.assertEqual(recommendation["score"], 1.0)
+        self.assertTrue(recommendation["recommendation_only"])
+        self.assertFalse(recommendation["auto_applied"])
+        self.assertFalse(recommendation["model_weights_changed"])
+
+    def test_pairwise_preference_recommendation_counts_rejections_as_losses(self):
+        self.service.set_consent(
+            "owner-a", local_learning=True, model_training=False, confirm=True,
+        )
+        self.service.record_preference(
+            "owner-a", task_type="research", preferred_strategy="cite_sources",
+            rejected_strategy="freeform", criterion="accuracy",
+        )
+        self.service.record_preference(
+            "owner-a", task_type="research", preferred_strategy="freeform",
+            rejected_strategy="cite_sources", criterion="speed",
+        )
+        recommendation = self.service.preference_recommendation(
+            "owner-a", task_type="research", min_samples=2,
+        )
+        self.assertEqual(recommendation["strategy_id"], "cite_sources")
+        self.assertEqual(recommendation["wins"], 1)
+        self.assertEqual(recommendation["losses"], 1)
+        self.assertEqual(recommendation["score"], 0.5)
+
     def test_owner_preferences_are_isolated(self):
         self.service.set_consent(
             "owner-a", local_learning=True, model_training=False, confirm=True,
