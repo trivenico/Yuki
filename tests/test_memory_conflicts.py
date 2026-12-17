@@ -56,3 +56,38 @@ def test_does_not_choose_newer_or_higher_confidence_claim():
     ])
     assert conflicts[0]["selected_claim_id"] is None
     assert conflicts[0]["resolution_required"] is True
+
+
+def test_rejects_conflict_pair_explosion_before_returning_partial_results():
+    claims = [
+        {"id": f"claim-{index}", "subject": "Yuki", "predicate": "mode",
+         "value": "offline" if index % 2 else "online"}
+        for index in range(20)
+    ]
+    with pytest.raises(MemoryConflictError, match="conflict count"):
+        detect_memory_conflicts(claims, max_conflicts=10)
+
+
+@pytest.mark.parametrize("metadata", [
+    {"provenance": {"unexpected": "object"}},
+    {"created_at": 123},
+    {"updated_at": "x" * 257},
+    {"confidence": True},
+    {"confidence": float("nan")},
+    {"confidence": 1.01},
+])
+def test_rejects_invalid_optional_metadata(metadata):
+    claim = {"id": "a", "subject": "Yuki", "predicate": "mode", "value": "offline", **metadata}
+    with pytest.raises(MemoryConflictError):
+        detect_memory_conflicts([claim])
+
+
+def test_accepts_bounded_confidence_and_metadata_without_mutating_claims():
+    claim = {
+        "id": "a", "subject": "Yuki", "predicate": "mode", "value": "offline",
+        "provenance": "owner_explicit", "created_at": "2026-12-17T00:00:00Z",
+        "confidence": 0.75,
+    }
+    original = dict(claim)
+    assert detect_memory_conflicts([claim]) == []
+    assert claim == original
