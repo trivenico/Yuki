@@ -294,3 +294,30 @@ def test_postgres_releases_transition_lock_after_owner_process_crash(coordinator
             process.terminate()
             process.join(timeout=5)
 
+
+def test_expired_owner_operation_lease_does_not_block_erasure_drain(coordinator):
+    owner = _owner()
+    lease = coordinator.acquire(owner, "memory.write", ttl_seconds=1)
+    fence = coordinator.begin_fence(owner)
+    time.sleep(1.1)
+    with pytest.raises(StaleOwnerLease):
+        coordinator.validate(lease)
+    coordinator.wait_for_drain(fence, timeout_seconds=3, poll_interval_seconds=0.05)
+    assert coordinator.active_lease_count(fence) == 0
+    assert coordinator.mark_erased(fence).status == "erased"
+
+
+def test_expired_context_lease_does_not_block_context_gate_recovery(coordinator):
+    owner = _owner()
+    lease = coordinator.acquire_context_use(owner, ttl_seconds=1)
+    drain = coordinator.begin_context_drain(owner)
+    time.sleep(1.1)
+    with pytest.raises(StaleOwnerLease):
+        coordinator.renew_context_use(lease, ttl_seconds=30)
+    coordinator.wait_for_context_drain(drain, timeout_seconds=3, poll_interval_seconds=0.05)
+    assert coordinator.context_drain_count(drain) == 0
+    coordinator.reopen_context_gate(drain)
+    next_lease = coordinator.acquire_context_use(owner, ttl_seconds=30)
+    coordinator.release_context_use(next_lease)
+
+
