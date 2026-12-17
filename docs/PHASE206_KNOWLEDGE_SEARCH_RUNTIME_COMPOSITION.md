@@ -90,3 +90,18 @@ knowledge = build_knowledge_core_read_dependencies(
 ```
 
 Pass `knowledge.repository` to `build_knowledge_search_protocol`, then add the returned schema to eligible requests only. These host callbacks must be implemented and tested against the actual application's identity, workspace and storage systems before enabling the capability.
+
+
+## Per-user tool schema exposure
+
+Use `build_user_tool_schema_resolver(base_tools_for_user, can_use_knowledge_search)`
+as the API's `tools_for_user` callback when the host wants the Knowledge Search
+schema exposed selectively. The capability callback must return the literal
+boolean `True` or `False`; missing, ambiguous, or exceptional policy decisions
+must not expose the schema. The helper copies the base and Knowledge Search
+schemas, enforces unique tool names, and preserves the API's 32-tool bound.
+This is only a model-facing exposure gate: it does not grant access. Every call
+still passes through the context-required guarded runtime, live-session
+revalidation, workspace/source authorization, current-generation checks and
+secure source verification. The host remains responsible for binding the
+capability callback to its authoritative per-user policy.
