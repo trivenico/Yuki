@@ -81,10 +81,14 @@ The account-erasure branch includes:
 - BuiltInAuthService.disable_and_revoke_sessions_for_erasure(owner_id, request_id): disables local sign-in and revokes every unrevoked local session in one transaction, verifies zero unrevoked session rows remain, and emits a stable non-secret audit reference. It does not revoke external identity-provider sessions, device credentials or OAuth grants.
 - core.erasure_artifact_registry.ErasureArtifactRegistry: every expected
   destination must be declared from trusted deployment configuration before
-  inventory is accepted; all expected destinations and discovered artifacts
-  are mandatory, and unconfigured destinations or optional artifacts fail
-  closed. Inventory scans and deletion receipts require injected trusted
-  verifiers. Only digests—not raw paths, object names, URLs or receipt bodies—
+  inventory is accepted; every category selected for a stage must have at
+  least one required expected destination, and every expected destination must
+  have a complete inventory and current writer-fence proof. A backup inventory
+  cannot stand in for a missing log, export, replica, snapshot, WAL or journal
+  inventory. Missing categories are returned explicitly and prevent sealing.
+  All discovered artifacts are mandatory, and unconfigured destinations or
+  optional artifacts fail closed. Inventory scans and deletion receipts require
+  injected trusted verifiers. Only digests—not raw paths, object names, URLs or receipt bodies—
   are persisted. Already-verified deletion receipts replay idempotently even
   when the remote provider is temporarily unavailable. This is an evidence
   registry, not a cloud deletion adapter: OCI object storage, off-site backup,
