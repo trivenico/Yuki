@@ -117,6 +117,8 @@ def build_parser() -> argparse.ArgumentParser:
     learning_commands = learning.add_subparsers(dest="learning_command", required=True)
     learning_commands.add_parser("status", help="Show learning consent and aggregate-only status")
     learning_commands.add_parser("insights", help="Show deterministic advisory insights from consented aggregate outcomes")
+    recommendations = learning_commands.add_parser("recommendations", help="Show offline advisory strategy recommendations")
+    recommendations.add_argument("--task-type", required=True, choices=sorted(_LEARNING_TASK_TYPES))
     learning_commands.add_parser("enable", help="Enable local outcome learning after confirmation")
     learning_commands.add_parser("training-enable", help="Separately opt eligible signals into future reviewed offline training")
     learning_commands.add_parser("training-disable", help="Revoke model-training consent and erase collected signals")
@@ -407,6 +409,23 @@ def run_cli(
                     "experience": service.summary(owner_id),
                     "preferences": service.preference_summary(owner_id),
                     "trains_models": False,
+                }, output_fn)
+                return 0
+            if args.learning_command == "recommendations":
+                preference = service.preference_recommendation(
+                    owner_id, task_type=args.task_type, min_samples=5,
+                )
+                experience = service.strategy_recommendation(
+                    owner_id, task_type=args.task_type, min_samples=5,
+                )
+                _write_json({
+                    "task_type": args.task_type,
+                    "pairwise_preference": preference,
+                    "task_outcome": experience,
+                    "advisory_only": True,
+                    "auto_applied": False,
+                    "model_weights_changed": False,
+                    "contains_conversation_content": False,
                 }, output_fn)
                 return 0
             if args.learning_command == "insights":
