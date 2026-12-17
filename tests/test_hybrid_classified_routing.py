@@ -59,7 +59,7 @@ class HybridClassifiedRoutingTests(unittest.TestCase):
     def test_public_allowlisted_task_requires_audited_request_bound_authorization(self):
         result = self.provider.generate_classified(
             "summarize", "hello", data_classification="public",
-            cloud_consent=True,
+            cloud_consent=True, cloud_consent_id="consent-opaque-1",
         )
         self.assertEqual(result, "cloud:hello")
         self.assertEqual(self.local.calls, [])
@@ -69,6 +69,8 @@ class HybridClassifiedRoutingTests(unittest.TestCase):
         self.assertEqual(request.action, "provider:cloud_generate")
         self.assertEqual(request.task_id, "summarize")
         self.assertEqual(request.expected_policy_revision, "policy-v1")
+        self.assertEqual(request.approval_id, "consent-opaque-1")
+        self.assertIn("cloud:class:public:", request.resource)
         self.assertIn(hashlib.sha256(b"hello").hexdigest(), request.resource)
         self.assertIn(
             hashlib.sha256(
@@ -79,11 +81,21 @@ class HybridClassifiedRoutingTests(unittest.TestCase):
         self.assertEqual(len(self.audit_events), 1)
         self.assertIs(self.audit_events[0][0], request)
 
+    def test_cloud_dispatch_requires_opaque_consent_reference(self):
+        with self.assertRaisesRegex(PermissionError, "trusted_cloud_consent_reference_required"):
+            self.provider.generate_classified(
+                "summarize", "hello", data_classification="public",
+                cloud_consent=True,
+            )
+        self.assertEqual(self.cloud.calls, [])
+        self.assertEqual(self.policy.requests, [])
+
     def test_caller_supplied_public_and_consent_cannot_authorize_without_gateway(self):
         provider = HybridProvider(self.local, self.cloud, cloud_tasks=["summarize"])
         with self.assertRaisesRegex(PermissionError, "trusted_cloud_authorization_unavailable"):
             provider.generate_classified(
                 "summarize", "hello", data_classification="public", cloud_consent=True,
+                cloud_consent_id="consent-opaque-1",
             )
         self.assertEqual(self.cloud.calls, [])
         self.assertEqual(self.local.calls, [])
@@ -102,6 +114,7 @@ class HybridClassifiedRoutingTests(unittest.TestCase):
         with self.assertRaisesRegex(PermissionError, "trusted_cloud_authorization_denied"):
             provider.generate_classified(
                 "summarize", "hello", data_classification="public", cloud_consent=True,
+                cloud_consent_id="consent-opaque-1",
             )
         self.assertEqual(self.cloud.calls, [])
 
@@ -119,6 +132,7 @@ class HybridClassifiedRoutingTests(unittest.TestCase):
         with self.assertRaisesRegex(PermissionError, "trusted_cloud_authorization_denied"):
             provider.generate_classified(
                 "summarize", "hello", data_classification="public", cloud_consent=True,
+                cloud_consent_id="consent-opaque-1",
             )
         self.assertEqual(self.cloud.calls, [])
 
