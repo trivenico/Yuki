@@ -69,16 +69,19 @@ class WorkerSupervisor:
         self.recovery_limit = recovery_limit
         self.max_workers = max_workers
         self._cycle_lock = threading.Lock()
+        self._closing = threading.Event()
         self._closed = False
 
     def run_cycle(self, *, stop_event=None) -> WorkerCycleReport:
         """Reject overlapping cycles and optionally stop claiming between tasks."""
         if stop_event is not None and not callable(getattr(stop_event, "is_set", None)):
             raise TypeError("stop_event must expose is_set().")
+        if self._closing.is_set():
+            raise RuntimeError("worker supervisor is closed.")
         if not self._cycle_lock.acquire(blocking=False):
             raise RuntimeError("a worker cycle is already running.")
         try:
-            if self._closed:
+            if self._closing.is_set() or self._closed:
                 raise RuntimeError("worker supervisor is closed.")
             return self._run_cycle(stop_event=stop_event)
         finally:
@@ -90,6 +93,10 @@ class WorkerSupervisor:
         Provider handlers are not force-killed: acquiring the cycle lock drains
         the in-flight cycle before the application releases its provider.
         """
+        # Publish shutdown intent before waiting for the active cycle. This
+        # closes the gap where a new cycle could enter after the current cycle
+        # releases its lock but before close() acquires it.
+        self._closing.set()
         with self._cycle_lock:
             self._closed = True
 
@@ -179,7 +186,7 @@ class WorkerSupervisor:
             raise TypeError("on_health must be callable.")
         # A closed supervisor is a terminal lifecycle object. Reject startup
         # before publishing a misleading healthy heartbeat or entering backoff.
-        if self._closed:
+        if self._closing.is_set() or self._closed:
             raise RuntimeError("worker supervisor is closed.")
 
         cycles = recovered = processed = succeeded = failed = consecutive = 0
@@ -211,7 +218,7 @@ class WorkerSupervisor:
 
         status = "running"
         publish()
-        while not stop.is_set() and not self._closed:
+        while not stop.is_set() and not self._closing.is_set() and not self._closed:
             try:
                 report = self.run_cycle(stop_event=stop)
                 cycles += 1
@@ -230,7 +237,7 @@ class WorkerSupervisor:
                 # close() may win the race after the loop condition but before
                 # run_cycle acquires its lock. Treat that as orderly shutdown,
                 # not a worker failure or a reason to enter retry backoff.
-                if self._closed:
+                if self._closing.is_set() or self._closed:
                     stopped_reason = "supervisor_closed"
                     break
                 consecutive += 1
