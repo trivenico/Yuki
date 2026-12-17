@@ -141,3 +141,77 @@ def test_owner_coordinator_adapter_rejects_local_only():
 def test_owner_coordinator_adapter_requires_concrete_service():
     with pytest.raises(TypeError, match="PostgresOwnerOperationCoordinator"):
         register_owner_coordinator_storage(StorageRegistry(), object())
+
+
+from core.conversation_store import ConversationStore
+from core.postgres_conversation_store import PostgresConversationStore
+from core.storage_composition import register_conversation_storage
+
+
+def test_conversation_adapter_registers_sqlite_as_local(tmp_path):
+    store = ConversationStore(tmp_path / "conversations.sqlite3")
+    registry = StorageRegistry()
+    registration = register_conversation_storage(
+        registry, store, approved=True, healthy=True,
+    )
+    resolved = StorageRouter(registry).route(StorageRequest(
+        StorageDomain.CONVERSATION,
+        DataClassification.LOCAL_ONLY,
+        StorageOperation.READ,
+        owner_id="owner-1",
+    ))
+    assert registration.repository is store
+    assert resolved.repository is store
+    assert resolved.backend == "sqlite"
+    assert resolved.locality is DataLocality.LOCAL
+
+
+def test_conversation_adapter_registers_postgres_as_cloud():
+    # The adapter consumes an existing store. This verifies backend selection
+    # without opening a PostgreSQL pool or asserting database health.
+    store = object.__new__(PostgresConversationStore)
+    registry = StorageRegistry()
+    registration = register_conversation_storage(
+        registry, store, approved=True, healthy=True,
+    )
+    resolved = StorageRouter(registry).route(StorageRequest(
+        StorageDomain.CONVERSATION,
+        DataClassification.CLOUD_ONLY,
+        StorageOperation.READ,
+        owner_id="owner-1",
+    ))
+    assert registration.repository is store
+    assert resolved.repository is store
+    assert resolved.backend == "postgres"
+    assert resolved.locality is DataLocality.CLOUD
+
+
+def test_conversation_adapter_defaults_to_not_approved():
+    store = ConversationStore(":memory:")
+    registry = StorageRegistry()
+    register_conversation_storage(registry, store)
+    with pytest.raises(StorageRouteUnavailable, match="not_approved"):
+        StorageRouter(registry).route(StorageRequest(
+            StorageDomain.CONVERSATION,
+            DataClassification.LOCAL_ONLY,
+            StorageOperation.READ,
+            owner_id="owner-1",
+        ))
+
+
+def test_conversation_adapter_does_not_claim_delete(tmp_path):
+    store = ConversationStore(tmp_path / "conversations.sqlite3")
+    registry = StorageRegistry()
+    register_conversation_storage(registry, store, approved=True, healthy=True)
+    with pytest.raises(StorageRouteUnavailable, match="lacks_requested_capability"):
+        StorageRouter(registry).route(StorageRequest(
+            StorageDomain.CONVERSATION,
+            DataClassification.LOCAL_ONLY,
+            StorageOperation.DELETE,
+            owner_id="owner-1",
+        ))
+
+
+def test_conversation_adapter_rejects_unknown_store_implementation():
+    with pytest.raises(TypeError, match="ConversationStore"):
+        register_conversation_storage(StorageRegistry(), object())
