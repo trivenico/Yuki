@@ -5,7 +5,6 @@ on:
     paths:
       - "core/account_backup_service.py"
       - "requirements-memory-security.txt"
-      - "requirements-memory-security.txt"
       - "api/account_erasure.py"
       - "api/runtime.py"
       - "api/launcher.py"
@@ -54,6 +53,7 @@ on:
   pull_request:
     paths:
       - "core/account_backup_service.py"
+      - "requirements-memory-security.txt"
       - "api/account_erasure.py"
       - "api/runtime.py"
       - "api/launcher.py"
