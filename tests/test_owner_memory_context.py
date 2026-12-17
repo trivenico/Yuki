@@ -221,6 +221,32 @@ class OwnerMemoryContextTests(unittest.TestCase):
             self.assertIsNone(adapter.semantic_embedder)
             self.assertEqual(calls, [])
 
+    def test_update_preserves_creation_time_and_records_correction(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MemoryStore(Path(directory) / "memory.json")
+            original = store.add("I prefer tea", category="preference")
+            corrected = store.update(original["id"], "I prefer green tea", confidence=0.9)
+            self.assertEqual(corrected["created_at"], original["created_at"])
+            self.assertEqual(corrected["text"], "I prefer green tea")
+            self.assertEqual(corrected["provenance"], "owner_corrected")
+            self.assertEqual(corrected["confidence"], 0.9)
+            self.assertEqual(corrected["correction_history"][0]["previous_text"], "I prefer tea")
+            self.assertIn("updated_at", corrected)
+
+    def test_update_rejects_invalid_confidence_without_mutating_memory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MemoryStore(Path(directory) / "memory.json")
+            original = store.add("Keep this note")
+            for invalid in (True, float("nan"), float("inf"), -0.1, 1.1):
+                with self.subTest(confidence=invalid), self.assertRaises(ValueError):
+                    store.update(original["id"], "Changed", confidence=invalid)
+            self.assertEqual(store.list(1)[0]["text"], "Keep this note")
+
+    def test_update_missing_memory_returns_none(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MemoryStore(Path(directory) / "memory.json")
+            self.assertIsNone(store.update("missing", "replacement"))
+
 
 if __name__ == "__main__":
     unittest.main()
