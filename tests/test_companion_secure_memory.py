@@ -47,6 +47,17 @@ class EncryptedMemoryTests(unittest.TestCase):
         self.assertEqual(reopened.list()[0]["id"], saved["id"])
         self.assertEqual(reopened.list()[0]["text"], "private memory")
 
+    def test_invalidated_handle_cannot_read_write_or_export_key(self):
+        self.store.add("cached private memory")
+        self.store.invalidate()
+        with self.assertRaisesRegex(RuntimeError, "handle_invalidated"):
+            self.store.list()
+        with self.assertRaisesRegex(RuntimeError, "handle_invalidated"):
+            self.store.add("must not be written")
+        with self.assertRaisesRegex(RuntimeError, "handle_invalidated"):
+            self.store.export_key_for_encrypted_backup("profile")
+        self.assertNotIn("must not be written", self.path.read_text(encoding="utf-8"))
+
     def test_tampering_fails_closed_and_preserves_ciphertext(self):
         self.store.add("do not lose me")
         envelope = json.loads(self.path.read_text(encoding="utf-8"))
