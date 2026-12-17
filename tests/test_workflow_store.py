@@ -214,6 +214,7 @@ class WorkflowRunStoreTests(unittest.TestCase):
         self.assertEqual(expired[0].state, "interrupted")
         self.assertEqual(expired[0].error_code, "lease_expired")
         self.assertIsNone(expired[0].lease_owner)
+        self.assertIsNone(expired[0].lease_generation)
         self.assertEqual(self.store.get(run.run_id).state, "interrupted")
 
     def test_lease_expiry_requires_timezone_aware_clock(self):
