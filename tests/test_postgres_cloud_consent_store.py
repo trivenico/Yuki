@@ -92,12 +92,13 @@ def test_postgres_binding_mismatches_do_not_consume_valid_grant(stores):
     mismatches = (
         values | {"owner_id": "different-owner"},
         values | {"task_id": "different-task"},
-        values | {"classification": "internal"},
         values | {"prompt_digest": hashlib.sha256(b"different prompt").hexdigest()},
         values | {"destination_digest": hashlib.sha256(b"different destination").hexdigest()},
     )
     for wrong in mismatches:
         assert second.consume(token=token, **wrong) is False
+    with pytest.raises(ValueError):
+        second.consume(token=token, **(values | {"classification": "internal"}))
     assert second.consume(token=token, **values) is True
 
 
