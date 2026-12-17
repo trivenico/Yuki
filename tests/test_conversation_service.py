@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 
 from core.agent_execution_loop import AgentExecutionLoop
@@ -41,6 +42,50 @@ class ConversationServiceTests(unittest.TestCase):
             expected_version=version,
             tools=[],
         )
+
+    def test_memory_context_scope_spans_snapshot_and_model_execution(self):
+        active = []
+
+        class ScopedMemory:
+            @contextmanager
+            def context_use_scope(self):
+                active.append(True)
+                try:
+                    import threading
+                    yield threading.Event()
+                finally:
+                    active.pop()
+
+            def context_snapshot(self, *, query, limit=10):
+                self.assert_scope()
+                return {"enabled": False, "entries": [], "conflicts": []}
+
+            @staticmethod
+            def assert_scope():
+                if not active:
+                    raise AssertionError("context scope must cover memory snapshot")
+
+        def model(*, messages, tools, tool_choice):
+            if not active:
+                raise AssertionError("context scope must remain active during model execution")
+            return {"text": "Scoped answer", "tool_calls": {"tool_calls": []}}
+
+        loop = AgentExecutionLoop(
+            model, StructuredToolProtocol(GuardedToolRuntime({}, AllowNothing()))
+        )
+        service = ConversationService(
+            self.store, loop, memory_for_owner=lambda owner_id: ScopedMemory(),
+        )
+        result = service.reply(
+            owner_id="owner-a",
+            conversation_id=self.conversation["conversation_id"],
+            user_text="Use consented memory safely",
+            request_id="context-scope-request",
+            expected_version=0,
+            tools=[],
+        )
+        self.assertEqual(result["answer"], "Scoped answer")
+        self.assertEqual(active, [])
 
     def test_owner_scoped_model_loop_factory_is_used_for_authenticated_owner(self):
         selected = []
