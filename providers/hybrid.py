@@ -112,10 +112,17 @@ class HybridProvider:
             endpoint or "unspecified-endpoint",
         ))
 
-    def _require_cloud_authorization(self, task: str, prompt: str, classification: str) -> None:
+    def _require_cloud_authorization(
+        self, task: str, prompt: str, classification: str, consent_id: str | None,
+    ) -> None:
         gateway = self._cloud_authorization_gateway
         if gateway is None:
             raise PermissionError("trusted_cloud_authorization_unavailable")
+        if (
+            not isinstance(consent_id, str) or not consent_id.strip()
+            or consent_id != consent_id.strip() or len(consent_id) > 128
+        ):
+            raise PermissionError("trusted_cloud_consent_reference_required")
         prompt_digest = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
         provider_identity = self._cloud_provider_identity(self.cloud_provider)
         provider_digest = hashlib.sha256(provider_identity.encode("utf-8")).hexdigest()
@@ -123,11 +130,13 @@ class HybridProvider:
             principal=self._cloud_principal,
             action="provider:cloud_generate",
             resource=(
-                "cloud:provider-sha256:" + provider_digest
+                "cloud:class:" + classification
+                + ":provider-sha256:" + provider_digest
                 + ":prompt-sha256:" + prompt_digest
             ),
             risk="high",
             task_id=task,
+            approval_id=consent_id,
             expected_policy_revision=self._cloud_policy_revision,
         )
         try:
@@ -142,6 +151,7 @@ class HybridProvider:
         *,
         data_classification: str,
         cloud_consent: bool = False,
+        cloud_consent_id: str | None = None,
         required_capabilities=("text",),
         local_capabilities=("text",),
         cloud_capabilities=("text",),
@@ -189,7 +199,8 @@ class HybridProvider:
             )
         if decision.provider == "cloud":
             self._require_cloud_authorization(
-                task.strip().lower(), prompt, decision.data_classification
+                task.strip().lower(), prompt, decision.data_classification,
+                cloud_consent_id,
             )
             return self.cloud_provider.generate(prompt)
         return self.local_provider.generate(prompt)
