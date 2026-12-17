@@ -92,6 +92,12 @@ class AccountErasureWorkerTests(unittest.TestCase):
         self.assertFalse(result["dispatched"])
         self.coordinator.run_session_revocation_stage.assert_not_called()
 
+    def test_rejects_malformed_ledger_request_record(self):
+        self.ledger.get_request.return_value = None
+
+        with self.assertRaisesRegex(RuntimeError, "erasure_request_invalid"):
+            self.worker.run_once(owner_id="owner-1", request_id="request-1")
+
     def test_rejects_incomplete_or_duplicate_stage_inventory(self):
         incomplete = {"stages": []}
         duplicate = self._request()
