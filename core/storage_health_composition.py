@@ -8,6 +8,9 @@ from core.storage_health import (
     postgres_conversation_store_probe,
     sqlite_conversation_store_probe,
     sqlite_auth_service_probe,
+    sqlite_workflow_store_probe,
+    sqlite_specialist_coordinator_probe,
+    postgres_owner_coordinator_probe,
 )
 from core.storage_health_supervisor import StorageHealthSupervisor
 from core.storage_routing import (
@@ -20,7 +23,9 @@ from core.storage_routing import (
 
 
 def build_conversation_storage_health_supervisor(
-    store: Any, auth_service: Any, *, interval_seconds: float = 30.0,
+    store: Any, auth_service: Any, *, task_runtime: Any = None,
+    specialist_coordinator: Any = None, owner_coordinator: Any = None,
+    interval_seconds: float = 30.0,
 ) -> StorageHealthSupervisor:
     """Compose a read-only health monitor around the application's real store.
 
@@ -53,6 +58,10 @@ def build_conversation_storage_health_supervisor(
         raise TypeError("unsupported_conversation_store_for_health_monitor")
 
     registry = StorageRegistry()
+    probes = {
+        "conversation-primary-health": probe,
+        "authentication-primary-health": auth_probe,
+    }
     registry.register(StorageRegistration(
         route_id="conversation-primary-health",
         domain=StorageDomain.CONVERSATION,
@@ -76,12 +85,48 @@ def build_conversation_storage_health_supervisor(
         approved=False,
         healthy=False,
     ))
+    if task_runtime is not None:
+        from automation.task_runtime import TaskRuntime
+        if not isinstance(task_runtime, TaskRuntime):
+            raise TypeError("unsupported_task_runtime_for_health_monitor")
+        workflow_store = task_runtime.store
+        task_probe = sqlite_workflow_store_probe(workflow_store)
+        registry.register(StorageRegistration(
+            route_id="task-lifecycle-primary-health",
+            domain=StorageDomain.TASK_LIFECYCLE,
+            service="task_runtime", backend="sqlite", locality=DataLocality.LOCAL,
+            repository=workflow_store, capabilities=frozenset({StorageOperation.READ}),
+            approved=False, healthy=False,
+        ))
+        probes["task-lifecycle-primary-health"] = task_probe
+
+    if specialist_coordinator is not None:
+        from automation.agent_coordinator import SpecialistAgentCoordinator
+        if not isinstance(specialist_coordinator, SpecialistAgentCoordinator):
+            raise TypeError("unsupported_specialist_coordinator_for_health_monitor")
+        specialist_probe = sqlite_specialist_coordinator_probe(specialist_coordinator)
+        registry.register(StorageRegistration(
+            route_id="specialist-control-primary-health",
+            domain=StorageDomain.SPECIALIST_CONTROL,
+            service="specialist_control_plane", backend="sqlite", locality=DataLocality.LOCAL,
+            repository=specialist_coordinator, capabilities=frozenset({StorageOperation.READ}),
+            approved=False, healthy=False,
+        ))
+        probes["specialist-control-primary-health"] = specialist_probe
+
+    if owner_coordinator is not None:
+        from core.postgres_owner_operation_coordinator import PostgresOwnerOperationCoordinator
+        if not isinstance(owner_coordinator, PostgresOwnerOperationCoordinator):
+            raise TypeError("unsupported_owner_coordinator_for_health_monitor")
+        owner_probe = postgres_owner_coordinator_probe(owner_coordinator)
+        registry.register(StorageRegistration(
+            route_id="owner-coordination-primary-health",
+            domain=StorageDomain.OWNER_COORDINATION,
+            service="owner_coordinator", backend="postgres", locality=DataLocality.CLOUD,
+            repository=owner_coordinator, capabilities=frozenset({StorageOperation.READ}),
+            approved=False, healthy=False,
+        ))
+        probes["owner-coordination-primary-health"] = owner_probe
+
     controller = StorageHealthController(registry)
-    return StorageHealthSupervisor(
-        controller,
-        {
-            "conversation-primary-health": probe,
-            "authentication-primary-health": auth_probe,
-        },
-        interval_seconds=interval_seconds,
-    )
+    return StorageHealthSupervisor(controller, probes, interval_seconds=interval_seconds)
