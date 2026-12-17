@@ -216,6 +216,8 @@ class CloudConsentGrantService:
             approval_reference, "approval_reference", 256)
         binding = SQLiteCloudConsentStore._binding(
             owner_id, task_id, classification, prompt_digest, destination_digest)
+        if type(ttl_seconds) is not int or not 1 <= ttl_seconds <= 900:
+            raise ValueError("consent_ttl_out_of_range")
         try:
             verified = self._verify(
                 principal=principal, approval_reference=approval_reference,
