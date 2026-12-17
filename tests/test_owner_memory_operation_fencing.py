@@ -118,6 +118,96 @@ class OwnerMemoryOperationFenceTests(unittest.TestCase):
             self.assertIn(("context_acquire", "owner-1"), coordinator.events)
             self.assertIn(("context_release", "ctx-1"), coordinator.events)
 
+    def test_context_scope_renews_and_signals_lease_loss(self):
+        class LosingCoordinator(FakeCoordinator):
+            def renew_context_use(self, lease, *, ttl_seconds):
+                self.events.append(("context_renew", lease["lease_id"]))
+                raise RuntimeError("coordinator_unavailable")
+
+        with tempfile.TemporaryDirectory() as directory:
+            consent = MemoryConsentStore(Path(directory) / "consent.json")
+            coordinator = LosingCoordinator()
+            service = OwnerMemoryService(
+                Path(directory) / "owners", consent,
+                operation_coordinator=coordinator,
+            )
+            adapter = service.context_for_owner("owner-1")
+            with adapter.context_use_scope(ttl_seconds=1, renew_interval_seconds=0.02) as lost:
+                self.assertTrue(lost.wait(1))
+            self.assertIn(("context_release", "ctx-1"), coordinator.events)
+
+    def test_consent_change_requires_serialized_context_drain(self):
+        class TransitionCoordinator(FakeCoordinator):
+            def __init__(self):
+                super().__init__()
+                self.gate = "open"
+                self.drained = False
+            @contextmanager
+            def context_transition_lock(self, owner):
+                self.events.append(("transition_lock", owner))
+                yield
+            def begin_context_drain(self, owner):
+                self.gate = "draining"
+                self.events.append(("drain", owner))
+                return {"owner_id": owner, "generation": 5, "status": "draining"}
+            def wait_for_context_drain(self, drain, *, timeout_seconds):
+                self.assertion = self.gate == "draining"
+                self.events.append(("wait", drain["generation"]))
+                self.drained = True
+            def reopen_context_gate(self, drain):
+                if not self.drained:
+                    raise AssertionError("cannot reopen before drain")
+                self.gate = "open"
+                self.events.append(("reopen", drain["generation"]))
+
+        with tempfile.TemporaryDirectory() as directory:
+            consent = MemoryConsentStore(Path(directory) / "consent.json")
+            coordinator = TransitionCoordinator()
+            service = OwnerMemoryService(
+                Path(directory) / "owners", consent,
+                operation_coordinator=coordinator,
+            )
+            result = service.set_enabled(SimpleNamespace(user_id="owner-1"), False)
+            self.assertEqual(result, {"enabled": False})
+            self.assertFalse(consent.is_enabled("owner-1"))
+            self.assertEqual(
+                [event[0] for event in coordinator.events],
+                ["transition_lock", "drain", "wait", "reopen"],
+            )
+            self.assertEqual(coordinator.gate, "open")
+
+    def test_consent_persistence_failure_leaves_context_gate_draining(self):
+        class FailingConsent:
+            def is_enabled(self, owner):
+                return True
+            def set_enabled(self, owner, enabled):
+                raise OSError("disk unavailable")
+
+        class TransitionCoordinator(FakeCoordinator):
+            def __init__(self):
+                super().__init__()
+                self.gate = "open"
+            @contextmanager
+            def context_transition_lock(self, owner):
+                yield
+            def begin_context_drain(self, owner):
+                self.gate = "draining"
+                return {"owner_id": owner, "generation": 5, "status": "draining"}
+            def wait_for_context_drain(self, drain, *, timeout_seconds):
+                return None
+            def reopen_context_gate(self, drain):
+                self.gate = "open"
+
+        coordinator = TransitionCoordinator()
+        with tempfile.TemporaryDirectory() as directory:
+            service = OwnerMemoryService(
+                Path(directory) / "owners", FailingConsent(),
+                operation_coordinator=coordinator,
+            )
+            with self.assertRaises(OSError):
+                service.set_enabled(SimpleNamespace(user_id="owner-1"), False)
+        self.assertEqual(coordinator.gate, "draining")
+
     def test_context_adapter_rechecks_consent_inside_each_protected_read(self):
         with tempfile.TemporaryDirectory() as directory:
             consent = MemoryConsentStore(Path(directory) / "consent.json")
