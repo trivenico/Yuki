@@ -182,3 +182,40 @@ def test_terminal_owner_erasure_also_waits_for_context_leases(coordinator):
     coordinator.release_context_use(context_lease)
     coordinator.wait_for_drain(fence, timeout_seconds=2, poll_interval_seconds=0.1)
     assert coordinator.mark_erased(fence).status == "erased"
+
+def test_context_transition_lock_serializes_competing_workers(coordinator):
+    owner = _owner()
+    first_entered = threading.Event()
+    release_first = threading.Event()
+    second_entered = threading.Event()
+
+    def first_worker():
+        with coordinator.context_transition_lock(owner):
+            first_entered.set()
+            assert release_first.wait(timeout=5)
+
+    def second_worker():
+        with coordinator.context_transition_lock(owner):
+            second_entered.set()
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        first = executor.submit(first_worker)
+        assert first_entered.wait(timeout=5)
+        second = executor.submit(second_worker)
+        time.sleep(0.2)
+        assert not second_entered.is_set(), "second worker must wait for the owner transition lock"
+        release_first.set()
+        first.result(timeout=5)
+        second.result(timeout=5)
+    assert second_entered.is_set()
+
+
+def test_context_transition_lock_releases_after_workflow_exception(coordinator):
+    owner = _owner()
+    with pytest.raises(RuntimeError, match="injected transition failure"):
+        with coordinator.context_transition_lock(owner):
+            raise RuntimeError("injected transition failure")
+
+    # A second independent pool session must acquire the same advisory lock.
+    with coordinator.context_transition_lock(owner):
+        assert True
