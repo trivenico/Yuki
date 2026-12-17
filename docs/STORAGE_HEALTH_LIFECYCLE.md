@@ -63,9 +63,8 @@ closes the application store or API-owned dependencies.
 
 If the monitor cannot stop within its bounded timeout, runtime shutdown raises
 and the resource lifecycle remains retryable; dependent resources are not
-closed. In strict central-authorization production composition, the runtime now builds
-a monitor from the actual `application.store` when one is not explicitly
-injected. The composition accepts only the concrete SQLite
+closed. In every runtime composition, the runtime builds a monitor from the actual
+`application.store` when one is not explicitly injected. The composition accepts only the concrete SQLite
 `ConversationStore` or PostgreSQL `PostgresConversationStore` plus the
 `BuiltInAuthService`. It probes the actual conversation and authentication
 SQLite databases with read-only `SELECT 1` checks, registers both observations,
