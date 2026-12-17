@@ -35,7 +35,7 @@ def _identifier(value: str, name: str) -> str:
     if (not isinstance(value, str) or not value.strip() or len(value) > 200
             or any(ord(char) < 32 for char in value)):
         raise ErasureArtifactValidationError(f"{name}_invalid")
-    return value
+    return value.strip()
 
 
 def _safe_id(value: str, name: str) -> str:
