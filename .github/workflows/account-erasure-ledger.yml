@@ -4,6 +4,8 @@ on:
   push:
     paths:
       - "core/account_backup_service.py"
+      - "requirements-memory-security.txt"
+      - "requirements-memory-security.txt"
       - "api/account_erasure.py"
       - "api/runtime.py"
       - "api/launcher.py"
@@ -120,6 +122,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Install encrypted-backup security dependencies
+        run: python -m pip install --requirement requirements-memory-security.txt
       - name: Test owner erasure ledger, device, key and derived-storage lifecycle adapters
         run: |
           python -m unittest discover -s tests -p "test_account_erasure_ledger.py" -v
