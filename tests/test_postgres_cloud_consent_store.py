@@ -25,8 +25,14 @@ pytestmark = pytest.mark.skipif(
 
 @pytest.fixture
 def stores():
-    first = PostgresCloudConsentStore(DATABASE_URL, min_pool_size=1, max_pool_size=3, require_tls=False)
-    second = PostgresCloudConsentStore(DATABASE_URL, min_pool_size=1, max_pool_size=3, require_tls=False)
+    first = PostgresCloudConsentStore(
+        DATABASE_URL, min_pool_size=1, max_pool_size=3,
+        require_tls=False, initialize_schema=True,
+    )
+    second = PostgresCloudConsentStore(
+        DATABASE_URL, min_pool_size=1, max_pool_size=3,
+        require_tls=False,
+    )
     try:
         yield first, second
     finally:
