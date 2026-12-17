@@ -83,7 +83,7 @@ def rank_semantic_memories(
         raise SemanticMemoryError("Embedding provider must implement embed().")
 
     query_vector = _validated_vector(method(query))
-    candidates: list[tuple[float, str, dict[str, Any]]] = []
+    candidates: list[tuple[float, str, dict[str, Any], float]] = []
     for memory in memories:
         if not isinstance(memory, Mapping):
             raise SemanticMemoryError("Memory candidate must be a mapping.")
