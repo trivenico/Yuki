@@ -490,6 +490,12 @@ class ErasureArtifactRegistry:
                 f"AND category IN ({marks}) AND state='retained' AND retention_until IS NOT NULL AND retention_until<=?",
                 (owner, request, *selected, self._clock()),
             ).fetchone()[0]
+            seal_rows = db.execute(
+                f"SELECT category FROM erasure_artifact_category_seals "
+                f"WHERE owner_id=? AND request_id=? AND category IN ({marks})",
+                (owner, request, *selected),
+            ).fetchall()
+        sealed_categories = sorted(row["category"] for row in seal_rows)
         covered_categories = {row["category"] for row in destination_rows}
         missing_categories = sorted(set(selected) - covered_categories)
         total_destinations = len(destination_rows)
@@ -514,6 +520,7 @@ class ErasureArtifactRegistry:
         return {
             "inventory_complete": inventory_complete,
             "missing_categories": missing_categories,
+            "sealed_categories": sealed_categories,
             "destinations": total_destinations,
             "destinations_incomplete": total_destinations - complete_destinations,
             **counts,
