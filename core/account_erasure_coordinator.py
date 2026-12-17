@@ -129,11 +129,16 @@ class AccountErasureCoordinator:
                 owner_id, request_id,
             )
         except Exception:
-            self.ledger.fail_stage(
-                owner_id=owner_id, request_id=request_id,
-                stage_name=ERASURE_STAGES[0], worker_id=self.worker_id,
-                lease_token=claim["lease_token"], reason_code="auth_adapter_error",
-            )
+            # Cleanup is best-effort: a ledger outage must not replace the
+            # original adapter exception or leak its details into the ledger.
+            try:
+                self.ledger.fail_stage(
+                    owner_id=owner_id, request_id=request_id,
+                    stage_name=ERASURE_STAGES[0], worker_id=self.worker_id,
+                    lease_token=claim["lease_token"], reason_code="auth_adapter_error",
+                )
+            except Exception:
+                pass
             raise
 
         if not outcome.get("owner_found"):
