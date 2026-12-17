@@ -16,6 +16,7 @@ class FakeProfile:
             "max_concurrent_tasks": 1,
             "voice_recommended": False,
             "detection": "test fixture",
+            "secret": "must never be copied",
         }
 
 
@@ -56,7 +57,43 @@ class IntelligenceStatusTests(unittest.TestCase):
         self.assertEqual(result["agi_assessment"]["status"], "not_assessed")
         self.assertEqual(result["selected_provider"]["name"], "ollama")
         self.assertNotIn("credential", str(result))
+        self.assertNotIn("secret", str(result))
         self.assertEqual(result["resource_profile"]["name"], "lite")
+
+    def test_provider_catalog_fields_are_typed_and_bounded(self):
+        def catalog(*, config, environ):
+            return [{
+                "name": "ollama",
+                "label": "Ollama" * 100,
+                "implemented": True,
+                "ready": True,
+                "selected": True,
+                "privacy": "x" * 1000,
+                "capabilities": ["text", object(), "bad capability", "safe:capability"],
+                "status": "credential=secret",
+                "credential": "secret-value",
+            }]
+
+        result = build_intelligence_status(
+            {"provider": "ollama"},
+            resource_profile_builder=FakeProfile,
+            provider_catalog_builder=catalog,
+        )
+        provider = result["providers"][0]
+        self.assertEqual(provider["label"], "unknown")
+        self.assertEqual(provider["privacy"], "unknown")
+        self.assertEqual(provider["capabilities"], ["text", "safe:capability"])
+        self.assertEqual(provider["status"], "credential=secret")
+        self.assertNotIn("secret-value", str(result))
+
+    def test_malformed_provider_identifier_is_not_echoed(self):
+        result = build_intelligence_status(
+            {"provider": "OPENAI_API_KEY=secret"},
+            resource_profile_builder=FakeProfile,
+            provider_catalog_builder=lambda **kwargs: [],
+        )
+        self.assertEqual(result["selected_provider"]["name"], "unconfigured")
+        self.assertNotIn("secret", str(result))
 
     def test_invalid_config_is_rejected(self):
         with self.assertRaisesRegex(TypeError, "config must be a dictionary"):
