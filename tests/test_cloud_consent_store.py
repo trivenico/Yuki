@@ -241,7 +241,31 @@ class SQLiteCloudConsentStoreTests(unittest.TestCase):
             principal=Principal("other-owner", "human"), token=token))
         self.assertTrue(service.revoke(
             principal=Principal("owner-1", "human"), token=token))
-        self.assertEqual(events[-1]["event"], "cloud_consent_grant_revoke")
+        self.assertEqual(
+            [event["event"] for event in events[-2:]],
+            ["cloud_consent_grant_revoke_requested", "cloud_consent_grant_revoked"],
+        )
+
+    def test_grant_service_records_revocation_outcome_after_store_transition(self):
+        events = []
+        service = CloudConsentGrantService(
+            self.store, verify_owner_approval=lambda **kwargs: True,
+            audit=lambda event: events.append(event),
+        )
+        token = self.issue()
+        self.assertTrue(service.revoke(principal=Principal("owner-1", "human"), token=token))
+        self.assertEqual(events[0]["event"], "cloud_consent_grant_revoke_requested")
+        self.assertEqual(events[1]["event"], "cloud_consent_grant_revoked")
+        self.assertFalse(self.store.consume(token=token, **self.binding))
+
+    def test_revoke_audit_failure_before_transition_preserves_active_grant(self):
+        token = self.issue()
+        service = CloudConsentGrantService(
+            self.store, verify_owner_approval=lambda **kwargs: True,
+            audit=lambda event: (_ for _ in ()).throw(RuntimeError("audit down")),
+        )
+        self.assertFalse(service.revoke(principal=Principal("owner-1", "human"), token=token))
+        self.assertTrue(self.store.consume(token=token, **self.binding))
 
     def test_raw_owner_and_token_are_not_stored(self):
         token = self.issue()
