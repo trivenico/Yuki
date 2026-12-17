@@ -153,3 +153,50 @@ def test_postgres_probe_rejects_non_coordinator():
 
     with pytest.raises(TypeError, match="postgres_owner_operation_coordinator"):
         postgres_owner_coordinator_probe(object())
+
+
+def test_withdraw_waits_for_inflight_probe_then_keeps_route_unhealthy():
+    from threading import Event, Thread
+
+    registry, request = _registered_route()
+    controller = StorageHealthController(registry)
+    probe_started = Event()
+    allow_probe_to_finish = Event()
+    withdraw_finished = Event()
+
+    def blocking_probe():
+        probe_started.set()
+        assert allow_probe_to_finish.wait(timeout=2)
+        return True
+
+    controller.register_probe("conversation", blocking_probe)
+    check_thread = Thread(target=lambda: controller.check("conversation"))
+    check_thread.start()
+    assert probe_started.wait(timeout=2)
+
+    def withdraw():
+        controller.withdraw("conversation")
+        withdraw_finished.set()
+
+    withdraw_thread = Thread(target=withdraw)
+    withdraw_thread.start()
+    assert not withdraw_finished.wait(timeout=0.05)
+    allow_probe_to_finish.set()
+    check_thread.join(timeout=2)
+    withdraw_thread.join(timeout=2)
+
+    assert not check_thread.is_alive()
+    assert not withdraw_thread.is_alive()
+    assert withdraw_finished.is_set()
+    with pytest.raises(StorageRouteUnavailable, match="not_healthy"):
+        StorageRouter(registry).route(request)
+
+
+def test_register_probe_requires_canonical_route_id_and_unique_probe():
+    registry, _ = _registered_route()
+    controller = StorageHealthController(registry)
+    with pytest.raises(ValueError, match="invalid_storage_route_id"):
+        controller.register_probe(" conversation", lambda: True)
+    controller.register_probe("conversation", lambda: True)
+    with pytest.raises(ValueError, match="already_registered"):
+        controller.register_probe("conversation", lambda: True)
