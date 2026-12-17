@@ -15,6 +15,20 @@ from uuid import uuid4
 
 from core.json_file_store import atomic_write_json, file_lock
 
+_CJK_RUN = re.compile(r"[\\u3040-\\u30ff\\u3400-\\u9fff\\uac00-\\ud7af]+")
+
+
+def _memory_search_tokens(value: str) -> set[str]:
+    """Tokenize Unicode text, including overlapping bigrams for CJK scripts."""
+    normalized = value.casefold()
+    tokens = set(re.findall(r"[^\\W_]{2,}", normalized, flags=re.UNICODE))
+    for run in _CJK_RUN.findall(normalized):
+        if len(run) == 1:
+            tokens.add(run)
+        else:
+            tokens.update(run[index:index + 2] for index in range(len(run) - 1))
+    return tokens
+
 
 class MemoryStore:
     MAX_ENTRIES = 2000
@@ -71,14 +85,14 @@ class MemoryStore:
             raise ValueError("query must be text up to 20000 characters.")
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 10:
             raise ValueError("limit must be between 1 and 10.")
-        tokens = set(re.findall(r"[a-z0-9_]{2,}", query.casefold()))
+        tokens = _memory_search_tokens(query)
         if not tokens:
             return []
         with self._lock, file_lock(self.path):
             entries = [dict(item) for item in self._load()]
         ranked = []
         for position, item in enumerate(entries):
-            text_tokens = set(re.findall(r"[a-z0-9_]{2,}", item["text"].casefold()))
+            text_tokens = _memory_search_tokens(item["text"])
             overlap = len(tokens & text_tokens)
             if tokens and overlap == 0:
                 continue
