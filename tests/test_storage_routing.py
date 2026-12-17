@@ -82,7 +82,7 @@ def test_this_device_only_requires_exact_device_match():
         capabilities={StorageOperation.EXECUTE}, route_id="windows",
     ))
     router = StorageRouter(registry)
-    with pytest.raises(ValueError, match="requires_explicit_target_device"):
+    with pytest.raises(ValueError, match="this_device_only_requires_canonical_target_device"):
         router.route(StorageRequest(
             StorageDomain.DEVICE_INFERENCE, DataClassification.THIS_DEVICE_ONLY,
             StorageOperation.EXECUTE, owner_id="owner-1",
@@ -185,3 +185,17 @@ def test_owner_identity_with_surrounding_whitespace_is_rejected():
             StorageDomain.TASK_LIFECYCLE, DataClassification.LOCAL_ONLY,
             StorageOperation.READ, owner_id=" owner-1 ",
         ))
+
+
+
+def test_any_approved_routes_only_to_explicitly_approved_repository():
+    registry = StorageRegistry()
+    registry.register(registration(
+        StorageDomain.CONVERSATION, "sqlite", "conversation_repository",
+        locality=DataLocality.LOCAL, approved=True,
+    ))
+    result = StorageRouter(registry).route(request(
+        StorageDomain.CONVERSATION, classification=DataClassification.ANY_APPROVED
+    ))
+    assert result.route_id == "primary"
+    assert result.locality is DataLocality.LOCAL
