@@ -177,6 +177,10 @@ class WorkerSupervisor:
             raise TypeError("wait must be callable or stop_event must provide wait().")
         if on_health is not None and not callable(on_health):
             raise TypeError("on_health must be callable.")
+        # A closed supervisor is a terminal lifecycle object. Reject startup
+        # before publishing a misleading healthy heartbeat or entering backoff.
+        if self._closed:
+            raise RuntimeError("worker supervisor is closed.")
 
         cycles = recovered = processed = succeeded = failed = consecutive = 0
         last_cycle_at = last_error_code = stopped_reason = None
