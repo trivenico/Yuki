@@ -142,29 +142,27 @@ class YukiConversationAPI:
                 return await self._respond(send, 401, {"error": "authentication_required"})
 
             if path == "/v1/memory/consent" and method == "GET":
-                if self.memory_consent_store is None:
+                if self.memory_service is None:
                     return await self._respond(send, 503, {"error": "memory_consent_unavailable"})
                 try:
-                    enabled = await asyncio.to_thread(
-                        self.memory_consent_store.is_enabled, user.user_id
-                    )
+                    status = await asyncio.to_thread(self.memory_service.status, user)
                 except Exception:
                     return await self._respond(send, 503, {"error": "memory_consent_unavailable"})
-                return await self._respond(send, 200, {"enabled": enabled})
+                return await self._respond(send, 200, status)
 
             if path == "/v1/memory/consent" and method == "PUT":
-                if self.memory_consent_store is None:
+                if self.memory_service is None:
                     return await self._respond(send, 503, {"error": "memory_consent_unavailable"})
                 payload = await self._body(receive)
                 if set(payload) != {"enabled", "confirm"} or type(payload.get("enabled")) is not bool or payload.get("confirm") is not True:
                     return await self._respond(send, 400, {"error": "explicit_confirmation_required"})
                 try:
-                    await asyncio.to_thread(
-                        self.memory_consent_store.set_enabled, user.user_id, payload["enabled"]
+                    status = await asyncio.to_thread(
+                        self.memory_service.set_enabled, user, payload["enabled"]
                     )
                 except Exception:
                     return await self._respond(send, 503, {"error": "memory_consent_unavailable"})
-                return await self._respond(send, 200, {"enabled": payload["enabled"]})
+                return await self._respond(send, 200, status)
 
             if path == "/v1/memory" and method in {"GET", "POST"}:
                 if self.memory_service is None:
