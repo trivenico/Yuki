@@ -126,6 +126,36 @@ class WorkerSupervisorServiceTests(unittest.TestCase):
         self.assertEqual(result.cycles, 0)
         self.assertEqual(result.stopped_reason, "stop_requested")
 
+
+    def test_close_publishes_shutdown_before_waiting_for_active_cycle_lock(self):
+        # Hold the cycle lock to model an active cycle at the instant close()
+        # begins. Shutdown intent must become visible before the lock is free.
+        self.supervisor._cycle_lock.acquire()
+        close_finished = Event()
+        from threading import Thread
+
+        closer = Thread(target=lambda: (
+            self.supervisor.close(), close_finished.set()
+        ))
+        closer.start()
+        try:
+            self.assertTrue(self.supervisor._closing.wait(timeout=2))
+            self.assertFalse(close_finished.is_set())
+            with self.assertRaisesRegex(RuntimeError, "closed"):
+                self.supervisor.run_cycle()
+        finally:
+            self.supervisor._cycle_lock.release()
+        closer.join(timeout=3)
+        self.assertFalse(closer.is_alive(), "close did not drain after active cycle released")
+        self.assertTrue(close_finished.is_set())
+        with self.assertRaisesRegex(RuntimeError, "closed"):
+            self.supervisor.run_cycle()
+
+    def test_close_prevents_run_forever_from_restarting_cycles(self):
+        self.supervisor.close()
+        with self.assertRaisesRegex(RuntimeError, "closed"):
+            self.supervisor.run_forever()
+
     def test_service_configuration_rejects_non_finite_intervals(self):
         for value in (float("nan"), float("inf"), float("-inf")):
             with self.subTest(value=value), self.assertRaises(ValueError):
