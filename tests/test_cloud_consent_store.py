@@ -313,9 +313,33 @@ class PostgresCloudConsentStoreContractTests(unittest.TestCase):
     def test_database_url_accepts_postgresql_uri_forms(self):
         from core.cloud_consent_store import PostgresCloudConsentStore
 
-        for value in ("postgresql://localhost/yuki", "postgres://localhost/yuki", "postgresql:///yuki"):
+        for value in ("postgresql://localhost/yuki?sslmode=verify-full", "postgres://localhost/yuki?sslmode=verify-full", "postgresql:///yuki?sslmode=verify-full"):
             with self.subTest(value=value):
                 self.assertEqual(PostgresCloudConsentStore._validate_database_url(value), value)
+
+    def test_database_url_requires_verified_tls_by_default(self):
+        from core.cloud_consent_store import PostgresCloudConsentStore
+
+        for value in ("postgresql://localhost/yuki", "postgresql://localhost/yuki?sslmode=require", "postgresql://localhost/yuki?sslmode=verify-ca"):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(ValueError, "sslmode_verify_full"):
+                    PostgresCloudConsentStore._validate_database_url(value)
+
+    def test_database_url_rejects_duplicate_tls_modes(self):
+        from core.cloud_consent_store import PostgresCloudConsentStore
+
+        value = "postgresql://localhost/yuki?sslmode=verify-full&sslmode=disable"
+        with self.assertRaisesRegex(ValueError, "sslmode_verify_full"):
+            PostgresCloudConsentStore._validate_database_url(value)
+
+    def test_database_url_can_disable_tls_requirement_only_explicitly(self):
+        from core.cloud_consent_store import PostgresCloudConsentStore
+
+        value = "postgresql://localhost/yuki"
+        self.assertEqual(
+            PostgresCloudConsentStore._validate_database_url(value, require_tls=False),
+            value,
+        )
 
     def test_digest_helper_matches_sqlite_contract(self):
         from core.cloud_consent_store import PostgresCloudConsentStore
