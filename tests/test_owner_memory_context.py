@@ -123,6 +123,20 @@ class OwnerMemoryContextTests(unittest.TestCase):
             entries = store.context_entries(query="東京が好き", limit=10)
             self.assertEqual(entries[0]["id"], saved["id"])
 
+    def test_memory_retrieval_normalizes_unicode_compatibility_and_accents(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MemoryStore(Path(directory) / "memory.json")
+            full_width = store.add("Ｙｕｋｉ uses Python tools")
+            composed = store.add("I enjoy café music")
+            self.assertEqual(
+                store.context_entries(query="Yuki Python", limit=10)[0]["id"],
+                full_width["id"],
+            )
+            self.assertEqual(
+                store.context_entries(query="cafe\\u0301 music", limit=10)[0]["id"],
+                composed["id"],
+            )
+
     def test_memory_retrieval_supports_cyrillic_text(self):
         with tempfile.TemporaryDirectory() as directory:
             store = MemoryStore(Path(directory) / "memory.json")
