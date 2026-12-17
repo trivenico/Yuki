@@ -38,6 +38,29 @@ def request(domain, operation=StorageOperation.READ, classification=DataClassifi
     return StorageRequest(domain, classification, operation, owner, device)
 
 
+def test_authentication_domain_is_local_read_only_and_not_owner_scoped():
+    registry = StorageRegistry()
+    registry.register(registration(
+        StorageDomain.AUTHENTICATION, "sqlite", "authentication_service",
+        capabilities={StorageOperation.READ},
+    ))
+    result = StorageRouter(registry).route(StorageRequest(
+        StorageDomain.AUTHENTICATION, DataClassification.LOCAL_ONLY,
+        StorageOperation.READ,
+    ))
+    assert result.backend == "sqlite"
+    assert result.owner_id is None
+    with pytest.raises(ValueError, match="owner_id_not_applicable"):
+        StorageRouter(registry).route(StorageRequest(
+            StorageDomain.AUTHENTICATION, DataClassification.LOCAL_ONLY,
+            StorageOperation.READ, owner_id="owner-1",
+        ))
+    with pytest.raises(ValueError, match="storage_registration_exposes_unsupported_operation"):
+        StorageRegistry().register(registration(
+            StorageDomain.AUTHENTICATION, "sqlite", "authentication_service",
+        ))
+
+
 def test_task_lifecycle_resolves_only_to_its_sqlite_owner():
     registry = StorageRegistry()
     item = registration(StorageDomain.TASK_LIFECYCLE, "sqlite", "task_runtime")
