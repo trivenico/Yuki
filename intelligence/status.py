@@ -69,6 +69,8 @@ def _safe_provider(item: dict[str, Any]) -> dict[str, Any] | None:
         for capability in raw_capabilities[:16]:
             if isinstance(capability, str) and _CAPABILITY_ID.fullmatch(capability):
                 capabilities.append(capability)
+    raw_status = item.get("status")
+    safe_status = raw_status if isinstance(raw_status, str) and re.fullmatch(r"[a-z0-9_]{1,64}", raw_status) else "unknown"
     return {
         "name": name,
         "label": _safe_provider_text(item.get("label")),
@@ -77,7 +79,7 @@ def _safe_provider(item: dict[str, Any]) -> dict[str, Any] | None:
         "selected": item.get("selected") is True,
         "privacy": _safe_provider_text(item.get("privacy"), limit=64),
         "capabilities": capabilities,
-        "status": _safe_provider_text(item.get("status")),
+        "status": safe_status,
     }
 
 
