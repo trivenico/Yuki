@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import dataclass
+import hashlib
+import json
 import math
 import time
 from typing import Any
@@ -188,6 +190,21 @@ class PostgresOwnerOperationCoordinator:
                         context_enabled BOOLEAN NOT NULL,
                         revision BIGINT NOT NULL DEFAULT 1 CHECK (revision > 0),
                         updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+                    )"""
+                )
+                conn.execute(
+                    """CREATE TABLE IF NOT EXISTS yuki_owner_audit_events (
+                        owner_id TEXT NOT NULL REFERENCES yuki_owner_operation_state(owner_id),
+                        sequence BIGINT NOT NULL CHECK (sequence > 0),
+                        event_id UUID NOT NULL UNIQUE,
+                        event_type TEXT NOT NULL,
+                        actor_id TEXT,
+                        correlation_id TEXT,
+                        payload_digest TEXT NOT NULL CHECK (length(payload_digest) = 64),
+                        previous_hash TEXT NOT NULL CHECK (length(previous_hash) = 64),
+                        event_hash TEXT NOT NULL CHECK (length(event_hash) = 64),
+                        created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+                        PRIMARY KEY (owner_id, sequence)
                     )"""
                 )
 
@@ -668,6 +685,13 @@ class PostgresOwnerOperationCoordinator:
                 ).fetchone()["active_count"]
                 if active:
                     raise OwnerOperationError("owner_context_operations_still_active")
+                self._append_owner_audit_event_in_transaction(
+                    conn, owner_id=owner_id, event_type="memory.consent.changed",
+                    actor_id=owner_id, correlation_id=None,
+                    payload_digest=hashlib.sha256(
+                        json.dumps({"enabled": enabled}, sort_keys=True, separators=(",", ":")).encode("utf-8")
+                    ).hexdigest(),
+                )
                 conn.execute(
                     """UPDATE yuki_owner_context_gate SET status = 'open',
                     updated_at = clock_timestamp() WHERE owner_id = %s""", (owner_id,)
@@ -743,6 +767,98 @@ class PostgresOwnerOperationCoordinator:
                     """UPDATE yuki_owner_context_gate SET status = 'open',
                     updated_at = clock_timestamp() WHERE owner_id = %s""", (owner_id,)
                 )
+
+    @staticmethod
+    def _audit_hash(fields: dict) -> str:
+        canonical = json.dumps(fields, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+    def _append_owner_audit_event_in_transaction(
+        self, conn: Any, *, owner_id: str, event_type: str,
+        actor_id: str | None, correlation_id: str | None, payload_digest: str,
+    ) -> dict:
+        owner_id = self._validate_owner(owner_id)
+        if not isinstance(event_type, str) or not event_type or len(event_type) > 128:
+            raise ValueError("invalid_audit_event_type")
+        for label, value in (("actor_id", actor_id), ("correlation_id", correlation_id)):
+            if value is not None and (
+                not isinstance(value, str) or not value or len(value) > 256
+                or value != value.strip() or any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
+            ):
+                raise ValueError("invalid_audit_" + label)
+        if not isinstance(payload_digest, str) or len(payload_digest) != 64:
+            raise ValueError("invalid_audit_payload_digest")
+        try:
+            int(payload_digest, 16)
+        except ValueError as exc:
+            raise ValueError("invalid_audit_payload_digest") from exc
+        self._ensure_owner_row(conn, owner_id)
+        head = conn.execute(
+            """SELECT sequence, event_hash FROM yuki_owner_audit_events
+            WHERE owner_id = %s ORDER BY sequence DESC LIMIT 1""", (owner_id,)
+        ).fetchone()
+        sequence = 1 if head is None else int(head["sequence"]) + 1
+        previous_hash = "0" * 64 if head is None else head["event_hash"]
+        event_id = str(uuid4())
+        created_at = conn.execute("SELECT clock_timestamp() AS created_at").fetchone()["created_at"]
+        fields = {
+            "owner_id": owner_id, "sequence": sequence, "event_id": event_id,
+            "event_type": event_type, "actor_id": actor_id,
+            "correlation_id": correlation_id, "payload_digest": payload_digest,
+            "previous_hash": previous_hash, "created_at": created_at.isoformat(),
+        }
+        event_hash = self._audit_hash(fields)
+        conn.execute(
+            """INSERT INTO yuki_owner_audit_events
+            (owner_id, sequence, event_id, event_type, actor_id, correlation_id,
+             payload_digest, previous_hash, event_hash, created_at)
+            VALUES (%s, %s, %s::uuid, %s, %s, %s, %s, %s, %s, %s)""",
+            (owner_id, sequence, event_id, event_type, actor_id, correlation_id,
+             payload_digest, previous_hash, event_hash, created_at),
+        )
+        return {**fields, "event_hash": event_hash}
+
+    def append_owner_audit_event(
+        self, owner_id: str, event_type: str, *, payload_digest: str,
+        actor_id: str | None = None, correlation_id: str | None = None,
+    ) -> dict:
+        """Append metadata only; callers must hash sensitive payloads before calling."""
+        owner_id = self._validate_owner(owner_id)
+        with self._pool.connection() as conn:
+            with conn.transaction():
+                return self._append_owner_audit_event_in_transaction(
+                    conn, owner_id=owner_id, event_type=event_type,
+                    actor_id=actor_id, correlation_id=correlation_id,
+                    payload_digest=payload_digest,
+                )
+
+    def verify_owner_audit_chain(self, owner_id: str) -> dict:
+        owner_id = self._validate_owner(owner_id)
+        with self._pool.connection() as conn:
+            with conn.transaction():
+                rows = conn.execute(
+                    """SELECT sequence, event_id::text AS event_id, event_type,
+                    actor_id, correlation_id, payload_digest, previous_hash,
+                    event_hash, created_at FROM yuki_owner_audit_events
+                    WHERE owner_id = %s ORDER BY sequence ASC""", (owner_id,)
+                ).fetchall()
+        previous_hash = "0" * 64
+        expected_sequence = 1
+        for row in rows:
+            fields = {
+                "owner_id": owner_id, "sequence": int(row["sequence"]),
+                "event_id": row["event_id"], "event_type": row["event_type"],
+                "actor_id": row["actor_id"], "correlation_id": row["correlation_id"],
+                "payload_digest": row["payload_digest"],
+                "previous_hash": row["previous_hash"], "created_at": row["created_at"].isoformat(),
+            }
+            if fields["sequence"] != expected_sequence or fields["previous_hash"] != previous_hash:
+                return {"valid": False, "verified_events": expected_sequence - 1, "reason": "chain_link_mismatch"}
+            if self._audit_hash(fields) != row["event_hash"]:
+                return {"valid": False, "verified_events": expected_sequence - 1, "reason": "event_hash_mismatch"}
+            previous_hash = row["event_hash"]
+            expected_sequence += 1
+        return {"valid": True, "verified_events": len(rows), "head_hash": previous_hash}
 
     def close(self) -> None:
         self._pool.close()
