@@ -117,7 +117,7 @@ class SkillProposalPromotionGateTests(unittest.TestCase):
     def test_evidence_must_match_reviewed_digest_set(self):
         self.approve()
         (self.root / "evidence" / "tests.txt").write_bytes(b"replacement report")
-        with self.assertRaisesRegex(SkillProposalPromotionError, "artifact_or_evidence"):
+        with self.assertRaisesRegex(SkillProposalPromotionError, "proposal_evidence_digest_mismatch"):
             self.verify()
 
     def test_wrong_evidence_count_is_rejected(self):
