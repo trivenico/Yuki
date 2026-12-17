@@ -50,6 +50,19 @@ class EventInboxStoreTests(unittest.TestCase):
         self.assertEqual(first_run.owner_hash, self.workflows.owner_digest("user-a"))
         self.assertEqual(second_run.owner_hash, self.workflows.owner_digest("user-b"))
 
+    def test_same_owner_idempotency_key_is_independent_across_event_types(self):
+        first = self.accept(key="shared-key")
+        second = self.inbox.accept(
+            owner_id="user-a", event_type="email.received",
+            idempotency_key="shared-key", payload={"message_ref": "mail-1"},
+            workflow_name="email-review", definition=self.definition,
+        )
+        self.assertNotEqual(first["event_id"], second["event_id"])
+        results = self.inbox.dispatch_pending(self.workflows, worker_id="dispatcher")
+        self.assertEqual(len(results), 2)
+        self.assertEqual({item["state"] for item in results}, {"dispatched"})
+        self.assertEqual(len({item["workflow_run_id"] for item in results}), 2)
+
     def test_dispatch_creates_queued_run_and_preserves_approval(self):
         accepted = self.accept()
         result = self.inbox.dispatch_pending(self.workflows, worker_id="dispatcher")[0]
