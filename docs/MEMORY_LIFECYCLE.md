@@ -387,3 +387,30 @@ recovery timeout validation also rejects integers too large to convert safely
 to floating-point values; malformed numeric input fails before lease or
 transition admission. These are service-level regression tests, not a
 substitute for PostgreSQL-backed process-restart tests or a durable audit trail.
+
+## Durable PostgreSQL consent and atomic gate transition
+
+The web launcher now composes `PostgresMemoryConsentStore` over the same
+PostgreSQL coordinator database instead of a workspace JSON consent file.
+Consent is stored per owner in `yuki_owner_memory_consent`; missing rows mean
+disabled. The additive table is created by the coordinator's schema bootstrap.
+The adapter validates literal booleans and delegates reads/writes to the
+coordinator.
+
+For service-level consent changes, the coordinator provides
+`commit_memory_context_transition(drain, enabled)`. It locks the exact
+draining gate generation, verifies that no prior-generation context leases
+remain, writes the new consent value/revision, and reopens the gate in the
+same PostgreSQL transaction. A crash before commit leaves both the previous
+consent and draining gate unchanged; a crash after commit leaves both the new
+consent and open gate durable. A stale drain token or active lease rejects the
+entire transaction. The service retains the JSON-store compatibility path for
+legacy/test compositions that do not implement this atomic method.
+
+This removes the cross-store JSON/PostgreSQL split for the configured web
+launcher. It does not yet add a durable audit event for each consent revision,
+central authorization for strict production, database backup/restore
+validation, or provider failover testing. Existing deployments must allow the
+coordinator to create the new table; migration is additive and the coordinator
+schema version remains unchanged. Strict/public production memory remains
+disabled pending the shared authorization and audit integration.
