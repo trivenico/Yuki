@@ -50,9 +50,9 @@ class WorkflowRunStoreTests(unittest.TestCase):
             )
 
     def test_persisted_non_finite_json_fails_closed_on_reads_and_claims(self):
-        from contextlib import closing
+
         queued = self.create(key="tampered-definition")
-        with closing(self.store._connect()) as db, db:
+        with self.store._connect() as db:
             db.execute(
                 "UPDATE workflow_runs SET definition_json=? WHERE run_id=?",
                 ('[{"name":"review","action":"emit","argument":NaN,"requires_approval":true}]',
@@ -64,7 +64,7 @@ class WorkflowRunStoreTests(unittest.TestCase):
             self.store.claim_next(worker_id="worker-a")
 
         queued = self.create(key="tampered-result")
-        with closing(self.store._connect()) as db, db:
+        with self.store._connect() as db:
             db.execute(
                 "UPDATE workflow_runs SET result_json='NaN' WHERE run_id=?",
                 (queued.run_id,),
@@ -77,7 +77,7 @@ class WorkflowRunStoreTests(unittest.TestCase):
             queued.run_id, kind="task.progress", actor_id="worker",
             payload={"progress": 1}, expected_version=queued.version,
         )
-        with closing(self.store._connect()) as db, db:
+        with self.store._connect() as db:
             db.execute(
                 "UPDATE task_events SET payload_json=? WHERE event_id=?",
                 ('{"bad":NaN}', event.event_id),
