@@ -6,8 +6,9 @@ network health checks remain in their current lifecycle owners.
 
 ## Data classifications
 
-- `public`: may be sent to cloud only when the exact task is allowlisted and
-  explicit task-level cloud consent is supplied.
+- `public`: a candidate for cloud routing only when the exact task is allowlisted,
+  explicit task-level cloud consent is present, and a trusted host authorizer
+  approves the exact request and destination.
 - `internal`, `confidential`, `restricted`: local-only in this policy.
 - `unspecified`: treated as private; local-only.
 
@@ -33,20 +34,25 @@ evidence, not catalog readiness alone.
 
 ## Integration contract
 
-New classified call sites should use `decide_provider_route` before dispatch.
-They must supply:
-- an explicit data classification derived from the application's data policy;
-- the exact task identifier;
-- an explicit consent result for cloud use;
-- current provider availability and verified capability sets.
+The legacy HybridProvider `generate_for(task, prompt)` entry point is local-only:
+an allowlist match is not proof that a payload is public or that the user
+consented to export it. The default `generate(prompt)` path is also local-only.
 
-The legacy HybridProvider `generate_for(task, prompt)` entry point is now
-local-only: an allowlist match is not proof that a payload is public or that the
-user consented to export it. The default `generate(prompt)` path is also local-only.
-Cloud dispatch is available only through `generate_classified(...)`, which
-requires a trusted public classification, exact task allowlisting, explicit
-per-task consent, provider availability, and capability coverage. Callers must
-not treat caller-supplied strings as automatic DLP or consent authentication.
+The classified path evaluates deterministic policy inputs, but those inputs are
+not authorization credentials. Cloud dispatch additionally requires a
+host-injected `cloud_authorizer` that independently validates the authenticated
+actor, task identity, data classification, explicit consent, authorization
+expiry, and destination/provider. It receives a SHA-256 digest of the exact
+prompt and a non-secret provider identity, so approval can be bound to the
+immutable request without exposing prompt text to the authorization audit layer.
+The callback must return literal `True`; absence, denial, malformed results,
+or exceptions fail closed. Do not implement this callback using caller-supplied
+booleans or prompt claims.
+
+The current provider factory does not inject a trusted cloud authorizer. Cloud
+routing therefore remains disabled in the shipped application composition until
+a verified host authorization path is integrated. Interactive confirmation is
+not a substitute for this authorization boundary.
 
 ## Limits
 
