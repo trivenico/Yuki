@@ -17,6 +17,17 @@ from core.authorization import Principal
 from core.production_security_runtime import ProductionSecurityRuntime
 
 
+def _require_verified_postgres_tls(database_url: str, label: str) -> None:
+    """Require libpq certificate and hostname verification for production pools."""
+    try:
+        from psycopg.conninfo import conninfo_to_dict
+        options = conninfo_to_dict(database_url)
+    except Exception as exc:
+        raise ValueError("production_worker_" + label + "_database_url_invalid") from exc
+    if options.get("sslmode") != "verify-full":
+        raise ValueError("production_worker_" + label + "_database_tls_requires_verify_full")
+
+
 @dataclass
 class ProductionWorkerRuntime:
     """Owns PostgreSQL task/delegation repositories, not the security runtime."""
@@ -61,7 +72,8 @@ class ProductionWorkerRuntime:
 
 def create_production_worker_runtime(
     *,
-    database_url: str,
+    workflow_database_url: str,
+    delegation_database_url: str,
     security_runtime: ProductionSecurityRuntime,
     policy_revision: str,
     workload_credential_verifier,
@@ -85,8 +97,13 @@ def create_production_worker_runtime(
     """
     if not isinstance(security_runtime, ProductionSecurityRuntime):
         raise TypeError("deployment_owned_production_security_runtime_required")
-    if not isinstance(database_url, str) or not database_url.strip() or len(database_url) > 4096:
-        raise ValueError("production_worker_database_url_invalid")
+    for name, database_url in (
+        ("workflow", workflow_database_url),
+        ("delegation", delegation_database_url),
+    ):
+        if not isinstance(database_url, str) or not database_url.strip() or len(database_url) > 4096:
+            raise ValueError("production_worker_" + name + "_database_url_invalid")
+        _require_verified_postgres_tls(database_url, name)
     if not isinstance(policy_revision, str) or not policy_revision.strip() or len(policy_revision) > 128:
         raise ValueError("production_worker_policy_revision_invalid")
     if not isinstance(workload_audience, str) or not workload_audience.strip() or len(workload_audience) > 256:
@@ -128,8 +145,8 @@ def create_production_worker_runtime(
     workflow_store = None
     delegation_authority = None
     try:
-        workflow_store = PostgresWorkflowRunStore(database_url, **options)
-        delegation_authority = PostgresDelegationAuthority(database_url, **options)
+        workflow_store = PostgresWorkflowRunStore(workflow_database_url, **options)
+        delegation_authority = PostgresDelegationAuthority(delegation_database_url, **options)
         if workflow_store.database_identity != delegation_authority.database_identity:
             raise RuntimeError("workflow_and_delegation_database_mismatch")
         if workflow_store.database_identity != security_runtime.work_leases.database_identity:
