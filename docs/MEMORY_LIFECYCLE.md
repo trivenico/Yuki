@@ -156,6 +156,15 @@ an erased tombstone. Its opt-in PostgreSQL integration tests are in
 `tests/test_postgres_owner_operation_coordinator.py` and require
 `YUKI_TEST_POSTGRES_URL` to target a disposable database.
 
+The coordinator now also exposes `protect(lease)`, a transaction-scoped
+context manager. It locks both the current owner-state row and lease row
+(`FOR SHARE`) and retains those locks while the caller performs a short
+resource side effect. A concurrent fence must update the owner-state row, so
+it waits for the protected transaction to commit or roll back. This closes
+the check-then-act race for callers that put the actual mutation inside this
+context. A standalone `validate()` remains a point-in-time check and must not
+be used as authorization for a later mutation.
+
 This is coordinator bookkeeping, not yet a complete cross-resource fence.
 In particular, a lease validation transaction cannot by itself make a later
 filesystem rename atomic with PostgreSQL; an expired lease also cannot prove
