@@ -309,3 +309,20 @@ production authorization/audit composition remains unavailable, and these
 changes do not enable strict production memory. The API-level race, competing
 request, process restart, and PostgreSQL integration tests must pass before
 this workflow can be considered production-ready.
+
+
+## Interrupted transition recovery primitive
+
+OwnerMemoryService now exposes an explicit recovery operation for a context
+gate left draining by a process crash, persistence error, or failed reopen.
+It serializes under the same per-owner advisory lock, resumes/creates a drain,
+waits for old leases, reads the persisted consent value without changing it,
+requires a literal boolean, and reopens only after that validation succeeds.
+Invalid or unreadable consent leaves the gate closed.
+
+This is an operator/service primitive, not an automatically scheduled
+reconciler and not yet exposed as an HTTP endpoint. Startup must not blindly
+reopen gates: deployment wiring needs a controlled recovery phase after the
+consent store and PostgreSQL coordinator are both healthy. Recovery tests cover
+a persisted disabled value and invalid consent state. PostgreSQL process-crash,
+advisory-lock disconnect, and multi-instance integration tests remain required.
