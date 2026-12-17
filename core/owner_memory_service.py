@@ -289,10 +289,33 @@ class OwnerMemoryService:
         return self._run(owner, "memory.consent.read", lambda: {"enabled": bool(self.consent.is_enabled(owner))})
 
     def set_enabled(self, user: Any, enabled: bool) -> dict[str, bool]:
+        """Change model-context consent only after a cross-worker context drain.
+
+        The advisory transition lock serializes competing enable/disable calls.
+        If persistence or reopening fails, the gate remains draining and later
+        recovery must verify the stored consent before reopening it.
+        """
         if type(enabled) is not bool:
             raise ValueError("memory_consent_must_be_boolean")
         owner = self._owner_id(user)
-        self._run(owner, "memory.consent.write", lambda: self.consent.set_enabled(owner, enabled))
+        coordinator = self.operation_coordinator
+        required = (
+            "context_transition_lock", "begin_context_drain",
+            "wait_for_context_drain", "reopen_context_gate",
+        )
+        if coordinator is None or not all(
+            callable(getattr(coordinator, name, None)) for name in required
+        ):
+            raise RuntimeError("owner_context_coordinator_unavailable")
+        with coordinator.context_transition_lock(owner):
+            drain = coordinator.begin_context_drain(owner)
+            coordinator.wait_for_context_drain(drain, timeout_seconds=30.0)
+            # Consent is persisted only after all prior-generation context
+            # scopes have exited. Never reopen if this write fails.
+            self.consent.set_enabled(owner, enabled)
+            if self.consent.is_enabled(owner) is not enabled:
+                raise RuntimeError("memory_consent_persistence_unverified")
+            coordinator.reopen_context_gate(drain)
         return {"enabled": enabled}
 
     def remember(self, user: Any, text: str, *, category: str = "note") -> dict:
