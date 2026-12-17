@@ -55,24 +55,16 @@ Use the same virtual-environment Python interpreter for all subsequent commands.
 
 ## Start Yuki
 
-- `python main.py` starts the guarded integrated terminal.
+- `python main.py` starts the guarded interactive terminal. Inside it, use `/help` to see the commands actually supported by this runtime.
 - `python main.py chat` starts persistent local conversation chat.
-- `python main.py brain plan "Review the architecture and propose the next safe implementation steps"` creates a durable, supervised Brain plan.
-- `python main.py brain status PLAN_ID` retrieves a saved plan.
-- `python main.py brain tasks list` shows bounded, redacted durable task summaries; add `--state STATE` or `--limit N` to filter the list.
-- `python main.py brain tasks approve TASK_ID --version VERSION` requests explicit confirmation before approving that exact queued task version.
-- `python main.py brain tasks run-cycle` requests explicit confirmation, then runs one bounded worker cycle for approved tasks only.
-- `python main.py capabilities list` prints the read-only capability manifest and evidence status without starting a provider or executing skills.
-- `python main.py skills scan` statically inspects skill candidates with Python AST; it never imports or executes candidate modules.
-- `python main.py skills manifests` discovers bounded JSON skill manifests and reports their digest, requested permissions, and pending-review status; it does not import entrypoints or execute skills.
-- `python main.py skills approve SKILL_NAME` asks for confirmation and records approval for the current manifest digest in the local workspace database. This approves metadata only; it does not trust, import, register, or execute the skill.
-- `python main.py skills approvals list` lists persisted approvals and revocations.
-- `python main.py skills approvals audit` compares persisted approvals with current manifests and labels stale, missing, and revoked records without enabling execution.
-- `python main.py skills revoke SKILL_NAME --sha256 DIGEST` revokes one exact manifest digest. A changed manifest has a different digest and requires a fresh review.
-- `python main.py skills audit` compares skill modules with static imports in the built-in registry; it is a heuristic and does not import or execute skills.
-- `python main.py agents catalog list` lists the 100 bounded specialist profiles without starting workers or initializing a provider.
+- In the guarded terminal, `/brain plan GOAL` creates a durable Brain plan and `/brain status PLAN_ID` retrieves it. Plan creation does not approve or execute specialist tasks.
+- In the guarded terminal, `/dashboard` opens the optional supervision dashboard when its dependencies are installed; task approval and worker execution remain explicit supervised actions.
+- In the guarded terminal, `/skills` lists registered skills and `/task GOAL` starts a bounded model-guided task that requests fresh approval for each skill call.
+- In the guarded terminal, `/memory context status`, `/memory context enable`, and `/memory context disable` inspect or change local memory retrieval consent.
 - `python main.py web` starts the authenticated local web/API surface.
 - `python main.py desktop` starts the optional desktop surface when its dependencies are installed.
+
+The commands above reflect the current canonical CLI and interactive terminal. Do not use undocumented `brain tasks`, `capabilities`, `skills scan`, `skills manifests`, or `agents catalog` subcommands: they are not exposed by the current `yuki_cli.py` parser.
 
 The canonical `main.py` launcher lazily dispatches to the selected surface. Application services stay in modular runtime/composition modules rather than being imported eagerly into the launcher.
 
@@ -94,16 +86,7 @@ The local Brain worker and authenticated web governance panel share the same man
 
 3. Open the Specialist Governance panel. Select each built-in specialist needed by your plan, submit version `1.0.0`, approve its pending manifest, check its activation state, then explicitly activate it. Submission alone does not approve or activate a specialist.
 
-4. Return to the local CLI, create a Brain plan, approve the exact queued task version, and run one bounded cycle:
-
-   ```sh
-   python main.py brain plan "Research the topic and prepare a concise report"
-   python main.py brain tasks list
-   python main.py brain tasks approve TASK_ID --version VERSION
-   python main.py brain tasks run-cycle
-   ```
-
-   Replace TASK_ID and VERSION with the values shown by the task list. If a required specialist is inactive or revoked, the worker fails closed with `agent_activation_required`; activate that exact profile in the governance panel before retrying. Task approval and specialist activation are separate controls.
+4. Return to the guarded terminal with `python main.py` and create a Brain plan using `/brain plan Research the topic and prepare a concise report`. Use the optional `/dashboard` surface to inspect and supervise durable tasks where supported by the installed dashboard version. Do not assume that task listing, approval, or worker-cycle commands are available as standalone `main.py brain tasks ...` subcommands. If a required specialist is inactive or revoked, the worker fails closed with `agent_activation_required`; activate that exact profile in the governance panel before retrying. Task approval and specialist activation are separate controls.
 
 The web application currently provides the governance/control plane; it does not start background workers or execute hosted multi-user tasks. The local Brain CLI is the explicit single-operator execution path.
 
