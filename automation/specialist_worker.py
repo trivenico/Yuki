@@ -313,6 +313,12 @@ class SpecialistTaskWorker:
             return None
 
         agent_id = self._agent_id(claimed.workflow_name, self.handlers.keys())
+        if not agent_id:
+            return self.runtime.fail(
+                actor_id=self.service_actor_id, task_id=claimed.run_id,
+                expected_version=claimed.version, worker_id=self.worker_id,
+                error_code="unknown_specialist",
+            )
         handler = self.handlers.get(agent_id)
         if self.activation_registry is not None:
             active_binding = self.activation_registry.resolve(agent_id=agent_id)
