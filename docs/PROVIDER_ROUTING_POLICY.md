@@ -49,11 +49,7 @@ type/model/endpoint identity. The shared gateway must durably audit the decision
 before returning an allow; policy denial, stale policy, malformed requests, or
 audit failure prevents cloud generation.
 
-The policy implementation must independently validate the authenticated
-principal's permission, exact task, data classification, explicit consent
-record, consent expiry/revocation and destination. It must not infer consent
-from the request's boolean alone. The gateway and principal must be injected by
-trusted host composition, never constructed from prompt or request payloads.
+The base policy must independently validate the authenticated principal's permission, exact task, data classification and policy revision. Compose it with `CloudConsentAuthorizationPolicy` and `SQLiteCloudConsentStore` so the opaque approval reference is atomically consumed against the principal, task, public classification, prompt digest and destination digest before the gateway audits and returns an allow. The base policy must not infer consent from the request boolean or opaque reference alone. The gateway and principal must be injected by trusted host composition, never constructed from prompt or request payloads.
 
 The standard provider factory does not inject these dependencies. Cloud routing
 therefore remains disabled in the shipped application composition until a
@@ -73,3 +69,8 @@ has been deployed.
 ### One-shot consent and replay control
 
 The host policy's consent lookup must be an atomic consume/reserve operation, not a read-only `consent exists` check. The opaque `approval_id` must identify a single-use consent grant. Before returning an allow, the policy must atomically transition that grant from active to consumed/reserved for this exact request binding (principal, task, public classification, prompt digest and provider destination digest), and reject expired, revoked, previously consumed, mismatched or concurrently claimed grants. The reservation must be durable and replay-resistant across processes and restarts. If the subsequent mandatory authorization audit fails, cloud dispatch remains denied; burning the one-shot grant in that case is acceptable and safer than making it reusable. The host must define a bounded reservation expiry and an audited recovery path for abandoned reservations. A boolean consent flag or a reusable opaque ID is insufficient. This PR defines the enforcement seam but does not include that durable consent store or implement atomic consumption; until the host policy does so, cloud routing must remain disabled in production composition.
+
+
+### Reference single-use consent implementation
+
+`core.cloud_consent_store.SQLiteCloudConsentStore` persists only SHA-256 digests of random 256-bit grant tokens and owner/task identifiers. It uses a private SQLite path and `BEGIN IMMEDIATE` conditional state transitions so only one concurrent consumer can move an active, unexpired grant to consumed. `CloudConsentAuthorizationPolicy` composes the host's permission policy with exact request-binding checks and atomic consumption. The gateway must wrap this policy so its mandatory durable audit occurs after consumption; if audit fails, dispatch is denied and the grant remains consumed. Host composition must issue grants only after an authenticated, explicit owner approval and must not expose the raw grant beyond the intended caller. This reference store is local SQLite and is not a multi-host distributed-consensus service; production multi-host deployments must use a shared strongly consistent store or keep cloud routing disabled.
