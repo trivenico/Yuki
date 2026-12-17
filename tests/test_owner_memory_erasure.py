@@ -172,7 +172,7 @@ def test_delete_owner_preflights_unknown_files_before_key_deletion(tmp_path):
     (namespace / "unexpected.db").write_text("preserve", encoding="utf-8")
 
     with pytest.raises(RuntimeError, match="unmanaged_files"):
-        service.delete_owner("owner-a", owner_fenced=True)
+        service.delete_owner("owner-a")
 
     # A rejected preflight must not partially mutate owner consent.
     assert consent.is_enabled("owner-a") is True
@@ -189,7 +189,7 @@ def test_delete_owner_stops_if_keyring_deletion_fails(tmp_path):
     keyring.fail_delete = True
 
     with pytest.raises(RuntimeError, match="key_deletion_failed"):
-        service.delete_owner("owner-a", owner_fenced=True)
+        service.delete_owner("owner-a")
 
     assert consent.is_enabled("owner-a") is False
     assert memory_file.exists()
