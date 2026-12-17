@@ -339,6 +339,15 @@ class SpecialistTaskWorker:
                 return self.runtime._record(current)
             if current.state != "running" or current.lease_owner != self.worker_id:
                 raise RuntimeError("task is no longer owned by this worker.")
+            # Activation can be revoked while an already-started provider call is
+            # in flight. Such a call cannot be forcibly interrupted here, but its
+            # output must not be committed after revocation.
+            if self.activation_registry.resolve(agent_id=agent_id) is None:
+                return self.runtime.fail(
+                    actor_id=self.service_actor_id, task_id=claimed.run_id,
+                    expected_version=current.version, worker_id=self.worker_id,
+                    error_code="agent_activation_revoked",
+                )
             if not isinstance(output, str) or not output.strip():
                 raise ValueError("specialist returned an empty result.")
             output = output[:_MAX_OUTPUT_CHARS]
