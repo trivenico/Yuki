@@ -68,7 +68,8 @@ def detect_memory_conflicts(
         confidence = claim.get("confidence")
         if confidence is not None and (
             isinstance(confidence, bool) or not isinstance(confidence, (int, float))
-            or not math.isfinite(confidence) or not 0.0 <= confidence <= 1.0
+            or (isinstance(confidence, float) and not math.isfinite(confidence))
+            or not 0.0 <= confidence <= 1.0
         ):
             raise MemoryConflictError("confidence must be a finite number between 0 and 1.")
         buckets[(subject, predicate)].append({
