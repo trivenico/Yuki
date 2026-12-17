@@ -102,3 +102,14 @@ def test_supervisor_periodically_rechecks_registered_routes():
     assert len(calls) >= 2
     assert router.route(request).route_id == "conversation"
     assert supervisor.stop(timeout_seconds=2) is True
+
+
+def test_supervisor_snapshot_exposes_latest_route_health():
+    controller, _, _ = _controller_and_route()
+    supervisor = StorageHealthSupervisor(controller, {"conversation": lambda: True})
+    assert supervisor.snapshot() == ()
+    started = supervisor.start()
+    assert supervisor.snapshot() == started
+    assert supervisor.snapshot()[0].healthy is True
+    assert supervisor.stop(timeout_seconds=2) is True
+    assert supervisor.snapshot()[0].reason == "withdrawn"
