@@ -46,7 +46,7 @@ class ApiLauncherTests(unittest.TestCase):
 
     def test_create_app_closes_auth_if_provider_runtime_construction_fails(self):
         import tempfile
-        auth = Mock()
+        auth = Mock(spec=launcher.BuiltInAuthService)
         with tempfile.TemporaryDirectory() as directory, patch.object(
             launcher, "load_config", return_value={"workspace": directory}
         ), patch.object(launcher, "BuiltInAuthService", return_value=auth), patch.object(
@@ -64,7 +64,7 @@ class ApiLauncherTests(unittest.TestCase):
         provider_runtime.select = Mock(return_value={})
         with tempfile.TemporaryDirectory() as directory, patch.object(
             launcher, "load_config", return_value={"workspace": directory}
-        ), patch.object(launcher, "BuiltInAuthService", return_value=object()), patch.object(
+        ), patch.object(launcher, "BuiltInAuthService", return_value=Mock(spec=launcher.BuiltInAuthService)), patch.object(
             launcher, "build_provider_application_runtime", return_value=provider_runtime
         ), patch.object(
             launcher, "DevicePairingService", return_value=object()
@@ -99,7 +99,7 @@ class ApiLauncherTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, patch.object(
             launcher, "load_config", return_value={"workspace": directory}
         ), patch.object(
-            launcher, "BuiltInAuthService", return_value=object()
+            launcher, "BuiltInAuthService", return_value=Mock(spec=launcher.BuiltInAuthService)
         ), patch.object(
             launcher, "build_provider_application_runtime", return_value=provider_runtime
         ), patch.object(
@@ -126,7 +126,7 @@ class ApiLauncherTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, patch.object(
             launcher, "load_config", return_value={"workspace": directory}
         ), patch.object(
-            launcher, "BuiltInAuthService", return_value=object()
+            launcher, "BuiltInAuthService", return_value=Mock(spec=launcher.BuiltInAuthService)
         ), patch.object(
             launcher, "build_provider_application_runtime", return_value=provider_runtime
         ), patch.object(
@@ -161,7 +161,7 @@ class ApiLauncherTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, patch.object(
             launcher, "load_config", return_value={"workspace": directory}
         ), patch.object(
-            launcher, "BuiltInAuthService", return_value=object()
+            launcher, "BuiltInAuthService", return_value=Mock(spec=launcher.BuiltInAuthService)
         ), patch.object(
             launcher, "build_provider_application_runtime", return_value=provider_runtime
         ), patch.object(
