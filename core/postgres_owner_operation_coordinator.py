@@ -1,0 +1,344 @@
+"""PostgreSQL owner-operation admission and fencing primitives.
+
+This module provides durable lease bookkeeping, not a magical transaction
+across PostgreSQL and external filesystems. Callers must validate the lease
+at the resource-owning boundary and must not perform irreversible side effects
+outside a boundary that can enforce the current generation atomically.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import math
+import time
+from typing import Any
+from uuid import uuid4
+
+
+class OwnerOperationError(RuntimeError):
+    """Base error for owner-operation coordination failures."""
+
+
+class OwnerAdmissionClosed(OwnerOperationError):
+    """Raised when an owner is fencing or has been erased."""
+
+
+class StaleOwnerLease(OwnerOperationError):
+    """Raised when a lease no longer matches the current owner generation."""
+
+
+class OwnerDrainTimeout(OwnerOperationError):
+    """Raised when active leases do not drain within the caller's deadline."""
+
+
+@dataclass(frozen=True)
+class OwnerOperationLease:
+    owner_id: str
+    lease_id: str
+    generation: int
+    purpose: str
+    expires_at_epoch: float
+
+
+@dataclass(frozen=True)
+class OwnerFence:
+    owner_id: str
+    generation: int
+    status: str
+
+
+class PostgresOwnerOperationCoordinator:
+    """Durable owner admission, generation fencing and lease-drain coordinator.
+
+    The pool deliberately uses autocommit=False. Every state transition runs
+    inside an explicit PostgreSQL transaction and serializes on the owner row.
+    """
+
+    SCHEMA_VERSION = 1
+
+    def __init__(
+        self,
+        database_url: str,
+        *,
+        min_pool_size: int = 1,
+        max_pool_size: int = 10,
+        pool_timeout: float = 10.0,
+    ) -> None:
+        if not isinstance(database_url, str) or not database_url.strip() or len(database_url) > 4096:
+            raise ValueError("database_url must be non-empty PostgreSQL connection text")
+        if type(min_pool_size) is not int or type(max_pool_size) is not int:
+            raise ValueError("pool sizes must be integers")
+        if not 1 <= min_pool_size <= max_pool_size <= 50:
+            raise ValueError("pool sizes must satisfy 1 <= min <= max <= 50")
+        if (
+            isinstance(pool_timeout, bool)
+            or not isinstance(pool_timeout, (int, float))
+            or not math.isfinite(pool_timeout)
+            or not 1 <= pool_timeout <= 120
+        ):
+            raise ValueError("pool_timeout must be finite and between 1 and 120 seconds")
+
+        try:
+            from psycopg.rows import dict_row
+            from psycopg_pool import ConnectionPool
+        except ImportError as exc:
+            raise RuntimeError("PostgreSQL coordination requires the production-storage extra") from exc
+
+        self._pool: Any = ConnectionPool(
+            conninfo=database_url,
+            min_size=min_pool_size,
+            max_size=max_pool_size,
+            timeout=float(pool_timeout),
+            kwargs={"row_factory": dict_row, "autocommit": False},
+            open=True,
+        )
+        try:
+            self._pool.wait(timeout=float(pool_timeout))
+            self._migrate()
+        except Exception:
+            self._pool.close()
+            raise
+
+    def _migrate(self) -> None:
+        """Install or verify the coordinator schema in one transaction."""
+        with self._pool.connection() as conn:
+            with conn.transaction():
+                conn.execute(
+                    """CREATE TABLE IF NOT EXISTS yuki_owner_coordinator_schema (
+                        singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
+                        version INTEGER NOT NULL CHECK (version > 0)
+                    )"""
+                )
+                row = conn.execute(
+                    "SELECT version FROM yuki_owner_coordinator_schema WHERE singleton = TRUE FOR UPDATE"
+                ).fetchone()
+                if row is None:
+                    conn.execute(
+                        "INSERT INTO yuki_owner_coordinator_schema(singleton, version) VALUES (TRUE, %s)",
+                        (self.SCHEMA_VERSION,),
+                    )
+                elif row["version"] != self.SCHEMA_VERSION:
+                    raise OwnerOperationError("owner_coordinator_schema_version_mismatch")
+
+                conn.execute(
+                    """CREATE TABLE IF NOT EXISTS yuki_owner_operation_state (
+                        owner_id TEXT PRIMARY KEY,
+                        generation BIGINT NOT NULL CHECK (generation >= 0),
+                        status TEXT NOT NULL CHECK (status IN ('open', 'fencing', 'erased')),
+                        updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+                    )"""
+                )
+                conn.execute(
+                    """CREATE TABLE IF NOT EXISTS yuki_owner_operation_leases (
+                        lease_id UUID PRIMARY KEY,
+                        owner_id TEXT NOT NULL REFERENCES yuki_owner_operation_state(owner_id),
+                        generation BIGINT NOT NULL CHECK (generation >= 0),
+                        purpose TEXT NOT NULL,
+                        expires_at TIMESTAMPTZ NOT NULL,
+                        created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+                    )"""
+                )
+                conn.execute(
+                    """CREATE INDEX IF NOT EXISTS yuki_owner_operation_leases_active
+                    ON yuki_owner_operation_leases(owner_id, generation, expires_at)"""
+                )
+
+    @staticmethod
+    def _validate_owner(owner_id: str) -> str:
+        if (
+            not isinstance(owner_id, str) or not owner_id or owner_id != owner_id.strip()
+            or len(owner_id) > 256 or any(ord(ch) < 32 or ord(ch) == 127 for ch in owner_id)
+        ):
+            raise ValueError("owner_id must be bounded, trimmed text without control characters")
+        return owner_id
+
+    @staticmethod
+    def _validate_purpose(purpose: str) -> str:
+        if (
+            not isinstance(purpose, str) or not purpose or purpose != purpose.strip()
+            or len(purpose) > 128 or any(ord(ch) < 32 or ord(ch) == 127 for ch in purpose)
+        ):
+            raise ValueError("purpose must be bounded, trimmed text without control characters")
+        return purpose
+
+    @staticmethod
+    def _duration(value: float, label: str) -> float:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError(label + " must be numeric")
+        result = float(value)
+        if not math.isfinite(result) or not 1 <= result <= 3600:
+            raise ValueError(label + " must be between 1 and 3600 seconds")
+        return result
+
+    def _ensure_owner_row(self, conn: Any, owner_id: str) -> Any:
+        conn.execute(
+            """INSERT INTO yuki_owner_operation_state(owner_id, generation, status)
+            VALUES (%s, 0, 'open') ON CONFLICT(owner_id) DO NOTHING""",
+            (owner_id,),
+        )
+        return conn.execute(
+            "SELECT owner_id, generation, status FROM yuki_owner_operation_state WHERE owner_id = %s FOR UPDATE",
+            (owner_id,),
+        ).fetchone()
+
+    def acquire(self, owner_id: str, purpose: str, *, ttl_seconds: float = 60.0) -> OwnerOperationLease:
+        owner_id = self._validate_owner(owner_id)
+        purpose = self._validate_purpose(purpose)
+        ttl = self._duration(ttl_seconds, "ttl_seconds")
+        lease_id = str(uuid4())
+        with self._pool.connection() as conn:
+            with conn.transaction():
+                state = self._ensure_owner_row(conn, owner_id)
+                if state["status"] != "open":
+                    raise OwnerAdmissionClosed("owner_admission_closed")
+                row = conn.execute(
+                    """INSERT INTO yuki_owner_operation_leases
+                    (lease_id, owner_id, generation, purpose, expires_at)
+                    VALUES (%s::uuid, %s, %s, %s, clock_timestamp() + (%s * interval '1 second'))
+                    RETURNING EXTRACT(EPOCH FROM expires_at) AS expires_epoch""",
+                    (lease_id, owner_id, state["generation"], purpose, ttl),
+                ).fetchone()
+                return OwnerOperationLease(
+                    owner_id, lease_id, state["generation"], purpose, float(row["expires_epoch"])
+                )
+
+    def validate(self, lease: OwnerOperationLease) -> None:
+        if not isinstance(lease, OwnerOperationLease):
+            raise TypeError("lease must be an OwnerOperationLease")
+        owner_id = self._validate_owner(lease.owner_id)
+        with self._pool.connection() as conn:
+            with conn.transaction():
+                state = conn.execute(
+                    "SELECT generation, status FROM yuki_owner_operation_state WHERE owner_id = %s FOR SHARE",
+                    (owner_id,),
+                ).fetchone()
+                row = conn.execute(
+                    """SELECT lease_id FROM yuki_owner_operation_leases
+                    WHERE lease_id = %s::uuid AND owner_id = %s AND generation = %s
+                    AND expires_at > clock_timestamp()""",
+                    (lease.lease_id, owner_id, lease.generation),
+                ).fetchone()
+                if (
+                    state is None or state["status"] != "open"
+                    or state["generation"] != lease.generation or row is None
+                ):
+                    raise StaleOwnerLease("owner_lease_stale")
+
+    def renew(self, lease: OwnerOperationLease, *, ttl_seconds: float = 60.0) -> OwnerOperationLease:
+        if not isinstance(lease, OwnerOperationLease):
+            raise TypeError("lease must be an OwnerOperationLease")
+        ttl = self._duration(ttl_seconds, "ttl_seconds")
+        with self._pool.connection() as conn:
+            with conn.transaction():
+                state = conn.execute(
+                    "SELECT generation, status FROM yuki_owner_operation_state WHERE owner_id = %s FOR UPDATE",
+                    (lease.owner_id,),
+                ).fetchone()
+                if state is None or state["status"] != "open" or state["generation"] != lease.generation:
+                    raise StaleOwnerLease("owner_lease_stale")
+                row = conn.execute(
+                    """UPDATE yuki_owner_operation_leases
+                    SET expires_at = clock_timestamp() + (%s * interval '1 second')
+                    WHERE lease_id = %s::uuid AND owner_id = %s AND generation = %s
+                    AND expires_at > clock_timestamp()
+                    RETURNING EXTRACT(EPOCH FROM expires_at) AS expires_epoch""",
+                    (ttl, lease.lease_id, lease.owner_id, lease.generation),
+                ).fetchone()
+                if row is None:
+                    raise StaleOwnerLease("owner_lease_stale")
+                return OwnerOperationLease(
+                    lease.owner_id, lease.lease_id, lease.generation, lease.purpose,
+                    float(row["expires_epoch"]),
+                )
+
+    def release(self, lease: OwnerOperationLease) -> bool:
+        if not isinstance(lease, OwnerOperationLease):
+            raise TypeError("lease must be an OwnerOperationLease")
+        with self._pool.connection() as conn:
+            with conn.transaction():
+                result = conn.execute(
+                    "DELETE FROM yuki_owner_operation_leases WHERE lease_id = %s::uuid AND owner_id = %s",
+                    (lease.lease_id, lease.owner_id),
+                )
+                return result.rowcount == 1
+
+    def begin_fence(self, owner_id: str) -> OwnerFence:
+        """Close admission and advance generation atomically; safe to retry."""
+        owner_id = self._validate_owner(owner_id)
+        with self._pool.connection() as conn:
+            with conn.transaction():
+                state = self._ensure_owner_row(conn, owner_id)
+                if state["status"] == "erased":
+                    return OwnerFence(owner_id, state["generation"], "erased")
+                if state["status"] == "fencing":
+                    return OwnerFence(owner_id, state["generation"], "fencing")
+                row = conn.execute(
+                    """UPDATE yuki_owner_operation_state
+                    SET status = 'fencing', generation = generation + 1,
+                        updated_at = clock_timestamp()
+                    WHERE owner_id = %s
+                    RETURNING generation, status""",
+                    (owner_id,),
+                ).fetchone()
+                return OwnerFence(owner_id, row["generation"], row["status"])
+
+    def active_lease_count(self, fence: OwnerFence) -> int:
+        if not isinstance(fence, OwnerFence) or fence.status not in {"fencing", "erased"}:
+            raise ValueError("a fencing state is required")
+        with self._pool.connection() as conn:
+            with conn.transaction():
+                state = conn.execute(
+                    "SELECT generation, status FROM yuki_owner_operation_state WHERE owner_id = %s FOR SHARE",
+                    (fence.owner_id,),
+                ).fetchone()
+                if state is None or state["generation"] != fence.generation or state["status"] != fence.status:
+                    raise StaleOwnerLease("owner_fence_stale")
+                row = conn.execute(
+                    """SELECT COUNT(*) AS active_count FROM yuki_owner_operation_leases
+                    WHERE owner_id = %s AND generation < %s AND expires_at > clock_timestamp()""",
+                    (fence.owner_id, fence.generation),
+                ).fetchone()
+                return int(row["active_count"])
+
+    def wait_for_drain(self, fence: OwnerFence, *, timeout_seconds: float = 30.0,
+                       poll_interval_seconds: float = 0.1) -> None:
+        timeout = self._duration(timeout_seconds, "timeout_seconds")
+        interval = self._duration(poll_interval_seconds, "poll_interval_seconds")
+        if interval > timeout:
+            raise ValueError("poll interval cannot exceed timeout")
+        deadline = time.monotonic() + timeout
+        while True:
+            if self.active_lease_count(fence) == 0:
+                return
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise OwnerDrainTimeout("owner_operation_drain_timeout")
+            time.sleep(min(interval, remaining))
+
+    def mark_erased(self, fence: OwnerFence) -> OwnerFence:
+        """Persist an erased tombstone only after all old-generation leases drain."""
+        if not isinstance(fence, OwnerFence) or fence.status != "fencing":
+            raise ValueError("an active fence is required")
+        with self._pool.connection() as conn:
+            with conn.transaction():
+                state = conn.execute(
+                    "SELECT generation, status FROM yuki_owner_operation_state WHERE owner_id = %s FOR UPDATE",
+                    (fence.owner_id,),
+                ).fetchone()
+                if state is None or state["generation"] != fence.generation or state["status"] != "fencing":
+                    raise StaleOwnerLease("owner_fence_stale")
+                active = conn.execute(
+                    """SELECT COUNT(*) AS active_count FROM yuki_owner_operation_leases
+                    WHERE owner_id = %s AND generation < %s AND expires_at > clock_timestamp()""",
+                    (fence.owner_id, fence.generation),
+                ).fetchone()["active_count"]
+                if active:
+                    raise OwnerOperationError("owner_operations_still_active")
+                conn.execute(
+                    """UPDATE yuki_owner_operation_state SET status = 'erased',
+                    updated_at = clock_timestamp() WHERE owner_id = %s""",
+                    (fence.owner_id,),
+                )
+                return OwnerFence(fence.owner_id, fence.generation, "erased")
+
+    def close(self) -> None:
+        self._pool.close()
