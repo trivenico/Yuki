@@ -11,6 +11,7 @@ from core.auth import BuiltInAuthService
 from core.device_capability_grants import DeviceCapabilityGrantStore
 from core.device_pairing import DevicePairingService
 from core.device_task_queue import DeviceTaskQueue
+from core.inference_jobs import InferenceJobService
 from core.guarded_tool_runtime import GuardedToolRuntime
 from core.structured_tool_protocol import StructuredToolProtocol
 
@@ -42,6 +43,7 @@ class DeviceCapabilityRuntimeTests(unittest.TestCase):
                 auth_service=auth,
                 agent_loop=_loop(),
                 device_pairing=pairing,
+                inference_jobs=InferenceJobService(database, pairing),
                 device_task_queue=queue,
                 device_capability_grants=grants,
             )
@@ -68,6 +70,7 @@ class DeviceCapabilityRuntimeTests(unittest.TestCase):
                     auth_service=auth,
                     agent_loop=_loop(),
                     device_pairing=pairing,
+                    inference_jobs=InferenceJobService(database, pairing),
                     device_task_queue=queue,
                     device_capability_grants=grants,
                 )
