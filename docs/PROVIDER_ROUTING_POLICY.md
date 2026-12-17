@@ -7,8 +7,8 @@ network health checks remain in their current lifecycle owners.
 ## Data classifications
 
 - `public`: a candidate for cloud routing only when the exact task is allowlisted,
-  explicit task-level cloud consent is present, and a trusted host authorizer
-  approves the exact request and destination.
+  explicit task-level cloud consent is present, and the central audited
+  authorization gateway approves the exact request and destination.
 - `internal`, `confidential`, `restricted`: local-only in this policy.
 - `unspecified`: treated as private; local-only.
 
@@ -38,24 +38,33 @@ The legacy HybridProvider `generate_for(task, prompt)` entry point is local-only
 an allowlist match is not proof that a payload is public or that the user
 consented to export it. The default `generate(prompt)` path is also local-only.
 
-The classified path evaluates deterministic policy inputs, but those inputs are
-not authorization credentials. Cloud dispatch additionally requires a
-host-injected `cloud_authorizer` that independently validates the authenticated
-actor, task identity, data classification, explicit consent, authorization
-expiry, and destination/provider. It receives a SHA-256 digest of the exact
-prompt and a non-secret provider identity, so approval can be bound to the
-immutable request without exposing prompt text to the authorization audit layer.
-The callback must return literal `True`; absence, denial, malformed results,
-or exceptions fail closed. Do not implement this callback using caller-supplied
-booleans or prompt claims.
+The classified path evaluates deterministic routing inputs, but caller-supplied
+classification and consent are not authorization credentials. Cloud dispatch
+additionally requires all three host-injected dependencies: the central
+`AuthorizationGateway`, a `Principal` resolved from trusted identity state,
+and the exact current policy revision. It creates a typed
+`AuthorizationRequest` with action `provider:cloud_generate`, task identity,
+high risk, a digest of the exact prompt, and a digest of the non-secret provider
+type/model/endpoint identity. The shared gateway must durably audit the decision
+before returning an allow; policy denial, stale policy, malformed requests, or
+audit failure prevents cloud generation.
 
-The current provider factory does not inject a trusted cloud authorizer. Cloud
-routing therefore remains disabled in the shipped application composition until
-a verified host authorization path is integrated. Interactive confirmation is
-not a substitute for this authorization boundary.
+The policy implementation must independently validate the authenticated
+principal's permission, exact task, data classification, explicit consent
+record, consent expiry/revocation and destination. It must not infer consent
+from the request's boolean alone. The gateway and principal must be injected by
+trusted host composition, never constructed from prompt or request payloads.
+
+The standard provider factory does not inject these dependencies. Cloud routing
+therefore remains disabled in the shipped application composition until a
+verified host authorization and consent lifecycle is integrated. Interactive
+terminal confirmation is an additional user interaction, not a substitute for
+central authorization.
 
 ## Limits
 
 This module does not inspect prompt contents, authenticate a consent event,
-probe providers, or enforce OS/network boundaries. Those responsibilities
-belong to the trusted application runtime and data-governance layer.
+probe providers, or enforce OS/network boundaries. The host-supplied policy
+must perform consent and identity validation. This PR does not claim that a
+production cloud-consent UI, expiry/revocation store, or OCI identity bootstrap
+has been deployed.
