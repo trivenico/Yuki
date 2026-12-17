@@ -67,7 +67,12 @@ class YukiApplicationRuntime:
         self.external_skill_catalog = external_skill_catalog
         # Constructed in this order; close conversation storage before releasing
         # the provider borrowed by its model adapter.
-        self._lifecycle = ResourceLifecycle((brain_runtime, conversation_runtime))
+        # Conversation storage borrows the Brain-owned provider. If closing the
+        # conversation store fails, retain the provider so shutdown can be retried
+        # without leaving a live borrower pointing at a closed provider.
+        self._lifecycle = ResourceLifecycle(
+            (brain_runtime, conversation_runtime), stop_on_error=True
+        )
 
     @property
     def brain(self):
