@@ -272,3 +272,45 @@ def test_knowledge_adapter_does_not_claim_delete():
 def test_knowledge_adapter_rejects_unknown_repository():
     with pytest.raises(TypeError, match="KnowledgeGenerationRepository"):
         register_knowledge_storage(StorageRegistry(), object())
+
+
+from automation.agent_coordinator import SpecialistAgentCoordinator
+from core.storage_composition import register_specialist_control_storage
+
+
+def test_specialist_control_adapter_registers_coordinator_facade():
+    # The concrete facade check is isolated from database/process startup.
+    coordinator = object.__new__(SpecialistAgentCoordinator)
+    registry = StorageRegistry()
+    registration = register_specialist_control_storage(
+        registry, coordinator, approved=True, healthy=True,
+    )
+    resolved = StorageRouter(registry).route(StorageRequest(
+        StorageDomain.SPECIALIST_CONTROL,
+        DataClassification.LOCAL_ONLY,
+        StorageOperation.COORDINATE,
+        owner_id="owner-1",
+    ))
+    assert registration.repository is coordinator
+    assert resolved.repository is coordinator
+    assert resolved.backend == "sqlite"
+    assert resolved.locality is DataLocality.LOCAL
+
+
+def test_specialist_control_adapter_defaults_to_denied():
+    registry = StorageRegistry()
+    register_specialist_control_storage(
+        registry, object.__new__(SpecialistAgentCoordinator),
+    )
+    with pytest.raises(StorageRouteUnavailable, match="not_approved"):
+        StorageRouter(registry).route(StorageRequest(
+            StorageDomain.SPECIALIST_CONTROL,
+            DataClassification.LOCAL_ONLY,
+            StorageOperation.READ,
+            owner_id="owner-1",
+        ))
+
+
+def test_specialist_control_adapter_rejects_non_coordinator():
+    with pytest.raises(TypeError, match="SpecialistAgentCoordinator"):
+        register_specialist_control_storage(StorageRegistry(), object())
