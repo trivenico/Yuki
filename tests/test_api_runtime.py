@@ -675,5 +675,34 @@ class ConversationRuntimeTests(unittest.TestCase):
                 runtime.close()
             self.assertTrue(resource.closed)
 
+
+    def test_asgi_startup_fails_and_closes_resources_when_storage_probe_fails(self):
+        import asyncio
+        import tempfile
+        from pathlib import Path
+        from core.storage_health_composition import build_conversation_storage_health_supervisor
+        from core.conversation_store import ConversationStore
+
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            store = ConversationStore(Path(directory) / "probe.sqlite")
+            supervisor = build_conversation_storage_health_supervisor(store)
+            supervisor._probes["conversation-primary-health"] = lambda: False
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                storage_health_supervisor=supervisor,
+            )
+            events = [{"type": "lifespan.startup"}]
+            sent = []
+            async def receive():
+                return events.pop(0)
+            async def send(message):
+                sent.append(message)
+            asyncio.run(runtime({"type": "lifespan"}, receive, send))
+            self.assertEqual([message["type"] for message in sent], ["lifespan.startup.failed"])
+            self.assertTrue(runtime._closed)
+            self.assertEqual(supervisor.snapshot()[0].reason, "withdrawn")
+
 if __name__ == "__main__":
     unittest.main()
