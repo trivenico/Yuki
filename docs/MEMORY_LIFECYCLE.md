@@ -65,3 +65,12 @@ Owner identifiers reject control characters, reviewed claim IDs must be
  timestamps must be timezone-aware ISO-8601 values. These checks prevent
  ambiguous audit attribution and malformed ordering metadata. They do not
  provide durable storage, concurrency control, or authentication by themselves.
+
+
+### Deterministic conflict presentation
+
+Within each normalized subject/predicate group, structured claims are ordered
+by stable claim ID before pairs are generated. Reordering the same input claim
+set therefore produces the same pair orientation and result ordering. This is
+for reproducible review and testing only; it does not rank claims by authority
+or truth.
