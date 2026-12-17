@@ -144,7 +144,6 @@ def test_owner_coordinator_adapter_requires_concrete_service():
 
 
 from core.conversation_store import ConversationStore
-from core.postgres_conversation_store import PostgresConversationStore
 from core.storage_composition import register_conversation_storage
 
 
@@ -169,6 +168,8 @@ def test_conversation_adapter_registers_sqlite_as_local(tmp_path):
 def test_conversation_adapter_registers_postgres_as_cloud():
     # The adapter consumes an existing store. This verifies backend selection
     # without opening a PostgreSQL pool or asserting database health.
+    pytest.importorskip("psycopg")
+    from core.postgres_conversation_store import PostgresConversationStore
     store = object.__new__(PostgresConversationStore)
     registry = StorageRegistry()
     registration = register_conversation_storage(
@@ -186,8 +187,8 @@ def test_conversation_adapter_registers_postgres_as_cloud():
     assert resolved.locality is DataLocality.CLOUD
 
 
-def test_conversation_adapter_defaults_to_not_approved():
-    store = ConversationStore(":memory:")
+def test_conversation_adapter_defaults_to_not_approved(tmp_path):
+    store = ConversationStore(tmp_path / "conversations.sqlite3")
     registry = StorageRegistry()
     register_conversation_storage(registry, store)
     with pytest.raises(StorageRouteUnavailable, match="not_approved"):
