@@ -669,7 +669,7 @@ class ConversationRuntimeTests(unittest.TestCase):
             with patch.object(supervisor, "stop", return_value=False):
                 with self.assertRaisesRegex(RuntimeError, "API shutdown resource cleanup failed") as caught:
                     runtime.close()
-            self.assertRegex(str(caught.exception.__cause__), "did_not_stop")
+            self.assertRegex(str(caught.exception.__cause__.__cause__), "did_not_stop")
             self.assertFalse(resource.closed)
             release.set()
             with patch.object(supervisor, "stop", wraps=original_stop):
