@@ -116,17 +116,19 @@ def build_conversation_storage_health_supervisor(
 
     if owner_coordinator is not None:
         from core.postgres_owner_operation_coordinator import PostgresOwnerOperationCoordinator
-        if not isinstance(owner_coordinator, PostgresOwnerOperationCoordinator):
-            raise TypeError("unsupported_owner_coordinator_for_health_monitor")
-        owner_probe = postgres_owner_coordinator_probe(owner_coordinator)
-        registry.register(StorageRegistration(
-            route_id="owner-coordination-primary-health",
-            domain=StorageDomain.OWNER_COORDINATION,
-            service="owner_coordinator", backend="postgres", locality=DataLocality.CLOUD,
-            repository=owner_coordinator, capabilities=frozenset({StorageOperation.READ}),
-            approved=False, healthy=False,
-        ))
-        probes["owner-coordination-primary-health"] = owner_probe
+        # Only the concrete PostgreSQL adapter has a trusted read-only probe.
+        # Lightweight test doubles and alternate adapters must not be reported
+        # healthy based on object presence or a synthetic no-op check.
+        if isinstance(owner_coordinator, PostgresOwnerOperationCoordinator):
+            owner_probe = postgres_owner_coordinator_probe(owner_coordinator)
+            registry.register(StorageRegistration(
+                route_id="owner-coordination-primary-health",
+                domain=StorageDomain.OWNER_COORDINATION,
+                service="owner_coordinator", backend="postgres", locality=DataLocality.CLOUD,
+                repository=owner_coordinator, capabilities=frozenset({StorageOperation.READ}),
+                approved=False, healthy=False,
+            ))
+            probes["owner-coordination-primary-health"] = owner_probe
 
     controller = StorageHealthController(registry)
     return StorageHealthSupervisor(controller, probes, interval_seconds=interval_seconds)
