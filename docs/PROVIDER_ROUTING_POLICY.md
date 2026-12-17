@@ -100,6 +100,12 @@ exercise independent connection pools and competing consumers. These tests
 must pass against the actual OCI database configuration before cloud routing
 is enabled. The adapter requires `sslmode=verify-full` in its PostgreSQL URI by
 default, so libpq validates both the server certificate chain and hostname.
+Schema creation is not performed during ordinary runtime initialization.
+Apply `migrations/postgres/0001_cloud_consent_grants.sql` with a dedicated
+migration role, then connect using a separate least-privilege runtime role.
+The constructor's `initialize_schema=True` option is reserved for disposable
+integration tests and controlled bootstrap; production workers should leave it
+false so their database identity does not need DDL privileges.
 The optional `require_tls=False` constructor override exists for isolated
 local tests or explicitly trusted local development only; production host
 composition must not use it. Provision the CA trust bundle through the host
