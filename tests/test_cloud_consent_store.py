@@ -300,9 +300,6 @@ class SQLiteCloudConsentStoreTests(unittest.TestCase):
         self.assertNotIn(token.encode(), raw)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class PostgresCloudConsentStoreContractTests(unittest.TestCase):
     def test_digest_helper_matches_sqlite_contract(self):
@@ -345,3 +342,7 @@ class PostgresCloudConsentStoreContractTests(unittest.TestCase):
                 hashlib.sha256(b"hello").hexdigest(),
                 hashlib.sha256(b"destination").hexdigest(),
             )
+
+
+if __name__ == "__main__":
+    unittest.main()
