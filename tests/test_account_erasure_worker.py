@@ -46,6 +46,19 @@ class AccountErasureWorkerTests(unittest.TestCase):
         )
         self.coordinator.run_active_work_fence_stage.assert_not_called()
 
+    def test_retries_first_failed_stage_without_skipping(self):
+        self.ledger.get_request.return_value = self._request({
+            ERASURE_STAGES[0]: "completed", ERASURE_STAGES[1]: "failed",
+        })
+
+        result = self.worker.run_once(owner_id="owner-1", request_id="request-1")
+
+        self.assertTrue(result["dispatched"])
+        self.coordinator.run_active_work_fence_stage.assert_called_once_with(
+            owner_id="owner-1", request_id="request-1",
+        )
+        self.coordinator.run_conversations_stage.assert_not_called()
+
     def test_never_skips_blocked_stage(self):
         self.ledger.get_request.return_value = self._request({
             ERASURE_STAGES[0]: "completed", ERASURE_STAGES[1]: "blocked",
@@ -80,10 +93,44 @@ class AccountErasureWorkerTests(unittest.TestCase):
         self.coordinator.run_session_revocation_stage.assert_not_called()
 
     def test_rejects_incomplete_or_duplicate_stage_inventory(self):
-        self.ledger.get_request.return_value = {"stages": []}
+        incomplete = {"stages": []}
+        duplicate = self._request()
+        duplicate["stages"][-1] = dict(duplicate["stages"][0])
+        for request in (incomplete, duplicate):
+            with self.subTest(request=request):
+                self.ledger.get_request.return_value = request
+                with self.assertRaisesRegex(RuntimeError, "erasure_stage_inventory_invalid"):
+                    self.worker.run_once(owner_id="owner-1", request_id="request-1")
 
-        with self.assertRaisesRegex(RuntimeError, "erasure_stage_inventory_invalid"):
+    def test_rejects_unknown_stage_status(self):
+        self.ledger.get_request.return_value = self._request({
+            ERASURE_STAGES[0]: "unknown",
+        })
+
+        with self.assertRaisesRegex(RuntimeError, "erasure_stage_status_invalid"):
             self.worker.run_once(owner_id="owner-1", request_id="request-1")
+
+    def test_rejects_missing_stage_adapter(self):
+        self.ledger.get_request.return_value = self._request({
+            ERASURE_STAGES[0]: "completed", ERASURE_STAGES[1]: "pending",
+        })
+        del self.coordinator.run_active_work_fence_stage
+
+        with self.assertRaisesRegex(RuntimeError, "erasure_stage_adapter_unavailable"):
+            self.worker.run_once(owner_id="owner-1", request_id="request-1")
+
+    def test_rejects_mismatched_coordinator_result(self):
+        self.ledger.get_request.return_value = self._request()
+        self.coordinator.run_session_revocation_stage.return_value = {
+            "stage_name": ERASURE_STAGES[1], "status": "completed",
+        }
+
+        with self.assertRaisesRegex(RuntimeError, "erasure_stage_result_invalid"):
+            self.worker.run_once(owner_id="owner-1", request_id="request-1")
+
+    def test_requires_trusted_coordinator_type(self):
+        with self.assertRaisesRegex(TypeError, "trusted_account_erasure_coordinator_required"):
+            AccountErasureWorker(object())
 
 
 if __name__ == "__main__":
