@@ -1,3 +1,23 @@
+The encrypted owner-memory service now accepts an optional
+`operation_coordinator`. When supplied, its CRUD, consent reads/writes,
+correction/deletion, conflict reads, and lazy context reads acquire a lease and
+perform the local resource operation inside `protect(lease)`. The context
+adapter rechecks consent on every retrieval rather than caching the consent
+decision at construction time. A coordinator-free service remains compatible
+for non-production/test use; this optional constructor parameter is not yet
+wired by the production runtime, so it does not activate a production fence.
+
+Important boundary: a context read currently releases its lease when retrieval
+returns. That does not hold consent withdrawal until the downstream model
+request has finished using the retrieved context. The conversation runtime
+must eventually carry one context-use lease through model dispatch (and release
+it only after dispatch/cancellation completes) before consent withdrawal can
+claim to drain all in-flight context use. The current integration also does not
+make filesystem mutations atomic with PostgreSQL transactions in the general
+case; it serializes the operation against fencing while the resource operation
+runs. Key destruction and owner erasure still require a dedicated fenced,
+retryable workflow and durable audit receipts.
+
 # Memory correction and lifecycle contract
 
 Owner memory has no implicit time-to-live: an old fact is not silently deleted
