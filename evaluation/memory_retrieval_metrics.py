@@ -41,7 +41,7 @@ def retrieval_metrics(
     dcg = sum(1.0 / math.log2(index + 2)
               for index, hit in enumerate(hits) if hit)
     ideal_hits = min(len(relevant_ids), k)
-    ideal_dcg = sum(1.0 / __import__("math").log2(index + 2)
+    ideal_dcg = sum(1.0 / math.log2(index + 2)
                     for index in range(ideal_hits))
     ndcg = dcg / ideal_dcg if ideal_dcg else 0.0
     return {
