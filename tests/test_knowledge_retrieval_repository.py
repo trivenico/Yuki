@@ -48,8 +48,9 @@ class KnowledgeRetrievalRepositoryTests(unittest.TestCase):
                 actor_id="user-a", workspace_id=workspace, resource_id=source,
                 action=action, policy_revision=revision,
             )
-        def verify(token, workspace, source, path, identity, digest):
-            return (token == "live-session" and identity == self.identity
+        def verify(token, workspace, source, path, identity, digest, *, action):
+            return (token == "live-session" and action == "knowledge:ingest"
+                    and identity == self.identity
                     and digest == hashlib.sha256(self.source_bytes).hexdigest())
         def verify_parsed_chunks(source_bytes, parser_id, parser_version, chunks):
             if parser_id != "plain" or parser_version != "1":
