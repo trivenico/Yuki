@@ -925,10 +925,21 @@ class AccountErasureCoordinator:
         request = self.ledger.get_request(owner_id=owner_id, request_id=request_id)
         stage = next(item for item in request["stages"] if item["stage_name"] == stage_name)
         if stage["status"] == "completed":
+            replay_summary = self.artifact_registry.summary(
+                owner_id=owner_id, request_id=request_id, categories=categories,
+            )
+            if not replay_summary["verified"]:
+                return {
+                    "request_id": request_id, "stage_name": stage_name,
+                    "status": "blocked",
+                    "reason_code": "derived_artifact_fence_or_inventory_invalidated",
+                    "inventory_complete": replay_summary["inventory_complete"],
+                    "destinations_incomplete": replay_summary["destinations_incomplete"],
+                }
             return {
                 "request_id": request_id, "stage_name": stage_name,
                 "status": "completed", "evidence_ref": stage["evidence_ref"],
-                "idempotent_replay": True,
+                "idempotent_replay": True, "artifact_summary": replay_summary,
             }
         # Freeze this category set in the same registry transaction that
         # verifies its inventory. Late exports, replicas or log writes must not
