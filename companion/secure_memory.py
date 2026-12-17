@@ -98,16 +98,19 @@ class EncryptedMemoryStore(MemoryStore):
 
     def export_key_for_encrypted_backup(self, profile_id: str) -> bytes:
         """Return authenticated key metadata for inclusion only inside an encrypted archive."""
-        self._ensure_active()
-        from core.profile_identity import profile_memory_keyring_account
-        if self._keyring_account != profile_memory_keyring_account(profile_id):
-            raise RuntimeError("Memory key does not belong to the requested profile.")
-        payload = {
-            "schema_version": 1,
-            "profile_id": profile_id,
-            "key": base64.b64encode(self._key).decode("ascii"),
-        }
-        return json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        # Serialize key export with invalidation so a concurrent erasure cannot
+        # clear/revoke this handle while backup metadata is being materialized.
+        with self._lock:
+            self._ensure_active()
+            from core.profile_identity import profile_memory_keyring_account
+            if self._keyring_account != profile_memory_keyring_account(profile_id):
+                raise RuntimeError("Memory key does not belong to the requested profile.")
+            payload = {
+                "schema_version": 1,
+                "profile_id": profile_id,
+                "key": base64.b64encode(self._key).decode("ascii"),
+            }
+            return json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
     @staticmethod
     def import_key_from_encrypted_backup(
