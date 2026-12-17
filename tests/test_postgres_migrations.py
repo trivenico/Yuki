@@ -43,16 +43,31 @@ class MigrationManifestTests(unittest.TestCase):
 
 
 class MigrationCredentialTests(unittest.TestCase):
+    def test_migration_dsn_requires_verified_tls(self) -> None:
+        for dsn in (
+            "postgresql://migrator:secret@db/yuki",
+            "postgresql://migrator:secret@db/yuki?sslmode=require",
+            "postgresql://migrator:secret@db/yuki?sslmode=verify-ca",
+        ):
+            with self.subTest(dsn=dsn):
+                with self.assertRaisesRegex(migrations.MigrationError, "sslmode=verify-full"):
+                    migrations._require_verified_tls(dsn)
+
+    def test_migration_dsn_accepts_verified_tls(self) -> None:
+        migrations._require_verified_tls(
+            "postgresql://migrator:secret@db/yuki?sslmode=verify-full"
+        )
+
     def test_systemd_credential_is_loaded_without_environment_dsn(self) -> None:
         with patch.dict("os.environ", {"CREDENTIALS_DIRECTORY": "/run/credentials/yuki-migrate"}, clear=True):
-            with patch("core.postgres_migrations.Path.read_text", return_value="postgresql://migrator:secret@db/yuki"):
+            with patch("core.postgres_migrations.Path.read_text", return_value="postgresql://migrator:secret@db/yuki?sslmode=verify-full"):
                 psycopg_module = MagicMock()
                 with patch.dict("sys.modules", {"psycopg": psycopg_module}):
                     with patch("core.postgres_migrations.migrate", return_value=()) as migrate:
                         with patch("sys.argv", ["yuki-db-migrate", "--plan"]):
                             self.assertEqual(migrations.main(), 0)
         psycopg_module.connect.assert_called_once_with(
-            "postgresql://migrator:secret@db/yuki", autocommit=True,
+            "postgresql://migrator:secret@db/yuki?sslmode=verify-full", autocommit=True,
         )
         self.assertEqual(migrate.call_count, 1)
 
