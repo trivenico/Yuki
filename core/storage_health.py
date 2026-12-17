@@ -67,3 +67,33 @@ class StorageHealthController:
                 raise KeyError("storage_health_probe_not_registered")
             self._registry.set_health(route_id, False)
             del self._probes[route_id]
+
+
+def sqlite_conversation_store_probe(store: object) -> Callable[[], bool]:
+    """Build a read-only SELECT 1 probe for a concrete ConversationStore."""
+    from core.conversation_store import ConversationStore
+
+    if type(store) is not ConversationStore:
+        raise TypeError("probe_requires_concrete_sqlite_conversation_store")
+
+    def probe() -> bool:
+        with store._connect() as connection:
+            row = connection.execute("SELECT 1").fetchone()
+            return row is not None and row[0] == 1
+
+    return probe
+
+
+def sqlite_workflow_store_probe(store: object) -> Callable[[], bool]:
+    """Build a read-only SELECT 1 probe for a concrete WorkflowRunStore."""
+    from automation.workflow_store import WorkflowRunStore
+
+    if type(store) is not WorkflowRunStore:
+        raise TypeError("probe_requires_concrete_sqlite_workflow_store")
+
+    def probe() -> bool:
+        with store._connect() as connection:
+            row = connection.execute("SELECT 1").fetchone()
+            return row is not None and row[0] == 1
+
+    return probe
