@@ -935,6 +935,7 @@ class AccountErasureCoordinator:
                     "reason_code": "derived_artifact_fence_or_inventory_invalidated",
                     "inventory_complete": replay_summary["inventory_complete"],
                     "destinations_incomplete": replay_summary["destinations_incomplete"],
+                    "missing_categories": replay_summary["missing_categories"],
                 }
             return {
                 "request_id": request_id, "stage_name": stage_name,
@@ -958,6 +959,7 @@ class AccountErasureCoordinator:
                     "status": "pending", "reason_code": "derived_artifact_inventory_or_deletion_pending",
                     "inventory_complete": summary["inventory_complete"],
                     "destinations_incomplete": summary["destinations_incomplete"],
+                    "missing_categories": summary["missing_categories"],
                     "required_pending": summary["required_pending"],
                     "expired_holds": summary["expired_holds"],
                 }
