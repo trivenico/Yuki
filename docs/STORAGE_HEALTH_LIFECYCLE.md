@@ -22,3 +22,15 @@ and executes only `SELECT 1`; it does not create, migrate, or mutate domain
 records. The factories reject other implementations. These probes are not
 automatically registered or scheduled. Their bounded behavior inherits the
 stores' configured SQLite connection/busy timeouts.
+
+
+## PostgreSQL owner coordinator probe
+
+The module also provides `postgres_owner_coordinator_probe` for the concrete
+`PostgresOwnerOperationCoordinator`. It executes read-only `SELECT 1` through
+the coordinator-owned connection pool and returns only a boolean health result.
+The probe factory rejects non-coordinator objects or instances without the
+expected owned pool. It does not expose the pool or perform schema migrations.
+Its connection acquisition is bounded by the finite pool timeout configured
+when the coordinator is constructed. A successful connectivity probe does not
+replace schema-version, audit-integrity, authorization, or operational checks.
