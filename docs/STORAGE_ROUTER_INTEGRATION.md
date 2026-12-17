@@ -16,6 +16,7 @@
 | Domain | Required service | Allowed backend(s) |
 |---|---|---|
 | conversation | conversation_repository | postgres, sqlite |
+| authentication | authentication_service | sqlite |
 | task_lifecycle | task_runtime | sqlite |
 | owner_coordination | owner_coordinator | postgres |
 | personal_memory | owner_memory | encrypted_files |
