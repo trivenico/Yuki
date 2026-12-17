@@ -258,8 +258,11 @@ class SpecialistWorkerTests(unittest.TestCase):
 
         original_renew = self.runtime.renew_lease
         def observed_renew(*args, **kwargs):
+            renewed = original_renew(*args, **kwargs)
+            # Signal only after the durable version increment is committed so
+            # the cancelling thread never races the heartbeat's own write.
             renewal_attempted.set()
-            return original_renew(*args, **kwargs)
+            return renewed
 
         self.runtime.renew_lease = observed_renew
         def slow_handler(_argument):
@@ -271,7 +274,7 @@ class SpecialistWorkerTests(unittest.TestCase):
 
         worker = self.worker(
             {"code-review": slow_handler},
-            lease_seconds=5, heartbeat_interval_seconds=0.05,
+            lease_seconds=5, heartbeat_interval_seconds=1.0,
         )
         thread = Thread(target=lambda: outcome.setdefault("result", worker.run_once()))
         thread.start()
