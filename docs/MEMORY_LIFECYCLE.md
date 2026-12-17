@@ -393,7 +393,7 @@ substitute for PostgreSQL-backed process-restart tests or a durable audit trail.
 The web launcher now composes `PostgresMemoryConsentStore` over the same
 PostgreSQL coordinator database instead of a workspace JSON consent file.
 Consent is stored per owner in `yuki_owner_memory_consent`; missing rows mean
-disabled. The additive table is created by the coordinator's schema bootstrap.
+disabled. The table is installed by coordinator schema version 2. Existing version-1 databases are upgraded additively in the same migration transaction; existing owner state, leases and context gates are retained.
 The adapter validates literal booleans and delegates reads/writes to the
 coordinator.
 
@@ -411,6 +411,5 @@ This removes the cross-store JSON/PostgreSQL split for the configured web
 launcher. It does not yet add a durable audit event for each consent revision,
 central authorization for strict production, database backup/restore
 validation, or provider failover testing. Existing deployments must allow the
-coordinator to create the new table; migration is additive and the coordinator
-schema version remains unchanged. Strict/public production memory remains
+coordinator to create the new table; migration is additive and advances the coordinator schema marker from version 1 to version 2. Strict/public production memory remains
 disabled pending the shared authorization and audit integration.
