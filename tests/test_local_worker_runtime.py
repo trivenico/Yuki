@@ -18,10 +18,9 @@ from automation.local_worker_runtime import (
 def build_local_worker_runtime(workspace, provider=None, **kwargs):
     """Test helper: compose a real governance registry unless one is supplied."""
     if kwargs.get("activation_registry") is None:
-        if provider is None:
-            raise ValueError("test helper requires a provider for registry composition")
+        registry_provider = provider if provider is not None else FakeProvider()
         hosted = build_hosted_specialist_runtime(
-            workspace, SimpleNamespace(provider=provider),
+            workspace, SimpleNamespace(provider=registry_provider),
         )
         kwargs["activation_registry"] = hosted.activation_registry
         kwargs.setdefault("health_store", hosted.health_store)
