@@ -227,7 +227,10 @@ class AgentOrchestrator:
                 # Bind every decision to the exact task contract. Keep user task
                 # text out of audit reasons; the digest provides correlation without
                 # copying potentially sensitive task content into audit storage.
-                if task.requires_approval and not self._permission_gate.request(
+                # Plan metadata may request additional approval, but it can
+                # never waive the execution boundary. Every handler invocation
+                # requires a fresh decision bound to this exact task contract.
+                if not self._permission_gate.request(
                     approval_action,
                     (
                         f"Approve task {task.task_id} for agent {agent.name}; "
