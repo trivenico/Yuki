@@ -157,6 +157,137 @@ class SQLiteCloudConsentStore:
                 raise
 
 
+class PostgresCloudConsentStore:
+    """Strongly consistent multi-worker consent grants backed by PostgreSQL.
+
+    Every consume/revoke is a conditional state transition in PostgreSQL.
+    The database clock is authoritative so worker clock skew cannot extend a
+    grant's lifetime. This adapter requires the optional production-storage
+    dependencies and a shared PostgreSQL service; it is not enabled by default.
+    """
+
+    def __init__(
+        self,
+        database_url: str,
+        *,
+        min_pool_size: int = 1,
+        max_pool_size: int = 10,
+        pool_timeout: float = 10.0,
+    ) -> None:
+        if not isinstance(database_url, str) or not database_url.strip() or len(database_url) > 4096:
+            raise ValueError("database_url_must_be_non_empty_postgresql_connection_text")
+        if type(min_pool_size) is not int or type(max_pool_size) is not int:
+            raise ValueError("pool_sizes_must_be_integers")
+        if not 1 <= min_pool_size <= max_pool_size <= 50:
+            raise ValueError("pool_sizes_out_of_range")
+        if (
+            isinstance(pool_timeout, bool)
+            or not isinstance(pool_timeout, (int, float))
+            or not math.isfinite(pool_timeout)
+            or not 1 <= pool_timeout <= 120
+        ):
+            raise ValueError("pool_timeout_out_of_range")
+        try:
+            from psycopg.rows import dict_row
+            from psycopg_pool import ConnectionPool
+        except ImportError as exc:
+            raise RuntimeError("PostgreSQL consent storage requires the production-storage extra") from exc
+
+        self._pool = ConnectionPool(
+            conninfo=database_url,
+            min_size=min_pool_size,
+            max_size=max_pool_size,
+            timeout=float(pool_timeout),
+            kwargs={"row_factory": dict_row, "autocommit": False},
+            open=True,
+        )
+        try:
+            self._pool.wait(timeout=float(pool_timeout))
+            with self._pool.connection() as conn:
+                with conn.transaction():
+                    conn.execute(
+                        """CREATE TABLE IF NOT EXISTS yuki_cloud_consent_grants (
+                            grant_hash TEXT PRIMARY KEY,
+                            owner_hash TEXT NOT NULL,
+                            task_hash TEXT NOT NULL,
+                            classification TEXT NOT NULL CHECK (classification = 'public'),
+                            prompt_digest TEXT NOT NULL,
+                            destination_digest TEXT NOT NULL,
+                            expires_at TIMESTAMPTZ NOT NULL,
+                            state TEXT NOT NULL CHECK (state IN ('active','consumed','revoked')),
+                            created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+                            consumed_at TIMESTAMPTZ
+                        )"""
+                    )
+                    conn.execute(
+                        """CREATE INDEX IF NOT EXISTS yuki_cloud_consent_owner_idx
+                        ON yuki_cloud_consent_grants(owner_hash, state, expires_at)"""
+                    )
+        except Exception:
+            self._pool.close()
+            raise
+
+    @staticmethod
+    def _binding(owner_id: str, task_id: str, classification: str,
+                 prompt_digest: str, destination_digest: str) -> tuple[str, ...]:
+        return SQLiteCloudConsentStore._binding(
+            owner_id, task_id, classification, prompt_digest,
+            destination_digest,
+        )
+
+    def issue(self, *, owner_id: str, task_id: str, classification: str,
+              prompt_digest: str, destination_digest: str, ttl_seconds: int = 300) -> str:
+        binding = self._binding(owner_id, task_id, classification, prompt_digest, destination_digest)
+        if type(ttl_seconds) is not int or not 1 <= ttl_seconds <= 900:
+            raise ValueError("consent_ttl_out_of_range")
+        token = secrets.token_urlsafe(32)
+        with self._pool.connection() as conn:
+            with conn.transaction():
+                conn.execute(
+                    """INSERT INTO yuki_cloud_consent_grants
+                    (grant_hash, owner_hash, task_hash, classification, prompt_digest,
+                     destination_digest, expires_at, state)
+                    VALUES (%s, %s, %s, %s, %s, %s,
+                        clock_timestamp() + (%s * interval '1 second'), 'active')""",
+                    (self._digest(token), *binding, ttl_seconds),
+                )
+        return token
+
+    def consume(self, *, token: str, owner_id: str, task_id: str,
+                classification: str, prompt_digest: str, destination_digest: str) -> bool:
+        if not isinstance(token, str) or not token or len(token) > 256:
+            return False
+        binding = self._binding(owner_id, task_id, classification, prompt_digest, destination_digest)
+        with self._pool.connection() as conn:
+            with conn.transaction():
+                result = conn.execute(
+                    """UPDATE yuki_cloud_consent_grants
+                    SET state='consumed', consumed_at=clock_timestamp()
+                    WHERE grant_hash=%s AND owner_hash=%s AND task_hash=%s
+                      AND classification=%s AND prompt_digest=%s AND destination_digest=%s
+                      AND state='active' AND expires_at > clock_timestamp()""",
+                    (self._digest(token), *binding),
+                )
+                return result.rowcount == 1
+
+    def revoke(self, *, token: str, owner_id: str) -> bool:
+        SQLiteCloudConsentStore._text(owner_id, "owner_id")
+        if not isinstance(token, str) or not token or len(token) > 256:
+            return False
+        with self._pool.connection() as conn:
+            with conn.transaction():
+                result = conn.execute(
+                    """UPDATE yuki_cloud_consent_grants SET state='revoked'
+                    WHERE grant_hash=%s AND owner_hash=%s AND state='active'
+                      AND expires_at > clock_timestamp()""",
+                    (self._digest(token), self._digest(owner_id)),
+                )
+                return result.rowcount == 1
+
+    def close(self) -> None:
+        self._pool.close()
+
+
 class CloudConsentAuthorizationPolicy:
     """Consume an exact one-shot grant after base policy approval, before audit."""
 
