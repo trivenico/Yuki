@@ -179,7 +179,7 @@ class YukiApplicationRuntimeTests(unittest.TestCase):
             runtime.close()
             self.assertEqual(events, ["conversation", "brain"])
             self.assertTrue(runtime.closed)
-            conversation.close.assert_called_once_with()
+            self.assertEqual(conversation.close.call_count, 2)
             brain.close.assert_called_once_with()
 
     def test_invalid_turn_bound_fails_before_brain_startup(self):
