@@ -250,6 +250,44 @@ class SpecialistWorkerTests(unittest.TestCase):
         events = self.store.list_task_events(task_id)
         self.assertEqual(events[-1].kind, "task.cancelled")
 
+    def test_cancellation_after_heartbeat_tick_returns_cancelled_cleanly(self):
+        task_id = self.create_task()
+        renewal_attempted = Event()
+        release = Event()
+        outcome = {}
+
+        original_renew = self.runtime.renew_lease
+        def observed_renew(*args, **kwargs):
+            renewal_attempted.set()
+            return original_renew(*args, **kwargs)
+
+        self.runtime.renew_lease = observed_renew
+        def slow_handler(_argument):
+            if not renewal_attempted.wait(timeout=3):
+                raise TimeoutError("heartbeat did not run")
+            if not release.wait(timeout=5):
+                raise TimeoutError("test handler timed out")
+            return "provider response after cancellation"
+
+        worker = self.worker(
+            {"code-review": slow_handler},
+            lease_seconds=5, heartbeat_interval_seconds=0.05,
+        )
+        thread = Thread(target=lambda: outcome.setdefault("result", worker.run_once()))
+        thread.start()
+        self.assertTrue(renewal_attempted.wait(timeout=3))
+        running = self.store.get(task_id)
+        cancelled = self.runtime.cancel(
+            actor_id="alice", task_id=task_id, expected_version=running.version,
+        )
+        self.assertEqual(cancelled.state, "cancelled")
+        release.set()
+        thread.join(timeout=5)
+        self.assertFalse(thread.is_alive(), "worker did not exit after cancellation")
+        self.assertEqual(outcome["result"].state, "cancelled")
+        self.assertEqual(self.store.get(task_id).state, "cancelled")
+        self.assertEqual(self.store.list_task_events(task_id)[-1].kind, "task.cancelled")
+
     def test_handler_failure_is_redacted_and_terminal(self):
         task_id = self.create_task()
         result = self.worker({
