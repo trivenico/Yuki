@@ -15,7 +15,7 @@ from pathlib import Path
 from core.sqlite_file_security import prepare_private_sqlite_path
 from core.oauth_erasure_state import (
     assert_owner_not_erasing, begin_owner_erasure, complete_owner_erasure,
-    ensure_owner_erasure_schema, owner_erasure_state,
+    ensure_owner_erasure_schema, owner_erasure_state, request_key,
 )
 import re
 import sqlite3
