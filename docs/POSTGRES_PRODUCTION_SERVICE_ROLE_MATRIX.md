@@ -220,6 +220,17 @@ verify, revoke, chain-scope/expiry restrictions, append-only event behavior,
 and effective column/sequence privileges. These are test grants, not yet
 deployment provisioning.
 
+### SECURITY DEFINER execution boundary
+
+The disposable LOGIN-role tests also query the live PostgreSQL function catalog
+and assert that each service principal cannot execute any SECURITY DEFINER
+function in the public schema. This catches a privilege path that ordinary
+table/column grant inspection would miss: a SECURITY DEFINER routine can expose
+owner privileges even when the caller has no direct table access. If a future
+migration introduces such a routine, it must be explicitly reviewed and
+exposed through a narrowly scoped, separately tested grant rather than
+implicitly inheriting PUBLIC EXECUTE.
+
 ### Grant validation still required
 
 - Test sequence access for each identity-backed event column using the exact
