@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 
 from core.authorization import AuthorizationDecision, AuthorizationRequest, Principal
+from core.authorization_gateway import AuthorizationGateway
 from core.cloud_consent_store import CloudConsentAuthorizationPolicy, SQLiteCloudConsentStore
 
 
@@ -101,6 +102,46 @@ class SQLiteCloudConsentStoreTests(unittest.TestCase):
             risk="high", task_id="summarize", approval_id=token,
             expected_policy_revision="revision-1")
         self.assertFalse(policy.authorize(request).allowed)
+
+
+    def test_audit_failure_denies_and_burns_the_one_shot_grant(self):
+        token = self.issue()
+        class AllowPolicy:
+            def authorize(self, request):
+                return AuthorizationDecision(True, "decision-1", "revision-1", "allowed")
+        policy = CloudConsentAuthorizationPolicy(AllowPolicy(), self.store)
+        request = AuthorizationRequest(
+            Principal("owner-1", "human"), "provider:cloud_generate",
+            "cloud:class:public:provider-sha256:" + self.binding["destination_digest"]
+            + ":prompt-sha256:" + self.binding["prompt_digest"],
+            risk="high", task_id="summarize", approval_id=token,
+            expected_policy_revision="revision-1")
+        failed_gateway = AuthorizationGateway(
+            policy, audit=lambda *_: (_ for _ in ()).throw(RuntimeError("audit unavailable")))
+        with self.assertRaises(PermissionError):
+            failed_gateway.require(request)
+        healthy_gateway = AuthorizationGateway(policy, audit=lambda *_: None)
+        with self.assertRaises(PermissionError):
+            healthy_gateway.require(request)
+
+    def test_base_policy_denial_does_not_consume_grant(self):
+        token = self.issue()
+        class TogglePolicy:
+            allowed = False
+            def authorize(self, request):
+                return AuthorizationDecision(self.allowed, "decision-1", "revision-1",
+                    "allowed" if self.allowed else "denied")
+        base = TogglePolicy()
+        policy = CloudConsentAuthorizationPolicy(base, self.store)
+        request = AuthorizationRequest(
+            Principal("owner-1", "human"), "provider:cloud_generate",
+            "cloud:class:public:provider-sha256:" + self.binding["destination_digest"]
+            + ":prompt-sha256:" + self.binding["prompt_digest"],
+            risk="high", task_id="summarize", approval_id=token,
+            expected_policy_revision="revision-1")
+        self.assertFalse(policy.authorize(request).allowed)
+        base.allowed = True
+        self.assertTrue(policy.authorize(request).allowed)
 
     def test_raw_owner_and_token_are_not_stored(self):
         token = self.issue()
