@@ -170,6 +170,17 @@ def migrate(connection: Any, *, apply: bool = False) -> tuple[str, ...]:
         cursor.close()
 
 
+def _require_verified_tls(dsn: str) -> None:
+    """Reject PostgreSQL migration connections without certificate/hostname checks."""
+    try:
+        from psycopg.conninfo import conninfo_to_dict
+        options = conninfo_to_dict(dsn)
+    except Exception as exc:
+        raise MigrationError("Invalid PostgreSQL migration connection settings") from exc
+    if options.get("sslmode") != "verify-full":
+        raise MigrationError("PostgreSQL migration TLS requires sslmode=verify-full")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Inspect or explicitly apply Yuki PostgreSQL migrations.")
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -194,6 +205,10 @@ def main(argv: list[str] | None = None) -> int:
         dsn = environment_dsn
     if not dsn:
         parser.error("database credential must be supplied by the deployment secret manager")
+    try:
+        _require_verified_tls(dsn)
+    except MigrationError as exc:
+        parser.error(str(exc))
     try:
         import psycopg
     except ImportError:
