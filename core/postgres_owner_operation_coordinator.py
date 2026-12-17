@@ -165,6 +165,15 @@ class PostgresOwnerOperationCoordinator:
                     ON yuki_owner_context_leases(owner_id, generation, expires_at)"""
                 )
 
+                conn.execute(
+                    """CREATE TABLE IF NOT EXISTS yuki_owner_memory_consent (
+                        owner_id TEXT PRIMARY KEY REFERENCES yuki_owner_operation_state(owner_id),
+                        context_enabled BOOLEAN NOT NULL,
+                        revision BIGINT NOT NULL DEFAULT 1 CHECK (revision > 0),
+                        updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+                    )"""
+                )
+
     @staticmethod
     def _validate_owner(owner_id: str) -> str:
         if (
@@ -642,6 +651,77 @@ class PostgresOwnerOperationCoordinator:
                 ).fetchone()["active_count"]
                 if active:
                     raise OwnerOperationError("owner_context_operations_still_active")
+                conn.execute(
+                    """UPDATE yuki_owner_context_gate SET status = 'open',
+                    updated_at = clock_timestamp() WHERE owner_id = %s""", (owner_id,)
+                )
+
+
+    def memory_context_enabled(self, owner_id: str) -> bool:
+        """Read durable owner consent; absent rows are disabled by default."""
+        owner_id = self._validate_owner(owner_id)
+        with self._pool.connection() as conn:
+            with conn.transaction():
+                row = conn.execute(
+                    "SELECT context_enabled FROM yuki_owner_memory_consent WHERE owner_id = %s",
+                    (owner_id,),
+                ).fetchone()
+                return False if row is None else row["context_enabled"]
+
+    def set_memory_context_enabled(self, owner_id: str, enabled: bool) -> None:
+        """Administrative/store write; service transitions should use atomic commit."""
+        owner_id = self._validate_owner(owner_id)
+        if type(enabled) is not bool:
+            raise ValueError("memory_context_consent_must_be_boolean")
+        with self._pool.connection() as conn:
+            with conn.transaction():
+                self._ensure_owner_row(conn, owner_id)
+                conn.execute(
+                    """INSERT INTO yuki_owner_memory_consent
+                    (owner_id, context_enabled, revision)
+                    VALUES (%s, %s, 1)
+                    ON CONFLICT(owner_id) DO UPDATE SET
+                      context_enabled = EXCLUDED.context_enabled,
+                      revision = yuki_owner_memory_consent.revision + 1,
+                      updated_at = clock_timestamp()""",
+                    (owner_id, enabled),
+                )
+
+    def commit_memory_context_transition(self, drain: dict, enabled: bool) -> None:
+        """Persist consent and reopen the matching drained gate atomically."""
+        if type(enabled) is not bool:
+            raise ValueError("memory_context_consent_must_be_boolean")
+        if not isinstance(drain, dict) or drain.get("status") != "draining":
+            raise ValueError("a context drain token is required")
+        owner_id = self._validate_owner(drain.get("owner_id"))
+        generation = drain.get("generation")
+        if not isinstance(generation, int) or isinstance(generation, bool):
+            raise ValueError("invalid context drain generation")
+        with self._pool.connection() as conn:
+            with conn.transaction():
+                gate = conn.execute(
+                    """SELECT generation, status FROM yuki_owner_context_gate
+                    WHERE owner_id = %s FOR UPDATE""", (owner_id,)
+                ).fetchone()
+                if gate is None or gate["generation"] != generation or gate["status"] != "draining":
+                    raise StaleOwnerLease("owner_context_drain_stale")
+                active = conn.execute(
+                    """SELECT COUNT(*) AS active_count FROM yuki_owner_context_leases
+                    WHERE owner_id = %s AND generation < %s
+                      AND expires_at > clock_timestamp()""", (owner_id, generation)
+                ).fetchone()["active_count"]
+                if active:
+                    raise OwnerOperationError("owner_context_operations_still_active")
+                conn.execute(
+                    """INSERT INTO yuki_owner_memory_consent
+                    (owner_id, context_enabled, revision)
+                    VALUES (%s, %s, 1)
+                    ON CONFLICT(owner_id) DO UPDATE SET
+                      context_enabled = EXCLUDED.context_enabled,
+                      revision = yuki_owner_memory_consent.revision + 1,
+                      updated_at = clock_timestamp()""",
+                    (owner_id, enabled),
+                )
                 conn.execute(
                     """UPDATE yuki_owner_context_gate SET status = 'open',
                     updated_at = clock_timestamp() WHERE owner_id = %s""", (owner_id,)
