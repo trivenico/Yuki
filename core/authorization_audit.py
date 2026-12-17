@@ -274,6 +274,13 @@ class AuthorizationAuditCheckpointPublisher:
                 raise RuntimeError("authorization_audit_anchor_head_mismatch")
         self.anchor.publish(current)
         published = self.anchor.latest()
-        if published != current:
+        # Independent services may assign their own publication timestamp.
+        # The authoritative checkpoint identity is the monotonic event ID/hash;
+        # dataclass equality would incorrectly reject a durable matching head.
+        if (
+            not isinstance(published, AuthorizationAuditCheckpoint)
+            or published.event_id != current.event_id
+            or not hmac.compare_digest(published.event_hash, current.event_hash)
+        ):
             raise RuntimeError("authorization_audit_anchor_publication_unconfirmed")
         return current
