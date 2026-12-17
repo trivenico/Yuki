@@ -128,6 +128,13 @@ class AccountErasureWorkerTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "erasure_stage_result_invalid"):
             self.worker.run_once(owner_id="owner-1", request_id="request-1")
 
+    def test_stage_method_map_covers_the_canonical_inventory(self):
+        from core.account_erasure_worker import _STAGE_METHODS
+
+        self.assertEqual(set(_STAGE_METHODS), set(ERASURE_STAGES))
+        for method_name in _STAGE_METHODS.values():
+            with self.subTest(method=method_name):
+                self.assertTrue(callable(getattr(AccountErasureCoordinator, method_name, None)))
     def test_requires_trusted_coordinator_type(self):
         with self.assertRaisesRegex(TypeError, "trusted_account_erasure_coordinator_required"):
             AccountErasureWorker(object())
