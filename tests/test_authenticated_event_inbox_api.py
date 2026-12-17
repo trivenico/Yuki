@@ -54,6 +54,17 @@ class AuthenticatedEventInboxAPITests(unittest.TestCase):
         response = next(item for item in sent if item["type"] == "http.response.body")
         return start["status"], json.loads(response["body"] or b"{}")
 
+    def test_authentication_backend_failure_returns_unavailable_without_leaking_details(self):
+        class BrokenAuth:
+            def resolve_session(self, _token):
+                raise RuntimeError("database password or connection detail")
+
+        self.api.auth = BrokenAuth()
+        status, response = self.request("GET", "/v1/events", "owner-one")
+        self.assertEqual(status, 503)
+        self.assertEqual(response, {"error": "authentication_unavailable"})
+        self.assertNotIn("database", json.dumps(response))
+
     def test_event_ingestion_is_owner_scoped_and_uses_server_owned_definition(self):
         status, response = self.request("POST", "/v1/events", "owner-one", {
             "event_type": "task.created", "idempotency_key": "task-1",
