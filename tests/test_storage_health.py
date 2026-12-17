@@ -219,30 +219,59 @@ def test_health_snapshot_tracks_check_and_withdrawal():
     assert withdrawn[0].reason == "withdrawn"
 
 
-def test_production_composition_monitors_the_actual_sqlite_conversation_store(tmp_path):
+def test_production_composition_monitors_actual_conversation_and_auth_stores(tmp_path):
+    from core.auth import BuiltInAuthService
     from core.conversation_store import ConversationStore
     from core.storage_health_composition import build_conversation_storage_health_supervisor
 
     store = ConversationStore(tmp_path / "conversation.sqlite3")
-    supervisor = build_conversation_storage_health_supervisor(store, interval_seconds=30)
+    auth = BuiltInAuthService(str(tmp_path / "auth.sqlite3"))
+    supervisor = build_conversation_storage_health_supervisor(store, auth, interval_seconds=30)
     assert supervisor.snapshot() == ()
     results = supervisor.start()
-    assert len(results) == 1
-    assert results[0].route_id == "conversation-primary-health"
-    assert results[0].healthy is True
-    registration = supervisor._controller._registry._registrations[
-        "conversation-primary-health"
-    ]
-    assert registration.repository is store
-    assert registration.backend == "sqlite"
-    assert registration.locality is DataLocality.LOCAL
-    assert registration.approved is False
-    assert registration.capabilities == frozenset({StorageOperation.READ})
+    assert len(results) == 2
+    assert {item.route_id for item in results} == {
+        "conversation-primary-health", "authentication-primary-health",
+    }
+    assert all(item.healthy is True for item in results)
+    registrations = supervisor._controller._registry._registrations
+    conversation = registrations["conversation-primary-health"]
+    assert conversation.repository is store
+    assert conversation.backend == "sqlite"
+    assert conversation.locality is DataLocality.LOCAL
+    assert conversation.approved is False
+    assert conversation.capabilities == frozenset({StorageOperation.READ})
+    authentication = registrations["authentication-primary-health"]
+    assert authentication.repository is auth
+    assert authentication.domain is StorageDomain.AUTHENTICATION
+    assert authentication.approved is False
+    assert authentication.capabilities == frozenset({StorageOperation.READ})
     assert supervisor.stop(timeout_seconds=2) is True
 
 
-def test_production_composition_rejects_unknown_conversation_store():
+def test_auth_service_probe_executes_read_only_select_one(tmp_path):
+    from core.auth import BuiltInAuthService
+    from core.storage_health import sqlite_auth_service_probe
+
+    auth = BuiltInAuthService(str(tmp_path / "auth.sqlite3"))
+    assert sqlite_auth_service_probe(auth)() is True
+
+
+def test_auth_service_probe_rejects_unknown_service():
+    from core.storage_health import sqlite_auth_service_probe
+
+    with pytest.raises(TypeError, match="builtin_auth_service"):
+        sqlite_auth_service_probe(object())
+
+
+def test_production_composition_rejects_unknown_dependencies(tmp_path):
+    from core.auth import BuiltInAuthService
     from core.storage_health_composition import build_conversation_storage_health_supervisor
 
+    auth = BuiltInAuthService(str(tmp_path / "auth.sqlite3"))
     with pytest.raises(TypeError, match="unsupported_conversation_store"):
-        build_conversation_storage_health_supervisor(object())
+        build_conversation_storage_health_supervisor(object(), auth)
+    from core.conversation_store import ConversationStore
+    store = ConversationStore(tmp_path / "conversation.sqlite3")
+    with pytest.raises(TypeError, match="unsupported_auth_service"):
+        build_conversation_storage_health_supervisor(store, object())
