@@ -172,6 +172,55 @@ class OwnerMemoryContextTests(unittest.TestCase):
             entries = store.context_entries(query="quantum entanglement", limit=10)
             self.assertEqual(entries, [])
 
+    def test_semantic_reranking_is_opt_in_and_cannot_add_candidates(self):
+        class Embedder:
+            local_only = True
+            network_access = False
+            def embed(self, text):
+                return {
+                    "Python": [1.0, 0.0],
+                    "Python notes": [0.8, 0.2],
+                    "Python staging notes": [1.0, 0.0],
+                }[text]
+
+        with tempfile.TemporaryDirectory() as directory:
+            store = MemoryStore(Path(directory) / "memory.json")
+            first = store.add("Python notes")
+            second = store.add("Python staging notes")
+            store.add("Unrelated astronomy note")
+            adapter = MemoryContextAdapter(store, enabled=True, semantic_embedder=Embedder())
+            ranked = adapter.context_entries(query="Python", limit=2)
+            self.assertEqual({item["id"] for item in ranked}, {first["id"], second["id"]})
+
+    def test_semantic_provider_failure_falls_back_to_lexical_results(self):
+        class BrokenEmbedder:
+            local_only = True
+            network_access = False
+            def embed(self, text):
+                raise RuntimeError("local model unavailable")
+
+        with tempfile.TemporaryDirectory() as directory:
+            store = MemoryStore(Path(directory) / "memory.json")
+            saved = store.add("Python deployment notes")
+            adapter = MemoryContextAdapter(store, enabled=True, semantic_embedder=BrokenEmbedder())
+            self.assertEqual(adapter.context_entries(query="Python deployment", limit=5)[0]["id"], saved["id"])
+
+    def test_factory_does_not_resolve_semantic_provider_without_consent(self):
+        calls = []
+        class Embedder:
+            local_only = True
+            network_access = False
+            def embed(self, text):
+                return [1.0]
+        with tempfile.TemporaryDirectory() as directory:
+            factory = OwnerMemoryContextFactory(
+                Path(directory), consent_for_owner=lambda _: False,
+                semantic_embedder_for_owner=lambda owner: calls.append(owner) or Embedder(),
+            )
+            adapter = factory("owner")
+            self.assertIsNone(adapter.semantic_embedder)
+            self.assertEqual(calls, [])
+
 
 if __name__ == "__main__":
     unittest.main()
