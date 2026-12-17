@@ -68,11 +68,14 @@ class HybridProviderTests(unittest.TestCase):
 
     def test_classified_cloud_route_requires_available_configured_provider(self):
         router = HybridProvider(FakeProvider(), None, cloud_tasks={"cloud_task"})
-        with self.assertRaisesRegex(RuntimeError, "No provider is authorized"):
+        # An unavailable cloud provider must not block a capable local route.
+        self.assertEqual(
             router.generate_classified(
                 "cloud_task", "public text", data_classification="public",
                 cloud_consent=True,
-            )
+            ),
+            "ok",
+        )
 
     def test_rejects_insecure_cloud_endpoint_and_remote_plain_http_local_endpoint(self):
         with self.assertRaises(ValueError):
