@@ -118,6 +118,42 @@ class OwnerMemoryOperationFenceTests(unittest.TestCase):
             self.assertIn(("context_acquire", "owner-1"), coordinator.events)
             self.assertIn(("context_release", "ctx-1"), coordinator.events)
 
+    def test_context_use_scope_rejects_invalid_ttl_values_before_acquiring(self):
+        invalid_ttls = (True, False, 0, -1, 3601, float("nan"), float("inf"), "2")
+        with tempfile.TemporaryDirectory() as directory:
+            consent = MemoryConsentStore(Path(directory) / "consent.json")
+            coordinator = FakeCoordinator()
+            service = OwnerMemoryService(
+                Path(directory) / "owners", consent,
+                operation_coordinator=coordinator,
+            )
+            for ttl in invalid_ttls:
+                with self.subTest(ttl=ttl):
+                    with self.assertRaises(ValueError):
+                        with service.context_use_scope(
+                            "owner-1", ttl_seconds=ttl, renew_interval_seconds=0.1
+                        ):
+                            self.fail("invalid lease TTL must not enter the scope")
+            self.assertFalse(any(event[0] == "context_acquire" for event in coordinator.events))
+
+    def test_context_use_scope_rejects_invalid_renewal_intervals_before_acquiring(self):
+        invalid_intervals = (True, False, 0, -0.1, 180, float("nan"), float("inf"), "1")
+        with tempfile.TemporaryDirectory() as directory:
+            consent = MemoryConsentStore(Path(directory) / "consent.json")
+            coordinator = FakeCoordinator()
+            service = OwnerMemoryService(
+                Path(directory) / "owners", consent,
+                operation_coordinator=coordinator,
+            )
+            for interval in invalid_intervals:
+                with self.subTest(interval=interval):
+                    with self.assertRaises(ValueError):
+                        with service.context_use_scope(
+                            "owner-1", ttl_seconds=180, renew_interval_seconds=interval
+                        ):
+                            self.fail("invalid renewal interval must not enter the scope")
+            self.assertFalse(any(event[0] == "context_acquire" for event in coordinator.events))
+
     def test_context_scope_renews_and_signals_lease_loss(self):
         class LosingCoordinator(FakeCoordinator):
             def renew_context_use(self, lease, *, ttl_seconds):
