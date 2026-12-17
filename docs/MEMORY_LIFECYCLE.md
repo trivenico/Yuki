@@ -235,3 +235,28 @@ silently reopen admission. Tests still required include independent
 processes/connections, competing admission versus erasure, worker crash,
 lease expiry/renewal, drain timeout, stale-generation side effects,
 consent-withdrawal/context races, and retry after partial erasure.
+
+
+### Reversible model-context admission gate
+
+The PostgreSQL owner coordinator now has a separate reversible context gate
+and context-use lease table. Context admission is distinct from general owner
+CRUD admission and from terminal account-erasure fencing. A withdrawal flow
+must stop new context leases, allow already-admitted requests to renew while
+the gate is draining, wait for those leases to release or expire, persist
+consent=false, and only then reopen the gate. If consent persistence or the
+drain fails, the gate remains closed. Explicit owner memory list/correct/delete
+operations can continue through the independent owner-operation admission
+path while context use is drained.
+
+The gate is a coordination primitive, not yet a production consent workflow.
+The consent store is not transactionally coupled to PostgreSQL, so callers
+must preserve the fail-closed ordering above and recover a stranded draining
+gate only after verifying the persisted consent state. A context lease must
+remain alive for the entire downstream model use, including streaming and
+cancellation cleanup; merely leasing the snapshot read is insufficient.
+Lease expiry alone is not proof that a partitioned worker stopped using
+materialized context. Production integration still requires bounded request
+lifetimes, reliable renewal, cancellation on renewal failure, authorization
+and durable audit at the API boundary, and multi-process race tests. No
+strict production memory path is enabled by this primitive.
