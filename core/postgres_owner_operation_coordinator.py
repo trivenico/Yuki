@@ -54,7 +54,7 @@ class PostgresOwnerOperationCoordinator:
     inside an explicit PostgreSQL transaction and serializes on the owner row.
     """
 
-    SCHEMA_VERSION = 1
+    SCHEMA_VERSION = 2
 
     def __init__(
         self,
@@ -117,7 +117,24 @@ class PostgresOwnerOperationCoordinator:
                 row = conn.execute(
                     "SELECT version FROM yuki_owner_coordinator_schema WHERE singleton = TRUE FOR UPDATE"
                 ).fetchone()
-                if row is None or row["version"] != self.SCHEMA_VERSION:
+                if row is None:
+                    raise OwnerOperationError("owner_coordinator_schema_version_missing")
+                if row["version"] == 1 and self.SCHEMA_VERSION == 2:
+                    # Explicit additive upgrade for databases initialized by
+                    # coordinator schema v1. Existing lease/gate data is kept.
+                    conn.execute(
+                        """CREATE TABLE IF NOT EXISTS yuki_owner_memory_consent (
+                            owner_id TEXT PRIMARY KEY REFERENCES yuki_owner_operation_state(owner_id),
+                            context_enabled BOOLEAN NOT NULL,
+                            revision BIGINT NOT NULL DEFAULT 1 CHECK (revision > 0),
+                            updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+                        )"""
+                    )
+                    conn.execute(
+                        "UPDATE yuki_owner_coordinator_schema SET version = %s WHERE singleton = TRUE",
+                        (self.SCHEMA_VERSION,),
+                    )
+                elif row["version"] != self.SCHEMA_VERSION:
                     raise OwnerOperationError("owner_coordinator_schema_version_mismatch")
 
                 conn.execute(
