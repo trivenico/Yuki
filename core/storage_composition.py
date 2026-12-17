@@ -194,3 +194,46 @@ def register_knowledge_storage(
     )
     registry.register(registration)
     return registration
+
+
+from automation.agent_coordinator import SpecialistAgentCoordinator
+
+
+def register_specialist_control_storage(
+    registry: StorageRegistry,
+    coordinator: SpecialistAgentCoordinator,
+    *,
+    route_id: str = "specialist-control",
+    approved: bool = False,
+    healthy: bool = False,
+) -> StorageRegistration:
+    """Register the trusted specialist coordinator facade, not its SQLite DB.
+
+    The coordinator retains its own authorization gateway/callback, delegation
+    checks, task-runtime boundaries and persistence lifecycle. This route does
+    not start workers or grant model/tool execution permissions.
+    """
+    if not isinstance(registry, StorageRegistry):
+        raise TypeError("registry must be a StorageRegistry")
+    if not isinstance(coordinator, SpecialistAgentCoordinator):
+        raise TypeError("coordinator must be a SpecialistAgentCoordinator")
+    if not isinstance(route_id, str) or not route_id.strip() or route_id != route_id.strip() or len(route_id) > 128:
+        raise ValueError("invalid_storage_route_id")
+    if type(approved) is not bool or type(healthy) is not bool:
+        raise ValueError("storage_approval_and_health_must_be_boolean")
+
+    registration = StorageRegistration(
+        route_id=route_id,
+        domain=StorageDomain.SPECIALIST_CONTROL,
+        service="specialist_control_plane",
+        backend="sqlite",
+        locality=DataLocality.LOCAL,
+        repository=coordinator,
+        capabilities=frozenset({
+            StorageOperation.READ, StorageOperation.WRITE, StorageOperation.COORDINATE,
+        }),
+        approved=approved,
+        healthy=healthy,
+    )
+    registry.register(registration)
+    return registration
