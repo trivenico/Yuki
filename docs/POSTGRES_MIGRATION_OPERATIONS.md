@@ -13,6 +13,8 @@ yuki-db-migrate --apply
 
 The command requires an explicit mode. Planning acquires the same PostgreSQL advisory lock as apply, validates the migration history and reports pending files without creating the ledger or applying SQL. Apply is intended for one controlled release/deployment job, using a dedicated migration database role. Do not place the DSN in command-line arguments, systemd unit files, notebooks, CI logs, or source control.
 
+Production migration connections must set `sslmode=verify-full`; the runner rejects libpq defaults and weaker modes before opening a connection. Provision the database CA bundle through the host's managed trust store and verify that the DNS name in the DSN matches the PostgreSQL server certificate. Rotate the CA/certificate and the systemd `LoadCredential` source independently, then repeat `--plan` before an approved apply. The CI-only integration service may use a local test connection through the direct migration API; do not copy its transport configuration into production.
+
 ## Safety properties
 
 - The checked-in manifest contains the ordered security migrations 0001–0015 under `migrations/security/`; SQL is packaged into the wheel.
