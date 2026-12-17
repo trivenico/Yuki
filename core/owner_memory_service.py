@@ -386,10 +386,16 @@ class OwnerMemoryService:
         coordinator = self.operation_coordinator
         if coordinator is None or not callable(getattr(coordinator, "acquire_context_use", None)):
             raise RuntimeError("owner_context_coordinator_unavailable")
+        if (isinstance(ttl_seconds, bool)
+                or not isinstance(ttl_seconds, (int, float))
+                or not math.isfinite(ttl_seconds)
+                or not 1 <= ttl_seconds <= 3600):
+            raise ValueError("ttl_seconds must be finite and between 1 and 3600 seconds")
         if (isinstance(renew_interval_seconds, bool)
                 or not isinstance(renew_interval_seconds, (int, float))
+                or not math.isfinite(renew_interval_seconds)
                 or not 0.01 <= renew_interval_seconds < ttl_seconds):
-            raise ValueError("renew_interval_seconds must be positive and less than the lease TTL")
+            raise ValueError("renew_interval_seconds must be finite, positive and less than the lease TTL")
         lease = coordinator.acquire_context_use(owner, ttl_seconds=ttl_seconds)
         stop = threading.Event()
         lost = threading.Event()
