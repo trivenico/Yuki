@@ -33,14 +33,19 @@ def build_conversation_storage_health_supervisor(
         backend = "sqlite"
         locality = DataLocality.LOCAL
         probe = sqlite_conversation_store_probe(store)
-    else:
-        # Keep psycopg optional for SQLite-only installations.
+    elif (
+        type(store).__module__ == "core.postgres_conversation_store"
+        and type(store).__name__ == "PostgresConversationStore"
+    ):
+        # Import only when the configured concrete backend is PostgreSQL.
         from core.postgres_conversation_store import PostgresConversationStore
         if type(store) is not PostgresConversationStore:
             raise TypeError("unsupported_conversation_store_for_health_monitor")
         backend = "postgres"
         locality = DataLocality.CLOUD
         probe = postgres_conversation_store_probe(store)
+    else:
+        raise TypeError("unsupported_conversation_store_for_health_monitor")
     else:
         raise TypeError("unsupported_conversation_store_for_health_monitor")
 
