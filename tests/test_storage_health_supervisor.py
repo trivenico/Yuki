@@ -1,6 +1,6 @@
-import time
 
 import pytest
+from unittest.mock import patch
 
 from core.storage_health import StorageHealthController
 from core.storage_health_supervisor import StorageHealthSupervisor
@@ -70,3 +70,35 @@ def test_supervisor_refuses_restart_after_stop():
     assert supervisor.stop(timeout_seconds=2)
     with pytest.raises(RuntimeError, match="cannot_be_restarted"):
         supervisor.start()
+
+
+def test_supervisor_withdraws_routes_if_monitor_thread_cannot_start():
+    controller, router, request = _controller_and_route()
+    supervisor = StorageHealthSupervisor(controller, {"conversation": lambda: True})
+    with patch("core.storage_health_supervisor.Thread.start", side_effect=RuntimeError("thread unavailable")):
+        with pytest.raises(RuntimeError, match="thread unavailable"):
+            supervisor.start()
+    with pytest.raises(StorageRouteUnavailable, match="not_healthy"):
+        router.route(request)
+    assert supervisor.stop() is True
+
+
+def test_supervisor_periodically_rechecks_registered_routes():
+    from threading import Event
+
+    controller, router, request = _controller_and_route()
+    second_probe = Event()
+    calls = []
+
+    def probe():
+        calls.append(True)
+        if len(calls) >= 2:
+            second_probe.set()
+        return True
+
+    supervisor = StorageHealthSupervisor(controller, {"conversation": probe}, interval_seconds=1)
+    supervisor.start()
+    assert second_probe.wait(3)
+    assert len(calls) >= 2
+    assert router.route(request).route_id == "conversation"
+    assert supervisor.stop(timeout_seconds=2) is True
