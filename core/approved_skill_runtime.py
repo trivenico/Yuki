@@ -207,6 +207,23 @@ class ApprovedSkillRuntime:
         # private ephemeral approval after consuming the public authorization so
         # high-risk execution remains guarded without making low-risk approvals
         # reusable.
+        # Recheck persistent approval after consuming the one-shot grant. This
+        # closes the avoidable window where a revocation racing with approval
+        # consumption could otherwise dispatch once more.
+        try:
+            still_approved = self.approval_store.is_approved(candidate)
+        except Exception:
+            still_approved = False
+        if not still_approved:
+            if self.audit is not None:
+                try:
+                    self.audit("skill:invoke", "approval_revoked")
+                except Exception:
+                    pass
+            return SkillInvocationResult(
+                False, "Skill approval was revoked before dispatch.",
+                skill_name, "approval_revoked",
+            )
         dispatch_approvals = OneShotSkillApprovals()
         dispatch_approvals.approve(skill_name, argument)
         return invoke_registered_skill(
