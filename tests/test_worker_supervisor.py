@@ -106,6 +106,26 @@ class WorkerSupervisorTests(unittest.TestCase):
                          "task.interrupted")
 
 
+
+    def test_pre_requested_shutdown_does_not_recover_or_mutate_tasks(self):
+        task_id = self.create_task("shutdown-before-cycle")
+        claimed = self.store.claim_next(worker_id="crashed-worker", lease_seconds=60)
+        self.assertEqual(claimed.run_id, task_id)
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE workflow_runs SET lease_expires_at='2000-01-01T00:00:00+00:00' WHERE run_id=?",
+                (task_id,),
+            )
+        stop = Event()
+        stop.set()
+
+        report = WorkerSupervisor(self.runtime, self.worker).run_cycle(stop_event=stop)
+
+        self.assertEqual(report.recovered_task_ids, ())
+        self.assertEqual(report.processed_count, 0)
+        self.assertEqual(self.store.get(task_id).state, "running")
+        self.assertEqual(self.store.get(task_id).lease_owner, "crashed-worker")
+
     def test_shutdown_stops_new_claims_inside_a_running_cycle(self):
         first = self.create_task("shutdown-first")
         second = self.create_task("shutdown-second")
