@@ -25,6 +25,17 @@ from core.workload_key_registry_factory import (
 )
 
 
+def _require_verified_postgres_tls(database_url: str) -> None:
+    """Require CA and hostname verification for every production security pool."""
+    try:
+        from psycopg.conninfo import conninfo_to_dict
+        options = conninfo_to_dict(database_url)
+    except Exception as exc:
+        raise ValueError("production_security_database_url_invalid") from exc
+    if options.get("sslmode") != "verify-full":
+        raise ValueError("production_security_database_tls_requires_verify_full")
+
+
 @dataclass
 class ProductionSecurityRuntime:
     """Owned security dependencies with deterministic reverse-order shutdown."""
@@ -127,6 +138,7 @@ def create_production_security_runtime(
     database_url = config.get("database_url")
     if not isinstance(database_url, str) or not database_url.strip():
         raise ValueError("production_security_database_url_required")
+    _require_verified_postgres_tls(database_url)
     for callback, label in (
         (authorize_admin, "trusted_workload_key_admin_authorizer_required"),
         (authorize_operator, "trusted_security_operator_authorizer_required"),
