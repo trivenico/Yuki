@@ -328,9 +328,11 @@ class ErasureArtifactRegistryTests(unittest.TestCase):
                 destination_id="oci-backup", category="backup",
                 artifact_locator="object://private/owner-a/late-snapshot",
             )
-        self.assertTrue(self.registry.summary(
+        final_summary = self.registry.summary(
             owner_id="owner-a", request_id="erase-a", categories={"backup"},
-        )["verified"])
+        )
+        self.assertTrue(final_summary["verified"])
+        self.assertEqual(final_summary["sealed_categories"], ["backup"])
 
     def test_writes_require_matching_owner_fence(self):
         self.fence.allowed.clear()
