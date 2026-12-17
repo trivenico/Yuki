@@ -231,7 +231,7 @@ broadens the executable role inventory; it does not imply that the PostgreSQL
 
 The disposable LOGIN-role tests also query the live PostgreSQL function catalog
 and assert that each service principal cannot execute any SECURITY DEFINER
-function in the public schema. This catches a privilege path that ordinary
+function in a non-system schema. This catches a privilege path that ordinary
 table/column grant inspection would miss: a SECURITY DEFINER routine can expose
 owner privileges even when the caller has no direct table access. If a future
 migration introduces such a routine, it must be explicitly reviewed and
