@@ -413,3 +413,31 @@ central authorization for strict production, database backup/restore
 validation, or provider failover testing. Existing deployments must allow the
 coordinator to create the new table; migration is additive and advances the coordinator schema marker from version 1 to version 2. Strict/public production memory remains
 disabled pending the shared authorization and audit integration.
+
+
+## PostgreSQL owner audit chain — initial integration
+
+The PostgreSQL owner-operation coordinator now creates an owner-scoped
+append-only event table with a monotonically increasing per-owner sequence,
+unique event IDs, payload digests, previous-event hashes, and event hashes.
+The owner state row is the serialization point for appends, so concurrent
+writers for one owner cannot allocate the same sequence. Different owners
+have independent chains.
+
+The public append method accepts a digest rather than raw event payloads.
+Callers must hash canonical, minimized metadata and must never place prompts,
+memory text, credentials, session tokens, or other secrets in audit fields.
+The initial integration records memory-consent transitions in the same
+PostgreSQL transaction as the consent revision and context-gate reopen.
+If audit insertion fails, the consent change and gate reopen roll back too.
+
+The `verify_owner_audit_chain` method checks contiguous sequence numbers,
+previous-hash links, and event hashes. The chain is tamper-evident against
+accidental or partial modification, not tamper-proof against a database
+administrator able to rewrite the entire chain. No external hash anchoring,
+retention/deletion policy, key separation, SIEM export, or account-erasure
+integration is implemented yet. Do not claim this is a complete compliance
+audit system or use it to retain personal data after an erasure request.
+Strict production memory remains disabled until shared authorization,
+complete audit coverage, retention controls, and operational validation are
+in place.
