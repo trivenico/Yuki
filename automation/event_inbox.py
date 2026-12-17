@@ -267,7 +267,7 @@ class EventInboxStore:
                 """, (limit,)).fetchall()
             else:
                 db.execute("""
-                    UPDATE event_inbox SET state='pending',claimed_by=NULL,lease_expires_at=NULL,
+                    UPDATE event_inbox SET state='pending',claimed_by=NULL,claim_token=NULL,lease_expires_at=NULL,
                         updated_at=?
                     WHERE state='claimed' AND lease_expires_at < ? AND owner_hash=?
                 """, (now, now, owner_hash))
