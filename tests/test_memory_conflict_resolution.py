@@ -127,3 +127,12 @@ def test_rejects_duplicate_claim_ids_in_expected_pair(conflict):
             reason="reviewed", owner_confirmed=True,
             expected_claim_ids=("claim-a", "claim-a"),
         )
+
+
+def test_rejects_explicitly_empty_timestamp(conflict):
+    with pytest.raises(MemoryConflictResolutionError, match="resolved_at"):
+        build_resolution_record(
+            conflict, owner_id="owner", decision="defer",
+            reason="reviewed", owner_confirmed=True,
+            expected_claim_ids=("claim-a", "claim-b"), resolved_at="",
+        )
