@@ -200,8 +200,11 @@ class PostgresCloudConsentStore:
         max_pool_size: int = 10,
         pool_timeout: float = 10.0,
         require_tls: bool = True,
+        initialize_schema: bool = False,
     ) -> None:
         database_url = self._validate_database_url(database_url, require_tls=require_tls)
+        if type(initialize_schema) is not bool:
+            raise ValueError("initialize_schema_must_be_boolean")
         if type(min_pool_size) is not int or type(max_pool_size) is not int:
             raise ValueError("pool_sizes_must_be_integers")
         if not 1 <= min_pool_size <= max_pool_size <= 50:
@@ -229,29 +232,34 @@ class PostgresCloudConsentStore:
         )
         try:
             self._pool.wait(timeout=float(pool_timeout))
-            with self._pool.connection() as conn:
-                with conn.transaction():
-                    conn.execute(
-                        """CREATE TABLE IF NOT EXISTS yuki_cloud_consent_grants (
-                            grant_hash TEXT PRIMARY KEY,
-                            owner_hash TEXT NOT NULL,
-                            task_hash TEXT NOT NULL,
-                            classification TEXT NOT NULL CHECK (classification = 'public'),
-                            prompt_digest TEXT NOT NULL,
-                            destination_digest TEXT NOT NULL,
-                            expires_at TIMESTAMPTZ NOT NULL,
-                            state TEXT NOT NULL CHECK (state IN ('active','consumed','revoked')),
-                            created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
-                            consumed_at TIMESTAMPTZ
-                        )"""
-                    )
-                    conn.execute(
-                        """CREATE INDEX IF NOT EXISTS yuki_cloud_consent_owner_idx
-                        ON yuki_cloud_consent_grants(owner_hash, state, expires_at)"""
-                    )
+            if initialize_schema:
+                self.initialize_schema()
         except Exception:
             self._pool.close()
             raise
+
+    def initialize_schema(self) -> None:
+        """Apply the idempotent bootstrap DDL; use migrations for production."""
+        with self._pool.connection() as conn:
+            with conn.transaction():
+                conn.execute(
+                    """CREATE TABLE IF NOT EXISTS yuki_cloud_consent_grants (
+                        grant_hash TEXT PRIMARY KEY,
+                        owner_hash TEXT NOT NULL,
+                        task_hash TEXT NOT NULL,
+                        classification TEXT NOT NULL CHECK (classification = 'public'),
+                        prompt_digest TEXT NOT NULL,
+                        destination_digest TEXT NOT NULL,
+                        expires_at TIMESTAMPTZ NOT NULL,
+                        state TEXT NOT NULL CHECK (state IN ('active','consumed','revoked')),
+                        created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+                        consumed_at TIMESTAMPTZ
+                    )"""
+                )
+                conn.execute(
+                    """CREATE INDEX IF NOT EXISTS yuki_cloud_consent_owner_idx
+                    ON yuki_cloud_consent_grants(owner_hash, state, expires_at)"""
+                )
 
     @staticmethod
     def _digest(value: str) -> str:
