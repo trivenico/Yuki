@@ -15,6 +15,16 @@ class MigrationManifestTests(unittest.TestCase):
             self.assertEqual(item.checksum, hashlib.sha256(item.sql.encode()).hexdigest())
             self.assertTrue(item.sql.strip())
 
+    def test_operations_guide_matches_manifest_range(self) -> None:
+        from pathlib import Path
+
+        guide = (
+            Path(__file__).resolve().parents[1]
+            / "docs/POSTGRES_MIGRATION_OPERATIONS.md"
+        ).read_text(encoding="utf-8")
+        self.assertIn("0001–0016", guide)
+        self.assertNotIn("0001–0015", guide)
+
     def test_manifest_rejects_unregistered_sql_files(self) -> None:
         registered = migrations.MIGRATION_FILES
         with patch.object(migrations, "MIGRATION_FILES", registered[:-1]):
@@ -40,6 +50,82 @@ class MigrationManifestTests(unittest.TestCase):
         items = migrations.load_migrations()
         applied = {item.version: (item.name, item.checksum) for item in items[:4]}
         migrations._validate_history(applied, items)
+
+
+class MigrationCredentialTests(unittest.TestCase):
+    def test_migration_dsn_requires_verified_tls(self) -> None:
+        for dsn in (
+            "postgresql://migrator:secret@db/yuki",
+            "postgresql://migrator:secret@db/yuki?sslmode=require",
+            "postgresql://migrator:secret@db/yuki?sslmode=verify-ca",
+        ):
+            with self.subTest(dsn=dsn):
+                with self.assertRaisesRegex(migrations.MigrationError, "sslmode=verify-full"):
+                    migrations._require_verified_tls(dsn)
+
+    def test_migration_dsn_accepts_verified_tls(self) -> None:
+        migrations._require_verified_tls(
+            "postgresql://migrator:secret@db/yuki?sslmode=verify-full"
+        )
+
+    def test_migration_systemd_unit_has_restrictive_host_isolation(self) -> None:
+        from pathlib import Path
+
+        unit_path = Path(__file__).resolve().parents[1] / "deploy/systemd/yuki-migrate.service.example"
+        unit = unit_path.read_text(encoding="utf-8")
+        for directive in (
+            "NoNewPrivileges=true",
+            "ProtectSystem=strict",
+            "ProtectHome=true",
+            "ProtectClock=true",
+            "ProtectHostname=true",
+            "ProtectProc=invisible",
+            "ProcSubset=pid",
+            "RestrictNamespaces=true",
+            "SystemCallArchitectures=native",
+            "CapabilityBoundingSet=",
+            "AmbientCapabilities=",
+            "UMask=0077",
+            "LoadCredential=database-url:",
+        ):
+            with self.subTest(directive=directive):
+                self.assertIn(directive, unit)
+        for forbidden in (
+            "Environment=YUKI_DATABASE_URL=",
+            "Environment=DATABASE_URL=",
+            "Environment=PGPASSWORD=",
+        ):
+            self.assertNotIn(forbidden, unit)
+
+    def test_systemd_credential_is_loaded_without_environment_dsn(self) -> None:
+        with patch.dict("os.environ", {"CREDENTIALS_DIRECTORY": "/run/credentials/yuki-migrate"}, clear=True):
+            with patch("core.postgres_migrations.Path.read_text", return_value="postgresql://migrator:secret@db/yuki?sslmode=verify-full"):
+                psycopg_module = MagicMock()
+                with patch.dict("sys.modules", {"psycopg": psycopg_module}):
+                    with patch("core.postgres_migrations.migrate", return_value=()) as migrate:
+                        with patch("sys.argv", ["yuki-db-migrate", "--plan"]):
+                            self.assertEqual(migrations.main(), 0)
+        psycopg_module.connect.assert_called_once_with(
+            "postgresql://migrator:secret@db/yuki?sslmode=verify-full", autocommit=True,
+        )
+        self.assertEqual(migrate.call_count, 1)
+
+    def test_ambiguous_systemd_and_environment_credentials_are_rejected(self) -> None:
+        with patch.dict(
+            "os.environ",
+            {"CREDENTIALS_DIRECTORY": "/run/credentials/yuki-migrate", "YUKI_DATABASE_URL": "postgresql://db/yuki"},
+            clear=True,
+        ):
+            with patch("sys.argv", ["yuki-db-migrate", "--plan"]):
+                with self.assertRaises(SystemExit):
+                    migrations.main()
+
+    def test_missing_systemd_credential_fails_closed(self) -> None:
+        with patch.dict("os.environ", {"CREDENTIALS_DIRECTORY": "/run/credentials/yuki-migrate"}, clear=True):
+            with patch("core.postgres_migrations.Path.read_text", side_effect=OSError("missing")):
+                with patch("sys.argv", ["yuki-db-migrate", "--plan"]):
+                    with self.assertRaises(SystemExit):
+                        migrations.main()
 
 
 class MigrationExecutionTests(unittest.TestCase):
