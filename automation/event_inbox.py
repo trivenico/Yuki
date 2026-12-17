@@ -296,7 +296,7 @@ class EventInboxStore:
         results = []
         for row in claimed:
             owner_hash = row["owner_hash"]
-            stable_key = "event:" + owner_hash + ":" + row["idempotency_hash"]
+            stable_key = "event:" + owner_hash + ":" + self._hash(row["event_type"]) + ":" + row["idempotency_hash"]
             try:
                 run = workflow_store.create(
                     idempotency_key=stable_key,
