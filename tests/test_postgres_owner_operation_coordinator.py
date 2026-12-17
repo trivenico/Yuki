@@ -6,6 +6,7 @@ unique owner IDs and intentionally retain their tombstones.
 from __future__ import annotations
 
 import os
+import multiprocessing
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -34,6 +35,20 @@ def coordinator():
     instance = PostgresOwnerOperationCoordinator(DATABASE_URL, min_pool_size=1, max_pool_size=3)
     try:
         yield instance
+    finally:
+        instance.close()
+
+
+
+def _hold_context_transition_lock(database_url, owner_id, acquired, release):
+    """Child-process helper proving advisory locks are cross-process."""
+    instance = PostgresOwnerOperationCoordinator(
+        database_url, min_pool_size=1, max_pool_size=1,
+    )
+    try:
+        with instance.context_transition_lock(owner_id):
+            acquired.set()
+            release.wait(30)
     finally:
         instance.close()
 
@@ -219,3 +234,63 @@ def test_context_transition_lock_releases_after_workflow_exception(coordinator):
     # A second independent pool session must acquire the same advisory lock.
     with coordinator.context_transition_lock(owner):
         assert True
+
+def test_context_transition_lock_serializes_independent_processes(coordinator):
+    owner = _owner()
+    context = multiprocessing.get_context("spawn")
+    acquired = context.Event()
+    release = context.Event()
+    process = context.Process(
+        target=_hold_context_transition_lock,
+        args=(DATABASE_URL, owner, acquired, release),
+    )
+    process.start()
+    try:
+        assert acquired.wait(timeout=15), "child process did not acquire advisory lock"
+        entered = threading.Event()
+
+        def competing_worker():
+            with coordinator.context_transition_lock(owner):
+                entered.set()
+
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            future = executor.submit(competing_worker)
+            time.sleep(0.3)
+            assert not entered.is_set(), "separate process must wait for the PostgreSQL advisory lock"
+            release.set()
+            future.result(timeout=10)
+        assert entered.is_set()
+    finally:
+        release.set()
+        process.join(timeout=10)
+        if process.is_alive():
+            process.terminate()
+            process.join(timeout=5)
+    assert process.exitcode == 0
+
+
+def test_postgres_releases_transition_lock_after_owner_process_crash(coordinator):
+    owner = _owner()
+    context = multiprocessing.get_context("spawn")
+    acquired = context.Event()
+    release = context.Event()
+    process = context.Process(
+        target=_hold_context_transition_lock,
+        args=(DATABASE_URL, owner, acquired, release),
+    )
+    process.start()
+    try:
+        assert acquired.wait(timeout=15), "child process did not acquire advisory lock"
+        process.terminate()
+        process.join(timeout=10)
+        assert not process.is_alive(), "terminated lock owner process did not exit"
+
+        # PostgreSQL owns the session lock, so process death must release it.
+        with coordinator.context_transition_lock(owner):
+            assert True
+    finally:
+        release.set()
+        if process.is_alive():
+            process.terminate()
+            process.join(timeout=5)
+
