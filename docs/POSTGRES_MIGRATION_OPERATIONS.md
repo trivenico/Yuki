@@ -4,7 +4,7 @@ Yuki migrations are deployment operations, never API or worker startup work.
 
 ## Commands
 
-Install the production storage extra, provide the database DSN through the deployment secret manager as `YUKI_DATABASE_URL`, then run:
+Install the production storage extra and provision the migration DSN as a root-owned systemd credential source (mode `0600`) at the path configured by `LoadCredential=database-url:` in `yuki-migrate.service.example`. The one-shot service reads it from systemd's runtime credential directory. Do not inject it through `YUKI_DATABASE_URL`, `DATABASE_URL`, `PGPASSWORD`, a command-line argument, or the unit environment. Then run:
 
 ```bash
 yuki-db-migrate --plan
