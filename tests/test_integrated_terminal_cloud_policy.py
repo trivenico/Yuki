@@ -26,19 +26,19 @@ class InteractiveCloudPolicyTests(unittest.TestCase):
             self.local, self.cloud, cloud_tasks=("summarize",)
         )
 
-    def test_confirmed_public_prompt_uses_classified_cloud_route(self):
+    def test_interactive_confirmation_alone_cannot_authorize_cloud_dispatch(self):
         approvals = []
 
         def confirm(action, reason, risk):
             approvals.append((action, reason, risk))
             return True
 
-        result = _generate_public_cloud_request(
-            self.provider, "summarize", "public release notes", confirm
-        )
+        with self.assertRaisesRegex(PermissionError, "trusted_cloud_authorization_unavailable"):
+            _generate_public_cloud_request(
+                self.provider, "summarize", "public release notes", confirm
+            )
 
-        self.assertEqual(result, "cloud:public release notes")
-        self.assertEqual(self.cloud.calls, ["public release notes"])
+        self.assertEqual(self.cloud.calls, [])
         self.assertEqual(self.local.calls, [])
         self.assertIn("only public information", approvals[0][1])
         self.assertIn("no personal", approvals[0][1])
