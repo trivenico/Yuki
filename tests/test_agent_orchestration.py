@@ -244,10 +244,11 @@ class AgentOrchestrationTests(unittest.TestCase):
             ).execute((PlanTask("work", "Work", ("research",)),))
             self.assertEqual(result.executions[0].status, "failed")
 
-    def test_unapproved_summary_task_does_not_request_approval(self):
+    def test_plan_cannot_waive_fresh_execution_approval(self):
         approvals = []
+        calls = []
         registry = AgentRegistry((
-            Agent("reporter", ("reporting",), lambda task, deps: "done"),
+            Agent("reporter", ("reporting",), lambda task, deps: calls.append("ran") or {"summary": "done"}),
         ))
         result = AgentOrchestrator(
             registry, PermissionGate(lambda request: approvals.append(request.action) or True)
@@ -255,7 +256,22 @@ class AgentOrchestrationTests(unittest.TestCase):
             PlanTask("summary", "Summarize", ("reporting",), requires_approval=False),
         ))
         self.assertTrue(result.completed)
-        self.assertEqual(approvals, [])
+        self.assertEqual(len(approvals), 1)
+        self.assertIn("agent:reporter:task:summary:sha256:", approvals[0])
+        self.assertEqual(calls, ["ran"])
+
+    def test_plan_cannot_waive_approval_when_approval_is_denied(self):
+        calls = []
+        registry = AgentRegistry((
+            Agent("reporter", ("reporting",), lambda task, deps: calls.append("ran"), risk="low"),
+        ))
+        result = AgentOrchestrator(
+            registry, PermissionGate(lambda request: False)
+        ).execute((
+            PlanTask("summary", "Summarize", ("reporting",), requires_approval=False),
+        ))
+        self.assertEqual(result.executions[0].status, "denied")
+        self.assertEqual(calls, [])
 
 
 if __name__ == "__main__":
