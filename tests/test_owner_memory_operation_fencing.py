@@ -29,6 +29,19 @@ class FakeCoordinator:
         self.events.append(("release", lease[1]))
         return True
 
+    def acquire_context_use(self, owner, *, ttl_seconds):
+        lease = {"owner_id": owner, "lease_id": "ctx-1", "generation": 4}
+        self.events.append(("context_acquire", owner))
+        return lease
+
+    def renew_context_use(self, lease, *, ttl_seconds):
+        self.events.append(("context_renew", lease["lease_id"]))
+        return lease
+
+    def release_context_use(self, lease):
+        self.events.append(("context_release", lease["lease_id"]))
+        return True
+
 
 class FakeStore:
     def add(self, text, *, category="note"):
@@ -90,6 +103,20 @@ class OwnerMemoryOperationFenceTests(unittest.TestCase):
                 ["acquire", "enter", "exit", "release"],
             )
             self.assertEqual(coordinator.events[0][2], "memory.context.snapshot")
+
+    def test_context_use_scope_holds_and_releases_renewable_lease(self):
+        with tempfile.TemporaryDirectory() as directory:
+            consent = MemoryConsentStore(Path(directory) / "consent.json")
+            coordinator = FakeCoordinator()
+            service = OwnerMemoryService(
+                Path(directory) / "owners", consent,
+                operation_coordinator=coordinator,
+            )
+            adapter = service.context_for_owner("owner-1")
+            with adapter.context_use_scope(ttl_seconds=2, renew_interval_seconds=0.05) as lost:
+                self.assertFalse(lost.is_set())
+            self.assertIn(("context_acquire", "owner-1"), coordinator.events)
+            self.assertIn(("context_release", "ctx-1"), coordinator.events)
 
     def test_context_adapter_rechecks_consent_inside_each_protected_read(self):
         with tempfile.TemporaryDirectory() as directory:
