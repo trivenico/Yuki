@@ -225,7 +225,7 @@ class ApiLauncherTests(unittest.TestCase):
         self.assertIsNotNone(captured["memory_consent_store"])
         self.assertIs(captured["memory_operation_coordinator"], coordinator)
         self.assertIsNone(captured["memory_for_owner"])
-        self.assertEqual(captured["owned_resources"][-1], coordinator)
+        self.assertEqual(captured["owned_resources"][0], coordinator)
 
     def test_create_app_builds_real_hosted_specialist_control_plane(self):
         import tempfile
