@@ -91,3 +91,28 @@ operations. Missing, false, or raising verifiers fail closed before consent,
 keyring, or file mutation. This is still an integration seam, not a distributed
 fence implementation: production must inject a coordinator whose fence is
 atomic with writer admission and whose evidence is durable and auditable.
+
+
+### Runtime integration audit — erasure remains unavailable
+
+The production API runtime constructs `OwnerMemoryService` without an
+`owner_fence_verifier`. Consequently, `delete_owner` fails closed there; no
+production erasure route may treat this primitive as enabled. The non-strict
+local launcher still uses the compatibility `OwnerMemoryContextFactory`
+backed by the legacy plaintext `MemoryStore`; it is not the encrypted
+owner-memory service and must not be described as production storage.
+
+The verifier callback currently runs once before preflight. It does not itself
+hold an admission lock, drain active operations, invalidate already-open store
+objects, or prevent a process holding a cached encryption key from writing
+after verification. A callback returning `True` is therefore not sufficient
+evidence for safe erasure. Keep production erasure disabled until every owner
+memory read/write path participates in the same cross-process admission fence,
+erasure holds that fence through consent/key/file mutation, and the coordinator
+emits durable, auditable fence evidence. The local file lock used for an
+individual memory-file transaction is not a substitute for this owner-wide
+fence.
+
+This audit is scoped to the current runtime wiring and memory service. It does
+not establish account-wide deletion coverage for backups, exports, logs,
+replicas, or other Yuki subsystems.
