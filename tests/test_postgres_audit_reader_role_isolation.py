@@ -161,13 +161,13 @@ class PostgresAuditReaderRoleIsolationTests(unittest.TestCase):
                                          (role, relation, column, "unexpected column privilege"))
 
 
-    def test_reader_roles_cannot_execute_public_security_definer_functions(self):
+    def test_reader_roles_cannot_execute_non_system_security_definer_functions(self):
         with psycopg.connect(self.admin_url) as conn:
             for role in (self.auth_role, self.key_role):
                 executable = conn.execute(
                     "SELECT p.oid::regprocedure::text FROM pg_proc p "
                     "JOIN pg_namespace n ON n.oid=p.pronamespace "
-                    "WHERE n.nspname='public' AND p.prosecdef "
+                    "WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg_toast%' AND p.prosecdef "
                     "AND has_function_privilege(%s,p.oid,'EXECUTE')",
                     (role,),
                 ).fetchall()
