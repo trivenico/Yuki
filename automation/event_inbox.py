@@ -52,6 +52,7 @@ class EventInboxStore:
                     definition_json TEXT NOT NULL,
                     state TEXT NOT NULL CHECK(state IN ('pending','claimed','dispatched')),
                     claimed_by TEXT,
+                    claim_token TEXT,
                     lease_expires_at TEXT,
                     workflow_run_id TEXT,
                     created_at TEXT NOT NULL,
@@ -59,6 +60,9 @@ class EventInboxStore:
                     UNIQUE(owner_hash, event_type, idempotency_hash)
                 )
             """)
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(event_inbox)")}
+            if "claim_token" not in columns:
+                db.execute("ALTER TABLE event_inbox ADD COLUMN claim_token TEXT")
             db.execute("""
                 CREATE INDEX IF NOT EXISTS idx_event_inbox_claim
                 ON event_inbox(state, lease_expires_at, created_at)
@@ -253,7 +257,7 @@ class EventInboxStore:
             db.execute("BEGIN IMMEDIATE")
             if owner_hash is None:
                 db.execute("""
-                    UPDATE event_inbox SET state='pending',claimed_by=NULL,lease_expires_at=NULL,
+                    UPDATE event_inbox SET state='pending',claimed_by=NULL,claim_token=NULL,lease_expires_at=NULL,
                         updated_at=?
                     WHERE state='claimed' AND lease_expires_at < ?
                 """, (now, now))
@@ -273,12 +277,15 @@ class EventInboxStore:
                 """, (owner_hash, limit)).fetchall()
             claimed = []
             for row in rows:
+                claim_token = secrets.token_urlsafe(24)
                 updated = db.execute("""
-                    UPDATE event_inbox SET state='claimed',claimed_by=?,lease_expires_at=?,updated_at=?
+                    UPDATE event_inbox SET state='claimed',claimed_by=?,claim_token=?,lease_expires_at=?,updated_at=?
                     WHERE event_id=? AND state='pending'
-                """, (worker_id.strip(), expires, now, row["event_id"]))
+                """, (worker_id.strip(), claim_token, expires, now, row["event_id"]))
                 if updated.rowcount == 1:
-                    claimed.append(dict(row))
+                    claimed_row = dict(row)
+                    claimed_row["claim_token"] = claim_token
+                    claimed.append(claimed_row)
             db.commit()
         except Exception:
             db.rollback()
@@ -304,9 +311,10 @@ class EventInboxStore:
                         UPDATE event_inbox SET state='dispatched',workflow_run_id=?,
                             claimed_by=NULL,lease_expires_at=NULL,updated_at=?
                         WHERE event_id=? AND state='claimed' AND claimed_by=?
-                            AND lease_expires_at>=?
+                            AND claim_token=? AND lease_expires_at>=?
                     """, (run.run_id, datetime.now(timezone.utc).isoformat(),
-                          row["event_id"], worker_id.strip(), datetime.now(timezone.utc).isoformat()))
+                          row["event_id"], worker_id.strip(), row["claim_token"],
+                          datetime.now(timezone.utc).isoformat()))
                     ack.commit()
                     state = "dispatched" if updated.rowcount == 1 else "lease_lost"
                 finally:
