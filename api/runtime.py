@@ -412,7 +412,7 @@ def build_conversation_runtime(
         effective_storage_health_supervisor = storage_health_supervisor
         if require_central_authorization and effective_storage_health_supervisor is None:
             effective_storage_health_supervisor = (
-                build_conversation_storage_health_supervisor(application.store)
+                build_conversation_storage_health_supervisor(application.store, auth_service)
             )
         provider_selection_authorizer = None
         if require_central_authorization and provider_selector is not None:
