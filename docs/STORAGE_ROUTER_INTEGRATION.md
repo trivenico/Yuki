@@ -47,11 +47,12 @@ The backend list is a contract allow-list, not proof that a specific adapter is 
 
 ## Remaining integration work
 
-- Add repository adapters for existing task, specialist, Knowledge Core and conversation services without bypassing their existing APIs.
+- Task lifecycle now has an explicit composition adapter in `core/storage_composition.py`. It registers the `TaskRuntime` facade (not its raw SQLite store), exposes only READ/WRITE, and defaults approval/health to false. It is not yet injected into the default launcher or task API request path.
+- Add adapters for specialist, Knowledge Core and conversation services without bypassing their existing APIs.
 - Compose the PostgreSQL owner coordinator and encrypted-memory service only after their respective security prerequisites are satisfied.
 - Connect health state to actual startup probes and runtime failure monitoring.
 - Add API/task-runtime integration tests proving that classified requests resolve to the correct service and that unavailable stores do not trigger fallback.
 - Define outbox/reconciliation contracts before any cross-store propagation.
 - Validate the route policy in Linux OCI and Windows companion compositions independently.
 
-Until those steps are complete, callers must continue using their current owning services directly. The registry must not be treated as a runtime-wide storage abstraction or as proof that every domain is production-ready.
+The task adapter is a composition primitive and regression-tested source change; it is not yet a live runtime route. Until launcher/API injection, route-health lifecycle, and request-path integration are complete, callers must continue using their current owning services directly. The registry must not be treated as a runtime-wide storage abstraction or as proof that every domain is production-ready.
