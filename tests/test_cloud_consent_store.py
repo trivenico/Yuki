@@ -305,18 +305,17 @@ class PostgresCloudConsentStoreContractTests(unittest.TestCase):
     def test_database_url_rejects_non_postgresql_schemes_before_connecting(self):
         from core.cloud_consent_store import PostgresCloudConsentStore
 
-        for value in ("sqlite:///tmp/consent.db", "https://example.invalid/db", " postgres://db"):
+        for value in ("sqlite:///tmp/consent.db", "https://example.invalid/db", " postgres://db", "postgresql://db\\n"):
             with self.subTest(value=value):
                 with self.assertRaises(ValueError):
-                    PostgresCloudConsentStore(value)
+                    PostgresCloudConsentStore._validate_database_url(value)
 
     def test_database_url_accepts_postgresql_uri_forms(self):
         from core.cloud_consent_store import PostgresCloudConsentStore
 
         for value in ("postgresql://localhost/yuki", "postgres://localhost/yuki", "postgresql:///yuki"):
             with self.subTest(value=value):
-                parsed = __import__("urllib.parse", fromlist=["urlsplit"]).urlsplit(value)
-                self.assertIn(parsed.scheme, {"postgres", "postgresql"})
+                self.assertEqual(PostgresCloudConsentStore._validate_database_url(value), value)
 
     def test_digest_helper_matches_sqlite_contract(self):
         from core.cloud_consent_store import PostgresCloudConsentStore
