@@ -72,7 +72,12 @@ class AuthenticatedEventInboxAPI:
         if not callable(self.app):
             return await self._respond(send, 503, {"error": "event_api_unavailable"})
 
-        user = await self._user(scope)
+        try:
+            user = await self._user(scope)
+        except Exception:
+            # Distinguish an unavailable identity backend from invalid credentials.
+            # Do not leak resolver/database details to the client.
+            return await self._respond(send, 503, {"error": "authentication_unavailable"})
         if user is None:
             return await self._respond(send, 401, {"error": "authentication_required"})
         method = scope.get("method", "GET").upper()
