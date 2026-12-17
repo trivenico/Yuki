@@ -253,8 +253,8 @@ class StorageRegistry:
                 candidates = [item for item in candidates if item.locality in {DataLocality.LOCAL, DataLocality.DEVICE}]
             elif request.classification is DataClassification.CLOUD_ONLY:
                 candidates = [item for item in candidates if item.locality is DataLocality.CLOUD]
-        elif request.classification is DataClassification.ANY_APPROVED:
-            candidates = [item for item in candidates if item.approved]
+            elif request.classification is DataClassification.ANY_APPROVED:
+                candidates = [item for item in candidates if item.approved]
 
         if len(candidates) == 0:
             raise StorageRouteMissing("no_repository_matches_domain_and_privacy_policy")
