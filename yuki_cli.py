@@ -9,18 +9,77 @@ from getpass import getpass
 from pathlib import Path
 from collections.abc import Callable, Sequence
 
-from core.config import load_config
-from core.local_cli_runtime import build_local_conversation_runtime
-from core.portable_paths import config_path, desktop_data_root
-from core.auth import BuiltInAuthService
-from ui.desktop.storage import prepare_private_desktop_root
-from core.readiness import build_readiness_report
-from providers.factory import create_provider
-from core.provider_application_runtime import build_provider_application_runtime
-from core.provider_setup import run_provider_setup, save_provider_preferences
-from core.provider_readiness import build_provider_readiness
-from core.local_brain_application_runtime import build_local_brain_application_runtime
-from core.yuki_application_runtime import build_yuki_application_runtime
+# Keep parser/import and packaging operations independent from optional runtime
+# stacks. These compatibility wrappers preserve the injectable CLI seams while
+# loading each implementation only when a command actually needs it.
+def load_config(*args, **kwargs):
+    from core.config import load_config as implementation
+    return implementation(*args, **kwargs)
+
+
+def build_local_conversation_runtime(*args, **kwargs):
+    from core.local_cli_runtime import build_local_conversation_runtime as implementation
+    return implementation(*args, **kwargs)
+
+
+def config_path(*args, **kwargs):
+    from core.portable_paths import config_path as implementation
+    return implementation(*args, **kwargs)
+
+
+def desktop_data_root(*args, **kwargs):
+    from core.portable_paths import desktop_data_root as implementation
+    return implementation(*args, **kwargs)
+
+
+def BuiltInAuthService(*args, **kwargs):
+    from core.auth import BuiltInAuthService as implementation
+    return implementation(*args, **kwargs)
+
+
+def prepare_private_desktop_root(*args, **kwargs):
+    from ui.desktop.storage import prepare_private_desktop_root as implementation
+    return implementation(*args, **kwargs)
+
+
+def build_readiness_report(*args, **kwargs):
+    from core.readiness import build_readiness_report as implementation
+    return implementation(*args, **kwargs)
+
+
+def create_provider(*args, **kwargs):
+    from providers.factory import create_provider as implementation
+    return implementation(*args, **kwargs)
+
+
+def build_provider_application_runtime(*args, **kwargs):
+    from core.provider_application_runtime import build_provider_application_runtime as implementation
+    return implementation(*args, **kwargs)
+
+
+def run_provider_setup(*args, **kwargs):
+    from core.provider_setup import run_provider_setup as implementation
+    return implementation(*args, **kwargs)
+
+
+def save_provider_preferences(*args, **kwargs):
+    from core.provider_setup import save_provider_preferences as implementation
+    return implementation(*args, **kwargs)
+
+
+def build_provider_readiness(*args, **kwargs):
+    from core.provider_readiness import build_provider_readiness as implementation
+    return implementation(*args, **kwargs)
+
+
+def build_local_brain_application_runtime(*args, **kwargs):
+    from core.local_brain_application_runtime import build_local_brain_application_runtime as implementation
+    return implementation(*args, **kwargs)
+
+
+def build_yuki_application_runtime(*args, **kwargs):
+    from core.yuki_application_runtime import build_yuki_application_runtime as implementation
+    return implementation(*args, **kwargs)
 
 
 def build_parser() -> argparse.ArgumentParser:
