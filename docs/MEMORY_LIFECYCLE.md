@@ -147,30 +147,30 @@ or drain semantics. Do not add owner-memory fencing by borrowing its
 connection wrapper or by treating its conversation-generation leases as
 owner-operation leases.
 
-A coordinator implementation must own a dedicated transactional PostgreSQL
-boundary (or a separately reviewed transaction-capable shared pool). At
-minimum, its versioned schema must persist owner state and monotonically
-increasing generations, plus individual operation leases with unique tokens,
-purpose, generation, expiry, and owner binding. Admission must lock the owner
-state row and insert a lease in the same transaction. Every protected
-read/write must validate the lease and current generation at the resource
-boundary; a cached allow decision or preflight check is not sufficient.
+An initial dedicated implementation now exists in
+`core/postgres_owner_operation_coordinator.py`. It uses a separate
+non-autocommit psycopg pool, a version marker, owner-state rows, unique
+operation leases, monotonic generations, transactional admission, lease
+validation/renewal/release, idempotent admission closure, drain polling, and
+an erased tombstone. Its opt-in PostgreSQL integration tests are in
+`tests/test_postgres_owner_operation_coordinator.py` and require
+`YUKI_TEST_POSTGRES_URL` to target a disposable database.
 
-Erasure must atomically change the owner state to a closed/fenced state and
-advance the generation before waiting for active leases to drain. Lease
-renewal and expiry semantics must be explicit. A drain timeout or database
-failure leaves admission closed and must not permit key destruction. Only
-after all current-generation operations have drained may the erasure callback
-revoke consent, destroy the owner key, and remove the owner namespace. Failed
+This is coordinator bookkeeping, not yet a complete cross-resource fence.
+In particular, a lease validation transaction cannot by itself make a later
+filesystem rename atomic with PostgreSQL; an expired lease also cannot prove
+that a crashed or partitioned worker has stopped executing arbitrary code.
+No encrypted-memory CRUD, consent, context-retrieval, backup-key export, or
+erasure path is wired to this coordinator yet, and it currently has no
+independent durable audit adapter. Do not enable strict production memory or
+perform key destruction based on this primitive alone.
+
+The next integration must make each resource mutation enforce the current
+generation at its actual commit boundary, define safe worker-stop/lease
+expiry semantics, and hold a durable fence through all owner memory effects.
+A drain timeout or database failure must leave admission closed. Failed
 erasure remains fenced for an audited retry or operator recovery; it must not
-silently reopen admission. Successful completion persists an erased
-tombstone and durable audit evidence. Stale leases from prior generations
-must fail even if their process remains alive.
-
-The coordinator must be integrated into every encrypted-memory CRUD,
-consent, context-retrieval, backup-key export, and erasure path before strict
-production mode can enable memory. PostgreSQL outage, migration mismatch,
-lease expiry, audit failure, or generation mismatch must fail closed. Tests
-must exercise independent processes/connections, competing admission versus
-erasure, lease expiry/renewal, worker crash, drain timeout, stale-generation
-writes, consent-withdrawal/context races, and retry after partial erasure.
+silently reopen admission. Tests still required include independent
+processes/connections, competing admission versus erasure, worker crash,
+lease expiry/renewal, drain timeout, stale-generation side effects,
+consent-withdrawal/context races, and retry after partial erasure.
