@@ -116,3 +116,14 @@ fence.
 This audit is scoped to the current runtime wiring and memory service. It does
 not establish account-wide deletion coverage for backups, exports, logs,
 replicas, or other Yuki subsystems.
+
+
+## API and production authorization boundary
+
+The current ASGI memory routes live in `api/conversations.py`. They derive the owner from the authenticated session (never from request JSON), but the handlers call `MemoryConsentStore.is_enabled/set_enabled` and `OwnerMemoryService.list/remember/forget` directly. Those calls are not yet wrapped by `AuthorizationGateway` decisions or owner-operation leases. The route set currently covers consent GET/PUT, memory GET/POST, and memory DELETE; correction is available on the service but is not exposed by these routes.
+
+This is acceptable only as a scoped local compatibility path, not as the strict production memory API. `api/launcher.py` deliberately constructs the legacy plaintext `OwnerMemoryContextFactory` only when strict mode is off. In strict mode it passes neither a memory service nor a consent store, and `api/runtime.py` rejects either dependency until shared central authorization is implemented. Preserve that guard; do not bypass it by injecting the current service.
+
+The eventual production adapter must authorize each operation at the resource-owning boundary using the trusted session principal, a distinct action/resource pair, and the exact current policy revision. It must also acquire the same owner-operation lease used by all context retrieval and mutation paths. Consent withdrawal must fence in-flight context retrieval before returning success. The API must not treat an earlier allow decision, a service-construction-time check, or a verifier callback as a transferable capability. If authorization, lease acquisition, audit persistence, or generation validation fails, return an unavailable/denied response without touching memory state.
+
+The production integration acceptance matrix must cover: (1) unauthorized CRUD and consent changes are audited and denied; (2) owner identity cannot be overridden in payloads; (3) policy-revision mismatch denies; (4) audit failure denies; (5) consent withdrawal races with context retrieval safely; (6) stale fencing generations cannot read or write; (7) erasure admission closure drains all operations before key destruction; and (8) strict launcher startup fails when the coordinator or encrypted storage adapter is absent. Until these conditions are implemented and tested, strict production memory remains intentionally unavailable.
