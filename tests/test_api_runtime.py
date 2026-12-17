@@ -575,6 +575,17 @@ class ConversationRuntimeTests(unittest.TestCase):
             )
             self.assertIsInstance(runtime.app, AuthenticatedAgentRegistryAPI)
             self.assertIs(runtime.app.agent_deployment_supervisor, deployment)
+            health_results = runtime.storage_health_supervisor.start()
+            self.assertEqual(
+                {item.route_id for item in health_results},
+                {
+                    "conversation-primary-health",
+                    "authentication-primary-health",
+                    "task-lifecycle-primary-health",
+                    "specialist-control-primary-health",
+                },
+            )
+            self.assertTrue(all(item.healthy is True for item in health_results))
             runtime.close()
 
 
