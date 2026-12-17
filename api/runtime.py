@@ -410,9 +410,13 @@ def build_conversation_runtime(
             memory_for_owner=memory_for_owner,
         )
         effective_storage_health_supervisor = storage_health_supervisor
-        if require_central_authorization and effective_storage_health_supervisor is None:
-            effective_storage_health_supervisor = (
-                build_conversation_storage_health_supervisor(application.store, auth_service)
+        if effective_storage_health_supervisor is None:
+            effective_storage_health_supervisor = build_conversation_storage_health_supervisor(
+                application.store,
+                auth_service,
+                task_runtime=(agent_coordinator.runtime if agent_coordinator is not None else None),
+                specialist_coordinator=agent_coordinator,
+                owner_coordinator=memory_operation_coordinator,
             )
         provider_selection_authorizer = None
         if require_central_authorization and provider_selector is not None:
