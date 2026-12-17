@@ -6,7 +6,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import RLock
@@ -85,18 +87,41 @@ class MemoryStore:
             raise ValueError("query must be text up to 20000 characters.")
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 10:
             raise ValueError("limit must be between 1 and 10.")
-        tokens = _memory_search_tokens(query)
-        if not tokens:
+        query_tokens = _memory_search_tokens(query)
+        if not query_tokens:
             return []
         with self._lock, file_lock(self.path):
             entries = [dict(item) for item in self._load()]
+        if not entries:
+            return []
+        tokenized = [_memory_search_tokens(item["text"]) for item in entries]
+        document_frequency = Counter(
+            token for document in tokenized for token in document
+        )
+        average_length = max(1.0, sum(map(len, tokenized)) / len(tokenized))
+        query_phrase = " ".join(query.casefold().split())
         ranked = []
-        for position, item in enumerate(entries):
-            text_tokens = _memory_search_tokens(item["text"])
-            overlap = len(tokens & text_tokens)
-            if tokens and overlap == 0:
+        for position, (item, document) in enumerate(zip(entries, tokenized)):
+            matched = query_tokens & document
+            if not matched:
                 continue
-            ranked.append((overlap, position, item))
+            length_norm = 0.25 + 0.75 * len(document) / average_length
+            score = 0.0
+            for token in matched:
+                frequency = 1
+                inverse_frequency = math.log(
+                    1.0 + (len(entries) - document_frequency[token] + 0.5)
+                    / (document_frequency[token] + 0.5)
+                )
+                score += inverse_frequency * (frequency * 2.2) / (frequency + 1.2 * length_norm)
+            coverage = len(matched) / len(query_tokens)
+            score *= 0.5 + 0.5 * coverage
+            normalized_text = " ".join(item["text"].casefold().split())
+            if query_phrase and query_phrase in normalized_text:
+                score += 2.0
+            if item.get("category") == "preference":
+                score += 0.05
+            ranked.append((score, position, item))
         ranked.sort(key=lambda row: (row[0], row[1]), reverse=True)
         return [
             {key: item[key] for key in (
