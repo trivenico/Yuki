@@ -21,7 +21,7 @@ _CJK_RUN = re.compile("[" + chr(0x3040) + "-" + chr(0x30ff) + chr(0x3400) + "-" 
 def _memory_search_tokens(value: str) -> set[str]:
     """Tokenize Unicode text, including overlapping bigrams for CJK scripts."""
     normalized = value.casefold()
-    tokens = set(re.findall(r"\\w{2,}", normalized, flags=re.UNICODE))
+    tokens = set(re.findall(r"\w{2,}", normalized, flags=re.UNICODE))
     for run in _CJK_RUN.findall(normalized):
         if len(run) == 1:
             tokens.add(run)
