@@ -180,3 +180,87 @@ class CloudConsentAuthorizationPolicy:
             return AuthorizationDecision(False, "cloud-consent-not-consumable",
                 decision.policy_revision, "cloud_consent_invalid_replayed_or_expired")
         return decision
+
+
+class CloudConsentGrantService:
+    """Trusted host boundary for issuing and revoking owner-approved grants.
+
+    The approval verifier must consult authenticated UI/session state and prove
+    an explicit owner action bound to the exact export request. A caller-supplied
+    boolean is deliberately not accepted as approval evidence.
+    """
+
+    def __init__(self, store: SQLiteCloudConsentStore, *,
+                 verify_owner_approval: Callable[..., bool],
+                 audit: Callable[[dict], object]):
+        if not isinstance(store, SQLiteCloudConsentStore):
+            raise TypeError("consent_store_invalid")
+        if not callable(verify_owner_approval) or not callable(audit):
+            raise TypeError("trusted_approval_verifier_and_audit_required")
+        self._store = store
+        self._verify = verify_owner_approval
+        self._audit = audit
+
+    @staticmethod
+    def _owner(principal) -> str:
+        from core.authorization import Principal
+        if not isinstance(principal, Principal) or principal.kind != "human":
+            raise PermissionError("authenticated_human_owner_required")
+        return principal.principal_id
+
+    def issue(self, *, principal, task_id: str, classification: str,
+              prompt_digest: str, destination_digest: str,
+              approval_reference: str, ttl_seconds: int = 300) -> str:
+        owner_id = self._owner(principal)
+        approval_reference = SQLiteCloudConsentStore._text(
+            approval_reference, "approval_reference", 256)
+        binding = SQLiteCloudConsentStore._binding(
+            owner_id, task_id, classification, prompt_digest, destination_digest)
+        try:
+            verified = self._verify(
+                principal=principal, approval_reference=approval_reference,
+                task_id=task_id, classification=classification,
+                prompt_digest=prompt_digest, destination_digest=destination_digest)
+        except Exception as exc:
+            raise PermissionError("owner_approval_verification_failed") from exc
+        if verified is not True:
+            raise PermissionError("explicit_owner_approval_required")
+        # Audit the exact request before creating a usable bearer grant.
+        event = {
+            "event": "cloud_consent_grant_issue",
+            "owner_hash": binding[0],
+            "task_hash": binding[1],
+            "classification": classification,
+            "prompt_digest": prompt_digest,
+            "destination_digest": destination_digest,
+            "approval_reference_hash": hashlib.sha256(
+                approval_reference.encode("utf-8")).hexdigest(),
+        }
+        try:
+            result = self._audit(event)
+            if result is False:
+                raise RuntimeError("audit_writer_rejected_event")
+        except Exception as exc:
+            raise PermissionError("cloud_consent_audit_unavailable") from exc
+        token = self._store.issue(
+            owner_id=owner_id, task_id=task_id, classification=classification,
+            prompt_digest=prompt_digest, destination_digest=destination_digest,
+            ttl_seconds=ttl_seconds)
+        return token
+
+    def revoke(self, *, principal, token: str) -> bool:
+        owner_id = self._owner(principal)
+        if not isinstance(token, str) or not token or len(token) > 256:
+            return False
+        event = {
+            "event": "cloud_consent_grant_revoke",
+            "owner_hash": hashlib.sha256(owner_id.encode("utf-8")).hexdigest(),
+            "grant_hash": hashlib.sha256(token.encode("utf-8")).hexdigest(),
+        }
+        try:
+            result = self._audit(event)
+            if result is False:
+                return False
+        except Exception:
+            return False
+        return self._store.revoke(token=token, owner_id=owner_id)
