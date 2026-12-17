@@ -42,9 +42,12 @@ class YukiCliTests(unittest.TestCase):
         choices = parser._subparsers._group_actions[0].choices
         learning = choices["learning"]._subparsers._group_actions[0].choices
         self.assertEqual(set(learning), {
-            "status", "insights", "enable", "training-enable",
+            "status", "insights", "recommendations", "enable", "training-enable",
             "training-disable", "disable", "delete",
         })
+        self.assertEqual(learning["recommendations"]._option_string_actions["--task-type"].choices,
+                         sorted({"coding", "research", "writing", "planning",
+                                 "file_management", "question_answering", "workflow", "other"}))
 
     def test_learning_status_is_read_only_and_does_not_initialize_provider(self):
         with tempfile.TemporaryDirectory() as workspace:
@@ -107,6 +110,52 @@ class YukiCliTests(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertFalse(service.get_consent(LOCAL_OPERATOR_ACTOR)["local_learning"])
             self.assertEqual(service.summary(LOCAL_OPERATOR_ACTOR)["total"], 0)
+
+    def test_learning_recommendations_are_local_and_advisory_only(self):
+        from automation.local_worker_runtime import LOCAL_OPERATOR_ACTOR
+        from learning.service import OwnerLearningService
+
+        with tempfile.TemporaryDirectory() as workspace:
+            service = OwnerLearningService(Path(workspace) / "learning")
+            service.set_consent(
+                LOCAL_OPERATOR_ACTOR, local_learning=True,
+                model_training=False, confirm=True,
+            )
+            for _ in range(5):
+                service.record_preference(
+                    LOCAL_OPERATOR_ACTOR, task_type="coding",
+                    preferred_strategy="plan_first", rejected_strategy="direct_edit",
+                    criterion="accuracy",
+                )
+            output = []
+            code = run_cli(
+                ["learning", "recommendations", "--task-type", "coding"],
+                config_loader=lambda: {"workspace": workspace},
+                provider_factory=lambda *_args, **_kwargs: (_ for _ in ()).throw(
+                    AssertionError("local recommendations must not initialize a provider")
+                ),
+                output_fn=output.append,
+            )
+            self.assertEqual(code, 0)
+            report = json.loads(output[0])
+            self.assertEqual(report["pairwise_preference"]["strategy_id"], "plan_first")
+            self.assertEqual(report["pairwise_preference"]["sample_count"], 5)
+            self.assertTrue(report["advisory_only"])
+            self.assertFalse(report["auto_applied"])
+            self.assertFalse(report["model_weights_changed"])
+
+    def test_learning_recommendations_are_empty_without_local_consent(self):
+        with tempfile.TemporaryDirectory() as workspace:
+            output = []
+            code = run_cli(
+                ["learning", "recommendations", "--task-type", "coding"],
+                config_loader=lambda: {"workspace": workspace},
+                output_fn=output.append,
+            )
+            self.assertEqual(code, 0)
+            report = json.loads(output[0])
+            self.assertIsNone(report["pairwise_preference"])
+            self.assertIsNone(report["task_outcome"])
 
     def test_learning_insights_are_consent_gated_and_advisory_only(self):
         from automation.local_worker_runtime import LOCAL_OPERATOR_ACTOR
