@@ -51,7 +51,17 @@ class EncryptedMemoryStore(MemoryStore):
             raise RuntimeError("A secure operating-system keyring is required for encrypted memory.") from exc
         self._keyring = keyring_module
         self._aesgcm = aesgcm_class
+        self._invalidated = False
         self._key = self._load_or_create_key()
+
+    def _ensure_active(self) -> None:
+        if self._invalidated or not isinstance(self._key, bytes) or len(self._key) != 32:
+            raise RuntimeError("encrypted_memory_handle_invalidated")
+
+    def invalidate(self) -> None:
+        """Disable this in-process handle after its owner key is revoked."""
+        self._invalidated = True
+        self._key = None
 
     def _load_or_create_key(self) -> bytes:
         try:
@@ -81,6 +91,7 @@ class EncryptedMemoryStore(MemoryStore):
 
     def export_key_for_encrypted_backup(self, profile_id: str) -> bytes:
         """Return authenticated key metadata for inclusion only inside an encrypted archive."""
+        self._ensure_active()
         from core.profile_identity import profile_memory_keyring_account
         if self._keyring_account != profile_memory_keyring_account(profile_id):
             raise RuntimeError("Memory key does not belong to the requested profile.")
@@ -190,6 +201,7 @@ class EncryptedMemoryStore(MemoryStore):
         return validated
 
     def _load(self) -> list[dict]:
+        self._ensure_active()
         try:
             if self.path.stat().st_size > EncryptedMemoryStore.MAX_FILE_BYTES:
                 raise RuntimeError("Encrypted memory file exceeds the 10 MB safety limit.")
@@ -217,6 +229,7 @@ class EncryptedMemoryStore(MemoryStore):
         return self._validate_entries(entries)
 
     def _save(self, entries: list[dict]) -> None:
+        self._ensure_active()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         nonce = os.urandom(12)
         plaintext = json.dumps(
@@ -238,6 +251,7 @@ class EncryptedMemoryStore(MemoryStore):
                 handle.write(envelope)
                 handle.flush()
                 os.fsync(handle.fileno())
+            self._ensure_active()
             os.replace(temp_name, self.path)
             if os.name == "posix":
                 # Persist the directory entry as well as file contents so a
