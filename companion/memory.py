@@ -15,13 +15,13 @@ from uuid import uuid4
 
 from core.json_file_store import atomic_write_json, file_lock
 
-_CJK_RUN = re.compile(r"[\\u3040-\\u30ff\\u3400-\\u9fff\\uac00-\\ud7af]+")
+_CJK_RUN = re.compile("[" + chr(0x3040) + "-" + chr(0x30ff) + chr(0x3400) + "-" + chr(0x9fff) + chr(0xac00) + "-" + chr(0xd7af) + "]+")
 
 
 def _memory_search_tokens(value: str) -> set[str]:
     """Tokenize Unicode text, including overlapping bigrams for CJK scripts."""
     normalized = value.casefold()
-    tokens = set(re.findall(r"[^\\W_]{2,}", normalized, flags=re.UNICODE))
+    tokens = set(re.findall(r"\\w{2,}", normalized, flags=re.UNICODE))
     for run in _CJK_RUN.findall(normalized):
         if len(run) == 1:
             tokens.add(run)
