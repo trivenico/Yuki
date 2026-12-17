@@ -80,5 +80,5 @@ class SemanticMemoryTests(unittest.TestCase):
         self.assertEqual([item["id"] for item in ranked], ["a", "z"])
 
 
-if ( __name__ == "__main__"):
+if __name__ == "__main__":
     unittest.main()
