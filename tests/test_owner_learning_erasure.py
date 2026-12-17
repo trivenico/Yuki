@@ -63,6 +63,15 @@ class OwnerLearningErasureTests(unittest.TestCase):
                 self.owner, local_learning=True, model_training=False, confirm=True,
             )
         with self.assertRaises(PermissionError):
+            self.service.record_preference(
+                self.owner, task_type="coding", preferred_strategy="plan_first",
+                rejected_strategy="direct_edit",
+            )
+        with self.assertRaises(PermissionError):
+            self.service.record_user_feedback(
+                self.owner, task_type="coding", outcome="success", rating=5,
+            )
+        with self.assertRaises(PermissionError):
             peer.record_task_outcome(self.owner, "success")
         with self.assertRaises(PermissionError):
             peer.record_preference(
