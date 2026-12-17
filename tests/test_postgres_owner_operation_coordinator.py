@@ -116,3 +116,54 @@ def test_protect_rejects_stale_lease(coordinator):
     with pytest.raises(StaleOwnerLease):
         with coordinator.protect(lease):
             pytest.fail("stale operation must never enter protected section")
+
+
+
+def test_context_gate_drains_and_reopens_without_closing_owner_crud(coordinator):
+    owner = _owner()
+    lease = coordinator.acquire_context_use(owner, ttl_seconds=30)
+    drain = coordinator.begin_context_drain(owner)
+    assert drain["status"] == "draining"
+    assert coordinator.context_drain_count(drain) == 1
+    with pytest.raises(OwnerAdmissionClosed):
+        coordinator.acquire_context_use(owner)
+    # The separate owner-operation admission remains open for explicit CRUD.
+    crud_lease = coordinator.acquire(owner, "memory.list", ttl_seconds=30)
+    renewed = coordinator.renew_context_use(lease, ttl_seconds=30)
+    assert renewed["generation"] == lease["generation"]
+    with pytest.raises(OwnerOperationError):
+        coordinator.reopen_context_gate(drain)
+    coordinator.release_context_use(renewed)
+    coordinator.wait_for_context_drain(drain, timeout_seconds=2, poll_interval_seconds=0.1)
+    coordinator.reopen_context_gate(drain)
+    next_lease = coordinator.acquire_context_use(owner, ttl_seconds=30)
+    assert next_lease["generation"] == drain["generation"]
+    coordinator.release_context_use(next_lease)
+    coordinator.release(crud_lease)
+
+
+def test_context_gate_drain_is_retryable_and_timeout_stays_closed(coordinator):
+    owner = _owner()
+    lease = coordinator.acquire_context_use(owner, ttl_seconds=30)
+    drain = coordinator.begin_context_drain(owner)
+    with pytest.raises(OwnerDrainTimeout):
+        coordinator.wait_for_context_drain(
+            drain, timeout_seconds=1, poll_interval_seconds=1
+        )
+    assert coordinator.begin_context_drain(owner) == drain
+    with pytest.raises(OwnerAdmissionClosed):
+        coordinator.acquire_context_use(owner)
+    coordinator.release_context_use(lease)
+    coordinator.wait_for_context_drain(drain, timeout_seconds=2, poll_interval_seconds=0.1)
+    coordinator.reopen_context_gate(drain)
+
+
+def test_context_gate_rejects_stale_lease_after_reopen(coordinator):
+    owner = _owner()
+    lease = coordinator.acquire_context_use(owner, ttl_seconds=30)
+    drain = coordinator.begin_context_drain(owner)
+    coordinator.release_context_use(lease)
+    coordinator.wait_for_context_drain(drain, timeout_seconds=2, poll_interval_seconds=0.1)
+    coordinator.reopen_context_gate(drain)
+    with pytest.raises(StaleOwnerLease):
+        coordinator.renew_context_use(lease, ttl_seconds=30)
