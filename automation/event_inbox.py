@@ -309,7 +309,7 @@ class EventInboxStore:
                     ack.execute("BEGIN IMMEDIATE")
                     updated = ack.execute("""
                         UPDATE event_inbox SET state='dispatched',workflow_run_id=?,
-                            claimed_by=NULL,lease_expires_at=NULL,updated_at=?
+                            claimed_by=NULL,claim_token=NULL,lease_expires_at=NULL,updated_at=?
                         WHERE event_id=? AND state='claimed' AND claimed_by=?
                             AND claim_token=? AND lease_expires_at>=?
                     """, (run.run_id, datetime.now(timezone.utc).isoformat(),
