@@ -194,5 +194,41 @@ class YukiApplicationRuntimeTests(unittest.TestCase):
             build_brain.assert_not_called()
 
 
+    def test_conversation_close_failure_keeps_shared_provider_alive_for_retry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            events = []
+            brain = self._brain_runtime(events)
+            attempts = {"count": 0}
+
+            def close_conversation():
+                attempts["count"] += 1
+                events.append("conversation")
+                if attempts["count"] == 1:
+                    raise OSError("temporary storage close failure")
+
+            conversation = SimpleNamespace(
+                owner_id="local-test-owner",
+                conversations=Mock(),
+                close=Mock(side_effect=close_conversation),
+            )
+            runtime = YukiApplicationRuntime(
+                brain,
+                conversation,
+                MemoryConsentStore(Path(directory) / "consent.json"),
+            )
+            from core.resource_lifecycle import ResourceShutdownError
+            with self.assertRaises(ResourceShutdownError):
+                runtime.close()
+            self.assertFalse(runtime.closed)
+            brain.close.assert_not_called()
+            self.assertEqual(events, ["conversation"])
+
+            runtime.close()
+            self.assertTrue(runtime.closed)
+            self.assertEqual(events, ["conversation", "conversation", "brain"])
+            conversation.close.assert_called_once_with()
+            brain.close.assert_called_once_with()
+
+
 if __name__ == "__main__":
     unittest.main()
