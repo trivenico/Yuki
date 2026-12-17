@@ -144,21 +144,22 @@ class ApiLauncherTests(unittest.TestCase):
                 launcher.create_app()
         provider_runtime.close.assert_not_called()
 
-    def test_create_app_wires_persistent_owner_memory_with_consent_off_by_default(self):
+    def test_create_app_keeps_memory_disabled_without_durable_coordinator(self):
         import tempfile
-        from companion.memory import MemoryConsentStore, OwnerMemoryContextFactory
 
         provider_runtime = Mock()
         provider_runtime.agent_loop = object()
         provider_runtime.catalog = Mock(return_value=[])
         provider_runtime.select = Mock(return_value={"name": "openai"})
         captured = {}
-        specialists = _hosted_specialists()
+
         def build_runtime(*args, **kwargs):
             captured.update(kwargs)
             return object()
 
-        with tempfile.TemporaryDirectory() as directory, patch.object(
+        with tempfile.TemporaryDirectory() as directory, patch.dict(
+            os.environ, {}, clear=True
+        ), patch.object(
             launcher, "load_config", return_value={"workspace": directory}
         ), patch.object(
             launcher, "BuiltInAuthService", return_value=object()
@@ -171,26 +172,60 @@ class ApiLauncherTests(unittest.TestCase):
         ), patch.object(
             launcher, "SQLiteIncomeOpportunityStore", return_value=object()
         ), patch.object(
-            launcher, "build_hosted_specialist_runtime", return_value=specialists
+            launcher, "build_hosted_specialist_runtime", return_value=_hosted_specialists()
         ), patch.object(
             launcher, "build_conversation_runtime", side_effect=build_runtime
         ):
             launcher.create_app()
 
-        consent = captured["memory_consent_store"]
-        memory_factory = captured["memory_for_owner"]
-        self.assertIsInstance(consent, MemoryConsentStore)
-        self.assertIsInstance(memory_factory, OwnerMemoryContextFactory)
-        self.assertFalse(consent.is_enabled("first-owner"))
-        self.assertFalse(consent.is_enabled("second-owner"))
-        self.assertFalse(memory_factory("first-owner").context_enabled)
-        self.assertIs(captured["agent_coordinator"], specialists.coordinator)
-        self.assertIs(captured["agent_manifest_store"], specialists.manifest_store)
-        self.assertIs(captured["agent_activation_registry"], specialists.activation_registry)
-        self.assertIs(captured["agent_health_store"], specialists.health_store)
-        self.assertIs(captured["agent_deployment_supervisor"], specialists.deployment_supervisor)
-        self.assertIs(captured["specialist_tool_audit_store"], specialists.tool_audit_store)
-        self.assertIs(captured["event_inbox_store"], specialists.event_inbox_store)
+        self.assertIsNone(captured["memory_consent_store"])
+        self.assertIsNone(captured["memory_operation_coordinator"])
+        self.assertIsNone(captured["memory_for_owner"])
+
+    def test_create_app_wires_memory_only_with_explicit_postgres_coordinator(self):
+        import tempfile
+
+        provider_runtime = Mock()
+        provider_runtime.agent_loop = object()
+        provider_runtime.catalog = Mock(return_value=[])
+        provider_runtime.select = Mock(return_value={"name": "openai"})
+        coordinator = Mock()
+        captured = {}
+
+        def build_runtime(*args, **kwargs):
+            captured.update(kwargs)
+            return object()
+
+        with tempfile.TemporaryDirectory() as directory, patch.dict(
+            os.environ,
+            {"YUKI_OWNER_COORDINATOR_DATABASE_URL": "postgresql://test/db"},
+            clear=True,
+        ), patch.object(
+            launcher, "load_config", return_value={"workspace": directory}
+        ), patch.object(
+            launcher, "BuiltInAuthService", return_value=object()
+        ), patch.object(
+            launcher, "PostgresOwnerOperationCoordinator", return_value=coordinator
+        ) as coordinator_factory, patch.object(
+            launcher, "build_provider_application_runtime", return_value=provider_runtime
+        ), patch.object(
+            launcher, "DevicePairingService", return_value=object()
+        ), patch.object(
+            launcher, "build_inference_job_service", return_value=object()
+        ), patch.object(
+            launcher, "SQLiteIncomeOpportunityStore", return_value=object()
+        ), patch.object(
+            launcher, "build_hosted_specialist_runtime", return_value=_hosted_specialists()
+        ), patch.object(
+            launcher, "build_conversation_runtime", side_effect=build_runtime
+        ):
+            launcher.create_app()
+
+        coordinator_factory.assert_called_once_with("postgresql://test/db")
+        self.assertIsNotNone(captured["memory_consent_store"])
+        self.assertIs(captured["memory_operation_coordinator"], coordinator)
+        self.assertIsNone(captured["memory_for_owner"])
+        self.assertEqual(captured["owned_resources"][-1], coordinator)
 
     def test_create_app_builds_real_hosted_specialist_control_plane(self):
         import tempfile
