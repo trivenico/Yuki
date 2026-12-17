@@ -59,9 +59,16 @@ class EncryptedMemoryStore(MemoryStore):
             raise RuntimeError("encrypted_memory_handle_invalidated")
 
     def invalidate(self) -> None:
-        """Disable this in-process handle after its owner key is revoked."""
-        self._invalidated = True
-        self._key = None
+        """Disable this handle after in-flight operations using its lock finish.
+
+        MemoryStore operations hold this same re-entrant lock across decrypt,
+        mutation and atomic replacement. Taking it here prevents invalidation
+        from racing an already-admitted operation in this process. A shared
+        owner-operation coordinator is still required across processes/hosts.
+        """
+        with self._lock:
+            self._invalidated = True
+            self._key = None
 
     def _load_or_create_key(self) -> bytes:
         try:
