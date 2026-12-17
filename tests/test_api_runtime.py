@@ -162,18 +162,37 @@ class ConversationRuntimeTests(unittest.TestCase):
                 def set_enabled(self, owner_id, enabled):
                     return None
             consent = Consent()
+            coordinator = SimpleNamespace(
+                acquire=lambda *args, **kwargs: None,
+                protect=lambda *args, **kwargs: None,
+                release=lambda *args, **kwargs: None,
+            )
             runtime = build_conversation_runtime(
                 {"storage_backend": "sqlite", "workspace": directory},
                 auth_service=auth, agent_loop=_loop(),
                 memory_consent_store=consent,
+                memory_operation_coordinator=coordinator,
             )
             self.assertIs(runtime.app.memory_consent_store, consent)
             self.assertIsInstance(runtime.app.memory_service, OwnerMemoryService)
+            self.assertIs(runtime.app.memory_service.operation_coordinator, coordinator)
             self.assertIs(
                 runtime.app.conversations.memory_for_owner.__self__,
                 runtime.app.memory_service,
             )
             runtime.close()
+
+    def test_runtime_rejects_memory_without_owner_operation_coordinator(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            class Consent:
+                def is_enabled(self, owner_id): return False
+                def set_enabled(self, owner_id, enabled): return None
+            with self.assertRaisesRegex(ValueError, "authenticated_memory_requires_owner_operation_coordinator"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(), memory_consent_store=Consent(),
+                )
 
     def test_runtime_wires_owner_learning_service_to_authenticated_api(self):
         with tempfile.TemporaryDirectory() as directory:
