@@ -110,6 +110,27 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(self.runtime.events(actor_id="worker-service", task_id=task_id)[-1].kind,
                          "task.completed")
 
+    def test_revocation_during_handler_prevents_result_commit(self):
+        holder = {}
+        def revoke_while_running(_argument):
+            registry = holder["worker"].activation_registry
+            active = registry.get_active(agent_id="code-review")
+            registry.deactivate(
+                actor_id="admin", agent_id="code-review",
+                expected_version=active["version"],
+                expected_digest=active["digest"],
+            )
+            return "result produced after revocation"
+
+        task_id = self.create_task()
+        worker = self.worker({"code-review": revoke_while_running})
+        holder["worker"] = worker
+        result = worker.run_once()
+        self.assertEqual(result.task_id, task_id)
+        self.assertEqual(result.state, "failed")
+        self.assertEqual(result.error_code, "agent_activation_revoked")
+        self.assertIsNone(result.result)
+
     def test_activation_registry_gates_execution_and_selects_trusted_handler(self):
         task_id = self.create_task()
         catalog = AgentManifestStore(str(Path(self.tmp.name) / "catalog.sqlite"))
