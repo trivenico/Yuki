@@ -2,6 +2,8 @@ import asyncio
 import json
 import tempfile
 import unittest
+from contextlib import contextmanager
+from threading import RLock
 from pathlib import Path
 
 from api.conversations import YukiConversationAPI
@@ -35,6 +37,44 @@ class _FakeKeyringModule:
         self.values[(service, account)] = value
 
 
+class _TestOwnerOperationCoordinator:
+    """Deterministic in-process test double; not a distributed production fence."""
+
+    def __init__(self):
+        self._locks = {}
+
+    def acquire(self, owner_id, purpose, *, ttl_seconds):
+        return (owner_id, purpose)
+
+    @contextmanager
+    def protect(self, lease):
+        yield
+
+    def release(self, lease):
+        return None
+
+    def context_transition_lock(self, owner_id):
+        return self._locks.setdefault(owner_id, RLock())
+
+    def begin_context_drain(self, owner_id):
+        return owner_id
+
+    def wait_for_context_drain(self, drain, *, timeout_seconds):
+        return None
+
+    def reopen_context_gate(self, drain):
+        return None
+
+    def acquire_context_use(self, owner_id, *, ttl_seconds):
+        return owner_id
+
+    def renew_context_use(self, lease, *, ttl_seconds):
+        return lease
+
+    def release_context_use(self, lease):
+        return None
+
+
 class _NoApprovals:
     def authorize_tool(self, name):
         return False
@@ -65,6 +105,7 @@ class MemoryConsentApiTests(unittest.TestCase):
         self.keyring = _FakeKeyringModule()
         self.memory_service = OwnerMemoryService(
             self.root / "owner-memory", self.consent, keyring_module=self.keyring,
+            operation_coordinator=_TestOwnerOperationCoordinator(),
         )
         memory_factory = self.memory_service.context_for_owner
         self.store = ConversationStore(str(self.root / "conversations.sqlite"))
