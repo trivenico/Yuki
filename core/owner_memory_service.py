@@ -318,6 +318,41 @@ class OwnerMemoryService:
             coordinator.reopen_context_gate(drain)
         return {"enabled": enabled}
 
+    def recover_context_admission(self, user: Any, *, timeout_seconds: float = 30.0) -> dict[str, bool]:
+        """Reconcile a previously interrupted consent transition.
+
+        This does not infer or change consent. Under the same per-owner
+        transition lock, it drains any remaining context leases, validates the
+        persisted consent value, then reopens the current gate generation.
+        Invalid/unreadable consent or any coordination failure leaves admission
+        closed for operator investigation.
+        """
+        owner = self._owner_id(user)
+        coordinator = self.operation_coordinator
+        required = (
+            "context_transition_lock", "begin_context_drain",
+            "wait_for_context_drain", "reopen_context_gate",
+        )
+        if coordinator is None or not all(
+            callable(getattr(coordinator, name, None)) for name in required
+        ):
+            raise RuntimeError("owner_context_coordinator_unavailable")
+        if (isinstance(timeout_seconds, bool)
+                or not isinstance(timeout_seconds, (int, float))
+                or not math.isfinite(timeout_seconds)
+                or not 1 <= timeout_seconds <= 3600):
+            raise ValueError("timeout_seconds must be finite and between 1 and 3600")
+        with coordinator.context_transition_lock(owner):
+            drain = coordinator.begin_context_drain(owner)
+            coordinator.wait_for_context_drain(
+                drain, timeout_seconds=float(timeout_seconds),
+            )
+            enabled = self.consent.is_enabled(owner)
+            if type(enabled) is not bool:
+                raise RuntimeError("memory_consent_state_invalid")
+            coordinator.reopen_context_gate(drain)
+        return {"enabled": enabled}
+
     def remember(self, user: Any, text: str, *, category: str = "note") -> dict:
         # The caller must be an authenticated owner and the API requires an
         # explicit confirmation field. Saving a note does not enable model context.
