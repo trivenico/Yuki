@@ -63,9 +63,14 @@ closes the application store or API-owned dependencies.
 
 If the monitor cannot stop within its bounded timeout, runtime shutdown raises
 and the resource lifecycle remains retryable; dependent resources are not
-closed. This integration is opt-in: the launcher does not yet construct or
-supply a storage registry, route approvals, or probes. The readiness endpoint
-does not yet report storage-route health. Those are separate composition tasks.
+closed. In strict central-authorization production composition, the runtime now builds
+a monitor from the actual `application.store` when one is not explicitly
+injected. The composition accepts only the concrete SQLite
+`ConversationStore` or PostgreSQL `PostgresConversationStore`, registers a
+read-only health observation, and keeps router approval disabled. It does not
+redirect conversation traffic or grant storage-router access. Non-strict
+runtimes remain opt-in. The monitor runs before ASGI startup completes and is
+stopped before the application store closes.
 
 
 ## Readiness reporting
