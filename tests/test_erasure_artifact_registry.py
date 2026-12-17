@@ -263,6 +263,51 @@ class ErasureArtifactRegistryTests(unittest.TestCase):
                 artifact_locator="replica://owner-a/object", required=False,
             )
 
+    def test_verified_category_seal_prevents_late_inventory_mutation(self):
+        self.registry.expect_destination(
+            owner_id="owner-a", request_id="erase-a",
+            destination_id="oci-backup", category="backup",
+        )
+        self.registry.register_destination(
+            owner_id="owner-a", request_id="erase-a",
+            destination_id="oci-backup", category="backup",
+            inventory_complete=True, inventory_evidence="complete-scan",
+            writer_fence_evidence="durable-writer-fence",
+        )
+        artifact = self.registry.record_artifact(
+            owner_id="owner-a", request_id="erase-a",
+            destination_id="oci-backup", category="backup",
+            artifact_locator="object://private/owner-a/snapshot-final",
+        )
+        with self.assertRaisesRegex(ErasureArtifactError, "artifact_deletion_not_verified"):
+            self.registry.seal_categories(
+                owner_id="owner-a", request_id="erase-a", categories={"backup"},
+            )
+        self.registry.acknowledge_deleted(
+            owner_id="owner-a", request_id="erase-a",
+            destination_id="oci-backup", artifact_digest=artifact["artifact_digest"],
+            evidence="verified-delete-receipt",
+        )
+        sealed = self.registry.seal_categories(
+            owner_id="owner-a", request_id="erase-a", categories={"backup"},
+        )
+        self.assertTrue(sealed["verified"])
+        self.assertEqual(sealed["sealed_categories"], ["backup"])
+        with self.assertRaisesRegex(ErasureArtifactError, "artifact_category_inventory_sealed"):
+            self.registry.expect_destination(
+                owner_id="owner-a", request_id="erase-a",
+                destination_id="late-replica", category="backup",
+            )
+        with self.assertRaisesRegex(ErasureArtifactError, "artifact_category_inventory_sealed"):
+            self.registry.record_artifact(
+                owner_id="owner-a", request_id="erase-a",
+                destination_id="oci-backup", category="backup",
+                artifact_locator="object://private/owner-a/late-snapshot",
+            )
+        self.assertTrue(self.registry.summary(
+            owner_id="owner-a", request_id="erase-a", categories={"backup"},
+        )["verified"])
+
     def test_writes_require_matching_owner_fence(self):
         self.fence.allowed.clear()
         with self.assertRaisesRegex(PermissionError, "matching_owner_work_fence_required"):
