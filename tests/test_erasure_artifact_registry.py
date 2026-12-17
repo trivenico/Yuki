@@ -38,7 +38,31 @@ class ErasureArtifactRegistryTests(unittest.TestCase):
             owner_id="owner-a", request_id="erase-a", categories={"backup"}
         )
         self.assertFalse(result["inventory_complete"])
+        self.assertEqual(result["missing_categories"], ["backup"])
         self.assertFalse(result["verified"])
+
+    def test_every_selected_category_requires_its_own_destination_inventory(self):
+        self.registry.expect_destination(
+            owner_id="owner-a", request_id="erase-a",
+            destination_id="oci-backup", category="backup",
+        )
+        self.registry.register_destination(
+            owner_id="owner-a", request_id="erase-a",
+            destination_id="oci-backup", category="backup",
+            inventory_complete=True, inventory_evidence="backup-scan",
+            writer_fence_evidence="backup-writer-fence",
+        )
+        result = self.registry.summary(
+            owner_id="owner-a", request_id="erase-a",
+            categories={"backup", "log"},
+        )
+        self.assertFalse(result["verified"])
+        self.assertEqual(result["missing_categories"], ["log"])
+        with self.assertRaisesRegex(ErasureArtifactError, "artifact_inventory_not_verified"):
+            self.registry.seal_categories(
+                owner_id="owner-a", request_id="erase-a",
+                categories={"backup", "log"},
+            )
 
     def test_complete_inventory_and_delete_receipt_verify(self):
         self.registry.expect_destination(
