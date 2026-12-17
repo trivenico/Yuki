@@ -6,6 +6,9 @@ unique owner IDs and intentionally retain their tombstones.
 from __future__ import annotations
 
 import os
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
 import pytest
@@ -76,3 +79,40 @@ def test_fence_retry_is_idempotent(coordinator):
     first = coordinator.begin_fence(owner)
     second = coordinator.begin_fence(owner)
     assert first == second
+
+
+
+def test_protected_side_effect_blocks_fence_until_transaction_finishes(coordinator):
+    owner = _owner()
+    lease = coordinator.acquire(owner, "memory.write", ttl_seconds=30)
+    entered = threading.Event()
+    finish = threading.Event()
+
+    def protected_operation():
+        with coordinator.protect(lease):
+            entered.set()
+            assert finish.wait(timeout=5)
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        operation = executor.submit(protected_operation)
+        assert entered.wait(timeout=5)
+        fence_future = executor.submit(coordinator.begin_fence, owner)
+        time.sleep(0.2)
+        assert not fence_future.done(), "fencing must wait for protected transaction"
+        finish.set()
+        operation.result(timeout=5)
+        fence = fence_future.result(timeout=5)
+
+    assert fence.status == "fencing"
+    coordinator.release(lease)
+    coordinator.wait_for_drain(fence, timeout_seconds=2, poll_interval_seconds=0.1)
+    assert coordinator.mark_erased(fence).status == "erased"
+
+
+def test_protect_rejects_stale_lease(coordinator):
+    owner = _owner()
+    lease = coordinator.acquire(owner, "memory.read", ttl_seconds=30)
+    coordinator.begin_fence(owner)
+    with pytest.raises(StaleOwnerLease):
+        with coordinator.protect(lease):
+            pytest.fail("stale operation must never enter protected section")
