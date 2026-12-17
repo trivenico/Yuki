@@ -452,5 +452,75 @@ class ErasureArtifactRegistryTests(unittest.TestCase):
         )["verified"])
 
 
+    def _registry_with_mutable_destination_fence(self, filename):
+        active = {"value": True}
+        registry = ErasureArtifactRegistry(
+            Path(self.temp.name) / filename,
+            work_fence_store=self.fence,
+            inventory_verifier=lambda *args: True,
+            deletion_receipt_verifier=lambda *args: True,
+            destination_fence_verifier=lambda *args: True,
+            destination_fence_status_verifier=lambda *args: active["value"],
+            clock=lambda: 1000,
+        )
+        registry.expect_destination(
+            owner_id="owner-a", request_id="erase-a",
+            destination_id="oci-backup", category="backup",
+        )
+        registry.register_destination(
+            owner_id="owner-a", request_id="erase-a",
+            destination_id="oci-backup", category="backup",
+            inventory_complete=True, inventory_evidence="complete-scan",
+            writer_fence_evidence="durable-writer-fence",
+        )
+        return registry, active
+
+    def test_artifact_registration_rejects_expired_destination_writer_fence(self):
+        registry, active = self._registry_with_mutable_destination_fence(
+            "artifact-write-expired-fence.sqlite3"
+        )
+        active["value"] = False
+        with self.assertRaisesRegex(
+            ErasureArtifactError, "destination_writer_fence_inactive"
+        ):
+            registry.record_artifact(
+                owner_id="owner-a", request_id="erase-a",
+                destination_id="oci-backup", category="backup",
+                artifact_locator="object://private/owner-a/late-object",
+            )
+        self.assertEqual(
+            registry.summary(
+                owner_id="owner-a", request_id="erase-a", categories={"backup"},
+            )["pending"],
+            0,
+        )
+
+    def test_delete_receipt_rejected_after_destination_writer_fence_expires(self):
+        registry, active = self._registry_with_mutable_destination_fence(
+            "artifact-delete-expired-fence.sqlite3"
+        )
+        artifact = registry.record_artifact(
+            owner_id="owner-a", request_id="erase-a",
+            destination_id="oci-backup", category="backup",
+            artifact_locator="object://private/owner-a/to-delete",
+        )
+        active["value"] = False
+        with self.assertRaisesRegex(
+            ErasureArtifactError, "destination_writer_fence_inactive"
+        ):
+            registry.acknowledge_deleted(
+                owner_id="owner-a", request_id="erase-a",
+                destination_id="oci-backup",
+                artifact_digest=artifact["artifact_digest"],
+                evidence="provider-delete-receipt",
+            )
+        summary = registry.summary(
+            owner_id="owner-a", request_id="erase-a", categories={"backup"},
+        )
+        self.assertEqual(summary["pending"], 1)
+        self.assertFalse(summary["verified"])
+
+
+
 if __name__ == "__main__":
     unittest.main()
