@@ -200,3 +200,20 @@ def test_register_probe_requires_canonical_route_id_and_unique_probe():
     controller.register_probe("conversation", lambda: True)
     with pytest.raises(ValueError, match="already_registered"):
         controller.register_probe("conversation", lambda: True)
+
+
+def test_health_snapshot_tracks_check_and_withdrawal():
+    registry, _ = _registered_route()
+    controller = StorageHealthController(registry)
+    controller.register_probe("conversation", lambda: True)
+    initial = controller.snapshot()
+    assert len(initial) == 1
+    assert initial[0].healthy is False
+    assert initial[0].reason == "not_checked"
+    checked = controller.check("conversation")
+    assert checked.healthy is True
+    assert controller.snapshot() == (checked,)
+    controller.withdraw("conversation")
+    withdrawn = controller.snapshot()
+    assert withdrawn[0].healthy is False
+    assert withdrawn[0].reason == "withdrawn"
