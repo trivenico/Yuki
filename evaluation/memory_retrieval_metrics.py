@@ -6,8 +6,8 @@ labels; never export private owner memory to a benchmark service.
 """
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from typing import Any
+import math
+from collections.abc import Sequence
 
 
 def retrieval_metrics(
@@ -38,7 +38,7 @@ def retrieval_metrics(
     reciprocal_rank = next(
         (1.0 / (index + 1) for index, hit in enumerate(hits) if hit), 0.0
     )
-    dcg = sum(1.0 / __import__("math").log2(index + 2)
+    dcg = sum(1.0 / math.log2(index + 2)
               for index, hit in enumerate(hits) if hit)
     ideal_hits = min(len(relevant_ids), k)
     ideal_dcg = sum(1.0 / __import__("math").log2(index + 2)
