@@ -27,6 +27,29 @@ This snapshot protects retrieval consistency only; the lease still ends before
 model dispatch. It is not evidence that consent withdrawal drains an already
 running model request.
 
+## Consent withdrawal is not owner erasure fencing
+
+The PostgreSQL owner-operation coordinator's `begin_fence()` transition is a
+terminal lifecycle fence: it advances the owner generation and closes new
+admission. It must not be used as a temporary lock for an ordinary memory
+consent toggle. The current coordinator has no safe reopen transition, and
+reopening an erased or terminally fenced owner would undermine its lifecycle
+guarantees.
+
+A correct consent-withdrawal drain requires a separate, reversible
+context-admission mechanism. It must atomically stop new context-use scopes,
+wait for existing scopes to finish or be cancelled, persist consent=false,
+and then reopen context admission only after the consent state is confirmed.
+It must remain distinct from general owner CRUD admission so that withdrawing
+model-context consent does not disable explicit memory listing, correction,
+or deletion. A process-local lock is insufficient for multiple API workers;
+the gate and drain state must be durable and coordinated across workers.
+
+Until that protocol exists, the current consent endpoint only changes the
+stored preference; it does not promise to cancel or drain model requests that
+already retrieved memory. Do not describe consent withdrawal as immediate
+revocation of in-flight context use.
+
 # Memory correction and lifecycle contract
 
 Owner memory has no implicit time-to-live: an old fact is not silently deleted
