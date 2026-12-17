@@ -248,8 +248,8 @@ class SpecialistTaskWorker:
             raise ValueError("service_actor_id must be bounded non-empty text.")
         if not isinstance(handlers, Mapping) or not handlers:
             raise ValueError("at least one explicit specialist handler is required.")
-        if activation_registry is not None and not isinstance(activation_registry, AgentActivationRegistry):
-            raise TypeError("activation_registry must be an AgentActivationRegistry")
+        if not isinstance(activation_registry, AgentActivationRegistry):
+            raise ValueError("activation_registry_required")
         validated = {}
         for agent_id, handler in handlers.items():
             if not isinstance(agent_id, str) or not _AGENT_ID.fullmatch(agent_id):
