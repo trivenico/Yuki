@@ -152,6 +152,21 @@ def postgres_owner_coordinator_probe(coordinator: object) -> Callable[[], bool]:
     return probe
 
 
+def sqlite_specialist_coordinator_probe(coordinator: object) -> Callable[[], bool]:
+    """Build a read-only SELECT 1 probe for the specialist control-plane DB."""
+    from automation.agent_coordinator import SpecialistAgentCoordinator
+
+    if not isinstance(coordinator, SpecialistAgentCoordinator):
+        raise TypeError("probe_requires_specialist_agent_coordinator")
+
+    def probe() -> bool:
+        with coordinator._connect() as connection:
+            row = connection.execute("SELECT 1").fetchone()
+            return row is not None and row[0] == 1
+
+    return probe
+
+
 def postgres_conversation_store_probe(store: object) -> Callable[[], bool]:
     """Build a bounded read-only SELECT 1 probe for PostgreSQL conversations."""
     from core.postgres_conversation_store import PostgresConversationStore
