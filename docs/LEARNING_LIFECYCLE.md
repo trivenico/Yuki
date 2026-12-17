@@ -66,6 +66,10 @@ This makes replay safe, but a background reconciliation scanner/worker that
 discovers missing signals is still required.
 No free-text explanation, prompt, result, or artifact is collected.
 
+## Offline pairwise strategy recommendations
+
+`OwnerLearningService.preference_recommendation()` ranks strategy identifiers from explicitly consented pairwise comparisons. Each comparison contributes one win to the preferred strategy and one loss to the rejected strategy. A strategy must meet the configured minimum number of comparisons before it can be recommended. The result is a deterministic aggregate heuristic, not a causal estimate or guarantee. It is advisory only: it does not alter a task plan, invoke a handler, bypass approval, or change model weights. Recommendations are isolated by owner and task family, and are unavailable after local-learning consent is revoked.
+
 ## Training boundary
 
 This runtime does not train models, export datasets, fit reward models, or
