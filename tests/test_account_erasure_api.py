@@ -112,8 +112,9 @@ class AccountErasureAPITests(unittest.TestCase):
         )
         self.assertEqual(stage["status"], "failed")
         self.assertEqual(stage["reason_code"], "session_revocation_adapter_error")
-        self.assertIsNone(stage["lease_owner"])
-        self.assertIsNone(stage["lease_token"])
+        # Public stage summaries intentionally omit worker lease credentials.
+        self.assertNotIn("lease_owner", stage)
+        self.assertNotIn("lease_token", stage)
 
     def test_owner_identity_cannot_be_spoofed_in_request_body(self):
         status, _ = self._call(
