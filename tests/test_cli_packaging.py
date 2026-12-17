@@ -1,4 +1,5 @@
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -75,6 +76,35 @@ class CliPackagingTests(unittest.TestCase):
         self.assertNotIn("from defense", source)
         self.assertIn("from integrated_terminal import main", source)
         self.assertIn("from yuki_cli import run_cli", source)
+
+
+    def test_yuki_cli_import_does_not_load_optional_runtime_modules(self):
+        script = """
+import sys
+import yuki_cli
+for name in (
+    "core.auth",
+    "ui.desktop.storage",
+    "providers.factory",
+    "core.local_cli_runtime",
+    "core.provider_setup",
+    "core.provider_application_runtime",
+    "core.provider_readiness",
+    "core.local_brain_application_runtime",
+    "core.yuki_application_runtime",
+    "core.readiness",
+):
+    assert name not in sys.modules, name
+"""
+        result = subprocess.run(
+            [sys.executable, "-c", script],
+            cwd=Path(__file__).resolve().parents[1],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
 
 
 if __name__ == "__main__":
