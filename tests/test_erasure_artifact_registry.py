@@ -6,6 +6,7 @@ from pathlib import Path
 from core.erasure_artifact_registry import (
     ErasureArtifactError,
     ErasureArtifactRegistry,
+    ErasureArtifactValidationError,
 )
 
 
@@ -34,7 +35,6 @@ class ErasureArtifactRegistryTests(unittest.TestCase):
         )
 
     def test_empty_explicit_category_selection_is_rejected(self):
-        from core.erasure_artifact_registry import ErasureArtifactValidationError
         with self.assertRaisesRegex(ErasureArtifactValidationError, "categories_invalid"):
             self.registry.summary(
                 owner_id="owner-a", request_id="erase-a", categories=set(),
