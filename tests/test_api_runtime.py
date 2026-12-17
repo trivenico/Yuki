@@ -689,7 +689,7 @@ class ConversationRuntimeTests(unittest.TestCase):
                 {"storage_backend": "sqlite", "workspace": directory},
                 auth_service=auth, agent_loop=_loop(),
             )
-            supervisor = build_conversation_storage_health_supervisor(runtime.store)
+            supervisor = build_conversation_storage_health_supervisor(runtime.store, auth)
             supervisor._probes["conversation-primary-health"] = lambda: False
             runtime.storage_health_supervisor = supervisor
             events = [{"type": "lifespan.startup"}]
