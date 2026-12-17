@@ -26,6 +26,8 @@ on:
       - 'docs/DEVICE_TASK_HANDLER_REGISTRY.md'
       - 'tests/test_device_task_handlers.py'
       - 'core/device_capability_grants.py'
+      - 'core/device_pairing.py'
+      - 'core/inference_jobs.py'
       - 'tests/test_device_capability_grants.py'
       - 'tests/test_device_capabilities_api.py'
       - 'tests/test_device_capabilities_runtime.py'
