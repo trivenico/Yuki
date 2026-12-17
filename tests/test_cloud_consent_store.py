@@ -4,7 +4,8 @@ import threading
 import unittest
 from pathlib import Path
 
-from core.cloud_consent_store import SQLiteCloudConsentStore
+from core.authorization import AuthorizationDecision, AuthorizationRequest, Principal
+from core.cloud_consent_store import CloudConsentAuthorizationPolicy, SQLiteCloudConsentStore
 
 
 class SQLiteCloudConsentStoreTests(unittest.TestCase):
@@ -68,6 +69,36 @@ class SQLiteCloudConsentStoreTests(unittest.TestCase):
         for thread in threads:
             thread.join()
         self.assertEqual(sorted(outcomes), [False, True])
+
+
+    def test_authorization_policy_atomically_consumes_exact_grant(self):
+        token = self.issue()
+        class AllowPolicy:
+            def authorize(self, request):
+                return AuthorizationDecision(True, "decision-1", "revision-1", "allowed")
+        policy = CloudConsentAuthorizationPolicy(AllowPolicy(), self.store)
+        request = AuthorizationRequest(
+            Principal("owner-1", "human"), "provider:cloud_generate",
+            "cloud:class:public:provider-sha256:" + self.binding["destination_digest"]
+            + ":prompt-sha256:" + self.binding["prompt_digest"],
+            risk="high", task_id="summarize", approval_id=token,
+            expected_policy_revision="revision-1")
+        self.assertTrue(policy.authorize(request).allowed)
+        self.assertFalse(policy.authorize(request).allowed)
+
+    def test_authorization_policy_denies_wrong_owner(self):
+        token = self.issue()
+        class AllowPolicy:
+            def authorize(self, request):
+                return AuthorizationDecision(True, "decision-1", "revision-1", "allowed")
+        policy = CloudConsentAuthorizationPolicy(AllowPolicy(), self.store)
+        request = AuthorizationRequest(
+            Principal("different-owner", "human"), "provider:cloud_generate",
+            "cloud:class:public:provider-sha256:" + self.binding["destination_digest"]
+            + ":prompt-sha256:" + self.binding["prompt_digest"],
+            risk="high", task_id="summarize", approval_id=token,
+            expected_policy_revision="revision-1")
+        self.assertFalse(policy.authorize(request).allowed)
 
     def test_raw_owner_and_token_are_not_stored(self):
         token = self.issue()
