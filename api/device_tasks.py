@@ -158,7 +158,22 @@ class AuthenticatedDeviceTaskAPI:
                 raise ValueError("request body too large")
             if not event.get("more_body", False):
                 break
-        value = json.loads(chunks.decode("utf-8") or "{}")
+        def unique_object(pairs):
+            value = {}
+            for key, item in pairs:
+                if key in value:
+                    raise ValueError("duplicate JSON object key")
+                value[key] = item
+            return value
+
+        def reject_constant(value):
+            raise ValueError("non-standard JSON constant")
+
+        value = json.loads(
+            chunks.decode("utf-8") or "{}",
+            object_pairs_hook=unique_object,
+            parse_constant=reject_constant,
+        )
         if not isinstance(value, dict):
             raise ValueError("request body must be an object")
         return value
