@@ -221,3 +221,10 @@ must provide actual process isolation and secret/configuration policy.
 The deployment exposes explicit `start()`, cooperative `stop()` and process-liveness `health()` methods. `health()` reports process-manager state only; it does not assert task, provider or application readiness. The process adapter must start an isolated host process and invoke the worker target with the supplied stop event. The stop event must be process-shareable. No generic adapter is shipped because process creation, spawn semantics, resource limits, secret handling and OS isolation are host-specific. A fake adapter in tests is not a production process implementation.
 
 The canonical `main.py` remains a lightweight dispatcher. It selects the CLI or integrated terminal and does not import or start optional worker processes at import time. Worker deployment is composed in this dedicated host boundary; a future production service entry point must explicitly provide the real process adapter and durable storage configuration before starting workers.
+
+
+## Manifest-scoped effective specialist authority
+
+Trusted host handler bindings define the maximum capability and permission ceiling for a specialist identity. Activation verifies that an immutable approved manifest requests only grants within that ceiling. Resolution returns a fresh handler binding with the same trusted host callable but capabilities and permissions narrowed to exactly the manifest's declared grants; unused host authority is never exposed as the specialist's effective authority. The catalog digest is revalidated during every resolution, so revocation or a changed host policy fails closed for subsequent invocations.
+
+This is an in-process authority boundary, not an OS sandbox. Downstream privileged adapters must independently enforce the effective permissions at every operation. A change racing an already-running handler cannot retroactively undo work already authorized; each subsequent privileged operation must resolve current authority again.
