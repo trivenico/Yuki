@@ -139,6 +139,49 @@ class MemoryStore:
             for _, _, item in ranked[:limit]
         ]
 
+    def update(
+        self, memory_id: str, text: str, *,
+        category: str | None = None, confidence: float | None = None,
+    ) -> dict | None:
+        """Correct an existing memory while retaining bounded correction history."""
+        if not isinstance(memory_id, str) or not memory_id.strip():
+            raise ValueError("memory_id must be non-empty text.")
+        if not isinstance(text, str) or not text.strip() or len(text) > self.MAX_TEXT:
+            raise ValueError(f"Memory text must be 1-{self.MAX_TEXT} characters.")
+        if category is not None and (
+            not isinstance(category, str) or category not in {"note", "preference", "lesson"}
+        ):
+            raise ValueError("category must be note, preference, or lesson.")
+        if confidence is not None and (
+            isinstance(confidence, bool) or not isinstance(confidence, (int, float))
+            or not math.isfinite(confidence) or not 0.0 <= confidence <= 1.0
+        ):
+            raise ValueError("confidence must be a finite number between 0 and 1.")
+        with self._lock, file_lock(self.path):
+            entries = self._load()
+            for item in entries:
+                if item["id"] != memory_id:
+                    continue
+                history = item.get("correction_history", [])
+                if not isinstance(history, list):
+                    raise RuntimeError("Memory correction history is invalid.")
+                history = list(history[-19:])
+                history.append({
+                    "corrected_at": datetime.now(timezone.utc).isoformat(),
+                    "previous_text": item["text"],
+                })
+                item["correction_history"] = history
+                item["text"] = text.strip()
+                item["updated_at"] = datetime.now(timezone.utc).isoformat()
+                item["provenance"] = "owner_corrected"
+                if category is not None:
+                    item["category"] = category
+                if confidence is not None:
+                    item["confidence"] = float(confidence)
+                self._save(entries)
+                return dict(item)
+            return None
+
     def delete(self, memory_id: str) -> bool:
         if not isinstance(memory_id, str) or not memory_id.strip():
             return False
