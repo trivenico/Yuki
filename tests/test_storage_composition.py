@@ -83,3 +83,61 @@ def test_task_runtime_adapter_exposes_only_supported_facade_operations(tmp_path)
             StorageOperation.DELETE,
             owner_id="owner-1",
         ))
+
+
+from core.postgres_owner_operation_coordinator import PostgresOwnerOperationCoordinator
+from core.storage_composition import register_owner_coordinator_storage
+
+
+def _coordinator_without_opening_pool():
+    # Test the concrete facade contract without opening a real PostgreSQL pool.
+    return object.__new__(PostgresOwnerOperationCoordinator)
+
+
+def test_owner_coordinator_adapter_registers_cloud_service_facade():
+    coordinator = _coordinator_without_opening_pool()
+    registry = StorageRegistry()
+    registration = register_owner_coordinator_storage(
+        registry, coordinator, approved=True, healthy=True,
+    )
+    resolved = StorageRouter(registry).route(StorageRequest(
+        StorageDomain.OWNER_COORDINATION,
+        DataClassification.CLOUD_ONLY,
+        StorageOperation.COORDINATE,
+        owner_id="owner-1",
+    ))
+    assert registration.repository is coordinator
+    assert resolved.repository is coordinator
+    assert resolved.backend == "postgres"
+    assert resolved.locality is DataLocality.CLOUD
+
+
+def test_owner_coordinator_adapter_defaults_to_denied():
+    registry = StorageRegistry()
+    register_owner_coordinator_storage(registry, _coordinator_without_opening_pool())
+    with pytest.raises(StorageRouteUnavailable, match="not_approved"):
+        StorageRouter(registry).route(StorageRequest(
+            StorageDomain.OWNER_COORDINATION,
+            DataClassification.CLOUD_ONLY,
+            StorageOperation.READ,
+            owner_id="owner-1",
+        ))
+
+
+def test_owner_coordinator_adapter_rejects_local_only():
+    registry = StorageRegistry()
+    register_owner_coordinator_storage(
+        registry, _coordinator_without_opening_pool(), approved=True, healthy=True,
+    )
+    with pytest.raises(StorageRouteMissing):
+        StorageRouter(registry).route(StorageRequest(
+            StorageDomain.OWNER_COORDINATION,
+            DataClassification.LOCAL_ONLY,
+            StorageOperation.READ,
+            owner_id="owner-1",
+        ))
+
+
+def test_owner_coordinator_adapter_requires_concrete_service():
+    with pytest.raises(TypeError, match="PostgresOwnerOperationCoordinator"):
+        register_owner_coordinator_storage(StorageRegistry(), object())
