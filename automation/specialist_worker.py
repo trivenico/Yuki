@@ -360,13 +360,20 @@ class SpecialistTaskWorker:
     def run_concurrently(
         self, *, max_workers: int = 4, max_tasks: int = 20,
         task_ids: tuple[str, ...] | None = None,
+        stop_event: Event | None = None,
     ) -> tuple[TaskRecord, ...]:
-        """Execute a bounded batch using independent leased worker identities.
+        """Execute a bounded batch and optionally stop accepting new work gracefully.
 
         SQLite's atomic claim operation arbitrates across workers. A shared permit
         budget caps total claims, while each worker gets its own lease owner so
         completion and failure checks remain tied to the actual claimant.
+
+        When stop_event is set, pool workers stop claiming additional tasks. Tasks
+        already claimed are allowed to finish and the pool joins them before return;
+        this is graceful draining, not forced cancellation of provider requests.
         """
+        if stop_event is not None and not callable(getattr(stop_event, "is_set", None)):
+            raise TypeError("stop_event must expose is_set().")
         if type(max_workers) is not int or not 1 <= max_workers <= 16:
             raise ValueError("max_workers must be an integer from 1 to 16.")
         if type(max_tasks) is not int or not 1 <= max_tasks <= 100:
@@ -391,7 +398,10 @@ class SpecialistTaskWorker:
                 heartbeat_interval_seconds=self.heartbeat_interval_seconds,
                 workload_credential_provider=self.workload_credential_provider,
             )
-            while permits.acquire(blocking=False):
+            while not (stop_event is not None and stop_event.is_set()) and permits.acquire(blocking=False):
+                if stop_event is not None and stop_event.is_set():
+                    permits.release()
+                    return
                 result = worker.run_once(task_ids=task_ids)
                 if result is None:
                     permits.release()
