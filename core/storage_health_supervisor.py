@@ -69,7 +69,20 @@ class StorageHealthSupervisor:
                 name="yuki-storage-health",
                 daemon=True,
             )
-            self._thread.start()
+            try:
+                self._thread.start()
+            except Exception:
+                # A failed thread launch must not leave registered routes
+                # healthy without their promised periodic monitor.
+                self._stop_event.set()
+                for route_id in reversed(registered):
+                    try:
+                        self._controller.withdraw(route_id)
+                    except Exception:
+                        pass
+                self._thread = None
+                self._stopped = True
+                raise
             return results
 
     def _run(self) -> None:
