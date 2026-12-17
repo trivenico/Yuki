@@ -10,6 +10,8 @@ on:
       - "automation/maintenance_lease.py"
       - "tests/test_learning_reconciliation_supervisor.py"
       - "learning/**"
+      - "yuki_cli.py"
+      - "tests/test_yuki_cli.py"
       - "automation/task_runtime.py"
       - "automation/workflow_store.py"
       - "automation/learning_reconciliation.py"
@@ -88,7 +90,9 @@ jobs:
       - name: Validate dependency consistency
         run: python -m pip check
       - name: Compile learning and task runtime
-        run: python -m compileall -q learning automation/task_runtime.py automation/workflow_store.py automation/learning_reconciliation.py automation/learning_reconciliation_supervisor.py automation/maintenance_lease.py automation/specialist_worker.py api/conversations.py api/runtime.py api/launcher.py ui/desktop/launch.py
+        run: python -m compileall -q yuki_cli.py learning automation/task_runtime.py automation/workflow_store.py automation/learning_reconciliation.py automation/learning_reconciliation_supervisor.py automation/maintenance_lease.py automation/specialist_worker.py api/conversations.py api/runtime.py api/launcher.py ui/desktop/launch.py
+      - name: Test local learning CLI and provider independence
+        run: python -m unittest discover -s tests -p "test_yuki_cli.py" -v
       - name: Test consent store, owner isolation and ledger
         run: python -m unittest discover -s tests -p "test_learning_*.py" -v
       - name: Test bounded learning reconciliation worker
