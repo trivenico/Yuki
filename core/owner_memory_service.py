@@ -7,6 +7,7 @@ is deliberately no plaintext fallback.
 from __future__ import annotations
 
 import hashlib
+import math
 import threading
 from contextlib import contextmanager
 import os
