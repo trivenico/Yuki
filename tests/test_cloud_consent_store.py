@@ -302,3 +302,46 @@ class SQLiteCloudConsentStoreTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PostgresCloudConsentStoreContractTests(unittest.TestCase):
+    def test_digest_helper_matches_sqlite_contract(self):
+        from core.cloud_consent_store import PostgresCloudConsentStore
+
+        self.assertEqual(
+            PostgresCloudConsentStore._digest("owner-1"),
+            SQLiteCloudConsentStore._digest("owner-1"),
+        )
+
+    def test_binding_reuses_strict_owner_task_and_digest_validation(self):
+        from core.cloud_consent_store import PostgresCloudConsentStore
+
+        expected = SQLiteCloudConsentStore._binding(
+            "owner-1", "summarize", "public",
+            hashlib.sha256(b"hello").hexdigest(),
+            hashlib.sha256(b"destination").hexdigest(),
+        )
+        self.assertEqual(
+            PostgresCloudConsentStore._binding(
+                "owner-1", "summarize", "public",
+                hashlib.sha256(b"hello").hexdigest(),
+                hashlib.sha256(b"destination").hexdigest(),
+            ),
+            expected,
+        )
+        with self.assertRaises(ValueError):
+            PostgresCloudConsentStore._binding(
+                " owner-1", "summarize", "public",
+                hashlib.sha256(b"hello").hexdigest(),
+                hashlib.sha256(b"destination").hexdigest(),
+            )
+
+    def test_binding_rejects_non_public_classification(self):
+        from core.cloud_consent_store import PostgresCloudConsentStore
+
+        with self.assertRaises(ValueError):
+            PostgresCloudConsentStore._binding(
+                "owner-1", "summarize", "confidential",
+                hashlib.sha256(b"hello").hexdigest(),
+                hashlib.sha256(b"destination").hexdigest(),
+            )
