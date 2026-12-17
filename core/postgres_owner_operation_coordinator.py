@@ -435,11 +435,11 @@ class PostgresOwnerOperationCoordinator:
                 if acquired:
                     try:
                         unlocked = conn.execute(
-                            "SELECT pg_advisory_unlock(hashtextextended(%s, %s))",
+                            "SELECT pg_advisory_unlock(hashtextextended(%s, %s)) AS unlocked",
                             (owner_id, 7319421),
                         ).fetchone()
                         conn.commit()
-                        if not unlocked or unlocked[0] is not True:
+                        if not unlocked or unlocked.get("unlocked") is not True:
                             raise OwnerOperationError("owner_context_transition_lock_not_released")
                     except Exception:
                         # Never return a possibly lock-owning session to the pool.
