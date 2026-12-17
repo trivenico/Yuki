@@ -234,5 +234,10 @@ class OwnerLearningService:
         """Erase one owner's learning signals and consent; not account-wide deletion."""
         owner_id = self._owner_id(owner)
         with file_lock(self._owner_namespace(owner_id) / ".lifecycle"):
+            # Disable collection before attempting erasure. If either ledger
+            # cannot be cleared, future writes still fail closed on consent.
+            self.consent_store.set(
+                owner_id, local_learning=False, model_training=False, confirm=True,
+            )
             self._delete_all_unlocked(owner_id)
             self.consent_store.delete(owner_id)
