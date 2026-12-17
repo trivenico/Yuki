@@ -6,6 +6,7 @@ identity from request payloads and never constructs an unguarded tool runtime.
 from __future__ import annotations
 
 import threading
+from contextlib import ExitStack
 import uuid
 from typing import Any, Sequence
 
@@ -19,6 +20,10 @@ from core.memory_context import MemoryContextError, build_memory_context_system_
 
 class _GenerationLeaseLost(ConversationConflict):
     """Raised when this worker can no longer prove exclusive generation ownership."""
+
+
+class _ContextLeaseLost(ConversationConflict):
+    """Raised when consented memory context admission can no longer be renewed."""
 
 
 class _GenerationLeaseHeartbeat:
@@ -276,90 +281,109 @@ class ConversationService:
                 if not isinstance(agent_loop, AgentExecutionLoop):
                     raise TypeError("agent_loop_for_owner must return an AgentExecutionLoop.")
 
-            # Resolve owner-scoped memory only after authorization, version,
-            # interrupted-generation and replay checks. Rejected requests and
-            # replays must never access a memory backend.
-            if self.memory_for_owner is not None:
-                memory = self.memory_for_owner(owner_id)
-                memory_text = build_memory_context_system_text(memory, user_text)
-                if memory_text is not None:
-                    combined_length = len(system_text or "") + 2 + len(memory_text)
-                    if combined_length > 10_000:
-                        raise MemoryContextError(
-                            "Consented memory exceeds the remaining system-context budget; "
-                            "no model request was sent."
+            with ExitStack() as context_stack:
+                # Resolve owner-scoped memory only after authorization, version,
+                # interrupted-generation and replay checks. Rejected requests and
+                # replays must never access a memory backend.
+                if self.memory_for_owner is not None:
+                    memory = self.memory_for_owner(owner_id)
+                    context_lease_lost = None
+                    scope_factory = getattr(memory, "context_use_scope", None)
+                    if callable(scope_factory):
+                        context_lease_lost = context_stack.enter_context(scope_factory())
+                    memory_text = build_memory_context_system_text(memory, user_text)
+                    if memory_text is not None:
+                        combined_length = len(system_text or "") + 2 + len(memory_text)
+                        if combined_length > 10_000:
+                            raise MemoryContextError(
+                                "Consented memory exceeds the remaining system-context budget; "
+                                "no model request was sent."
+                            )
+                        system_text = (
+                            (system_text + "\n\n" if system_text else "")
+                            + memory_text
                         )
-                    system_text = (
-                        (system_text + "\n\n" if system_text else "")
-                        + memory_text
-                    )
-
-            user_result = self.store.append_message(
-                owner_id=owner_id, conversation_id=conversation_id,
-                role="user", content=user_text, idempotency_key=request_id,
-                expected_version=expected_version, generation_request_id=request_id,
-            )
-            if not user_result["created"]:
-                return self._replay_or_conflict(
+    
+                user_result = self.store.append_message(
                     owner_id=owner_id, conversation_id=conversation_id,
-                    user_message=user_result["message"],
+                    role="user", content=user_text, idempotency_key=request_id,
+                    expected_version=expected_version, generation_request_id=request_id,
                 )
-
-            history = [
-                {"role": item["role"], "content": item["content"]}
-                for item in existing_messages[-126:]
-            ]
-            status, answer, model_turns, tool_calls = "completed", "", 0, 0
-            self.store.update_generation_checkpoint(
-                owner_id=owner_id, conversation_id=conversation_id,
-                request_id=request_id, checkpoint={"phase": "model_running"},
-            )
-            try:
-                kwargs = {"tools": list(tools), "history": history}
-                if system_text is not None:
-                    kwargs["system_text"] = system_text
-                result = agent_loop.run(user_text, on_text_delta=on_text_delta, cancellation_requested=cancellation_requested, execution_context=execution_context, **kwargs)
-                if lease_lost is not None and lease_lost.is_set():
-                    raise _GenerationLeaseLost("conversation generation lease was lost; result was not persisted.")
-                status = result.status
-                model_turns = result.model_turns
-                tool_calls = result.tool_calls
-                if result.status == "completed":
-                    answer = result.text
-                elif result.status == "cancelled":
-                    answer = "Generation was stopped at your request."
-                else:
-                    answer = (
-                        "I couldn't complete that request within the current execution limits. "
-                        "Please try a smaller or more specific request."
+                if not user_result["created"]:
+                    return self._replay_or_conflict(
+                        owner_id=owner_id, conversation_id=conversation_id,
+                        user_message=user_result["message"],
                     )
-            except _GenerationLeaseLost:
-                raise
-            except Exception:
-                status = "failed"
-                answer = "I couldn't complete that request because the AI service or a guarded operation failed."
-
-            assistant_result = self.store.append_message(
-                owner_id=owner_id, conversation_id=conversation_id,
-                role="assistant", content=answer,
-                idempotency_key=f"assistant:{request_id}",
-                expected_version=user_result["version"], lease_token=lease_token,
-            )
-            self.store.finish_generation(
-                owner_id=owner_id, conversation_id=conversation_id,
-                request_id=request_id,
-                status=status if status in {"completed", "failed", "cancelled"} else "failed",
-            )
-            return {
-                "conversation_id": conversation_id,
-                "status": status,
-                "answer": assistant_result["message"]["content"],
-                "version": assistant_result["version"],
-                "model_turns": model_turns,
-                "tool_calls": tool_calls,
-                "replayed": False,
-            }
-
+    
+                history = [
+                    {"role": item["role"], "content": item["content"]}
+                    for item in existing_messages[-126:]
+                ]
+                status, answer, model_turns, tool_calls = "completed", "", 0, 0
+                self.store.update_generation_checkpoint(
+                    owner_id=owner_id, conversation_id=conversation_id,
+                    request_id=request_id, checkpoint={"phase": "model_running"},
+                )
+                try:
+                    kwargs = {"tools": list(tools), "history": history}
+                    if system_text is not None:
+                        kwargs["system_text"] = system_text
+                    def combined_cancellation_check():
+                        return (
+                            (cancellation_requested is not None and cancellation_requested())
+                            or (context_lease_lost is not None and context_lease_lost.is_set())
+                        )
+    
+                    if context_lease_lost is not None and context_lease_lost.is_set():
+                        raise _ContextLeaseLost("memory context lease was lost before model dispatch.")
+                    result = agent_loop.run(
+                        user_text, on_text_delta=on_text_delta,
+                        cancellation_requested=combined_cancellation_check,
+                        execution_context=execution_context, **kwargs,
+                    )
+                    if context_lease_lost is not None and context_lease_lost.is_set():
+                        raise _ContextLeaseLost("memory context lease was lost during model execution.")
+                    if lease_lost is not None and lease_lost.is_set():
+                        raise _GenerationLeaseLost("conversation generation lease was lost; result was not persisted.")
+                    status = result.status
+                    model_turns = result.model_turns
+                    tool_calls = result.tool_calls
+                    if result.status == "completed":
+                        answer = result.text
+                    elif result.status == "cancelled":
+                        answer = "Generation was stopped at your request."
+                    else:
+                        answer = (
+                            "I couldn't complete that request within the current execution limits. "
+                            "Please try a smaller or more specific request."
+                        )
+                except (_GenerationLeaseLost, _ContextLeaseLost):
+                    raise
+                except Exception:
+                    status = "failed"
+                    answer = "I couldn't complete that request because the AI service or a guarded operation failed."
+    
+                assistant_result = self.store.append_message(
+                    owner_id=owner_id, conversation_id=conversation_id,
+                    role="assistant", content=answer,
+                    idempotency_key=f"assistant:{request_id}",
+                    expected_version=user_result["version"], lease_token=lease_token,
+                )
+                self.store.finish_generation(
+                    owner_id=owner_id, conversation_id=conversation_id,
+                    request_id=request_id,
+                    status=status if status in {"completed", "failed", "cancelled"} else "failed",
+                )
+                return {
+                    "conversation_id": conversation_id,
+                    "status": status,
+                    "answer": assistant_result["message"]["content"],
+                    "version": assistant_result["version"],
+                    "model_turns": model_turns,
+                    "tool_calls": tool_calls,
+                    "replayed": False,
+                }
+    
     def _replay_or_conflict(self, *, owner_id: str, conversation_id: str, user_message: dict):
         following = self.store.list_messages(
             owner_id=owner_id, conversation_id=conversation_id,
