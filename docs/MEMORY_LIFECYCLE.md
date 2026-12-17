@@ -56,3 +56,12 @@ owner's encrypted memory boundary, append rather than overwrite, serialize
 concurrent decisions with a version/CAS check, and verify ownership on every
 read/write. Until that adapter exists, these records must not be treated as
 persisted resolutions or used to suppress retrieval.
+
+
+### Decision-record input validation
+
+Owner identifiers reject control characters, reviewed claim IDs must be
+ distinct in both the conflict and the caller's expected pair, and explicit
+ timestamps must be timezone-aware ISO-8601 values. These checks prevent
+ ambiguous audit attribution and malformed ordering metadata. They do not
+ provide durable storage, concurrency control, or authentication by themselves.
