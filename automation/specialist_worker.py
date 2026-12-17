@@ -494,16 +494,21 @@ class SpecialistTaskWorker:
             output = handler(argument)
             heartbeat_stop.set()
             heartbeat.join(timeout=max(1.0, self.heartbeat_interval_seconds + 1.0))
-            if heartbeat.is_alive() or heartbeat_failed[0]:
-                raise RuntimeError("worker lease heartbeat failed.")
-            # A running handler may not be interruptible (for example, an in-flight
-            # provider request). If an operator cancels while it runs, do not try to
-            # complete the now-terminal task or turn cancellation into a pool error.
+            if heartbeat.is_alive():
+                raise RuntimeError("worker lease heartbeat failed to stop.")
+            # Cancellation makes the lease renewal fail because the task is already
+            # terminal. Inspect durable state before interpreting that expected
+            # heartbeat failure as a worker fault.
             current = self.runtime.store.get(claimed.run_id)
             if current is None:
                 raise RuntimeError("claimed task disappeared.")
+            # A running handler may not be interruptible (for example, an in-flight
+            # provider request). If an operator cancels while it runs, do not try to
+            # complete the now-terminal task or turn cancellation into a pool error.
             if current.state == "cancelled":
                 return self.runtime._record(current)
+            if heartbeat_failed[0]:
+                raise RuntimeError("worker lease heartbeat failed.")
             if current.state != "running" or current.lease_owner != self.worker_id:
                 raise RuntimeError("task is no longer owned by this worker.")
             if not isinstance(output, str) or not output.strip():
