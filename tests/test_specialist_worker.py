@@ -50,27 +50,7 @@ class SpecialistWorkerTests(unittest.TestCase):
                 "agent:plan", "agent:dispatch", "agent:read"
             },
         )
-        self.default_catalog = AgentManifestStore(str(Path(self.tmp.name) / "default-catalog.sqlite"))
-        submitted = self.default_catalog.submit(owner_id="owner", manifest={
-            "agent_id": "code-review", "name": "Code review", "version": "1.0.0",
-            "capabilities": ["coding"], "action": "emit", "permissions": [],
-        })
-        approved = self.default_catalog.review(
-            reviewer_id="admin", agent_id="code-review", version="1.0.0",
-            expected_digest=submitted["digest"], approve=True,
-        )
-        self.default_activations = AgentActivationRegistry(
-            str(Path(self.tmp.name) / "default-activations.sqlite"),
-            self.default_catalog,
-            {"code-review": TrustedHandlerBinding(
-                lambda text: "approved: " + text,
-                frozenset({"coding"}), frozenset(),
-            )},
-        )
-        self.default_activations.activate(
-            actor_id="admin", agent_id="code-review", version="1.0.0",
-            expected_digest=approved["digest"],
-        )
+        self.worker_registries = []
 
     def create_task(self, *, approval=False):
         plan = self.coordinator.submit(
@@ -82,7 +62,31 @@ class SpecialistWorkerTests(unittest.TestCase):
         return plan.subtasks[0].task_id
 
     def worker(self, handlers, **kwargs):
-        kwargs.setdefault("activation_registry", self.default_activations)
+        if "activation_registry" not in kwargs:
+            catalog = AgentManifestStore(
+                str(Path(self.tmp.name) / f"worker-catalog-{len(self.worker_registries)}.sqlite")
+            )
+            submitted = catalog.submit(owner_id="owner", manifest={
+                "agent_id": "code-review", "name": "Code review", "version": "1.0.0",
+                "capabilities": ["coding"], "action": "emit", "permissions": [],
+            })
+            approved = catalog.review(
+                reviewer_id="admin", agent_id="code-review", version="1.0.0",
+                expected_digest=submitted["digest"], approve=True,
+            )
+            activations = AgentActivationRegistry(
+                str(Path(self.tmp.name) / f"worker-activations-{len(self.worker_registries)}.sqlite"),
+                catalog,
+                {"code-review": TrustedHandlerBinding(
+                    handlers["code-review"], frozenset({"coding"}), frozenset(),
+                )},
+            )
+            activations.activate(
+                actor_id="admin", agent_id="code-review", version="1.0.0",
+                expected_digest=approved["digest"],
+            )
+            self.worker_registries.append(activations)
+            kwargs["activation_registry"] = activations
         return SpecialistTaskWorker(
             self.runtime, worker_id="worker-a", service_actor_id="worker-service",
             handlers=handlers, **kwargs,
