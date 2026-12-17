@@ -102,7 +102,7 @@ def test_rejects_missing_reason_and_invalid_owner(conflict):
 def test_rejects_control_characters_in_owner_id(conflict):
     with pytest.raises(MemoryConflictResolutionError, match="owner_id"):
         build_resolution_record(
-            conflict, owner_id="owner\\nforged", decision="defer",
+            conflict, owner_id="owner\nforged", decision="defer",
             reason="reviewed", owner_confirmed=True,
             expected_claim_ids=("claim-a", "claim-b"),
         )
