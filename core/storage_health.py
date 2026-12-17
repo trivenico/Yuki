@@ -37,13 +37,12 @@ class StorageHealthController:
         with self._lock:
             if route_id in self._probes:
                 raise ValueError("storage_health_probe_already_registered")
-            # Validate the route and fail closed before publishing the probe.
             self._registry.set_health(route_id, False)
             self._probes[route_id] = probe
 
     def check(self, route_id: str) -> StorageHealthResult:
-        # Serialize probe completion with withdrawal so an in-flight successful
-        # probe cannot re-enable a route after its resource has been revoked.
+        # Serialize completion with withdrawal so a stale successful probe
+        # cannot restore health after a resource has been revoked.
         with self._lock:
             probe = self._probes.get(route_id)
             if probe is None:
@@ -94,6 +93,31 @@ def sqlite_workflow_store_probe(store: object) -> Callable[[], bool]:
     def probe() -> bool:
         with store._connect() as connection:
             row = connection.execute("SELECT 1").fetchone()
+            return row is not None and row[0] == 1
+
+    return probe
+
+
+def postgres_owner_coordinator_probe(coordinator: object) -> Callable[[], bool]:
+    """Build a bounded SELECT 1 probe for the trusted PostgreSQL coordinator.
+
+    The coordinator owns its pool and configures a finite pool acquisition
+    timeout. The probe uses that pool through a short-lived connection and
+    does not expose it to the router or application callers.
+    """
+    from core.postgres_owner_operation_coordinator import PostgresOwnerOperationCoordinator
+
+    if not isinstance(coordinator, PostgresOwnerOperationCoordinator):
+        raise TypeError("probe_requires_postgres_owner_operation_coordinator")
+    pool = getattr(coordinator, "_pool", None)
+    if pool is None or not callable(getattr(pool, "connection", None)):
+        raise TypeError("postgres_owner_coordinator_pool_unavailable")
+
+    def probe() -> bool:
+        with pool.connection() as connection:
+            row = connection.execute("SELECT 1").fetchone()
+            if isinstance(row, dict):
+                return row.get("?column?") == 1 or next(iter(row.values()), None) == 1
             return row is not None and row[0] == 1
 
     return probe
