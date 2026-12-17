@@ -174,9 +174,15 @@ class StorageRegistry:
             raise ValueError("storage_registration_exposes_unsupported_operation")
         if type(registration.approved) is not bool or type(registration.healthy) is not bool:
             raise ValueError("storage_approval_and_health_must_be_boolean")
+        if registration.backend == "device_local" and registration.locality is not DataLocality.DEVICE:
+            raise ValueError("device_local_backend_requires_device_locality")
+        if registration.backend == "local_files" and registration.locality is not DataLocality.LOCAL:
+            raise ValueError("local_files_backend_requires_local_locality")
         if registration.locality is DataLocality.DEVICE:
-            if not isinstance(registration.device_id, str) or not registration.device_id.strip() or len(registration.device_id) > 128:
-                raise ValueError("device_local_storage_requires_device_id")
+            if (not isinstance(registration.device_id, str) or not registration.device_id.strip()
+                    or registration.device_id != registration.device_id.strip()
+                    or len(registration.device_id) > 128):
+                raise ValueError("device_local_storage_requires_canonical_device_id")
         elif registration.device_id is not None:
             raise ValueError("device_id_only_valid_for_device_local_storage")
         with self._lock:
@@ -213,7 +219,7 @@ class StorageRegistry:
         contract = _CONTRACTS[request.domain]
         if contract.owner_scoped and (
             not isinstance(request.owner_id, str) or not request.owner_id.strip()
-            or len(request.owner_id) > 200
+            or request.owner_id != request.owner_id.strip() or len(request.owner_id) > 200
         ):
             raise ValueError("owner_id_required_for_storage_domain")
         if not contract.owner_scoped and request.owner_id is not None:
@@ -227,16 +233,18 @@ class StorageRegistry:
                 if item.domain is request.domain
             ]
         if request.classification is DataClassification.THIS_DEVICE_ONLY:
-            if not isinstance(request.target_device_id, str) or not request.target_device_id.strip():
-                raise ValueError("this_device_only_requires_explicit_target_device")
+            if (not isinstance(request.target_device_id, str) or not request.target_device_id.strip()
+                    or request.target_device_id != request.target_device_id.strip()):
+                raise ValueError("this_device_only_requires_canonical_target_device")
             candidates = [
                 item for item in candidates
                 if item.locality is DataLocality.DEVICE and item.device_id == request.target_device_id
             ]
         else:
             if request.domain is StorageDomain.DEVICE_INFERENCE:
-                if not isinstance(request.target_device_id, str) or not request.target_device_id.strip():
-                    raise ValueError("device_inference_requires_explicit_target_device")
+                if (not isinstance(request.target_device_id, str) or not request.target_device_id.strip()
+                        or request.target_device_id != request.target_device_id.strip()):
+                    raise ValueError("device_inference_requires_canonical_target_device")
                 candidates = [item for item in candidates if item.device_id == request.target_device_id]
             elif request.target_device_id is not None:
                 raise ValueError("target_device_only_valid_for_device_inference")
