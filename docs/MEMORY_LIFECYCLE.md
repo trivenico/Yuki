@@ -376,3 +376,14 @@ tombstones. A skipped suite is not evidence of PostgreSQL correctness; CI must
 provide an isolated disposable database before these checks can be a release
 gate. These tests do not yet simulate arbitrary network partitions or validate
 the behavior of every managed PostgreSQL provider's failover mode.
+
+### Consent recovery failure-path and numeric-bound validation
+
+The explicit recovery primitive is covered for interrupted withdrawals, invalid
+persisted values, drain timeouts, and consent-store read failures. Recovery
+must not mutate consent, and it must not reopen the context gate unless the
+drain completed and the persisted value is a literal boolean. Lease timing and
+recovery timeout validation also rejects integers too large to convert safely
+to floating-point values; malformed numeric input fails before lease or
+transition admission. These are service-level regression tests, not a
+substitute for PostgreSQL-backed process-restart tests or a durable audit trail.
