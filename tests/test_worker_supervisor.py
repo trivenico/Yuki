@@ -196,6 +196,24 @@ class WorkerSupervisorTests(unittest.TestCase):
         self.assertEqual(report.processed_count, 0)
 
 
+
+    def test_run_forever_stops_cleanly_when_closed_during_idle_wait(self):
+        supervisor = WorkerSupervisor(self.runtime, self.worker)
+        published = []
+
+        def close_during_wait(_delay):
+            supervisor.close()
+
+        health = supervisor.run_forever(
+            wait=close_during_wait,
+            on_health=published.append,
+        )
+
+        self.assertEqual(health.status, "stopped")
+        self.assertEqual(health.stopped_reason, "supervisor_closed")
+        self.assertEqual(health.consecutive_errors, 0)
+        self.assertFalse(any(item.status == "degraded" for item in published))
+
     def test_run_forever_rejects_closed_supervisor_before_health_publish(self):
         supervisor = WorkerSupervisor(self.runtime, self.worker)
         supervisor.close()
