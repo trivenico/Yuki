@@ -520,10 +520,11 @@ cursor and learning-signal state under a transactionally fenced persistence
 boundary or introduce a durable outbox/consumer design with equivalent
 revocation and replay guarantees. It must include stale-holder race tests.
 
-The exact PR #1595 head at this update is
-`a15b81208451247f0b872444c02eee1c8258e18c`. The pull request is open, draft
-and unmerged. Its exact-head GitHub Actions runs were observed queued or
-pending; no green CI result is claimed. The next release gate is a complete
+The exact PR #1595 head recorded in this roadmap snapshot was
+`25cd277fe7cc1afa56930da0a52d7ae9a1eaaa4b`. The pull request is open, draft
+and unmerged. Re-check the live PR head and exact-head GitHub Actions before
+using this historical snapshot as release evidence; no green CI result is
+claimed here. The next release gate is a complete
 exact-head cross-platform CI pass, independent security review and verified
 fresh-install/backup/restore behavior—not merely a mergeable PR state.
 
