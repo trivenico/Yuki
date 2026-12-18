@@ -2143,3 +2143,14 @@ PR #1585 now also cancels a still-reserved, actively claimed outbox dispatch whe
 
 
 Follow-up on the same #1585 boundary: dispatcher claim now checks the owner-scoped source workflow state inside the claim transaction. Missing or terminal source tasks cause the reservation to be cancelled with claim fields cleared, rather than being handed to a dispatcher. A regression test covers terminal-source rejection before dispatcher claim. Commits: `a706f9776f66d4b67312dee38f8613bf6cceeea0`, `c57a9cbf90f98c23f59c55951d5505bb206d5660`. This complements delivery-time and recipient-start checks; it still does not provide recipient execution, signed identity adapters, or terminal handoff receipts.
+
+
+### 2026-12-18 — recipient worker identity boundary audit
+
+PR #1585 received three additional recipient-boundary corrections:
+
+- Delivery now passes the verified owner-scoped dispatch reservation to the worker identity verifier (rather than an undefined inbox-item variable). A denial regression proves no inbox delivery is created and the outbox remains reserved. Commits: `77f3159f4393979aaf40053ec96019ae50ca8741`, `ea9aedb9fbaab785bed9b5512e694b0cf35e588e`.
+- Start acknowledgement now invokes the configured worker identity verifier before activation-pin validation and durable start. A regression proves a denied worker cannot acknowledge start with an otherwise valid device and claim token. Commits: `32ab6402007ca637053deac19993434740df5970`, `8da35374f281cd4d9fdfe06914582ff3d64b1953`.
+- Recipient inbox claim now explicitly requires both device-placement and worker-identity verifiers. Missing worker identity configuration fails closed before claim; regression added. Commits: `66fa084110999dd20c8b9deb0ed711c5852859d`, `fec64432faf3aa3142c7a846d9772247ad7e71d7`.
+
+The verifier callbacks remain integration seams. Production still requires concrete signed device/workload credentials bound to owner, device, claimant and exact target specialist. Recipient execution, completion/failure receipts, execution lease renewal, crash reconciliation and Windows/OCI integration tests remain open. No completion or exactly-once external side-effect guarantee is claimed.
