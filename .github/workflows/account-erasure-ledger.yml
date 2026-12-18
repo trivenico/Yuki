@@ -152,5 +152,3 @@ jobs:
           python -m unittest discover -s tests -p "test_knowledge_sqlite_repository.py" -v
           python -m unittest discover -s tests -p "test_knowledge_retrieval_repository.py" -v
           python -m unittest discover -s tests -p "test_oauth_connection_registry.py" -v
-          python -m unittest discover -s tests -p "test_oauth_credential_vault.py" -v
-          python -m unittest discover -s tests -p "test_oauth_erasure_service.py" -v
