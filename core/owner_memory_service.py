@@ -440,40 +440,18 @@ class OwnerMemoryService:
 
 
     def delete_owner(self, owner_id: str) -> dict[str, int | bool]:
-        """Erase memory only after a trusted coordinator verifies the owner fence.
+        """Erase memory after preflight and a durable owner-wide work fence.
 
-        The injected verifier must confirm that new owner work is blocked and
-        active memory operations are drained. A caller-supplied boolean is not
-        accepted as proof. Without a verifier, erasure fails closed. This
-        primitive disables model-context consent, removes the
+        The coordinator closes admission, drains prior-generation operations,
+        and persists an erased tombstone. A one-time callback cannot prove this
+        invariant because new work could race immediately after its return.
+        This primitive disables model-context consent, removes the
         per-owner OS keyring key (making surviving ciphertext undecryptable),
         then unlinks only the two known owner-namespace files. It deliberately
         does not touch the shared legacy file, other owners, backups, exports,
         logs, or other subsystems.
         """
         owner = self._validate_owner_id(owner_id)
-        # A one-time Boolean verifier is not a durable fence: another process
-        # could acquire owner work immediately after it returns. Use the shared
-        # coordinator to close admission, drain every prior-generation lease,
-        # and persist the erased tombstone before touching local memory bytes.
-        coordinator = self.operation_coordinator
-        required = ("begin_fence", "wait_for_drain", "mark_erased")
-        if coordinator is None or not all(
-            callable(getattr(coordinator, name, None)) for name in required
-        ):
-            raise PermissionError("owner_memory_erasure_durable_coordinator_unavailable")
-        try:
-            fence = coordinator.begin_fence(owner)
-            if getattr(fence, "status", None) == "fencing":
-                coordinator.wait_for_drain(fence, timeout_seconds=30.0)
-                fence = coordinator.mark_erased(fence)
-            if getattr(fence, "status", None) != "erased":
-                raise PermissionError("owner_memory_erasure_fence_not_committed")
-        except Exception as exc:
-            if isinstance(exc, PermissionError):
-                raise
-            raise PermissionError("owner_memory_erasure_fence_failed") from exc
-
         key = hashlib.sha256(owner.encode("utf-8")).hexdigest()
         namespace = self.root / key
         if namespace.is_symlink():
@@ -504,6 +482,28 @@ class OwnerMemoryService:
                     continue
                 if not stat.S_ISREG(child_info.st_mode) or child_info.st_nlink != 1:
                     raise RuntimeError("owner_memory_file_unsafe")
+
+        # A one-time Boolean verifier is not a durable fence: another process
+        # could acquire owner work immediately after it returns. Use the shared
+        # coordinator to close admission, drain every prior-generation lease,
+        # and persist the erased tombstone before touching local memory bytes.
+        coordinator = self.operation_coordinator
+        required = ("begin_fence", "wait_for_drain", "mark_erased")
+        if coordinator is None or not all(
+            callable(getattr(coordinator, name, None)) for name in required
+        ):
+            raise PermissionError("owner_memory_erasure_durable_coordinator_unavailable")
+        try:
+            fence = coordinator.begin_fence(owner)
+            if getattr(fence, "status", None) == "fencing":
+                coordinator.wait_for_drain(fence, timeout_seconds=30.0)
+                fence = coordinator.mark_erased(fence)
+            if getattr(fence, "status", None) != "erased":
+                raise PermissionError("owner_memory_erasure_fence_not_committed")
+        except Exception as exc:
+            if isinstance(exc, PermissionError):
+                raise
+            raise PermissionError("owner_memory_erasure_fence_failed") from exc
 
         # Invalidate cached handles owned by this process before key destruction.
         # The durable coordinator has already closed cross-process admission
