@@ -273,6 +273,7 @@ class WorkflowRunStore:
                 ("claimed_by", "TEXT"),
                 ("claim_expires_at", "TEXT"),
                 ("claim_attempts", "INTEGER NOT NULL DEFAULT 0"),
+                ("started_by", "TEXT"),
                 ("execution_state", "TEXT NOT NULL DEFAULT 'not_started'"),
                 ("execution_token_hash", "TEXT"),
                 ("execution_claimant", "TEXT"),
@@ -1431,11 +1432,11 @@ class WorkflowRunStore:
                 )
                 return False
             updated = db.execute(
-                "UPDATE task_handoff_inbox SET recipient_state='started', "
+                "UPDATE task_handoff_inbox SET recipient_state='started', started_by=?, "
                 "claim_token=NULL, claimed_by=NULL, claim_expires_at=NULL "
                 "WHERE owner_hash=? AND inbox_id=? AND recipient_device_id=? "
                 "AND recipient_state='claimed' AND claimed_by=? AND claim_token=? AND claim_expires_at>?",
-                (owner_hash, inbox_id, recipient_device_id.strip(), claimant_id.strip(), claim_token, now),
+                (claimant_id.strip(), owner_hash, inbox_id, recipient_device_id.strip(), claimant_id.strip(), claim_token, now),
             )
             return updated.rowcount == 1
 
@@ -1464,11 +1465,11 @@ class WorkflowRunStore:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
-                "SELECT task_id, handoff_payload_json, execution_state FROM task_handoff_inbox "
+                "SELECT task_id, handoff_payload_json, execution_state, started_by FROM task_handoff_inbox "
                 "WHERE owner_hash=? AND inbox_id=? AND recipient_device_id=? AND recipient_state='started'",
                 (owner_hash, inbox_id, recipient_device_id.strip()),
             ).fetchone()
-            if row is None or row["execution_state"] != "not_started":
+            if row is None or row["execution_state"] != "not_started" or row["started_by"] != claimant_id.strip():
                 return None
             try:
                 payload = json.loads(row["handoff_payload_json"])
