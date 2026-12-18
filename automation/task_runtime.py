@@ -620,8 +620,16 @@ class TaskRuntime:
             )
         if payload.get("schema_version") != 1:
             raise WorkflowTransitionError("handoff schema version is unsupported.")
-        expiry = datetime.fromisoformat(payload["expires_at"])
-        if expiry <= datetime.now(timezone.utc):
+        try:
+            expiry_text = payload.get("expires_at")
+            if not isinstance(expiry_text, str) or not expiry_text:
+                raise ValueError("missing expiry")
+            expiry = datetime.fromisoformat(expiry_text.replace("Z", "+00:00"))
+            if expiry.tzinfo is None or expiry.utcoffset() is None:
+                raise ValueError("expiry must include a timezone")
+        except (TypeError, ValueError):
+            raise WorkflowTransitionError("handoff expiry is invalid.") from None
+        if expiry.astimezone(timezone.utc) <= datetime.now(timezone.utc):
             raise WorkflowTransitionError("handoff has expired.")
         target = payload.get("target_worker")
         if not isinstance(target, str) or not target:
