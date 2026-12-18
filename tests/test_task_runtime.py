@@ -257,6 +257,22 @@ class TaskRuntimeTests(unittest.TestCase):
         self.assertEqual(len(reclaimed), 1)
         self.assertEqual(reclaimed[0]["claim_attempts"], 2)
         self.assertNotEqual(reclaimed[0]["claim_token"], claim["claim_token"])
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE task_handoff_outbox SET claim_expires_at=? WHERE dispatch_id=?",
+                ("2000-01-01T00:00:00+00:00", reclaimed[0]["dispatch_id"]),
+            )
+        expired_reclaim = self.store.claim_reserved_handoff_dispatches(
+            owner_hash=owner_row["owner_hash"], claimant_id="dispatcher-c"
+        )
+        self.assertEqual(len(expired_reclaim), 1)
+        self.assertEqual(expired_reclaim[0]["claim_attempts"], 3)
+        self.assertNotEqual(expired_reclaim[0]["claim_token"], reclaimed[0]["claim_token"])
+        self.assertFalse(self.store.release_handoff_dispatch_claim(
+            dispatch_id=expired_reclaim[0]["dispatch_id"],
+            claimant_id="dispatcher-b",
+            claim_token=reclaimed[0]["claim_token"],
+        ))
         with self.assertRaises(ValueError):
             self.store.claim_reserved_handoff_dispatches(
                 owner_hash=owner_row["owner_hash"], claimant_id="dispatcher-b",
