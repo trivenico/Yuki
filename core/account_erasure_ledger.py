@@ -471,50 +471,62 @@ class AccountErasureLedger:
     def release_reclaimed_stage_for_retry(
         self, *, owner_id: str, request_id: str, stage_name: str,
         worker_id: str, lease_token: str,
+        worker_fence: Callable[[str, str], str],
     ) -> dict:
-        """Release a supervisor-fenced replacement lease for normal stage retry.
+        """Release a reclaimed lease only after fencing its replacement worker.
 
-        Reclaimed leases are recovery handoffs, not executable coordinator leases:
-        stage adapters claim their own leases. This explicit transition preserves
-        the prior-worker fence proof while making the stage claimable again.
+        The initial reclaim fences the original worker. Before making the stage
+        claimable, this second proof must establish that the replacement worker
+        has also stopped; otherwise it could continue side effects after retry.
         """
         owner = self._owner(owner_id)
         request_id = _text(request_id, "request_id", 100)
         stage_name = _text(stage_name, "stage_name", 80)
         worker = _text(worker_id, "worker_id", MAX_ACTOR_ID)
         token = _text(lease_token, "lease_token", 200)
+        if not callable(worker_fence):
+            raise ErasureValidationError("worker_fence_required")
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT lease_owner,lease_token,lease_expires_at FROM account_erasure_stages "
+                "WHERE request_id=? AND stage_name=? AND status='running'",
+                (request_id, stage_name),
+            ).fetchone()
+        if (row is None or row["lease_owner"] != worker
+                or row["lease_token"] != token or row["lease_expires_at"] is None
+                or row["lease_expires_at"] <= time.time()):
+            raise ErasureConflict("reclaimed_stage_lease_not_owned_or_active")
+        proof_ref = worker_fence(worker, token)
+        proof_ref = _text(proof_ref, "worker_fence_evidence_ref", MAX_EVIDENCE_REF)
+        now = time.time()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
                 cursor = db.execute(
-                    """UPDATE account_erasure_stages
-                       SET status='failed', reason_code='worker_reclaimed_retry',
-                           finished_at=?, updated_at=?, lease_owner=NULL,
-                           lease_token=NULL, lease_expires_at=NULL
-                       WHERE request_id=? AND stage_name=? AND status='running'
-                         AND lease_owner=? AND lease_token=? AND lease_expires_at>?
-                         AND lease_fence_evidence_ref IS NOT NULL
-                         AND EXISTS (
-                             SELECT 1 FROM account_erasure_requests r
-                             WHERE r.request_id=account_erasure_stages.request_id
-                               AND r.owner_id=? AND r.status!='completed'
-                         )""",
-                    (_utcnow(), _utcnow(), request_id, stage_name, worker,
-                     token, time.time(), owner),
+                    "UPDATE account_erasure_stages SET status='failed', "
+                    "reason_code='worker_reclaimed_retry', finished_at=?, updated_at=?, "
+                    "lease_owner=NULL, lease_token=NULL, lease_expires_at=NULL, "
+                    "lease_fence_evidence_ref=? "
+                    "WHERE request_id=? AND stage_name=? AND status='running' "
+                    "AND lease_owner=? AND lease_token=? AND lease_expires_at>? "
+                    "AND lease_fence_evidence_ref IS NOT NULL AND EXISTS ("
+                    "SELECT 1 FROM account_erasure_requests r "
+                    "WHERE r.request_id=account_erasure_stages.request_id "
+                    "AND r.owner_id=? AND r.status!='completed')",
+                    (_utcnow(), _utcnow(), proof_ref, request_id, stage_name,
+                     worker, token, now, owner),
                 )
                 if cursor.rowcount != 1:
                     raise ErasureConflict("reclaimed_stage_lease_not_owned_or_fenced")
                 db.execute(
-                    """UPDATE account_erasure_requests SET status='failed', updated_at=?
-                       WHERE request_id=? AND owner_id=?""",
+                    "UPDATE account_erasure_requests SET status='failed', updated_at=? "
+                    "WHERE request_id=? AND owner_id=?",
                     (_utcnow(), request_id, owner),
                 )
                 db.commit()
-                return {
-                    "stage_name": stage_name, "status": "failed",
-                    "reason_code": "worker_reclaimed_retry",
-                    "retryable": True,
-                }
+                return {"stage_name": stage_name, "status": "failed",
+                        "reason_code": "worker_reclaimed_retry", "retryable": True,
+                        "worker_fence_evidence_ref": proof_ref}
             except Exception:
                 db.rollback()
                 raise
