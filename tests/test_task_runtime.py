@@ -337,6 +337,26 @@ class TaskRuntimeTests(unittest.TestCase):
         self.assertEqual(row["recipient_state"], "cancelled")
         self.assertIsNone(row["claim_token"])
 
+        stale_token = "t" * 48
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE task_handoff_inbox SET recipient_state='claimed', claimed_by=?, "
+                "claim_token=?, claim_expires_at=? WHERE inbox_id=?",
+                ("specialist-worker-1", stale_token, "2099-01-01T00:00:00+00:00", inbox_id),
+            )
+        self.assertIsNone(self.store.renew_handoff_inbox_claim(
+            owner_hash=owner_hash, inbox_id=inbox_id,
+            recipient_device_id="windows-primary", claimant_id="specialist-worker-1",
+            claim_token=stale_token,
+        ))
+        with self.store._connect() as db:
+            cancelled = db.execute(
+                "SELECT recipient_state, claim_token FROM task_handoff_inbox WHERE inbox_id=?",
+                (inbox_id,),
+            ).fetchone()
+        self.assertEqual(cancelled["recipient_state"], "cancelled")
+        self.assertIsNone(cancelled["claim_token"])
+
     def test_terminal_source_cancels_claimed_recipient_inbox(self):
         task = self.create("terminal-source-inbox")
         owner_hash = self.store.owner_digest("alice")
