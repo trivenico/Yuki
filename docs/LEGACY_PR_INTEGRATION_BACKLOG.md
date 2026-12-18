@@ -1637,3 +1637,10 @@ This review does not change production readiness. Yuki remains not production-re
 - Follow-up review found that duplicate citation IDs were skipped before validating all metadata on the duplicate input. The adapter now validates source path, provenance, byte ranges and canonical digest before deduplication, so a malformed duplicate cannot hide behind an earlier valid citation.
 - Added regressions for a tampered citation digest and a duplicate ID carrying a traversal path.
 - Commits on PR #1590: `dc3cc3a38519a0457695faa7ef06fbb6a70c360a`, `e142507b4795bdc98b2bda1d5b06dd5f121a2afe`. Exact-head CI is pending; no test result is claimed.
+
+
+## 2026-12-18 — citation path canonicalization and Markdown safety
+
+- Knowledge citation source paths now reject non-canonical POSIX spellings (duplicate separators, dot segments and trailing directory separators) and escape Markdown/HTML metacharacters before emitting footnotes. This prevents filenames from creating unintended links, formatting or raw HTML in rendered citation context.
+- Added regression cases for path normalization and Markdown escaping; corrected test expectations for the escaped output.
+- Commits on PR #1590: `03cd2cacb93bf610daf453daeae2f9b2c051d67f`, `42cecf4ecb4287beb9eb69248c092ec48f27ba69`, `f8553756227e6131a925c7d629f5ec400d5e3922`. CI is pending; no test result is claimed.
