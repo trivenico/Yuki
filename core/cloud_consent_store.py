@@ -330,6 +330,14 @@ class PostgresCloudConsentStore:
         Database exceptions intentionally propagate to the health boundary.
         """
         with self._pool.connection() as conn:
+            # A live PostgreSQL connection is not sufficient readiness: fail
+            # the probe if the consent schema is absent or structurally stale.
+            conn.execute(
+                """SELECT grant_hash, owner_hash, task_hash, classification,
+                          prompt_digest, destination_digest, expires_at, state,
+                          created_at, consumed_at
+                   FROM yuki_cloud_consent_grants LIMIT 0"""
+            )
             row = conn.execute("SELECT 1 AS healthy").fetchone()
             if isinstance(row, dict):
                 return row.get("healthy") == 1
