@@ -1534,3 +1534,12 @@ This review does not change production readiness. Yuki remains not production-re
 - Regression coverage mutates the persisted source expiry to a past timestamp, attempts store-level acceptance, and verifies neither task version nor the one-time acceptance fence changes.
 - This does not solve accepted-handoff crash recovery or provide atomic activation-registry revocation. Those remain separate implementation requirements.
 - No local tests or exact-head CI pass are claimed.
+
+
+## Unique specialist activation generations (2026-12-18)
+
+- PR #1585 commits `4c02175576f7d3b565423a6b717b31b2733e5a76`, `4899cbd920292da55cb7cb709af043cc5a3d5bea`, `6a4404b6f7b6db826636803f7573a34dbb50ec12`, `0f4f167bd6e44349908b2a8b08e3e5fe018b0100`, `a995a93b13b62d3e46b4578b4fa883db8c41cce3`, `a64fac59bf22ea9fd57bb9c0ef1fc5873144d65b`, `4e2d9cbcd0e6ea5bfdde68b604adf595b4a2c093`, and `44d7155dcca323433db35bfe5906ab1a8b94f115` add a random 128-bit activation generation ID to each activation/rollback, backfill legacy active rows, and include the ID in worker preflight and result-boundary checks.
+- This closes the deterministic timestamp-collision case: deactivating and reactivating the same manifest with the same supplied timestamp no longer recreates the old activation pin.
+- Regression coverage verifies the generation changes and the old pin stays inactive after same-version/same-timestamp reactivation.
+- These remain point-in-time checks against a separate activation database; they are not durable execution leases or an atomic fence with the task journal. Provider calls remain non-interruptible and a post-check race still exists.
+- Exact-head CI status must be checked; no local test pass is claimed.
