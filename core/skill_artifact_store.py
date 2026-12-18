@@ -47,7 +47,12 @@ class ImmutableSkillArtifactStore:
     def _path(self, digest: str) -> Path:
         digest = self._digest(digest)
         directory = self.root / digest[:2]
-        directory.mkdir(mode=0o700, exist_ok=True)
+        try:
+            directory.mkdir(mode=0o700)
+        except FileExistsError:
+            pass
+        else:
+            self._fsync_directory(self.root)
         if directory.is_symlink() or not directory.is_dir():
             raise SkillArtifactStoreError("artifact_shard_directory_unsafe")
         resolved = directory.resolve(strict=True)
@@ -93,7 +98,22 @@ class ImmutableSkillArtifactStore:
                 raise
             else:
                 os.close(descriptor)
+            # Persist the directory entry as well as file contents. fsync(file)
+            # alone does not guarantee the newly created name survives a crash.
+            self._fsync_directory(target.parent)
         return {"artifact_id": digest, "sha256": digest, "size_bytes": len(artifact)}
+
+    @staticmethod
+    def _fsync_directory(directory: Path) -> None:
+        """Durably persist directory-entry changes on POSIX filesystems."""
+        if os.name == "nt":
+            return
+        flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+        descriptor = os.open(str(directory), flags)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
 
     def read(self, artifact_id: str) -> bytes:
         """Read and re-hash a staged artifact; reject symlinks and tampering."""
