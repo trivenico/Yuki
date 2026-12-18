@@ -15,7 +15,7 @@ class TaskRuntimeTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.store = WorkflowRunStore(str(Path(self.tmp.name) / "tasks.sqlite3"))
         self.grants = {"task:create", "task:read", "task:progress", "task:artifact",
-                       "task:complete", "task:fail", "task:cancel", "task:retry", "task:list", "task:approve", "task:handoff", "task:handoff:accept", "task:handoff:dispatch", "task:handoff:deliver", "task:lease:renew"}
+                       "task:complete", "task:fail", "task:cancel", "task:retry", "task:list", "task:approve", "task:handoff", "task:handoff:accept", "task:handoff:dispatch", "task:handoff:deliver", "task:handoff:receive", "task:lease:renew"}
         self.runtime = TaskRuntime(
             self.store,
             authorize=lambda actor, action, task: (actor == "alice" and action in self.grants) or (actor == "supervisor" and action == "task:recover"),
@@ -171,6 +171,34 @@ class TaskRuntimeTests(unittest.TestCase):
         self.assertEqual(inbox["recipient_device_id"], "windows-primary")
         self.assertEqual(inbox["data_scope"], "local_only")
         self.assertEqual(outbox_state, "delivered")
+        recipient_claim = self.runtime.claim_handoff_inbox(
+            actor_id="alice", inbox_id=receipt["inbox_id"],
+            recipient_device_id="windows-primary", claimant_id="specialist-worker-1",
+            activation_registry=registry,
+        )
+        self.assertIsNotNone(recipient_claim)
+        self.assertEqual(recipient_claim["recipient_state"], "claimed")
+        self.assertEqual(recipient_claim["target_worker"], "research-specialist")
+        self.assertEqual(recipient_claim["handoff_payload"]["data_scope"], "local_only")
+        self.assertIsNone(self.runtime.claim_handoff_inbox(
+            actor_id="alice", inbox_id=receipt["inbox_id"],
+            recipient_device_id="windows-primary", claimant_id="specialist-worker-2",
+            activation_registry=registry,
+        ))
+        self.assertIsNone(self.runtime.claim_handoff_inbox(
+            actor_id="alice", inbox_id=receipt["inbox_id"],
+            recipient_device_id="other-device", claimant_id="specialist-worker-3",
+            activation_registry=registry,
+        ))
+        with self.store._connect() as db:
+            claim_row = db.execute(
+                "SELECT recipient_state, claimed_by, claim_attempts FROM task_handoff_inbox "
+                "WHERE inbox_id=?",
+                (receipt["inbox_id"],),
+            ).fetchone()
+        self.assertEqual(claim_row["recipient_state"], "claimed")
+        self.assertEqual(claim_row["claimed_by"], "specialist-worker-1")
+        self.assertEqual(claim_row["claim_attempts"], 1)
 
     def create(self, key="task-1"):
         return self.runtime.enqueue(actor_id="alice", idempotency_key=key,
