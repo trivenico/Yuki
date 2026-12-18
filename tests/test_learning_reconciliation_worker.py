@@ -46,6 +46,8 @@ class LearningReconciliationWorkerTests(unittest.TestCase):
         with self.assertRaisesRegex(LearningReconciliationWorkerError, "owner_reconciliation_failed") as raised:
             worker.run_once(["private-owner-identifier"])
         self.assertNotIn("private-owner-identifier", str(raised.exception))
+        self.assertIsNone(raised.exception.__cause__)
+        self.assertIsNone(raised.exception.__context__)
 
     def test_invalid_worker_result_fails_closed(self):
         class Runtime:
@@ -94,11 +96,14 @@ class LearningReconciliationWorkerTests(unittest.TestCase):
                 raise AssertionError("must not be called")
 
         def broken_authorizer(owner):
-            raise OSError("identity service unavailable")
+            raise OSError("private-owner-identifier identity service failure")
 
         worker = LearningReconciliationWorker(Runtime(), owner_authorizer=broken_authorizer)
-        with self.assertRaisesRegex(LearningReconciliationWorkerError, "owner_authorization_failed"):
+        with self.assertRaisesRegex(LearningReconciliationWorkerError, "owner_authorization_failed") as raised:
             worker.run_once(["alice"])
+        self.assertNotIn("private-owner-identifier", str(raised.exception))
+        self.assertIsNone(raised.exception.__cause__)
+        self.assertIsNone(raised.exception.__context__)
 
 
     def test_rejects_invalid_cursor_and_inconsistent_counts(self):
