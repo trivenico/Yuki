@@ -34,7 +34,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         db = str(Path(self.tmp.name) / "yuki.sqlite3")
         self.store = WorkflowRunStore(db)
         grants = {"task:create", "task:read", "task:progress", "task:artifact",
-                  "task:complete", "task:fail", "task:cancel"}
+                  "task:complete", "task:fail", "task:cancel", "task:lease:renew"}
         self.runtime = TaskRuntime(
             self.store,
             authorize=lambda actor, action, _task: actor in {"alice", "worker-service"} and action in grants,
@@ -86,6 +86,34 @@ class SpecialistWorkerTests(unittest.TestCase):
         result = self.worker({"code-review": lambda _: "approved result"}).run_once()
         self.assertEqual(result.task_id, task_id)
         self.assertEqual(result.state, "succeeded")
+
+    def test_long_handler_renews_lease_and_completes(self):
+        import time
+        task_id = self.create_task()
+        worker = SpecialistTaskWorker(
+            self.runtime, worker_id="long-worker", service_actor_id="worker-service",
+            handlers={"code-review": lambda _: (time.sleep(1.4) or "finished")},
+            lease_seconds=1, lease_renew_interval=0.2,
+        )
+
+        result = worker.run_once()
+
+        self.assertEqual(result.task_id, task_id)
+        self.assertEqual(result.state, "succeeded")
+        self.assertGreater(result.version, 2)
+
+    def test_worker_lease_configuration_is_bounded(self):
+        with self.assertRaises(ValueError):
+            SpecialistTaskWorker(
+                self.runtime, worker_id="worker", service_actor_id="worker-service",
+                handlers={"code-review": lambda _: "ok"}, lease_seconds=1,
+            )
+        with self.assertRaises(ValueError):
+            SpecialistTaskWorker(
+                self.runtime, worker_id="worker", service_actor_id="worker-service",
+                handlers={"code-review": lambda _: "ok"},
+                lease_seconds=10, lease_renew_interval=5,
+            )
 
     def test_cancellation_during_handler_prevents_late_completion(self):
         task_id = self.create_task()
