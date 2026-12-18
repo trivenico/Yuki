@@ -424,7 +424,19 @@ class YukiConversationAPI:
                 query = self._query(scope)
                 after = query.get("after_sequence")
                 try:
-                    after_sequence = int(after) if after is not None else None
+                    if after is None:
+                        after_sequence = None
+                    elif (
+                        not isinstance(after, str)
+                        or not after.isascii()
+                        or not after.isdecimal()
+                        or len(after) > 19
+                    ):
+                        raise ValueError("invalid sequence")
+                    else:
+                        after_sequence = int(after)
+                        if after_sequence > 9_223_372_036_854_775_807:
+                            raise ValueError("sequence exceeds storage integer range")
                 except (TypeError, ValueError):
                     return await self._respond(send, 400, {"error": "invalid_pagination"})
                 messages = await asyncio.to_thread(
