@@ -1,0 +1,136 @@
+"""Request-scoped, read-only Knowledge Core tool adapter.
+
+The host owns repository construction and workspace resolution. This handler
+never accepts identity or workspace selectors from model arguments.
+"""
+from __future__ import annotations
+
+import json
+from typing import Any, Callable
+
+from core.tool_execution_context import ToolExecutionContext
+from knowledge.citations import build_knowledge_citation_context
+
+
+class KnowledgeSearchToolHandler:
+    """Expose bounded published-generation search through a trusted request context.
+
+    repository_for_workspace must return a request-safe repository whose
+    connection lifecycle is owned by the host. Callers must not share a SQLite
+    connection concurrently across request threads.
+    """
+
+    def __init__(
+        self,
+        auth_service: Any,
+        *,
+        workspace_resolver: Callable[[Any], str | None],
+        repository_for_workspace: Callable[[str], Any],
+        max_output_chars: int = 3500,
+    ):
+        if not callable(getattr(auth_service, "resolve_session", None)):
+            raise TypeError("auth_service must provide resolve_session(token)")
+        if not callable(workspace_resolver):
+            raise TypeError("workspace_resolver must be callable")
+        if not callable(repository_for_workspace):
+            raise TypeError("repository_for_workspace must be callable")
+        if type(max_output_chars) is not int or not 512 <= max_output_chars <= 3500:
+            raise ValueError("max_output_chars must be an integer from 512 to 3500")
+        self._auth = auth_service
+        self._workspace_resolver = workspace_resolver
+        self._repository_for_workspace = repository_for_workspace
+        self._max_output_chars = max_output_chars
+
+    def __call__(self, argument: str) -> str:
+        raise PermissionError("knowledge search requires authenticated execution context")
+
+    @staticmethod
+    def _live_principal(auth_service: Any, context: ToolExecutionContext):
+        principal = auth_service.resolve_session(context.session_token)
+        if principal is None or getattr(principal, "user_id", None) != context.actor_id:
+            return None
+        version = getattr(principal, "authorization_version", None)
+        if type(version) is not int or version < 1:
+            return None
+        return principal
+
+    @staticmethod
+    def _parse_arguments(argument: str) -> tuple[str, int]:
+        if not isinstance(argument, str) or not argument or len(argument) > 4000:
+            raise ValueError("invalid_knowledge_search_arguments")
+
+        def unique_object(pairs):
+            value = {}
+            for key, item in pairs:
+                if key in value:
+                    raise ValueError("duplicate_knowledge_search_argument")
+                value[key] = item
+            return value
+
+        payload = json.loads(argument, object_pairs_hook=unique_object)
+        if not isinstance(payload, dict) or set(payload) - {"query", "limit"}:
+            raise ValueError("invalid_knowledge_search_arguments")
+        query = payload.get("query")
+        limit = payload.get("limit", 5)
+        if (not isinstance(query, str) or not query.strip() or len(query) > 2000
+                or "\x00" in query):
+            raise ValueError("invalid_knowledge_search_query")
+        if type(limit) is not int or not 1 <= limit <= 5:
+            raise ValueError("invalid_knowledge_search_limit")
+        return query, limit
+
+    def invoke_with_context(self, argument: str, context: ToolExecutionContext) -> str:
+        if not isinstance(context, ToolExecutionContext):
+            return "Protected Knowledge access denied."
+        try:
+            query, limit = self._parse_arguments(argument)
+            principal = self._live_principal(self._auth, context)
+            if principal is None:
+                return "Protected Knowledge access denied."
+            workspace_id = self._workspace_resolver(principal)
+            if (not isinstance(workspace_id, str) or not workspace_id.strip()
+                    or len(workspace_id) > 256 or "\x00" in workspace_id):
+                return "Protected Knowledge access denied."
+            repository = self._repository_for_workspace(workspace_id)
+            if not callable(getattr(repository, "search_published", None)):
+                return "Protected Knowledge access denied."
+            results = repository.search_published(
+                session_token=context.session_token,
+                workspace_id=workspace_id,
+                query=query,
+                limit=limit,
+            )
+            if not isinstance(results, list) or len(results) > limit:
+                return "Protected Knowledge access denied."
+            citation_context = build_knowledge_citation_context(results, limit=limit)
+            current = self._live_principal(self._auth, context)
+            if (current is None
+                    or getattr(current, "authorization_version", None)
+                    != getattr(principal, "authorization_version", None)):
+                return "Protected Knowledge access denied."
+
+            excerpts = []
+            remaining = 2200
+            for item in results:
+                if not isinstance(item, dict) or not isinstance(item.get("text"), str):
+                    return "Protected Knowledge access denied."
+                excerpt = item["text"][: min(600, remaining)]
+                remaining -= len(excerpt)
+                excerpts.append({
+                    "text": excerpt,
+                    "excerpt_truncated": len(excerpt) < len(item["text"]),
+                    "citation_id": item.get("citation_id"),
+                })
+                if remaining <= 0:
+                    break
+            payload = {
+                "trust": "untrusted_retrieval_evidence",
+                "results": excerpts,
+                "citation_context": citation_context,
+            }
+            encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+            if len(encoded) > self._max_output_chars:
+                return "Knowledge results exceeded the safe response budget."
+            return encoded
+        except Exception:
+            return "Protected Knowledge access denied."
