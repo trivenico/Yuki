@@ -29,6 +29,15 @@ class AccountErasureLedgerTests(unittest.TestCase):
     def tearDown(self):
         self.tempdir.cleanup()
 
+    @staticmethod
+    def _verify_worker_fence(evidence_ref, claims):
+        required = {"owner_id", "request_id", "stage_name", "worker_id",
+                    "lease_token_sha256", "attempt"}
+        return (evidence_ref.startswith("supervisor-proof:")
+                and set(claims) == required
+                and len(claims["lease_token_sha256"]) == 64
+                and claims["attempt"] >= 1)
+
     def _claim_first(self):
         return self.ledger.claim_stage(
             owner_id=self.owner, request_id=self.request["request_id"],
@@ -182,6 +191,7 @@ class AccountErasureLedgerTests(unittest.TestCase):
             self.ledger.reclaim_expired_stage(
                 owner_id=self.owner, request_id=self.request["request_id"],
                 stage_name=ERASURE_STAGES[0], new_worker_id="worker-b",
+                worker_fence_verifier=self._verify_worker_fence,
                 worker_fence=lambda _worker, _token: "",
             )
         self.assertTrue(claim["lease_token"])
@@ -200,7 +210,8 @@ class AccountErasureLedgerTests(unittest.TestCase):
         replacement = self.ledger.reclaim_expired_stage(
             owner_id=self.owner, request_id=self.request["request_id"],
             stage_name=ERASURE_STAGES[0], new_worker_id="worker-b",
-            worker_fence=lambda worker, token: observed.append((worker, token)) or "supervisor-proof:42",
+            worker_fence_verifier=self._verify_worker_fence,
+                worker_fence=lambda worker, token: observed.append((worker, token)) or "supervisor-proof:42",
         )
         self.assertEqual(observed, [("worker-a", claim["lease_token"])])
         self.assertNotEqual(replacement["lease_token"], claim["lease_token"])
@@ -230,7 +241,8 @@ class AccountErasureLedgerTests(unittest.TestCase):
         replacement = self.ledger.reclaim_expired_stage(
             owner_id=self.owner, request_id=self.request["request_id"],
             stage_name=ERASURE_STAGES[0], new_worker_id="worker-b",
-            worker_fence=lambda _worker, _token: "supervisor-proof:original-stopped",
+            worker_fence_verifier=self._verify_worker_fence,
+                worker_fence=lambda _worker, _token: "supervisor-proof:original-stopped",
         )
         called = []
         with self.assertRaises(ErasureConflict):
@@ -238,6 +250,7 @@ class AccountErasureLedgerTests(unittest.TestCase):
                 owner_id=self.other, request_id=self.request["request_id"],
                 stage_name=ERASURE_STAGES[0], worker_id="worker-b",
                 lease_token=replacement["lease_token"],
+                worker_fence_verifier=self._verify_worker_fence,
                 worker_fence=lambda worker, token: called.append((worker, token))
                     or "supervisor-proof:should-not-run",
             )
@@ -264,14 +277,16 @@ class AccountErasureLedgerTests(unittest.TestCase):
         replacement = self.ledger.reclaim_expired_stage(
             owner_id=self.owner, request_id=self.request["request_id"],
             stage_name=ERASURE_STAGES[0], new_worker_id="worker-b",
-            worker_fence=lambda _worker, _token: "supervisor-proof:retry-42",
+            worker_fence_verifier=self._verify_worker_fence,
+                worker_fence=lambda _worker, _token: "supervisor-proof:retry-42",
         )
         stopped = []
         released = self.ledger.release_reclaimed_stage_for_retry(
             owner_id=self.owner, request_id=self.request["request_id"],
             stage_name=ERASURE_STAGES[0], worker_id="worker-b",
             lease_token=replacement["lease_token"],
-            worker_fence=lambda worker, token: stopped.append((worker, token)) or "supervisor-proof:worker-b-stopped",
+            worker_fence_verifier=self._verify_worker_fence,
+                worker_fence=lambda worker, token: stopped.append((worker, token)) or "supervisor-proof:worker-b-stopped",
         )
         self.assertEqual(stopped, [("worker-b", replacement["lease_token"])])
         self.assertTrue(released["retryable"])
@@ -303,7 +318,8 @@ class AccountErasureLedgerTests(unittest.TestCase):
         replacement = self.ledger.reclaim_expired_stage(
             owner_id=self.owner, request_id=self.request["request_id"],
             stage_name=ERASURE_STAGES[0], new_worker_id="worker-b",
-            worker_fence=lambda _worker, _token: "supervisor-proof:original-stopped",
+            worker_fence_verifier=self._verify_worker_fence,
+                worker_fence=lambda _worker, _token: "supervisor-proof:original-stopped",
         )
 
         with self.assertRaises(ErasureValidationError):
@@ -311,6 +327,7 @@ class AccountErasureLedgerTests(unittest.TestCase):
                 owner_id=self.owner, request_id=self.request["request_id"],
                 stage_name=ERASURE_STAGES[0], worker_id="worker-b",
                 lease_token=replacement["lease_token"],
+                worker_fence_verifier=self._verify_worker_fence,
                 worker_fence=lambda _worker, _token: "",
             )
 
@@ -322,6 +339,35 @@ class AccountErasureLedgerTests(unittest.TestCase):
             state["stages"][0]["lease_fence_evidence_ref"],
             "supervisor-proof:original-stopped",
         )
+
+    def test_reclaim_rejects_unverified_or_mismatched_worker_fence_receipt(self):
+        claim = self._claim_first()
+        with self.ledger._connect() as db:
+            db.execute(
+                "UPDATE account_erasure_stages SET lease_expires_at=0 WHERE request_id=? AND stage_name=?",
+                (self.request["request_id"], ERASURE_STAGES[0]),
+            )
+        observed = []
+        with self.assertRaisesRegex(ErasureConflict, "worker_fence_receipt_invalid"):
+            self.ledger.reclaim_expired_stage(
+                owner_id=self.owner, request_id=self.request["request_id"],
+                stage_name=ERASURE_STAGES[0], new_worker_id="worker-b",
+                worker_fence=lambda worker, token: "supervisor-proof:bad-binding",
+                worker_fence_verifier=lambda ref, claims: observed.append((ref, claims)) or False,
+            )
+        self.assertEqual(observed[0][1]["owner_id"], self.owner)
+        self.assertEqual(observed[0][1]["request_id"], self.request["request_id"])
+        self.assertEqual(observed[0][1]["stage_name"], ERASURE_STAGES[0])
+        self.assertEqual(observed[0][1]["worker_id"], "worker-a")
+        self.assertNotIn("lease_token", observed[0][1])
+        self.assertEqual(observed[0][1]["attempt"], 1)
+        self.assertEqual(len(observed[0][1]["lease_token_sha256"]), 64)
+        stage = self.ledger.get_request(
+            owner_id=self.owner, request_id=self.request["request_id"],
+        )["stages"][0]
+        self.assertEqual(stage["status"], "running")
+        self.assertEqual(stage["attempts"], 1)
+        self.assertTrue(claim["lease_token"])
 
     def test_expired_worker_cannot_mark_stage_failed(self):
         claim = self.ledger.claim_stage(
