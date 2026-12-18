@@ -60,7 +60,7 @@ def analyze_experience_summary(
     if type(training_eligible) is not int or not 0 <= training_eligible <= total:
         raise LearningInsightError("training eligibility count is invalid")
     if set(by_outcome) != set(outcomes) or any(
-        type(by_outcome[name]) is not int or by_outcome[name] < 0
+        type(by_outcome[name]) is not int or not 0 <= by_outcome[name] <= 10_000
         for name in outcomes
     ):
         raise LearningInsightError("outcome aggregate is malformed")
