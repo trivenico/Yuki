@@ -1896,3 +1896,12 @@ Metadata refresh of selected foundational PRs (not a code-level audit of every f
 - The test isolates the durable `task.feedback` event after consuming the task completion event, simulates a preference-ledger outage during submission, and verifies the task event remains the source of truth. The bounded reconciler subsequently records the feedback and a second replay scans no additional event.
 - This closes a test-coverage gap in the task-event → user-feedback recovery path. It does not claim a transactional commit across the task journal and separate learning ledger; durable event replay and idempotent source identity remain the recovery mechanism.
 - CI must be refreshed for the new #1595 head before treating this test as passed.
+
+
+## 2026-12-18 — parallel PR verification snapshot
+
+- #1585 head `6e5b76759358c16b4a05bd4dcd045f7451a65352`: six focused workflows completed successfully; full Yuki quality gates remain queued. PR remains a draft integration chain and must not be merged independently of its stacked base/dependencies.
+- #1590 head `63ee9afec3ee30902e109c926773b12fd07e65ae`: five focused workflows completed successfully; inference encryption and full quality gates remain queued. PR remains non-mergeable; Knowledge production composition is still a separate blocker.
+- #1595 head `b2679af1b253a6f5119fd59d5b5387c502b3d0da`: new task feedback recovery test is committed; workflow/learning checks are pending and remaining workflows queued. No pass claimed for the new head.
+- #1598 head `baa4353857531b5f006a5c8631218f61ff5527dc`: four focused workflows completed successfully; authentication, inference encryption, account-erasure ledger and full quality gates remain queued.
+- These are exact-head workflow observations, not release certification. No PR is declared production-ready; no merge performed.
