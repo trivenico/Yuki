@@ -95,13 +95,22 @@ class OAuthErasureService:
         # A crash between stores is recoverable: the same request can finish the
         # missing fence, while a different request is rejected by either store.
         owner_already_erasing = False
+        tombstone_persistence_failed = False
         try:
             self.registry.begin_owner_erasure(owner_id=owner, request_id=request_id)
             self.vault.begin_owner_erasure(owner_id=owner, request_id=request_id)
         except OAuthOwnerErasureError:
             owner_already_erasing = True
+        except Exception:
+            # Leave the handler before raising so adapter exception details are
+            # not retained as __context__ on the public erasure error. A partial
+            # tombstone remains fail-closed and requires the same request to be
+            # reconciled; do not attempt to undo the first store's fence.
+            tombstone_persistence_failed = True
         if owner_already_erasing:
             raise OAuthErasureError("oauth_owner_already_erasing")
+        if tombstone_persistence_failed:
+            raise OAuthErasureError("oauth_erasure_tombstone_persistence_failed")
 
         request_digest = request_key(request_id)
         registry_state = self.registry.owner_erasure_state(owner_id=owner)
