@@ -52,6 +52,7 @@ class EventInboxStore:
                     definition_json TEXT NOT NULL,
                     state TEXT NOT NULL CHECK(state IN ('pending','claimed','dispatched')),
                     claimed_by TEXT,
+                    claim_token TEXT,
                     lease_expires_at TEXT,
                     workflow_run_id TEXT,
                     created_at TEXT NOT NULL,
@@ -59,6 +60,9 @@ class EventInboxStore:
                     UNIQUE(owner_hash, event_type, idempotency_hash)
                 )
             """)
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(event_inbox)")}
+            if "claim_token" not in columns:
+                db.execute("ALTER TABLE event_inbox ADD COLUMN claim_token TEXT")
             db.execute("""
                 CREATE INDEX IF NOT EXISTS idx_event_inbox_claim
                 ON event_inbox(state, lease_expires_at, created_at)
@@ -115,6 +119,8 @@ class EventInboxStore:
                     raise ValueError(field + " contains a non-finite number.")
                 continue
             if kind is str:
+                if len(current) > limit:
+                    raise ValueError(field + " exceeds its size limit.")
                 try:
                     current.encode("utf-8")
                 except UnicodeEncodeError as exc:
@@ -122,6 +128,9 @@ class EventInboxStore:
                 continue
             if kind not in (dict, list):
                 raise ValueError(field + " must contain only exact JSON values.")
+            child_count = len(current) * 2 if kind is dict else len(current)
+            if child_count > 1000 - nodes:
+                raise ValueError(field + " exceeds structural limits.")
             identity = id(current)
             if identity in active:
                 raise ValueError(field + " contains a circular reference.")
@@ -131,6 +140,8 @@ class EventInboxStore:
                 for key, item in current.items():
                     if type(key) is not str:
                         raise ValueError(field + " object keys must be strings.")
+                    if len(key) > limit:
+                        raise ValueError(field + " exceeds its size limit.")
                     stack.append((key, depth + 1, False))
                     stack.append((item, depth + 1, False))
             else:
@@ -219,16 +230,24 @@ class EventInboxStore:
     def dispatch_pending(
         self, workflow_store: WorkflowRunStore, *, worker_id: str,
         limit: int = 25, lease_seconds: int = 60,
+        owner_id: str | None = None,
     ) -> list[dict[str, Any]]:
         """Create queued runs idempotently, then acknowledge each leased inbox event."""
         if not isinstance(workflow_store, WorkflowRunStore):
             raise TypeError("workflow_store must be a WorkflowRunStore.")
-        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200:
+        if (not isinstance(worker_id, str) or not worker_id.strip()
+                or len(worker_id) > 200 or "\x00" in worker_id):
             raise ValueError("worker_id must be non-empty bounded text.")
         if type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError("limit must be an integer from 1 to 100.")
         if type(lease_seconds) is not int or not 1 <= lease_seconds <= 3600:
             raise ValueError("lease_seconds must be an integer from 1 to 3600.")
+        if owner_id is not None and (
+            not isinstance(owner_id, str) or not owner_id.strip()
+            or len(owner_id) > 200 or "\x00" in owner_id
+        ):
+            raise ValueError("owner_id must be non-empty bounded text.")
+        owner_hash = self._hash(owner_id.strip()) if owner_id is not None else None
 
         now_dt = datetime.now(timezone.utc)
         now = now_dt.isoformat()
@@ -236,23 +255,37 @@ class EventInboxStore:
         db = self._connect()
         try:
             db.execute("BEGIN IMMEDIATE")
-            db.execute("""
-                UPDATE event_inbox SET state='pending',claimed_by=NULL,lease_expires_at=NULL,
-                    updated_at=?
-                WHERE state='claimed' AND lease_expires_at < ?
-            """, (now, now))
-            rows = db.execute("""
-                SELECT * FROM event_inbox WHERE state='pending'
-                ORDER BY created_at,event_id LIMIT ?
-            """, (limit,)).fetchall()
+            if owner_hash is None:
+                db.execute("""
+                    UPDATE event_inbox SET state='pending',claimed_by=NULL,claim_token=NULL,lease_expires_at=NULL,
+                        updated_at=?
+                    WHERE state='claimed' AND lease_expires_at < ?
+                """, (now, now))
+                rows = db.execute("""
+                    SELECT * FROM event_inbox WHERE state='pending'
+                    ORDER BY created_at,event_id LIMIT ?
+                """, (limit,)).fetchall()
+            else:
+                db.execute("""
+                    UPDATE event_inbox SET state='pending',claimed_by=NULL,claim_token=NULL,lease_expires_at=NULL,
+                        updated_at=?
+                    WHERE state='claimed' AND lease_expires_at < ? AND owner_hash=?
+                """, (now, now, owner_hash))
+                rows = db.execute("""
+                    SELECT * FROM event_inbox WHERE state='pending' AND owner_hash=?
+                    ORDER BY created_at,event_id LIMIT ?
+                """, (owner_hash, limit)).fetchall()
             claimed = []
             for row in rows:
+                claim_token = secrets.token_urlsafe(24)
                 updated = db.execute("""
-                    UPDATE event_inbox SET state='claimed',claimed_by=?,lease_expires_at=?,updated_at=?
+                    UPDATE event_inbox SET state='claimed',claimed_by=?,claim_token=?,lease_expires_at=?,updated_at=?
                     WHERE event_id=? AND state='pending'
-                """, (worker_id.strip(), expires, now, row["event_id"]))
+                """, (worker_id.strip(), claim_token, expires, now, row["event_id"]))
                 if updated.rowcount == 1:
-                    claimed.append(dict(row))
+                    claimed_row = dict(row)
+                    claimed_row["claim_token"] = claim_token
+                    claimed.append(claimed_row)
             db.commit()
         except Exception:
             db.rollback()
@@ -263,7 +296,7 @@ class EventInboxStore:
         results = []
         for row in claimed:
             owner_hash = row["owner_hash"]
-            stable_key = "event:" + owner_hash + ":" + row["idempotency_hash"]
+            stable_key = "event:" + owner_hash + ":" + self._hash(row["event_type"]) + ":" + row["idempotency_hash"]
             try:
                 run = workflow_store.create(
                     idempotency_key=stable_key,
@@ -276,11 +309,12 @@ class EventInboxStore:
                     ack.execute("BEGIN IMMEDIATE")
                     updated = ack.execute("""
                         UPDATE event_inbox SET state='dispatched',workflow_run_id=?,
-                            claimed_by=NULL,lease_expires_at=NULL,updated_at=?
+                            claimed_by=NULL,claim_token=NULL,lease_expires_at=NULL,updated_at=?
                         WHERE event_id=? AND state='claimed' AND claimed_by=?
-                            AND lease_expires_at>=?
+                            AND claim_token=? AND lease_expires_at>=?
                     """, (run.run_id, datetime.now(timezone.utc).isoformat(),
-                          row["event_id"], worker_id.strip(), datetime.now(timezone.utc).isoformat()))
+                          row["event_id"], worker_id.strip(), row["claim_token"],
+                          datetime.now(timezone.utc).isoformat()))
                     ack.commit()
                     state = "dispatched" if updated.rowcount == 1 else "lease_lost"
                 finally:
@@ -293,9 +327,25 @@ class EventInboxStore:
                 results.append({"event_id": row["event_id"], "state": "retryable_failure"})
         return results
 
+    def list(self, *, owner_id: str, limit: int = 50) -> tuple[dict[str, Any], ...]:
+        if (not isinstance(owner_id, str) or not owner_id.strip()
+                or len(owner_id) > 200 or "\x00" in owner_id):
+            raise ValueError("owner_id must be non-empty bounded text.")
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("limit must be an integer from 1 to 100.")
+        with self._connection() as db:
+            rows = db.execute("""
+                SELECT * FROM event_inbox WHERE owner_hash=?
+                ORDER BY created_at DESC,event_id DESC LIMIT ?
+            """, (self._hash(owner_id.strip()), limit)).fetchall()
+            return tuple(self._public(row) for row in rows)
+
     def get(self, event_id: str, *, owner_id: str) -> dict[str, Any] | None:
-        if not isinstance(owner_id, str) or not owner_id.strip():
-            raise ValueError("owner_id must be non-empty text.")
+        if not isinstance(event_id, str) or not event_id.strip() or len(event_id) > 128:
+            raise ValueError("event_id must be non-empty bounded text.")
+        if (not isinstance(owner_id, str) or not owner_id.strip()
+                or len(owner_id) > 200 or "\x00" in owner_id):
+            raise ValueError("owner_id must be non-empty bounded text.")
         with self._connection() as db:
             row = db.execute("""
                 SELECT * FROM event_inbox WHERE event_id=? AND owner_hash=?

@@ -210,7 +210,7 @@ The following older PR families have now been inspected at the file/patch level 
 
 | Legacy PR(s) | Recovered capability | Current integration PR(s) |
 |---|---|---|
-| #1430 | Durable owner-scoped event inbox and bounded dispatch | [#1531](https://github.com/trivenico/Yuki/pull/1531) |
+| #1430 | Durable owner-scoped event inbox, bounded dispatch and authenticated owner-scoped API | [#1531](https://github.com/trivenico/Yuki/pull/1531), [#1563](https://github.com/trivenico/Yuki/pull/1569) |
 | #1440–#1441 | Versioned manifest catalog, authenticated governance API, audit/revocation | [#1532](https://github.com/trivenico/Yuki/pull/1532), [#1533](https://github.com/trivenico/Yuki/pull/1533) |
 | #1442 | Approved activation control plane and trusted host-handler binding | [#1534](https://github.com/trivenico/Yuki/pull/1534) |
 | #1443 | Worker heartbeat store, explicit supervised lifecycle, desired-state reconciliation | [#1535](https://github.com/trivenico/Yuki/pull/1535) |
@@ -236,10 +236,10 @@ The following older PR families have now been inspected at the file/patch level 
 ### Current application wiring and remaining blockers
 
 - main.py remains the lazy canonical dispatcher. The real web path is main.py -> yuki_cli.py -> api.launcher -> api.runtime; business logic stays out of main.py.
-- The hosted web launcher now composes 100 curated specialist profiles plus four shared family roles, the manifest catalog, host-trusted activation bindings, health store, desired-state supervisor and audit store. Provider-backed handlers resolve the shared provider adapter's current selection on each invocation.
+- The hosted web launcher now composes 100 curated specialist profiles plus four shared family roles, the manifest catalog, host-trusted activation bindings, health store, desired-state supervisor, audit store and authenticated owner-scoped event inbox. Provider-backed handlers resolve the shared provider adapter's current selection on each invocation.
 - The specialist worker constructor and concurrent-worker clone path now both accept and preserve the exact activation registry. Every task handler resolution revalidates the approved manifest and trusted host binding.
 - Hosted TaskRuntime deliberately denies task execution until owner-scoped task authorization and an isolated worker service are implemented. No process starts at web startup. The local Brain CLI now reconstructs the same manifest/activation database and host handler bindings, so web-approved activations are enforced by the separate local worker process.
 - The process manager requires a host-provided isolated process adapter. No production adapter is shipped.
-- The manifest-authorized read gateway and audit API exist, but the gateway is not yet wired into the built-in provider handlers. The audit ledger can therefore be empty in the current hosted app.
+- The manifest-authorized read gateway and audit API exist, but the gateway is not yet wired into the built-in provider handlers. The event API is intake/inspection only; events remain pending until a trusted owner-scoped dispatcher is explicitly run. The audit ledger can therefore be empty in the current hosted app.
 - Sandbox manifests/evidence do not execute code; nonce replay protection is currently process-local; Linux host observations are diagnostic only.
 - All new PRs remain drafts. Exact-head GitHub Actions were queued/pending at the latest check; no successful full quality gate or production-readiness sign-off has been observed.

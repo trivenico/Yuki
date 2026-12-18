@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from api import launcher
+from automation.event_inbox import EventInboxStore
 
 
 
@@ -14,6 +15,7 @@ def _hosted_specialists():
         coordinator=object(), manifest_store=object(),
         activation_registry=object(), health_store=object(),
         deployment_supervisor=object(), tool_audit_store=object(),
+        event_inbox_store=object(),
     )
 
 class ApiLauncherTests(unittest.TestCase):
@@ -98,6 +100,7 @@ class ApiLauncherTests(unittest.TestCase):
         self.assertIs(captured["agent_health_store"], specialists.health_store)
         self.assertIs(captured["agent_deployment_supervisor"], specialists.deployment_supervisor)
         self.assertIs(captured["specialist_tool_audit_store"], specialists.tool_audit_store)
+        self.assertIs(captured["event_inbox_store"], specialists.event_inbox_store)
 
     def test_create_app_builds_real_hosted_specialist_control_plane(self):
         import tempfile
@@ -143,6 +146,7 @@ class ApiLauncherTests(unittest.TestCase):
             self.assertIsInstance(captured["agent_health_store"], AgentHealthStore)
             self.assertIsInstance(captured["agent_deployment_supervisor"], AgentDeploymentSupervisor)
             self.assertIsInstance(captured["specialist_tool_audit_store"], SpecialistToolAuditStore)
+            self.assertIsInstance(captured["event_inbox_store"], EventInboxStore)
             self.assertEqual(
                 len(captured["agent_coordinator"].list_agents(actor_id="web-admin")), 104,
             )

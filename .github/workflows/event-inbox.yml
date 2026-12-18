@@ -2,9 +2,18 @@ name: Durable event inbox
 
 on:
   push:
-    branches: [main, integration/durable-owner-event-inbox]
+    branches: [main, integration/durable-owner-event-inbox, integration/authenticated-event-inbox-api]
     paths:
       - 'automation/event_inbox.py'
+      - 'api/events.py'
+      - 'api/runtime.py'
+      - 'api/launcher.py'
+      - 'automation/hosted_specialist_runtime.py'
+      - 'tests/test_authenticated_event_inbox_api.py'
+      - 'tests/test_api_runtime.py'
+      - 'tests/test_api_launcher.py'
+      - 'tests/test_hosted_specialist_runtime.py'
+      - 'docs/AUTHENTICATED_EVENT_INBOX_API.md'
       - 'automation/event_dispatcher_worker.py'
       - 'automation/workflow_store.py'
       - 'automation/workflow_approval.py'
@@ -16,6 +25,15 @@ on:
   pull_request:
     paths:
       - 'automation/event_inbox.py'
+      - 'api/events.py'
+      - 'api/runtime.py'
+      - 'api/launcher.py'
+      - 'automation/hosted_specialist_runtime.py'
+      - 'tests/test_authenticated_event_inbox_api.py'
+      - 'tests/test_api_runtime.py'
+      - 'tests/test_api_launcher.py'
+      - 'tests/test_hosted_specialist_runtime.py'
+      - 'docs/AUTHENTICATED_EVENT_INBOX_API.md'
       - 'automation/workflow_store.py'
       - 'automation/event_dispatcher_worker.py'
       - 'tests/test_event_inbox.py'
@@ -41,8 +59,19 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - name: Install declared dependencies
+        run: python -m pip install --requirement requirements.txt
+      - name: Verify dependency consistency
+        run: python -m pip check
       - name: Durable event inbox tests
         run: python -m unittest discover -s tests -p 'test_event_inbox.py' -v
+      - name: Authenticated event inbox API tests
+        run: python -m unittest discover -s tests -p 'test_authenticated_event_inbox_api.py' -v
+      - name: Hosted event API composition tests
+        run: |
+          python -m unittest discover -s tests -p 'test_api_runtime.py' -v
+          python -m unittest discover -s tests -p 'test_api_launcher.py' -v
+          python -m unittest discover -s tests -p 'test_hosted_specialist_runtime.py' -v
       - name: Event dispatcher worker tests
         run: python -m unittest discover -s tests -p 'test_event_dispatcher_worker.py' -v
       - name: Workflow ownership and approval tests

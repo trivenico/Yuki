@@ -50,6 +50,19 @@ class EventInboxStoreTests(unittest.TestCase):
         self.assertEqual(first_run.owner_hash, self.workflows.owner_digest("user-a"))
         self.assertEqual(second_run.owner_hash, self.workflows.owner_digest("user-b"))
 
+    def test_same_owner_idempotency_key_is_independent_across_event_types(self):
+        first = self.accept(key="shared-key")
+        second = self.inbox.accept(
+            owner_id="user-a", event_type="email.received",
+            idempotency_key="shared-key", payload={"message_ref": "mail-1"},
+            workflow_name="email-review", definition=self.definition,
+        )
+        self.assertNotEqual(first["event_id"], second["event_id"])
+        results = self.inbox.dispatch_pending(self.workflows, worker_id="dispatcher")
+        self.assertEqual(len(results), 2)
+        self.assertEqual({item["state"] for item in results}, {"dispatched"})
+        self.assertEqual(len({item["workflow_run_id"] for item in results}), 2)
+
     def test_dispatch_creates_queued_run_and_preserves_approval(self):
         accepted = self.accept()
         result = self.inbox.dispatch_pending(self.workflows, worker_id="dispatcher")[0]
@@ -99,6 +112,88 @@ class EventInboxStoreTests(unittest.TestCase):
             deeply_nested = {"nested": deeply_nested}
         with self.assertRaisesRegex(ValueError, "structural limits"):
             self.accept(key="deep-payload", payload=deeply_nested)
+        with self.assertRaisesRegex(ValueError, "structural limits"):
+            self.accept(key="wide-payload", payload={"items": [None] * 2_000})
+
+    def test_stale_worker_cannot_acknowledge_reclaimed_lease_with_same_worker_id(self):
+        self.accept()
+        original_create = self.workflows.create
+        calls = 0
+
+        def create_with_reclaim(**kwargs):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                run = original_create(**kwargs)
+                with self.inbox._connection() as db:
+                    db.execute(
+                        "UPDATE event_inbox SET lease_expires_at=? WHERE state='claimed'",
+                        ("2000-01-01T00:00:00+00:00",),
+                    )
+                # Simulate a second process using the same configured worker ID.
+                # It reclaims the event, then fails before creating/acknowledging.
+                self.workflows.create = lambda **_ignored: (_ for _ in ()).throw(RuntimeError("temporary"))
+                try:
+                    self.inbox.dispatch_pending(
+                        self.workflows, worker_id="shared-dispatcher",
+                    )
+                finally:
+                    self.workflows.create = create_with_reclaim
+                return run
+            return original_create(**kwargs)
+
+        self.workflows.create = create_with_reclaim
+        try:
+            result = self.inbox.dispatch_pending(
+                self.workflows, worker_id="shared-dispatcher",
+            )
+        finally:
+            self.workflows.create = original_create
+        self.assertEqual(result[0]["state"], "lease_lost")
+        with self.inbox._connection() as db:
+            row = db.execute("SELECT state,claim_token FROM event_inbox").fetchone()
+        self.assertEqual(row["state"], "claimed")
+        self.assertTrue(row["claim_token"])
+
+    def test_owner_scoped_reclaim_fences_stale_worker_with_same_id(self):
+        self.accept()
+        original_create = self.workflows.create
+        calls = 0
+
+        def create_with_owner_reclaim(**kwargs):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                run = original_create(**kwargs)
+                with self.inbox._connection() as db:
+                    db.execute(
+                        "UPDATE event_inbox SET lease_expires_at=? WHERE state='claimed'",
+                        ("2000-01-01T00:00:00+00:00",),
+                    )
+                self.workflows.create = lambda **_ignored: (_ for _ in ()).throw(RuntimeError("temporary"))
+                try:
+                    self.inbox.dispatch_pending(
+                        self.workflows, worker_id="shared-owner-dispatcher",
+                        owner_id="user-a",
+                    )
+                finally:
+                    self.workflows.create = create_with_owner_reclaim
+                return run
+            return original_create(**kwargs)
+
+        self.workflows.create = create_with_owner_reclaim
+        try:
+            result = self.inbox.dispatch_pending(
+                self.workflows, worker_id="shared-owner-dispatcher",
+                owner_id="user-a",
+            )
+        finally:
+            self.workflows.create = original_create
+        self.assertEqual(result[0]["state"], "lease_lost")
+        with self.inbox._connection() as db:
+            row = db.execute("SELECT state,claim_token FROM event_inbox").fetchone()
+        self.assertEqual(row["state"], "claimed")
+        self.assertTrue(row["claim_token"])
 
     def test_dispatched_event_is_not_enqueued_twice(self):
         self.accept()
