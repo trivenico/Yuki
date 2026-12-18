@@ -137,6 +137,7 @@ class TaskRuntime:
         policy_revision: str | None = None,
         handoff_placement_verifier: Callable[[str, str, dict[str, Any]], bool] | None = None,
         handoff_delivery_verifier: Callable[[str, dict[str, Any], str], bool] | None = None,
+        handoff_recipient_verifier: Callable[[str, dict[str, Any], str, str], bool] | None = None,
     ):
         if not isinstance(store, WorkflowRunStore):
             raise TypeError("store must be a WorkflowRunStore.")
@@ -146,6 +147,8 @@ class TaskRuntime:
             raise TypeError("handoff_placement_verifier must be callable.")
         if handoff_delivery_verifier is not None and not callable(handoff_delivery_verifier):
             raise TypeError("handoff_delivery_verifier must be callable.")
+        if handoff_recipient_verifier is not None and not callable(handoff_recipient_verifier):
+            raise TypeError("handoff_recipient_verifier must be callable.")
         if authorization_gateway is not None and not isinstance(authorization_gateway, AuthorizationGateway):
             raise TypeError("authorization_gateway must be an AuthorizationGateway.")
         if (authorization_gateway is None) != (principal_for_actor is None):
@@ -192,6 +195,7 @@ class TaskRuntime:
         self.store = store
         self.handoff_placement_verifier = handoff_placement_verifier
         self.handoff_delivery_verifier = handoff_delivery_verifier
+        self.handoff_recipient_verifier = handoff_recipient_verifier
         self.authorize = authorize
         self.authorization_gateway = authorization_gateway
         self.principal_for_actor = principal_for_actor
@@ -854,8 +858,8 @@ class TaskRuntime:
         actor = self._actor(actor_id)
         if not self._allowed(actor, "task:handoff:deliver", str(dispatch_id)):
             raise PermissionError("handoff delivery is not authorized.")
-        if self.handoff_delivery_verifier is None:
-            raise WorkflowTransitionError("recipient device identity and placement are not configured.")
+        if self.handoff_delivery_verifier is None or self.handoff_recipient_verifier is None:
+            raise WorkflowTransitionError("recipient device and worker identity verification are not configured.")
         if not isinstance(activation_registry, AgentActivationRegistry):
             raise TypeError("activation_registry must be an AgentActivationRegistry.")
         if type(dispatch_id) is not int or dispatch_id < 1:
@@ -874,6 +878,14 @@ class TaskRuntime:
             raise WorkflowTransitionError("recipient device verification failed.") from None
         if placement_allowed is not True:
             raise WorkflowTransitionError("recipient device is not authorized for this data scope.")
+        try:
+            worker_allowed = self.handoff_recipient_verifier(
+                actor, item, recipient_device_id, claimant_id,
+            )
+        except Exception:
+            raise WorkflowTransitionError("recipient worker identity verification failed.") from None
+        if worker_allowed is not True:
+            raise WorkflowTransitionError("recipient worker identity is not authorized for this specialist.")
         if not activation_registry.is_active_pin(
             agent_id=reservation["target_worker"],
             version=reservation["activation_version"],
@@ -916,6 +928,14 @@ class TaskRuntime:
             raise WorkflowTransitionError("recipient device verification failed.") from None
         if placement_allowed is not True:
             raise WorkflowTransitionError("recipient device is not authorized for this data scope.")
+        try:
+            worker_allowed = self.handoff_recipient_verifier(
+                actor, item, recipient_device_id, claimant_id,
+            )
+        except Exception:
+            raise WorkflowTransitionError("recipient worker identity verification failed.") from None
+        if worker_allowed is not True:
+            raise WorkflowTransitionError("recipient worker identity is not authorized for this specialist.")
         if not activation_registry.is_active_pin(
             agent_id=item["target_worker"], version=item["activation_version"],
             digest=item["activation_digest"], activated_at=item["activation_activated_at"],
@@ -936,8 +956,8 @@ class TaskRuntime:
         actor = self._actor(actor_id)
         if not self._allowed(actor, "task:handoff:start", str(inbox_id)):
             raise PermissionError("specialist inbox start is not authorized.")
-        if self.handoff_delivery_verifier is None:
-            raise WorkflowTransitionError("recipient device identity and placement are not configured.")
+        if self.handoff_delivery_verifier is None or self.handoff_recipient_verifier is None:
+            raise WorkflowTransitionError("recipient device and worker identity verification are not configured.")
         from automation.agent_activation import AgentActivationRegistry
         if not isinstance(activation_registry, AgentActivationRegistry):
             raise TypeError("activation_registry must be an AgentActivationRegistry.")
