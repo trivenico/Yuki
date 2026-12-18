@@ -49,8 +49,6 @@ def build_specialist_worker_deployment(
     activation_registry: AgentActivationRegistry,
     agent_health_store: AgentHealthStore,
     process_adapter,
-    lease_seconds: int = 60,
-    heartbeat_interval_seconds: float | None = None,
     max_tasks_per_cycle: int = 10,
     recovery_limit: int = 50,
     max_workers: int = 1,
