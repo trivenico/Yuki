@@ -99,15 +99,18 @@ class KnowledgeSearchToolHandler:
         principal = security.require_actor(context.actor_id)
         if principal.kind != "human" or principal.principal_id != context.actor_id:
             raise PermissionError("knowledge principal is not an authenticated human")
+        policy_revision = security.policy_revision
+        if not isinstance(policy_revision, str) or not policy_revision.strip():
+            raise PermissionError("knowledge policy revision is unavailable")
         workspace_fingerprint = hashlib.sha256(workspace_id.encode("utf-8")).hexdigest()
         security.authorization_gateway.require(AuthorizationRequest(
             principal=principal,
             action="knowledge:search",
             resource="knowledge-workspace:sha256:" + workspace_fingerprint,
             risk="medium",
-            expected_policy_revision=security.policy_revision,
+            expected_policy_revision=policy_revision,
         ))
-        return principal
+        return principal, policy_revision
 
     def invoke_with_context(self, argument: str, context: ToolExecutionContext) -> str:
         if not isinstance(context, ToolExecutionContext):
@@ -121,7 +124,7 @@ class KnowledgeSearchToolHandler:
             if (not isinstance(workspace_id, str) or not workspace_id.strip()
                     or len(workspace_id) > 256 or "\x00" in workspace_id):
                 return "Protected Knowledge access denied."
-            security_principal = self._authorize_workspace(context, workspace_id)
+            security_authorization = self._authorize_workspace(context, workspace_id)
             repository = self._repository_for_workspace(workspace_id)
             if not callable(getattr(repository, "search_published", None)):
                 return "Protected Knowledge access denied."
@@ -138,9 +141,13 @@ class KnowledgeSearchToolHandler:
                     or getattr(current, "authorization_version", None)
                     != getattr(principal, "authorization_version", None)):
                 return "Protected Knowledge access denied."
-            if security_principal is not None:
+            if security_authorization is not None:
+                security_principal, authorized_policy_revision = security_authorization
                 current_security_principal = self._production_security.require_actor(context.actor_id)
-                if current_security_principal != security_principal:
+                if (
+                    current_security_principal != security_principal
+                    or self._production_security.policy_revision != authorized_policy_revision
+                ):
                     return "Protected Knowledge access denied."
 
             excerpts = []
