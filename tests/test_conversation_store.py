@@ -315,5 +315,55 @@ class ConversationStoreTests(unittest.TestCase):
                     lease_token="expired-worker",
                 )
 
+
+    def test_assistant_citations_round_trip_and_are_owner_scoped(self):
+        self.append("user", "Find the deployment notes", "citation-user", 0)
+        citation = {
+            "reference": "[K1]",
+            "citation_id": "a" * 64,
+            "source_id": "source-1",
+            "source": "docs/deployment.md",
+            "generation_id": "generation-1",
+            "content_sha256": "b" * 64,
+            "chunk_id": "chunk-1",
+            "chunk_sha256": "c" * 64,
+            "chunk_ordinal": 0,
+            "byte_start": 0,
+            "byte_end": 10,
+            "parser_id": "markdown",
+            "parser_version": "1",
+            "chunker_id": "paragraph",
+            "chunker_version": "1",
+        }
+        result = self.store.append_message(
+            owner_id=self.owner,
+            conversation_id=self.conversation["conversation_id"],
+            role="assistant",
+            content="The deployment note says ... [K1]",
+            idempotency_key="citation-assistant",
+            expected_version=1,
+            citations=[citation],
+        )
+        self.assertEqual(result["message"]["citations"], [citation])
+        history = self.store.list_messages(
+            owner_id=self.owner, conversation_id=self.conversation["conversation_id"]
+        )
+        self.assertEqual(history[-1]["citations"], [citation])
+
+    def test_citations_are_rejected_on_user_messages_and_when_malformed(self):
+        with self.assertRaises(ValueError):
+            self.store.append_message(
+                owner_id=self.owner, conversation_id=self.conversation["conversation_id"],
+                role="user", content="hello", idempotency_key="bad-user-cite",
+                citations=[{"reference": "[K1]", "citation_id": "a" * 64, "source": "x"}],
+            )
+        with self.assertRaises(ValueError):
+            self.store.append_message(
+                owner_id=self.owner, conversation_id=self.conversation["conversation_id"],
+                role="assistant", content="hello", idempotency_key="bad-assistant-cite",
+                citations=[{"reference": "[K2]", "citation_id": "not-a-digest", "source": "x"}],
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
