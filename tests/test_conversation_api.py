@@ -200,16 +200,20 @@ class ConversationAPITests(unittest.TestCase):
     def test_history_pagination_rejects_noncanonical_or_out_of_range_sequences(self):
         conversation = self.app.conversations.create(owner_id=self.user.user_id)
         conversation_id = conversation["conversation_id"]
-        invalid_values = (
-            b"-1", b"+1", b"1.0", b"9223372036854775808",
-            b"99999999999999999999", "１２".encode("utf-8"),
+        invalid_queries = (
+            b"after_sequence=-1", b"after_sequence=+1",
+            b"after_sequence=1.0", b"after_sequence=9223372036854775808",
+            b"after_sequence=99999999999999999999",
+            b"after_sequence=" + "１２".encode("utf-8"),
+            b"after_sequence=1&after_sequence=2",
+            b"after_sequence=%FF",
+            b"after_sequence=1&" + (b"x" * 2048),
         )
-        for value in invalid_values:
-            with self.subTest(after_sequence=value):
+        for query in invalid_queries:
+            with self.subTest(query=query[:80]):
                 status, data, _ = self.request(
                     "GET", f"/v1/conversations/{conversation_id}/messages",
-                    token=self.issued.token,
-                    query=b"after_sequence=" + value,
+                    token=self.issued.token, query=query,
                 )
                 self.assertEqual(status, 400)
                 self.assertEqual(data["error"], "invalid_pagination")
