@@ -2111,3 +2111,14 @@ Implementation commits on PR #1585:
 The latest PR #1585 head is `d68e25f126eb8d7923417b2e411b395a08d99311`. Its exact-head push workflows were created but remained queued at the latest check: execution evidence staging, consent-aware learning regressions, authentication/login abuse, dependency manifest audit, durable workflow store, workflow engine safety, Yuki quality gates, and inference payload encryption. The prior run set for `6b07ca565931316166a26198eb01837577f3b267` was cancelled after the new push superseded it; this is not a pass or failure signal for the code. PR #1585 remains open/draft; GitHub's mergeable metadata was true at the latest check, which is not a substitute for CI, review, or parent-branch integration.
 
 The latest recipient-side implementation commits are `d3edb5f0`, `f6b83155`, `3738d082`, `078baefb`, `e1a40f80`, `1f50b557`, `2d8b78aa`, `4b1e23a5`, and `d68e25f1`. No local test runner is available in this session; await exact-head CI and inspect any failure logs before further extension.
+
+
+### 2026-12-18 — parallel recipient identity and Knowledge/learning API hardening
+
+**Specialist recipient identity (#1585):** Recipient inbox claiming and start acknowledgement now require a separate host-supplied `handoff_recipient_verifier(owner_id, inbox_item, recipient_device_id, claimant_id)` in addition to device placement verification. The callback must bind the presented worker identity to the authenticated owner/device and exact target specialist; only literal `True` is accepted. Missing verifier fails closed. Both claim and start re-run the worker-identity verifier. This closes the gap where `claimant_id` was previously only a caller-supplied label, not authenticated worker identity. The verifier is still an integration seam, not a concrete signed device/workload credential implementation. Commits: `e214833425cdcf71b01947357ad06d2700f5c955`, `3f671c6141e693c9875056bd67ecdf1c9daa736c`.
+
+**Knowledge Core (#1590):** Corrected `_authorize_workspace`'s return annotation to `tuple[Principal, str] | None`; it returns the authorized principal and exact policy revision snapshot, which are revalidated after repository access. Commit: `9f1a74fa781b8d7816f21447f4c2cbf9013570d5`.
+
+**Learning API (#1595):** The GET learning recommendation route now accepts exactly one canonical task-type path segment, rejecting nested path suffixes instead of accidentally interpreting the last segment as the task type. Added regression coverage. Commits: `d798893cefc442df1fd8e64f49786aaa5d2a1d95`, `5df5938e7f1898f3522e524bccfee82470e76343`.
+
+These are targeted boundary hardenings, not production integration completion. Exact-head CI must run on the new commits; no local tests were executed in this session.
