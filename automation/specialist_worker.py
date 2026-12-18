@@ -310,6 +310,10 @@ class SpecialistTaskWorker:
             # Redact provider/handler details; never persist secrets or prompt contents
             # from exception messages into task error state.
             current = self.runtime.store.get(claimed.run_id)
+            if current is not None and current.state == "cancelled":
+                # Cancellation may win the final compare-and-swap after the
+                # pre-completion read; treat that expected race as a normal result.
+                return self.runtime._record(current)
             if current is None or current.state != "running" or current.lease_owner != self.worker_id:
                 raise
             return self.runtime.fail(
