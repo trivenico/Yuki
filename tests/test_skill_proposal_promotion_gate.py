@@ -73,6 +73,24 @@ class SkillProposalPromotionGateTests(unittest.TestCase):
         self.assertEqual(result["artifact_sha256"], self.artifact_digest)
         self.assertEqual(result["evidence"][0]["sha256"], self.evidence_digest)
         self.assertEqual(len(result["verification_sha256"]), 64)
+        expected_receipt = {
+            "owner_id": "owner-a",
+            "proposal_id": self.proposal["proposal_id"],
+            "author_id": "author-a",
+            "reviewer_id": "reviewer-b",
+            "skill_name": "research_helper",
+            "version": 1,
+            "artifact_sha256": self.artifact_digest,
+            "base_manifest_sha256": self.base,
+            "evidence": [{"kind": "test", "sha256": self.evidence_digest}],
+        }
+        import json
+        expected_digest = hashlib.sha256(
+            json.dumps(
+                expected_receipt, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+            ).encode("utf-8")
+        ).hexdigest()
+        self.assertEqual(result["verification_sha256"], expected_digest)
 
     def test_immutable_artifact_id_passes_without_mutable_path(self):
         self.approve()
