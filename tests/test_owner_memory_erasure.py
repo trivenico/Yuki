@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import hashlib
 import os
-import stat
 from types import SimpleNamespace
 
 import pytest
