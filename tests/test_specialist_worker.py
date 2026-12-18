@@ -92,8 +92,8 @@ class SpecialistWorkerTests(unittest.TestCase):
         task_id = self.create_task()
         worker = SpecialistTaskWorker(
             self.runtime, worker_id="long-worker", service_actor_id="worker-service",
-            handlers={"code-review": lambda _: (time.sleep(1.4) or "finished")},
-            lease_seconds=1, lease_renew_interval=0.2,
+            handlers={"code-review": lambda _: (time.sleep(2.2) or "finished")},
+            lease_seconds=2, lease_renew_interval=0.3,
         )
 
         result = worker.run_once()
