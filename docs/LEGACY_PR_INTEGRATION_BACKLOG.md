@@ -1575,3 +1575,10 @@ This review does not change production readiness. Yuki remains not production-re
 - PR #1595 is a broad consent-aware learning integration spanning the learning ledger, preference store, strategy advisor, bounded reconciliation worker/supervisor, maintenance leases, authenticated API/CLI, desktop UI and regression workflows. Its contract is workflow/preference adaptation from structured task outcomes, with separate opt-in for any future training-data review; it does not train or update model weights. The PR remains draft and non-mergeable; its exact-head CI status needs a fresh check.
 - Next required learning review: audit opt-in defaults and consent revocation across local/hosted paths, ensure raw prompts/responses/files are not silently ingested, verify deletion reaches every learning store, and prove that recommendation changes are evaluation-gated and owner-scoped before enabling the feature in normal composition.
 - Do not mark OAuth account erasure or adaptive learning production-ready until their coordinators, remote revocation/deletion adapters, recovery semantics, exact-head CI, and Windows/OCI acceptance tests are complete.
+
+
+## 2026-12-18 — learning reconciliation error redaction
+
+- PR #1595 now emits the stable `owner_reconciliation_failed` error category without embedding the owner identifier in exception text. A regression uses a private owner identifier and asserts it is absent from the raised exception message.
+- This protects ordinary logs and supervisor-facing errors from disclosing owner identifiers. The original exception remains chained for protected debugging; hosts must still avoid logging chained exception details into untrusted telemetry.
+- Commit: `0dc1e36e5176660ac62fe9ef308b5f88c2f8c00d`. Exact-head workflows were queued/pending when checked; no pass is claimed. PR #1595 remains non-mergeable.
