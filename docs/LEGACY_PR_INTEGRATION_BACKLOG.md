@@ -2233,3 +2233,6 @@ Exact-head CI for #1585 commit `21e395f203e1649ebd0ff7599258a8341fc6c653` has be
 ### 2026-12-18 — CI runner interruption distinguished from a product-test failure
 
 The #1595 quality-gate run `50297339280` reported the Ubuntu Python 3.11 unit-test job as failed, but inspection of job `155145004864` shows the runner received a shutdown signal and the process exited with code 143 while the suite was running. The visible test output through that point was passing; there is no failing assertion or traceback in the retrieved tail. Treat this as an interrupted/infrastructure-ambiguous run, not evidence of a learning regression and not a successful full-suite pass. Request a clean exact-head rerun before acceptance.
+
+
+Additional #1585 recipient-claim expiry regression: commit `1330e9e9adbb2abae2bd6b923f07669176815872` adds coverage for an inbox claim whose claim lease remains live after the source handoff expiry. Renewal must return no lease and atomically cancel the row, clearing the claim token, claimant and lease expiry. Exact-head CI has been triggered; no pass is claimed.
