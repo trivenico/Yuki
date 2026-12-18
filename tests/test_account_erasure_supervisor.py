@@ -1,0 +1,103 @@
+import unittest
+from unittest.mock import Mock
+
+from core.account_erasure_coordinator import AccountErasureCoordinator
+from core.account_erasure_ledger import AccountErasureLedger, ERASURE_STAGES
+from core.account_erasure_supervisor import AccountErasureSupervisor
+
+
+class FakeCoordinator(AccountErasureCoordinator):
+    def __init__(self, ledger, result=None):
+        self.ledger = ledger
+        self.run_session_revocation_stage = Mock(return_value=result or {
+            "stage_name": ERASURE_STAGES[0], "status": "completed",
+        })
+
+
+class AccountErasureSupervisorTests(unittest.TestCase):
+    def setUp(self):
+        self.ledger = Mock(spec=AccountErasureLedger)
+        self.requests = [
+            {"request_id": "request-a", "status": "pending"},
+            {"request_id": "request-b", "status": "pending"},
+        ]
+        self.ledger.list_owner_requests.return_value = self.requests
+        self.coordinator = FakeCoordinator(self.ledger)
+        self.factory = Mock(return_value=self.coordinator)
+        self.owner_provider = Mock(return_value="owner-a")
+        self.supervisor = AccountErasureSupervisor(
+            self.ledger, self.factory, self.owner_provider, request_limit=2,
+        )
+
+    def test_cycle_is_bounded_and_dispatches_one_stage_per_request(self):
+        report = self.supervisor.run_cycle()
+        self.assertEqual(report.request_ids, ("request-a", "request-b"))
+        self.assertEqual(report.dispatched_count, 2)
+        self.assertEqual(report.blocked_count, 0)
+        self.ledger.list_owner_requests.assert_called_once_with(
+            owner_id="owner-a", limit=2,
+        )
+        self.assertEqual(self.factory.call_count, 2)
+        self.assertEqual(self.coordinator.run_session_revocation_stage.call_count, 2)
+
+    def test_no_authenticated_owner_is_an_idle_noop(self):
+        self.owner_provider.return_value = None
+        report = self.supervisor.run_cycle()
+        self.assertTrue(report.idle)
+        self.ledger.list_owner_requests.assert_not_called()
+
+    def test_rejects_invalid_owner_before_listing_requests(self):
+        self.owner_provider.return_value = "owner-a\x00other"
+        with self.assertRaisesRegex(ValueError, "authenticated_owner_identity_invalid"):
+            self.supervisor.run_cycle()
+        self.ledger.list_owner_requests.assert_not_called()
+
+    def test_rejects_coordinator_bound_to_another_ledger(self):
+        self.factory.return_value = FakeCoordinator(Mock(spec=AccountErasureLedger))
+        with self.assertRaisesRegex(TypeError, "trusted_owner_scoped_coordinator_required"):
+            self.supervisor.run_cycle()
+
+    def test_reports_blocked_and_waiting_without_retrying_or_stealing(self):
+        self.requests[:] = [
+            {"request_id": "blocked", "status": "failed"},
+            {"request_id": "running", "status": "in_progress"},
+        ]
+        results = iter((
+            {"status": "blocked", "dispatched": False},
+            {"status": "awaiting_worker_recovery", "dispatched": False},
+        ))
+        worker_coordinator = FakeCoordinator(self.ledger)
+        worker_coordinator.run_session_revocation_stage = Mock(
+            side_effect=lambda **_: next(results),
+        )
+        self.factory.return_value = worker_coordinator
+        # The worker reads each request state from the ledger before dispatch.
+        stage_rows = []
+        for _ in range(2):
+            stage_rows.append({"stage_name": ERASURE_STAGES[0], "status": "pending"})
+        self.ledger.get_request.side_effect = [
+            {"stages": stage_rows},
+            {"stages": stage_rows},
+        ]
+        report = self.supervisor.run_cycle()
+        self.assertEqual(report.blocked_count, 1)
+        self.assertEqual(report.waiting_count, 1)
+        self.assertEqual(worker_coordinator.run_session_revocation_stage.call_count, 2)
+
+    def test_close_prevents_future_cycles(self):
+        self.supervisor.close()
+        with self.assertRaisesRegex(RuntimeError, "account_erasure_supervisor_closed"):
+            self.supervisor.run_cycle()
+
+    def test_rejects_invalid_limits(self):
+        for limit in (0, 101, True):
+            with self.subTest(limit=limit):
+                with self.assertRaises(ValueError):
+                    AccountErasureSupervisor(
+                        self.ledger, self.factory, self.owner_provider,
+                        request_limit=limit,
+                    )
+
+
+if __name__ == "__main__":
+    unittest.main()
