@@ -53,6 +53,25 @@ class StrategyAdvisorTests(unittest.TestCase):
                 outcome="failure", source_event_id="task-123:completed:4",
             )
 
+    def test_pairwise_preference_event_replay_is_idempotent(self):
+        kwargs = {
+            "task_type": "coding",
+            "preferred_strategy": "plan_first",
+            "rejected_strategy": "direct_edit",
+            "criterion": "accuracy",
+            "source_event_id": "task:42:preference:v1",
+        }
+        self.assertTrue(self.service.record_preference("owner-a", **kwargs))
+        self.assertTrue(self.service.record_preference("owner-a", **kwargs))
+        self.assertEqual(self.service.preference_summary("owner-a")["total_comparisons"], 1)
+        from learning.preference_store import PreferenceStoreError
+        with self.assertRaisesRegex(PreferenceStoreError, "source_event_id_conflicts"):
+            self.service.record_preference(
+                "owner-a", **{**kwargs, "preferred_strategy": "direct_edit",
+                              "rejected_strategy": "plan_first"}
+            )
+        self.assertEqual(self.service.preference_summary("owner-a")["total_comparisons"], 1)
+
     def test_schema_v1_migrates_on_next_write(self):
         path = Path(self.temp.name) / "legacy-experiences.json"
         legacy_record = {
