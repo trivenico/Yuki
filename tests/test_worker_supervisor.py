@@ -102,11 +102,23 @@ class WorkerSupervisorTests(unittest.TestCase):
                 with lock:
                     active -= 1
 
+        parallel_registry = AgentActivationRegistry(
+            str(Path(self.tmp.name) / "parallel-activation.sqlite"),
+            self.catalog,
+            {"report-agent": TrustedHandlerBinding(
+                concurrent_handler, frozenset({"reporting"}), frozenset(),
+            )},
+        )
+        approved = self.catalog.get(agent_id="report-agent", version="1.0.0")
+        parallel_registry.activate(
+            actor_id="admin", agent_id="report-agent", version="1.0.0",
+            expected_digest=approved["digest"],
+        )
         worker = SpecialistTaskWorker(
             self.runtime, worker_id="parallel-worker",
             service_actor_id="worker-service",
             handlers={"report-agent": concurrent_handler},
-            activation_registry=self.activation_registry,
+            activation_registry=parallel_registry,
         )
         report = WorkerSupervisor(
             self.runtime, worker, max_tasks_per_cycle=2, max_workers=2,
