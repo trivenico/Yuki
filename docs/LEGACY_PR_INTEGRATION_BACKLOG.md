@@ -1931,3 +1931,11 @@ Commits on #1585: `fc2eca7` (lease schema and atomic claim/release), `b58f8d2` (
 **Remaining:** verify actual lease-expiry recovery with deterministic clock tests; introduce a typed trusted dispatcher that verifies current device/cloud placement and exact active specialist pin; implement delivery/start state transitions with recipient idempotency and uncertain-outcome recovery. Do not expose these store methods directly to model tools or UI. Exact-head CI pending; no local tests run or pass claimed.
 
 Lease recovery regression follow-up on #1585: the test now advances the persisted claim expiry to a deterministic past timestamp, confirms another dispatcher reclaims the same reservation with an incremented attempt count and new token, and confirms the previous claimant's token cannot release the new claim. Commit `eda72ef`. This is a deterministic store-level expiry regression, not an integration test of a running dispatcher or device placement verifier.
+
+### Handoff claim lifecycle hardening — 2026-12-18 (continued)
+
+PR #1585 adds token-fenced lease renewal (`renew_handoff_dispatch_claim`): only the current claimant/token may extend an unexpired reserved claim; an expired token cannot revive itself. Terminal or failed source-task transitions now atomically cancel still-`reserved` outbox rows and clear claim metadata in the same workflow-store transaction. Already delivered/started/uncertain rows are deliberately not rewritten; they require explicit reconciliation rather than silent cancellation. Regression tests cover renewal, wrong-claimant denial, expired-token rejection, and terminal cancellation of a claimed reservation.
+
+Commits: `3b6776a` (terminal reservation cancellation), `7744ce3` (renewal), `b84a333` and `ab5934e` (renewal tests), `fbe4ba1` (terminal cancellation test), `7453d40` (NUL validation correction).
+
+The outbox remains a reservation/claim mechanism only. No trusted delivery adapter, recipient acceptance, device/cloud placement verifier, or exactly-once side-effect guarantee has been added. Exact-head CI must be observed before treating this increment as validated.
