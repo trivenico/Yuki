@@ -1543,3 +1543,5 @@ This review does not change production readiness. Yuki remains not production-re
 - Regression coverage verifies the generation changes and the old pin stays inactive after same-version/same-timestamp reactivation.
 - These remain point-in-time checks against a separate activation database; they are not durable execution leases or an atomic fence with the task journal. Provider calls remain non-interruptible and a post-check race still exists.
 - Exact-head CI status must be checked; no local test pass is claimed.
+
+- Follow-up migration regression in PR #1585 commit `65c6b69c3670ae5df6e8696c3562f53a3390c988` constructs the pre-generation SQLite schema, opens it through the new registry, and verifies legacy active rows receive a valid unique generation token.
