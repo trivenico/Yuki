@@ -74,6 +74,21 @@ class OwnerLearningServiceTests(unittest.TestCase):
         with self.assertRaisesRegex(ExperienceStoreError, "source event ID"):
             store.summary()
 
+    def test_owner_namespace_rejects_symlinked_intermediate_directory(self):
+        import os
+        if not hasattr(os, "symlink"):
+            self.skipTest("symlinks unavailable")
+        outside = Path(self.temp.name) / "outside"
+        outside.mkdir()
+        owners = self.service.root / "owners"
+        try:
+            owners.symlink_to(outside, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("directory symlink creation unavailable")
+        with self.assertRaisesRegex(RuntimeError, "learning_owner_namespace_unsafe"):
+            self.service.record_task_outcome("alice", "success")
+        self.assertEqual(list(outside.iterdir()), [])
+
     def test_learning_consent_store_rejects_symlink(self):
         from learning.consent import LearningConsentError, LearningConsentStore
 
