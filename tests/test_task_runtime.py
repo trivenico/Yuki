@@ -573,7 +573,7 @@ class TaskRuntimeTests(unittest.TestCase):
             TaskHandoff("worker", "objective", "local_only", expires_at="2000-01-01T00:00:00+00:00"),
             TaskHandoff("worker", "objective", "local_only", expires_at="2099-01-01T00:00:00+00:00", schema_version=True),
             TaskHandoff("worker", "objective", "local_only", expires_at="2099-01-01T00:00:00+00:00" + "x" * 65),
-            TaskHandoff("worker", "objective", "local_only", expires_at="2099-01-01T00:00:00+00:00\\n"),
+            TaskHandoff("worker", "objective", "local_only", expires_at="2099-01-01T00:00:00+00:00" + "\n"),
         )
         for handoff in invalid:
             with self.subTest(handoff=handoff), self.assertRaises(ValueError):
