@@ -130,7 +130,7 @@ class LearningConsentAPITests(unittest.TestCase):
             "POST", "/v1/learning/feedback", self.alice.token,
             {**payload, "rating": 1, "outcome": "failure"},
         )
-        self.assertEqual(conflict[0], 400)
+        self.assertEqual(conflict, (409, {"error": "feedback_event_conflict"}))
         self.assertEqual(self.learning.summary(owner_id)["total"], 1)
 
     def test_structured_feedback_rejects_malformed_event_identity(self):
