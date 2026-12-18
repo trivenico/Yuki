@@ -887,6 +887,16 @@ class WorkflowRunStore:
                 db, run_id, kind=event_kind, actor_id=actor_id,
                 payload=event_payload, expected_version=expected_version + 1, now=now,
             )
+            if to_state in _TERMINAL or to_state == "failed":
+                # A handoff reservation cannot outlive the source task's
+                # ability to continue. Cancel only undispatched reservations;
+                # delivered/started/uncertain work needs explicit reconciliation.
+                db.execute(
+                    "UPDATE task_handoff_outbox SET state='cancelled', claim_token=NULL, "
+                    "claimed_by=NULL, claim_expires_at=NULL, updated_at=? "
+                    "WHERE task_id=? AND state='reserved'",
+                    (now, run_id),
+                )
             return self._row(db.execute(
                 "SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)
             ).fetchone())
