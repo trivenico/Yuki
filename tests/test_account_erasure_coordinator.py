@@ -130,6 +130,42 @@ class AccountErasureCoordinatorTests(unittest.TestCase):
         self.assertIsNone(stage["lease_owner"])
         self.assertIsNone(stage["lease_token"])
 
+    def test_auth_receipt_rejects_boolean_or_float_zero_session_count(self):
+        for invalid_count in (False, 0.0):
+            with self.subTest(remaining_unrevoked_sessions=invalid_count), patch.object(
+                self.auth,
+                "disable_and_revoke_sessions_for_erasure",
+                return_value={
+                    "owner_found": True,
+                    "disabled": True,
+                    "verified": True,
+                    "remaining_unrevoked_sessions": invalid_count,
+                    "evidence_ref": "auth-session-revocation:test",
+                },
+            ):
+                result = self.coordinator.run_session_revocation_stage(
+                    owner_id=self.owner.user_id,
+                    request_id=self.request["request_id"],
+                )
+                self.assertEqual(result["status"], "blocked")
+                self.assertEqual(
+                    result["reason_code"], "auth_revocation_unverified",
+                )
+                stage = self.ledger.get_request(
+                    owner_id=self.owner.user_id,
+                    request_id=self.request["request_id"],
+                )["stages"][0]
+                self.assertEqual(stage["status"], "blocked")
+                self.assertEqual(
+                    stage["reason_code"], "auth_revocation_unverified",
+                )
+                # Use a fresh request for the next malformed numeric variant.
+                if invalid_count is False:
+                    self.request = self.ledger.create_request(
+                        owner_id=self.owner.user_id,
+                        requested_by="owner",
+                    )
+
     def test_auth_adapter_error_is_preserved_when_ledger_cleanup_fails(self):
         original = RuntimeError("auth adapter failed")
         with patch.object(
