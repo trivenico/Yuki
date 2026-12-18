@@ -143,6 +143,52 @@ class AccountErasureSupervisorTests(unittest.TestCase):
                         retry_failed_requests=value,
                     )
 
+
+    def test_owner_provider_failure_is_redacted(self):
+        self.owner_provider.side_effect = RuntimeError("private identity backend detail")
+        with self.assertRaisesRegex(
+            RuntimeError, "authenticated_owner_provider_unavailable"
+        ) as raised:
+            self.supervisor.run_cycle()
+        self.assertIsNone(raised.exception.__cause__)
+        self.assertTrue(raised.exception.__suppress_context__)
+        self.ledger.list_owner_requests.assert_not_called()
+
+    def test_request_listing_failure_is_redacted(self):
+        self.ledger.list_owner_requests.side_effect = RuntimeError(
+            "private ledger backend detail"
+        )
+        with self.assertRaisesRegex(
+            RuntimeError, "erasure_request_listing_unavailable"
+        ) as raised:
+            self.supervisor.run_cycle()
+        self.assertIsNone(raised.exception.__cause__)
+        self.assertTrue(raised.exception.__suppress_context__)
+        self.factory.assert_not_called()
+
+    def test_coordinator_failure_is_redacted_without_leaking_backend_detail(self):
+        self.factory.side_effect = RuntimeError("private coordinator detail")
+        with self.assertRaisesRegex(
+            RuntimeError, "owner_erasure_coordinator_unavailable"
+        ) as raised:
+            self.supervisor.run_cycle()
+        self.assertNotIn("private coordinator detail", str(raised.exception))
+        self.assertIsNone(raised.exception.__cause__)
+        self.assertTrue(raised.exception.__suppress_context__)
+
+    def test_stage_dispatch_failure_is_redacted(self):
+        self.coordinator.run_session_revocation_stage.side_effect = RuntimeError(
+            "private provider adapter detail"
+        )
+        with self.assertRaisesRegex(
+            RuntimeError, "owner_erasure_stage_dispatch_unavailable"
+        ) as raised:
+            self.supervisor.run_cycle()
+        self.assertNotIn("private provider adapter detail", str(raised.exception))
+        self.assertIsNone(raised.exception.__cause__)
+        self.assertTrue(raised.exception.__suppress_context__)
+
+
     def test_close_prevents_future_cycles(self):
         self.supervisor.close()
         with self.assertRaisesRegex(RuntimeError, "account_erasure_supervisor_closed"):
