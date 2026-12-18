@@ -321,7 +321,7 @@ class ConversationStoreTests(unittest.TestCase):
         self.append("user", "Find the deployment notes", "citation-user", 0)
         citation = {
             "reference": "[K1]",
-            "citation_id": "a" * 64,
+            "citation_id": "",
             "source_id": "source-1",
             "source": "docs/deployment.md",
             "generation_id": "generation-1",
@@ -336,6 +336,19 @@ class ConversationStoreTests(unittest.TestCase):
             "chunker_id": "paragraph",
             "chunker_version": "1",
         }
+        identity = {
+            "format": "yuki-knowledge-citation-v1",
+            "source_id": citation["source_id"],
+            "generation_id": citation["generation_id"],
+            "content_sha256": citation["content_sha256"],
+            "chunk_id": citation["chunk_id"],
+            "chunk_sha256": citation["chunk_sha256"],
+            "byte_start": citation["byte_start"],
+            "byte_end": citation["byte_end"],
+        }
+        citation["citation_id"] = hashlib.sha256(json.dumps(
+            identity, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+        ).encode("utf-8")).hexdigest()
         result = self.store.append_message(
             owner_id=self.owner,
             conversation_id=self.conversation["conversation_id"],
@@ -366,6 +379,49 @@ class ConversationStoreTests(unittest.TestCase):
             )
 
 
+
+    def test_citation_storage_rejects_unbound_fields_and_tampered_provenance(self):
+        self.append("user", "Find deployment notes", "citation-schema-user", 0)
+        citation = {
+            "reference": "[K1]", "citation_id": "a" * 64,
+            "source_id": "source-1", "source": "docs/deployment.md",
+            "generation_id": "generation-1", "content_sha256": "b" * 64,
+            "chunk_id": "chunk-1", "chunk_sha256": "c" * 64,
+            "chunk_ordinal": 0, "byte_start": 0, "byte_end": 10,
+            "parser_id": "markdown", "parser_version": "1",
+            "chunker_id": "paragraph", "chunker_version": "1",
+        }
+        with self.assertRaisesRegex(ValueError, "provenance digest"):
+            self.store.append_message(
+                owner_id=self.owner, conversation_id=self.conversation["conversation_id"],
+                role="assistant", content="Answer [K1]", idempotency_key="tampered-citation",
+                expected_version=1, citations=[citation],
+            )
+        citation["unexpected"] = "untrusted metadata"
+        with self.assertRaisesRegex(ValueError, "schema"):
+            self.store.append_message(
+                owner_id=self.owner, conversation_id=self.conversation["conversation_id"],
+                role="assistant", content="Answer [K1]", idempotency_key="extra-citation-field",
+                expected_version=1, citations=[citation],
+            )
+
+    def test_citation_storage_rejects_noncanonical_source_paths(self):
+        self.append("user", "Find deployment notes", "citation-path-user", 0)
+        citation = {
+            "reference": "[K1]", "citation_id": "a" * 64,
+            "source_id": "source-1", "source": "../secrets.md",
+            "generation_id": "generation-1", "content_sha256": "b" * 64,
+            "chunk_id": "chunk-1", "chunk_sha256": "c" * 64,
+            "chunk_ordinal": 0, "byte_start": 0, "byte_end": 10,
+            "parser_id": "markdown", "parser_version": "1",
+            "chunker_id": "paragraph", "chunker_version": "1",
+        }
+        with self.assertRaisesRegex(ValueError, "canonical"):
+            self.store.append_message(
+                owner_id=self.owner, conversation_id=self.conversation["conversation_id"],
+                role="assistant", content="Answer [K1]", idempotency_key="traversal-citation",
+                expected_version=1, citations=[citation],
+            )
 
     def test_existing_conversation_database_gets_additive_citation_column(self):
         path = Path(self.tempdir.name) / "legacy-conversations.sqlite3"
