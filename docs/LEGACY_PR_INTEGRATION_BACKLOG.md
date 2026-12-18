@@ -1596,3 +1596,9 @@ This review does not change production readiness. Yuki remains not production-re
 - PR #1585's Phase 85 specialist-worker matrix exposed a shared failure in WorkflowRunStore.append_task_event: the source handoff lookup selected only kind, while the acceptance transaction also reads payload_json to validate schema version, expiry and target-worker binding.
 - The query now selects both kind and payload_json. Existing task-runtime regressions exercise successful one-time acceptance, transactional expiry revalidation and rejection of target substitution.
 - Commit: d5e3cad71aa6471dedd16ce6597d8a3fdbd23a20. Fresh exact-head CI is required; no pass is claimed. PR #1585 remains draft and must not be treated as production-ready handoff dispatch.
+
+
+## 2026-12-18 — OAuth erasure exception-context isolation
+
+- PR #1598 now converts OAuth work-fence, local tombstone, key-inventory, revocation-journal and provider failures into stable error categories without retaining raw adapter/provider exceptions as exception causes or contexts. Ambiguous provider outcomes are still persisted before the safe error is raised; the provider call is not automatically repeated.
+- Regression coverage asserts exception-context isolation for work-fence backend failures and ambiguous provider revocation. Commits: `adba199d8f07103b108e6e54b5b168ec29c18ee7` and `b53db256127b6762a5bd089dab3630259d441e5a`. Exact-head CI has not yet produced a run; no pass is claimed. PR #1598 remains non-mergeable.
