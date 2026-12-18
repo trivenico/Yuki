@@ -2086,3 +2086,21 @@ Implementation commits on PR #1585:
 - `5da4e2599000ae3254d7ab79bd97a381448ea0ad` — claim-expiry recovery delivery test ordering.
 - `448b838a61df7dc895364479a851f15a477c34fc` — placement-denial regression.
 - `6b07ca565931316166a26198eb01837577f3b267` — persist expired-dispatch cancellation before returning the error.
+
+
+### 2026-12-18 — recipient inbox claim and durable start acknowledgement
+
+PR #1585 now includes an authenticated recipient inbox claim path. `TaskRuntime.claim_handoff_inbox` requires `task:handoff:receive`, owner-scoped inbox lookup, recipient-device/placement verification, and the exact active specialist activation pin. The store leases one inbox item to the bound device worker with an opaque claim token, bounded lease, and attempt counter; an unexpired competing claim is not duplicated, and expired/malformed source handoff deadlines cancel the item rather than dispatching it. The inbox lease is distinct from the dispatcher outbox lease.
+
+A recipient can acknowledge start only with `task:handoff:start`, the same owner/device/claimant/token fence, a rechecked device-placement verifier, and a second active activation-pin check. The store transaction checks the source handoff expiry and source task terminal state before moving `claimed` to `started`; duplicate or stale start acknowledgements fail. This establishes a durable responsibility boundary, not proof that the handler actually began or completed. Started items are deliberately not auto-reclaimed: a crash after start is an uncertain outcome requiring explicit reconciliation. Recipient execution, completion/failure acknowledgement, cancellation reconciliation, and cross-device authenticated identity adapters remain open. Production delivery remains disabled until trusted device identity and OCI/Windows integration tests exist.
+
+Implementation commits on PR #1585:
+- `d3edb5f0d60925bc9a3f612e31e8e45584202b5e` — inbox claim schema migration and device-bound lease claim.
+- `f6b8315514218ff81f97d39c8f654bec87406b3e` — authorized runtime inbox claim with placement and activation checks.
+- `3738d0822cb99a9e4d2f507af896803dc5fe2b34` — recipient inbox claim regression coverage.
+- `078baefbc58ef2a6d0a4295b4a04c351fa4f6079` — durable start acknowledgement fenced by claim token.
+- `e1a40f8035d7839cab71862056481b56203e2182` — runtime start authorization and placement check.
+- `1f50b5571fe0d0295f6e963345d76ca772023cf7` — start replay regression coverage.
+- `2d8b78aa869656ad2a17a6b377e2213aa56b911f` — source expiry and terminal-task check at start.
+- `4b1e23a547d11351be5926456aeeb0eaebe5f63a` — recheck active specialist activation pin at start.
+- `d68e25f126eb8d7923417b2e411b395a08d99311` — start-boundary regression updated for activation verification.
