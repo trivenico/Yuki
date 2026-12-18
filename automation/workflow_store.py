@@ -1130,6 +1130,37 @@ class WorkflowRunStore:
             return TaskEvent(cursor.lastrowid, task_id, sequence, kind, actor_id.strip(),
                              json.loads(payload_json), now)
 
+    def get_handoff_dispatch(self, *, owner_hash: str, dispatch_id: int):
+        """Read one dispatch reservation by its authenticated owner namespace."""
+        if (
+            not isinstance(owner_hash, str) or len(owner_hash) != 64
+            or any(char not in "0123456789abcdef" for char in owner_hash)
+        ):
+            raise ValueError("owner_hash must be a lowercase SHA-256 digest.")
+        if type(dispatch_id) is not int or dispatch_id < 1:
+            raise ValueError("dispatch_id must be a positive integer.")
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT dispatch_id, task_id, handoff_sequence, dispatch_key, target_worker, "
+                "data_scope, handoff_payload_json, activation_version, activation_digest, "
+                "activation_activated_at, activation_id, state, expires_at "
+                "FROM task_handoff_outbox WHERE owner_hash=? AND dispatch_id=?",
+                (owner_hash, dispatch_id),
+            ).fetchone()
+        if row is None:
+            return None
+        return {
+            "dispatch_id": row["dispatch_id"], "task_id": row["task_id"],
+            "handoff_sequence": row["handoff_sequence"], "dispatch_key": row["dispatch_key"],
+            "target_worker": row["target_worker"], "data_scope": row["data_scope"],
+            "handoff_payload": json.loads(row["handoff_payload_json"]),
+            "activation_version": row["activation_version"],
+            "activation_digest": row["activation_digest"],
+            "activation_activated_at": row["activation_activated_at"],
+            "activation_id": row["activation_id"], "state": row["state"],
+            "expires_at": row["expires_at"],
+        }
+
     def deliver_handoff_dispatch(
         self, *, owner_hash: str, dispatch_id: int, claimant_id: str,
         claim_token: str, recipient_device_id: str,
