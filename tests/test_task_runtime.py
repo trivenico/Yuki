@@ -213,6 +213,43 @@ class TaskRuntimeTests(unittest.TestCase):
                 activation_registry=registry,
             )
 
+    def test_store_rejects_acceptance_payload_not_bound_to_source_handoff(self):
+        task = self.create("handoff-acceptance-payload-binding")
+        claimed = self.store.claim_next(worker_id="worker-a")
+        handoff = TaskHandoff(
+            "research-specialist", "Preserve the persisted target binding.",
+            "local_only", expires_at="2099-01-01T00:00:00+00:00",
+        )
+        self.runtime.record_handoff(
+            actor_id="alice", task_id=task.task_id, expected_version=claimed.version,
+            expected_lease_generation=claimed.lease_generation,
+            worker_id="worker-a", handoff=handoff,
+        )
+        event = next(
+            item for item in self.runtime.events(actor_id="alice", task_id=task.task_id)
+            if item.kind == "task.handoff"
+        )
+        current_version = self.store.get(task.task_id).version
+        with self.assertRaises(WorkflowTransitionError):
+            self.store.append_task_event(
+                task.task_id, kind="task.handoff.accepted", actor_id="alice",
+                payload={
+                    "handoff_sequence": event.sequence,
+                    "target_worker": "attacker-controlled-worker",
+                },
+                expected_version=current_version,
+                expected_lease_owner="worker-a",
+                expected_lease_generation=claimed.lease_generation,
+                unique_handoff_sequence=event.sequence,
+            )
+        self.assertEqual(self.store.get(task.task_id).version, current_version)
+        with self.store._connect() as db:
+            fence = db.execute(
+                "SELECT 1 FROM task_handoff_acceptances WHERE task_id=?",
+                (task.task_id,),
+            ).fetchone()
+        self.assertIsNone(fence)
+
     def test_handoff_acceptance_fails_closed_when_placement_is_denied(self):
         from automation.agent_activation import AgentActivationRegistry
         from automation.agent_catalog import AgentManifestStore
