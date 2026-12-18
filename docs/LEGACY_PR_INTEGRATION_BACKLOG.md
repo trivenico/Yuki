@@ -1839,3 +1839,11 @@ Metadata refresh of selected foundational PRs (not a code-level audit of every f
 - Regression coverage verifies generic failure codes, no cause chaining, suppressed backend context, and that later stages are not dispatched after a dependency failure.
 - Latest PR #1598 head: `0322adb83256f3e65535474422e5c154999289d2`. Exact-head workflow results at the time of recording: Dependency manifest audit: queued; Yuki quality gates: pending; Authentication and login abuse regressions: queued; Execution evidence staging tests: queued; Durable workflow store tests: queued; Workflow engine safety tests: queued; Inference payload encryption security: queued; Account erasure ledger safety: queued.
 - PR remains draft. Mergeability metadata is not CI or integration approval. No local tests or remote deletion completion are claimed.
+
+
+## 2026-12-18 — account-erasure supervisor batch preflight
+
+- PR #1598 (`privacy/account-erasure-contract-clean`) now validates every bounded request summary before dispatching any erasure stage. The preflight rejects malformed request rows, duplicate request IDs, invalid statuses, and NUL-bearing request IDs before the first coordinator is constructed or worker is invoked.
+- This prevents a malformed later row from causing a partially executed batch before the scheduler discovers the invalid row. It does not replace ledger-level transactional leases, idempotency, stage fencing, or provider-side reconciliation.
+- Regression tests cover malformed later rows, duplicate IDs, unknown later statuses, and NUL-bearing IDs. Commits: `bdc4a473cb73fd8177045d07e9c185e071720fe9`, `5e3c5e40ae5ab4a6c3390184df2fa11dfbe272f1`, `e39e3fcd0754b1ed16f513c0e6b343a18e88bc86`, `aa48e3e765671e279e374810a7362c7fef450aa6`, `f37eead7f35bf3308c5411640564e337aa311330`.
+- Latest PR #1598 head: `f37eead7f35bf3308c5411640564e337aa311330`. No exact-head workflow run was returned at the time of the check. PR remains draft/non-mergeable; no local tests were executed.
