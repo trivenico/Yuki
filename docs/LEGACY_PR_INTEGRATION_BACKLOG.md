@@ -1243,3 +1243,15 @@ The recent open-PR inventory also confirms that the following work is present in
 6. Daily conversations can improve consented memory, retrieval ranking, user preference models, planning heuristics and task-success policies without retraining foundation-model weights. This does not turn a fixed model into AGI or ASI. Any model fine-tuning or autonomous research remains isolated, evaluated, reversible and human-authorized.
 7. Production release remains blocked until fresh-install and upgrade tests, exact-head CI, cross-platform runtime checks, secret/identity controls, backup/restore and deletion drills, provider failure handling, operational monitoring, and deployment acceptance evidence are complete.
 
+
+### PR #1598 supervisor retry-safety follow-up
+
+The account-erasure supervisor received a focused lifecycle hardening update on 2026-12-18:
+
+- Newly created `accepted` requests are dispatchable.
+- Persisted `partially_blocked` requests are recognized so the worker can surface the blocking stage instead of rejecting the parent request.
+- Failed requests are reported and skipped by default. Retry dispatch requires the explicit `retry_failed_requests=True` host setting; deployment composition must still enforce bounded backoff, operator review where appropriate, and a retry budget.
+- Regression coverage was added for accepted dispatch, persisted blocked state, default no-retry behavior, explicit retry, and literal-boolean configuration validation.
+- Latest PR #1598 head at this update: `1adcde32eec57cd658eefcc8c4337456675fb6e5`. The account-erasure workflow and shared quality/security workflows were queued at exact-head inspection. Queued is not passed; no local test run is claimed.
+- PR #1598 remains open and GitHub reports mergeable=true. Its target branch is still the broad approval-bound sandbox integration branch; do not infer the integration branch is ready for release.
+
