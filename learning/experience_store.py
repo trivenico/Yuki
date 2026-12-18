@@ -71,10 +71,19 @@ class ExperienceStore:
                 or len(data["records"]) > _MAX_RECORDS):
             raise ExperienceStoreError("experience store schema is invalid")
         version = data["schema_version"]
+        seen_source_event_ids: set[str] = set()
         for record in data["records"]:
             self._validate_record(record, legacy=(version == 1))
             if version == 1:
                 record["source_event_id"] = None
+            else:
+                source_event_id = record.get("source_event_id")
+                if source_event_id is not None:
+                    if source_event_id in seen_source_event_ids:
+                        raise ExperienceStoreError(
+                            "experience store contains duplicate source event IDs"
+                        )
+                    seen_source_event_ids.add(source_event_id)
         data["schema_version"] = _SCHEMA_VERSION
         return data
 
