@@ -111,6 +111,44 @@ class LearningConsentAPITests(unittest.TestCase):
         self.assertEqual(summary["human_feedback"]["rating_distribution"]["2"], 1)
         self.assertEqual(self.learning.summary(self.auth.resolve_session(self.bob.token).user_id)["total"], 0)
 
+    def test_structured_feedback_event_replay_is_idempotent(self):
+        owner_id = self.auth.resolve_session(self.alice.token).user_id
+        self.learning.set_consent(
+            owner_id, local_learning=True, model_training=False, confirm=True,
+        )
+        payload = {
+            "task_type": "writing", "outcome": "success", "rating": 5,
+            "source_event_id": "ui-feedback:task-7:rating:v1",
+        }
+        first = self.request("POST", "/v1/learning/feedback", self.alice.token, payload)
+        replay = self.request("POST", "/v1/learning/feedback", self.alice.token, payload)
+        self.assertEqual(first, (201, {"recorded": True}))
+        self.assertEqual(replay, first)
+        self.assertEqual(self.learning.summary(owner_id)["total"], 1)
+
+        conflict = self.request(
+            "POST", "/v1/learning/feedback", self.alice.token,
+            {**payload, "rating": 1, "outcome": "failure"},
+        )
+        self.assertEqual(conflict[0], 400)
+        self.assertEqual(self.learning.summary(owner_id)["total"], 1)
+
+    def test_structured_feedback_rejects_malformed_event_identity(self):
+        owner_id = self.auth.resolve_session(self.alice.token).user_id
+        self.learning.set_consent(
+            owner_id, local_learning=True, model_training=False, confirm=True,
+        )
+        for event_id in ("", "bad\nidentity", "x" * 257, "ghp_abcdefghijklmnopqrstuvwxyz123456"):
+            payload = {
+                "task_type": "writing", "outcome": "success", "rating": 5,
+                "source_event_id": event_id,
+            }
+            status, _body = self.request(
+                "POST", "/v1/learning/feedback", self.alice.token, payload,
+            )
+            self.assertEqual(status, 400)
+        self.assertEqual(self.learning.summary(owner_id)["total"], 0)
+
     def test_structured_feedback_rejects_unbounded_text_and_invalid_rating(self):
         owner_id = self.auth.resolve_session(self.alice.token).user_id
         self.learning.set_consent(
