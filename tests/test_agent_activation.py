@@ -1,3 +1,4 @@
+import sqlite3
 import tempfile
 import unittest
 from datetime import datetime, timezone
@@ -92,6 +93,38 @@ class AgentActivationRegistryTests(unittest.TestCase):
         self.assertTrue(self.registry.is_active_pin(
             agent_id="research", version=second["version"], digest=second["digest"],
             activated_at=second["activated_at"], activation_id=second["activation_id"],
+        ))
+
+
+    def test_legacy_active_pin_schema_is_backfilled_with_generation(self):
+        approved = self.publish("1.0.0")
+        legacy_path = Path(self.tmp.name) / "legacy-activation.sqlite3"
+        with sqlite3.connect(legacy_path) as db:
+            db.execute("""
+                CREATE TABLE agent_active_versions (
+                    agent_id TEXT PRIMARY KEY,
+                    version TEXT NOT NULL,
+                    digest TEXT NOT NULL,
+                    activated_by TEXT NOT NULL,
+                    activated_at TEXT NOT NULL
+                )
+            """)
+            db.execute(
+                "INSERT INTO agent_active_versions VALUES (?, ?, ?, ?, ?)",
+                ("research", "1.0.0", approved["digest"], "admin", self.now.isoformat()),
+            )
+        migrated = AgentActivationRegistry(
+            str(legacy_path), self.catalog,
+            {"research": TrustedHandlerBinding(
+                self.handler, frozenset({"research"}), frozenset(),
+            )},
+        )
+        active = migrated.get_active(agent_id="research")
+        self.assertIsNotNone(active)
+        self.assertRegex(active["activation_id"], r"^[a-f0-9]{32}$")
+        self.assertTrue(migrated.is_active_pin(
+            agent_id="research", version="1.0.0", digest=approved["digest"],
+            activated_at=self.now.isoformat(), activation_id=active["activation_id"],
         ))
 
     def test_pending_manifest_cannot_be_activated(self):
