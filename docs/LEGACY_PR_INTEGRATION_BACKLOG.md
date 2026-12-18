@@ -1602,3 +1602,9 @@ This review does not change production readiness. Yuki remains not production-re
 
 - PR #1598 now converts OAuth work-fence, local tombstone, key-inventory, revocation-journal and provider failures into stable error categories without retaining raw adapter/provider exceptions as exception causes or contexts. Ambiguous provider outcomes are still persisted before the safe error is raised; the provider call is not automatically repeated.
 - Regression coverage asserts exception-context isolation for work-fence backend failures and ambiguous provider revocation. Commits: `adba199d8f07103b108e6e54b5b168ec29c18ee7` and `b53db256127b6762a5bd089dab3630259d441e5a`. Exact-head CI has not yet produced a run; no pass is claimed. PR #1598 remains non-mergeable.
+
+
+## 2026-12-18 — OAuth erasure exception isolation follow-up
+
+- Extended PR #1598 regression coverage to tombstone persistence, encryption-key inventory capture and revocation-journal lookup failures. Each failure is normalized to a stable error code without retaining the raw adapter exception as `__cause__` or `__context__`. Commit: `96c518294c794eaf960855b6175cd00f94f48cdf`.
+- PR #1594's workflow run `50263750868` checked out stale integration merge `c7352379f8c85e9698e752590cd820dac345ab32`, which included #1585 head `8ff88fa...` rather than the corrected `d5e3cad...`. Three handoff regression errors in that snapshot are the known missing `payload_json` SELECT-column defect, already corrected on #1585. Commented on #1594; require regenerated exact-base CI before interpreting the run as current validation.
