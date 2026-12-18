@@ -2009,3 +2009,12 @@ This is an expanded metadata and patch inventory of the named open PRs, not a li
 - #1590 head `b1a24c1da1ef8d6482cea738028e97eaabfe75fa` and #1595 head `b2679af1b253a6f5119fd59d5b5387c502b3d0da`: exact-commit pull-request workflow lookup returned no runs. Treat as not observed, not pass.
 - The expanded audit documentation was committed to this branch as `241a48012872f6b92f5d8b8e4784020ddf463349`; the language/learning architecture policy was added as `46938e57605596d755d17519c6936444c86ec493`.
 - No local tests, merge, deployment, full historical code review or production readiness claim is made. Exact-head checks must be rerun/observed after any subsequent code change.
+
+
+### Structured feedback API idempotency — 2026-12-18
+
+- PR #1595 now accepts an optional `source_event_id` on authenticated `POST /v1/learning/feedback`. The API rejects unknown fields, blank/non-printable/oversized IDs and secret-like identifiers; it continues deriving the coarse outcome from the numeric rating and rejects mismatches.
+- The trusted service receives the event ID and the existing owner-scoped experience ledger enforces replay semantics: identical replay creates one signal; conflicting reuse is rejected without changing the stored signal. Requests omitting the optional ID preserve legacy append behavior.
+- Added API regression coverage for identical replay, conflicting reuse and malformed/secret-bearing identifiers.
+- Runtime commit: `a041fad663c02546ca0f5ec56fac7ebe46297802`; regression test commit: `8fc70b27f74b7f13e70752237947a5a2f0746946`.
+- Exact-head workflow lookup for `8fc70b27f74b7f13e70752237947a5a2f0746946` returned no pull-request or push runs. This is unobserved CI, not a pass. The capability remains in an open draft PR and is not production acceptance.
