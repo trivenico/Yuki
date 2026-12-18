@@ -156,8 +156,13 @@ class KnowledgeGenerationRepositoryTests(unittest.TestCase):
         self.assertEqual(len(results), 1)
         self.assertEqual(results[0]["text"], self.source_bytes.decode("utf-8"))
         self.assertEqual(results[0]["generation_id"], candidate.generation_id)
-        self.assertEqual(results[0]["generation_created_at"], "2026-12-02T12:00:00Z")
-        self.assertEqual(results[0]["generation_activated_at"], "2026-12-02T12:01:00Z")
+        self.assertEqual(results[0]["generation_created_at"], "2026-12-02T12:00:00+00:00")
+        self.assertEqual(results[0]["generation_activated_at"], "2026-12-02T12:01:00+00:00")
+        self.assertRegex(results[0]["citation_id"], r"^[0-9a-f]{64}$")
+        repeated = self.repo.search_published(
+            session_token="live-session", workspace_id="workspace-a", query="alpha beta"
+        )
+        self.assertEqual(repeated[0]["citation_id"], results[0]["citation_id"])
         self.assertEqual(results[0]["content_sha256"], hashlib.sha256(self.source_bytes).hexdigest())
         self.assertEqual(results[0]["scope_id"], "scope-a")
         self.assertTrue(results[0]["chunk_id"])
