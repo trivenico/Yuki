@@ -1514,3 +1514,5 @@ This review does not change production readiness. Yuki remains not production-re
 - Added a registry regression covering active pin, deactivation, and replacement. Commits: `fb59c52a9bce794da83cef657ff95420f34efca0` (registry), `3ad3f3e6946be194c80de8e8099e38fe3054deac` (worker), `fc279fb7c942bc97e3baaa27bd0050efbb46ba2c` (test).
 - This is explicitly a point-in-time check. The activation registry and task journal remain separate SQLite stores; a revocation can still race after the final pin read and before journal completion. It is not a lease, cannot interrupt an in-flight provider call, and does not provide atomic revocation. A shared transactional dispatch fence or durable activation lease protocol remains required.
 - Exact-head CI is required; no local tests were run and no CI pass is claimed. Keep PR #1585 draft.
+
+- Added a second worker regression, `test_activation_revocation_at_result_commit_boundary_discards_output`, which revokes the activation between the post-handler check and the final pre-commit check and asserts the generated output is not committed. Commit: `634ba3fe1741f74cd4dc968367931f6a26401225`.
