@@ -2069,3 +2069,20 @@ Implementation commits on PR #1585:
 - `5cb5a29e746ebbd3033ec888cc693a2f29e90f3f` — corrected activation fixture.
 - `a23b38efed8fcd8c06946c3413ec0dd43c2ae217` — cross-owner regression.
 - `46021a8fa4f85585183caa292e6d891e2741142c` — dispatch-resource authorization for renewal.
+
+
+### 2026-12-18 — durable specialist recipient inbox delivery boundary
+
+PR #1585 now adds a durable `task_handoff_inbox` table and a trusted `TaskRuntime.deliver_handoff_dispatch` boundary. Delivery requires the explicit `task:handoff:deliver` capability, a configured recipient-device/placement verifier returning literal `True`, and an exact currently active specialist activation pin. The workflow store then uses one SQLite transaction to validate the owner-scoped dispatch claim, deadline and non-terminal source task, insert a unique recipient inbox record keyed by the stable dispatch key, and change the outbox state from `reserved` to `delivered`. A retry for the same authenticated owner and device returns the existing receipt; a different device is rejected. Placement denial leaves the reservation undelivered. Expired delivery is cancelled durably before returning an error.
+
+This is **durable inbox insertion plus dispatcher acknowledgement only**. It is not a recipient polling/claim API, device credential implementation, recipient execution, completion acknowledgement, or exactly-once external side-effect guarantee. The placement verifier and activation registry must be supplied by trusted composition; the active-pin check is point-in-time and is not atomic with the task database. Until real authenticated device identity, placement, recipient-consumer and Windows/OCI integration tests exist, production compositions must not enable delivery. No model-facing dispatch endpoint was added.
+
+Implementation commits on PR #1585:
+- `892b33b49cf802090a035f8a5472ba09491056fb` — inbox schema and atomic delivery transaction.
+- `66944aed8f9d205c1474f085c4b93b12ef5c857c` — runtime verifier and activation-pin gate.
+- `cec30e36063ef206581d118faedca7aec243af3c` — owner-scoped dispatch lookup for safe retry.
+- `2391e6cc467af7096fe054156f443884085dbf19` — idempotent runtime delivery retry.
+- `4f5d55bd9afa3f2e7d4faac556b371355a420ef1` — delivery/replay regression coverage.
+- `5da4e2599000ae3254d7ab79bd97a381448ea0ad` — claim-expiry recovery delivery test ordering.
+- `448b838a61df7dc895364479a851f15a477c34fc` — placement-denial regression.
+- `6b07ca565931316166a26198eb01837577f3b267` — persist expired-dispatch cancellation before returning the error.
