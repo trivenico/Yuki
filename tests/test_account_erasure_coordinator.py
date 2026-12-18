@@ -127,8 +127,16 @@ class AccountErasureCoordinatorTests(unittest.TestCase):
         )["stages"][0]
         self.assertEqual(stage["status"], "failed")
         self.assertEqual(stage["reason_code"], "auth_adapter_error")
-        self.assertIsNone(stage["lease_owner"])
-        self.assertIsNone(stage["lease_token"])
+        # Lease internals are intentionally absent from the public request
+        # projection. Prove release behavior through the supported claim API.
+        retry_claim = self.ledger.claim_stage(
+            owner_id=self.owner.user_id,
+            request_id=self.request["request_id"],
+            stage_name="session_revocation",
+            worker_id="retry-worker",
+        )
+        self.assertEqual(retry_claim["worker_id"], "retry-worker")
+        self.assertTrue(retry_claim["lease_token"])
 
     def test_auth_receipt_rejects_boolean_or_float_zero_session_count(self):
         for invalid_count in (False, 0.0):
