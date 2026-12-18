@@ -128,5 +128,38 @@ class StructuredToolProtocolTests(unittest.TestCase):
             StructuredToolProtocol(object())
 
 
+
+    def test_knowledge_search_citations_are_extracted_from_trusted_handler_output(self):
+        from core.structured_tool_protocol import StructuredToolProtocol
+        record = {"reference": "[K1]", "citation_id": "a" * 64, "source": "docs/guide.md"}
+        output = json.dumps({
+            "trust": "untrusted_retrieval_evidence",
+            "citation_context": {
+                "citation_format": "yuki-knowledge-citation-v1",
+                "citations": [record],
+                "footnotes": "[K1] docs/guide.md",
+            },
+        })
+        runtime = GuardedToolRuntime({"knowledge_search": lambda argument: output}, self.policy)
+        protocol = StructuredToolProtocol(runtime)
+        results = protocol.dispatch(self.envelope([
+            self.call(name="knowledge_search", arguments={"query": "guide"})
+        ]))
+        self.assertEqual(results[0].citations, (record,))
+
+    def test_knowledge_search_rejects_malformed_citation_envelopes(self):
+        for output in ('[]', '{"trust":"untrusted_retrieval_evidence"}',
+                       '{"trust":"untrusted_retrieval_evidence","citation_context":{"citation_format":"yuki-knowledge-citation-v1","citations":[{"reference":"[K1]","citation_id":"bad","source":"x"}]}}'):
+            with self.subTest(output=output):
+                runtime = GuardedToolRuntime(
+                    {"knowledge_search": lambda argument, value=output: value}, self.policy
+                )
+                protocol = StructuredToolProtocol(runtime)
+                with self.assertRaises(ToolProtocolError):
+                    protocol.dispatch(self.envelope([
+                        self.call(name="knowledge_search", arguments={"query": "guide"})
+                    ]))
+
+
 if __name__ == "__main__":
     unittest.main()
