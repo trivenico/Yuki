@@ -61,7 +61,7 @@ class AccountErasureSupervisor:
                 raise RuntimeError("account_erasure_supervisor_closed")
             owner_id = self.owner_id_provider()
             if owner_id is None:
-                return AccountErasureCycleReport((), 0, 0, 0, 0, True)
+                return AccountErasureCycleReport((), 0, 0, 0, 0, 0, True)
             if (not isinstance(owner_id, str) or not owner_id.strip()
                     or len(owner_id) > 200 or "\x00" in owner_id):
                 raise ValueError("authenticated_owner_identity_invalid")
