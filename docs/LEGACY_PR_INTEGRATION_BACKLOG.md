@@ -2188,3 +2188,26 @@ Commits on #1308 branch:
 The exact-head push checks for #1308 are queued; no pass is claimed yet. The #1309 dependent branch remains non-mergeable against its current base and must be refreshed only after the #1308 worker branch and dependency chain are validated.
 
 The #1585 integration branch now has five completed successful focused checks (workflow safety, execution evidence, durable workflow store, dependency audit and authentication); learning, inference encryption and quality gates are still queued. This is not a full-suite pass.
+
+
+### 2026-12-18 — cross-branch CI and mergeability snapshot
+
+Latest queried branch-head status (not a merge approval):
+
+| PR | Head / state | Current CI observation | Integration note |
+|---|---|---|---|
+| #1308 | `e054662e`, open draft, mergeable metadata true | Four exact-head checks queued after test repair | Recheck worker and quality suites before advancing stack |
+| #1309 | `ddedef27`, open draft, mergeable metadata true | Previous merge-ref run had multiple dependent suite failures | Stacked on #1308; refresh only after parent validation |
+| #1326 | open draft, mergeable metadata true | Not re-polled in this snapshot | PostgreSQL endpoint identity parent still matters |
+| #1327 | open draft, mergeable metadata true | Not re-polled in this snapshot | Depends on #1326 |
+| #1337 | open draft, mergeable metadata true | Not re-polled in this snapshot | Service-role matrix dependency |
+| #1342 | open draft, mergeable metadata false | Not re-polled in this snapshot | Migration executor role-isolation parent unresolved |
+| #1389 | open draft, mergeable metadata true | Not re-polled in this snapshot | Integrate through consent-aware #1595 only |
+| #1521 / #1523 | open drafts, mergeable metadata true | Not re-polled in this snapshot | Skill lifecycle parent/child chain; verify sandbox and approval gates |
+| #1590 | `9f1a74fa`, open draft, mergeable metadata false | Five focused checks succeeded; inference encryption and quality gate queued | Knowledge strict production composition still missing |
+| #1595 | `5df5938e`, open draft, mergeable metadata false | Five focused checks succeeded; learning, inference encryption and quality gate queued | Learning adaptation remains advisory/consent-bound |
+| #1598 | `baa43538`, open draft, mergeable metadata true | Seven focused checks succeeded; quality gate queued | Account erasure still lacks production signed receipts and remote deletion integration |
+| #1600 | `2f18d7b9`, open draft, mergeable metadata true | Six focused checks succeeded; quality gate cancelled | Local OAuth credential erasure only; no remote grant revocation or account-wide deletion |
+| #1585 | `fec64432`, open draft, mergeable metadata true | Five focused checks succeeded; learning, inference encryption and quality gate queued | Specialist handoff recipient completion/reconciliation is not implemented |
+
+GitHub's mergeable field is advisory and does not establish semantic compatibility, branch ancestry correctness, successful full-suite CI, or production readiness. "Not re-polled" is intentionally not represented as a pass. Exact-head CI should be polled again after queued jobs finish, and cancelled/interrupted full suites require clean reruns before acceptance.
