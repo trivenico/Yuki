@@ -271,6 +271,10 @@ class TaskRuntimeTests(unittest.TestCase):
                 "UPDATE task_handoff_outbox SET claim_expires_at=? WHERE dispatch_id=?",
                 ("2000-01-01T00:00:00+00:00", reclaimed[0]["dispatch_id"]),
             )
+        self.assertIsNone(self.store.renew_handoff_dispatch_claim(
+            dispatch_id=reclaimed[0]["dispatch_id"], claimant_id="dispatcher-b",
+            claim_token=reclaimed[0]["claim_token"],
+        ))
         expired_reclaim = self.store.claim_reserved_handoff_dispatches(
             owner_hash=owner_row["owner_hash"], claimant_id="dispatcher-c"
         )
