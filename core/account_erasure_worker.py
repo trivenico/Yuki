@@ -65,9 +65,19 @@ class AccountErasureWorker:
                     "dispatched": False,
                 }
             if status == "running":
+                # A reclaim has already fenced the original worker and assigned
+                # a replacement lease. That replacement must itself be fenced
+                # before the ledger can release the stage for retry.
+                reclaimed = stage.get("lease_fence_evidence_ref")
                 return {
                     "request_id": request_id, "stage_name": stage_name,
-                    "status": "awaiting_worker_recovery", "dispatched": False,
+                    "status": (
+                        "awaiting_reclaimed_worker_fence"
+                        if isinstance(reclaimed, str) and reclaimed
+                        else "awaiting_worker_recovery"
+                    ),
+                    "original_worker_fenced": isinstance(reclaimed, str) and bool(reclaimed),
+                    "dispatched": False,
                 }
             if status not in {"pending", "failed"}:
                 raise RuntimeError("erasure_stage_status_invalid")
