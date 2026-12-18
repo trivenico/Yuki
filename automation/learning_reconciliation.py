@@ -73,8 +73,12 @@ class LearningReconciliationWorker:
                     actor_id=owner_id, limit=batch_size,
                 )
             except Exception as exc:
+                # Owner identifiers must not leak into exception messages or
+                # ordinary supervisor logs. Keep the failure category stable;
+                # the authenticated host can correlate it through protected
+                # maintenance telemetry without exposing the owner identifier.
                 raise LearningReconciliationWorkerError(
-                    f"owner_reconciliation_failed:{owner_id}"
+                    "owner_reconciliation_failed"
                 ) from exc
             required = {"scanned", "recorded", "skipped", "last_event_id"}
             if not isinstance(result, dict) or not required.issubset(result):
