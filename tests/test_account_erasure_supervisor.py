@@ -111,14 +111,37 @@ class AccountErasureSupervisorTests(unittest.TestCase):
         self.assertEqual(report.waiting_count, 1)
         self.assertEqual(worker_coordinator.run_session_revocation_stage.call_count, 1)
 
-    def test_reports_failed_stage_without_claiming_idle(self):
+    def test_failed_request_is_not_retried_without_explicit_policy(self):
+        self.requests[:] = [{"request_id": "failed", "status": "failed"}]
+        report = self.supervisor.run_cycle()
+        self.assertEqual(report.failed_count, 1)
+        self.assertEqual(report.dispatched_count, 0)
+        self.factory.assert_not_called()
+        self.assertFalse(report.idle)
+
+    def test_explicit_retry_policy_dispatches_failed_request(self):
+        self.requests[:] = [{"request_id": "failed", "status": "failed"}]
         worker_coordinator = FakeCoordinator(self.ledger, {
             "stage_name": ERASURE_STAGES[0], "status": "failed",
         })
         self.factory.return_value = worker_coordinator
-        report = self.supervisor.run_cycle()
-        self.assertEqual(report.failed_count, 2)
+        supervisor = AccountErasureSupervisor(
+            self.ledger, self.factory, self.owner_provider,
+            request_limit=2, retry_failed_requests=True,
+        )
+        report = supervisor.run_cycle()
+        self.assertEqual(report.failed_count, 1)
+        self.assertEqual(report.dispatched_count, 1)
         self.assertFalse(report.idle)
+
+    def test_retry_policy_requires_literal_boolean(self):
+        for value in (None, 0, 1, "true"):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(ValueError, "retry_failed_requests_must_be_boolean"):
+                    AccountErasureSupervisor(
+                        self.ledger, self.factory, self.owner_provider,
+                        retry_failed_requests=value,
+                    )
 
     def test_close_prevents_future_cycles(self):
         self.supervisor.close()
