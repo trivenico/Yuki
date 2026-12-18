@@ -16,7 +16,7 @@ class TaskRuntimeTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.store = WorkflowRunStore(str(Path(self.tmp.name) / "tasks.sqlite3"))
         self.grants = {"task:create", "task:read", "task:progress", "task:artifact",
-                       "task:complete", "task:fail", "task:cancel", "task:retry", "task:list", "task:approve", "task:handoff", "task:handoff:accept", "task:handoff:dispatch", "task:handoff:deliver", "task:handoff:receive", "task:handoff:start", "task:lease:renew"}
+                       "task:complete", "task:fail", "task:cancel", "task:retry", "task:list", "task:approve", "task:handoff", "task:handoff:accept", "task:handoff:dispatch", "task:handoff:deliver", "task:handoff:receive", "task:handoff:start", "task:handoff:execute", "task:lease:renew"}
         self.runtime = TaskRuntime(
             self.store,
             authorize=lambda actor, action, task: (actor == "alice" and action in self.grants) or (actor == "supervisor" and action == "task:recover"),
@@ -271,6 +271,31 @@ class TaskRuntimeTests(unittest.TestCase):
             actor_id="alice", inbox_id=receipt["inbox_id"],
             recipient_device_id="windows-primary", claimant_id="specialist-worker-1",
             claim_token=recipient_claim["claim_token"], activation_registry=registry,
+        ))
+        execution = self.runtime.issue_handoff_execution_lease(
+            actor_id="alice", inbox_id=receipt["inbox_id"],
+            recipient_device_id="windows-primary", claimant_id="specialist-worker-1",
+            activation_registry=registry, lease_seconds=90,
+        )
+        self.assertIsNotNone(execution)
+        self.assertEqual(len(execution["execution_token"]), 64)
+        self.assertLessEqual(
+            datetime.fromisoformat(execution["lease_expires_at"]), handoff_deadline,
+        )
+        with self.store._connect() as db:
+            execution_row = db.execute(
+                "SELECT execution_state, execution_token_hash, execution_claimant, "
+                "execution_lease_expires_at FROM task_handoff_inbox WHERE inbox_id=?",
+                (receipt["inbox_id"],),
+            ).fetchone()
+        self.assertEqual(execution_row["execution_state"], "active")
+        self.assertNotEqual(execution_row["execution_token_hash"], execution["execution_token"])
+        self.assertEqual(execution_row["execution_claimant"], "specialist-worker-1")
+        self.assertEqual(execution_row["execution_lease_expires_at"], execution["lease_expires_at"])
+        self.assertIsNone(self.runtime.issue_handoff_execution_lease(
+            actor_id="alice", inbox_id=receipt["inbox_id"],
+            recipient_device_id="windows-primary", claimant_id="specialist-worker-1",
+            activation_registry=registry,
         ))
         self.assertFalse(self.runtime.acknowledge_handoff_start(
             actor_id="alice", inbox_id=receipt["inbox_id"],
