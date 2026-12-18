@@ -1753,3 +1753,6 @@ Metadata refresh of selected foundational PRs (not a code-level audit of every f
 - Mergeability is GitHub metadata only; it does not prove required checks, security review, or parent integration.
 - Recovery order: establish canonical application/runtime ancestry (#1498/#1577), verify worker and device authorization foundations (#1537/#1580), then enable only approved built-in skills (#1592), Knowledge (#1590/#1376 selective port), and classified provider routing (#1594). Keep research assessment (#1593) as an evidence catalog, not an execution dependency.
 - Cross-cutting release gate: exact-head full CI, clean installation, supported Windows/Linux lifecycle, owner isolation, authorization revocation, data backup/restore, and operational security evidence.
+
+
+- Latest Knowledge persistence hardening on PR #1590 (2026-12-18): conversation storage now accepts only the exact v1 citation metadata schema, validates canonical relative source paths and bounded provenance fields, and recomputes the SHA-256 citation identity before persistence. Regression coverage rejects tampered digests, unexpected metadata keys and traversal paths. This protects the durable metadata boundary; it does not replace source authorization or strict production composition.
