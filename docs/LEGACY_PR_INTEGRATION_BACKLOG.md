@@ -990,3 +990,265 @@ Remaining limitations: issuer identity authentication, signing-key custody/rotat
 ### Guarded evolution lifecycle recovery — PR #1381 — 2026-12-15
 
 Restored automation/evolution_manager.py, tests/test_evolution_manager.py and docs/AUTONOMOUS_EVOLUTION_ARCHITECTURE.md from the historical draft after reviewing the implementation. This is an immutable-value state machine requiring test and evaluation digests, a human approver, distinct staged and rollback references, and explicit activation/rollback operator identities. It cannot execute generated code, install skills, modify model weights, run training, merge code or deploy. It is a governance primitive only; durable candidate storage, isolated validation/training jobs, evaluation orchestration, model/skill/code artifact registries and dashboard integration remain separate work.
+
+
+## Evidence-based intelligence assessment recovery — 2026-12-16
+
+- Selectively ported the model-independent intelligence status and unscored capability benchmark catalog from stale draft PR #1589 onto the current integration base.
+- Added `python main.py intelligence status` and `python main.py intelligence benchmarks` through lazy `yuki_cli.py` dispatch; `main.py` remains unchanged and lightweight.
+- Added the `intelligence*` package to distribution discovery and included status/catalog regression tests.
+- The status command is read-only and does not probe providers or execute tools. The benchmark catalog records nine capability dimensions as `not_assessed` with null scores and no AGI/ASI claims.
+- The roadmap explicitly treats ASI as a long-term research ambition, not a current capability claim. Scores cannot automatically promote models or expand autonomy.
+- This port intentionally excludes the separate provider-routing, learning/erasure, evaluation registry, and inference-attestation work from #1589; those need independent selective review and their own tests.
+- PR #1593 is draft; exact-head CI and independent review remain required. No local test execution has been performed in this environment.
+
+## Live PR reconciliation sweep — 2026-12-16
+
+This update is a metadata and dependency review of the currently surfaced recent PRs (approximately #1501–#1600), not a claim that every branch has been source-audited or validated. Recheck each head and exact-head CI before integration.
+
+### Privacy and account lifecycle
+
+| PR | Current purpose | Integration guidance |
+|---|---|---|
+| #1597 | Owner-scoped conversation deletion | Keep separate from account-wide orchestration until exact-head CI passes; conversation deletion is one ordered stage. |
+| #1598 | Durable account-erasure ledger and seven implemented stages | Current head observed: `40028927605c723757cd94660ecf3b1f377888d1`; draft, unmerged, mergeable. Seven coordinator stages cover local sessions, work fence, conversations, memory, learning, Knowledge Core and guarded OAuth erasure. Device credentials, independent encryption-key destruction, exports, logs, backups/replicas, final verification and public request/status API remain outstanding. |
+| #1599 | Fenced owner-memory erasure primitive | Selectively recovered into #1598; do not merge a duplicate implementation without comparing exact commits and tests. |
+| #1600 | Owner-scoped local OAuth erasure adapters | Selectively recovered into #1598; remote revocation remains host-adapter-dependent and ambiguous outcomes must not delete local tokens. |
+| #1595 | Consent-gated preference and outcome learning | Learning primitives selectively recovered into #1598. Preserve separate local-learning/model-training consent, owner lifecycle locks and tombstones. No online weight training. |
+
+The #1598 coordinator is not composed into the hosted or desktop runtime, has no public deletion endpoint, and is not a complete account-erasure workflow. Its dedicated Windows/Linux × Python 3.10–3.12 matrix and repository workflows must pass on the exact head. Do not treat queued or pending jobs as green.
+
+### Intelligence, routing and skills
+
+- **#1593** is the clean-base evidence-based intelligence status and unscored benchmark catalog. It is read-only and makes no AGI/ASI claim. Its roadmap defines Python as canonical orchestration, TypeScript as client/UI, Rust/C++ for measured native needs, CUDA/Triton for profiled GPU kernels, JAX for isolated research, and Mojo/MAX as optional pending maturity and reproducible evidence.
+- **#1594** adds classified consent-aware hybrid routing. Reconcile it with the existing local-first provider factory and task data-classification rules; do not introduce silent cloud fallback.
+- **#1592** restores trusted built-in skill approval dispatch. Keep third-party Python skills quarantined until OS-level isolation and independent sandbox validation exist.
+- **#1590/#1588** are Knowledge Core workspace-resolution branches. Reconcile one active membership and authenticated workspace resolution with the Knowledge Core authorization and erasure paths before enabling retrieval in default model context.
+- **#1591** is the conservative production release evidence gate. Its evidence must be tied to exact release commits and accepted operational checks, not module counts or open PRs.
+
+### Specialist and task-runtime dependency chain
+
+The recent open stack contains overlapping branches, so merge or port bottom-up and only once:
+
+- **#1534 → #1535 → #1536 → #1537**: approved specialist activation, health/supervision, host process manager, deployment composition.
+- **#1538 → #1539 → #1540 → #1541 → #1542 → #1543 → #1544 → #1545 → #1546 → #1547 → #1548 → #1549 → #1550**: bounded results, manifest-scoped authority, read-tool authorization, audit, operations and fleet controls. Verify actual base ancestry; several PRs are not a single linear merge queue.
+- **#1551–#1555**: manifest-authorized read tools, specialist audit ledger/API/UI, and hosted specialist control plane.
+- **#1556–#1564**: digest-bound sandbox evidence, bounded JSON, activation and manifest governance. Keep sandbox disabled until independently verified OS isolation, resource/network/filesystem controls and escape tests.
+- **#1569–#1585**: authenticated event inbox, provider health, canonical launcher, desktop shared task runtime, bounded specialist results, approved-worker integration and approval-bound sandbox execution.
+
+Do not merge duplicate/closed side branches such as #1572 or #1576. Check whether a capability already exists on the active integration base before transplanting code; preserve exact-task approvals, owner binding, claim-time lease fencing, bounded outputs, audit and unknown-outcome semantics.
+
+### Polyglot and everyday adaptation decisions
+
+The roadmap in this PR explicitly rejects language proliferation as a goal. Python remains the only required runtime until measurements justify another one. Cross-language boundaries must use versioned typed contracts, bounded payloads, deadlines, cancellation, backpressure, trace IDs and reproducible builds. Native modules never become authorization authorities.
+
+Everyday adaptation should use consented owner-scoped memories, explicit corrections, verified task outcomes, retrieval/ranking and reversible strategy configuration. This improves personalization without requiring continuous foundation-model training; it does not make frozen models acquire general knowledge or guarantee AGI/ASI. Any future fine-tuning belongs in a separate offline, consented, reproducible, reviewed pipeline with held-out evaluation and rollback.
+
+### Current release decision
+
+Yuki remains **NOT READY for production**. The immediate usable-MVP target is still Gate A: one provider end-to-end, shared CLI/desktop service layer, fresh-install acceptance, durable task recovery, backup/restore, and exact-head cross-platform CI. Gate B sandbox/security and Gate C always-available companion work remain separate milestones. No production date or AGI/ASI status is inferred from this PR inventory.
+
+
+### Follow-up implementation — trusted skill artifact staging — 2026-12-16
+
+PR #1592's skill-governance branch now includes `core/skill_artifact_store.py`
+and focused tests. The store ingests bounded bytes through a trusted in-process
+boundary, writes private SHA-256 content-addressed objects with exclusive
+creation, supports idempotent duplicate staging, and re-hashes every read to
+detect tampering. The promotion preflight now requires an immutable artifact
+identifier by default; mutable path verification is available only through an
+explicit development/test compatibility option. Linux/Windows CI coverage was
+added for staging, digest checks, symlink rejection, bounds and concurrent
+duplicate writes.
+
+This is not yet a sandbox, manifest validator, registry promotion, or runtime
+revocation mechanism. Evidence artifacts still use the older path-based verifier.
+The PR remains draft and unmerged. Exact-head Actions have not yet produced a
+green result; no local test execution is claimed.
+
+
+### Skill proposal preflight composition follow-up — 2026-12-16
+
+The trusted-skill branch now composes `ImmutableSkillArtifactStore`,
+`SkillProposalEvidenceVerifier`, and `SkillProposalPromotionGate` in the
+canonical local API launcher and injects the gate into
+`AuthorizedSkillProposalService`. The operator-only preflight method accepts
+an immutable artifact ID; it no longer accepts a mutable artifact path. The
+private workspace owns separate artifact and evidence roots. The focused
+workflow push filters now include the immutable artifact store and its tests.
+
+The preflight remains non-executing and is not exposed by the public HTTP API.
+No candidate registration, activation, execution, or runtime registry
+revocation is implemented. Exact-head CI and runtime composition tests remain
+required before merge.
+
+
+### Supervised learning reconciliation worker — 2026-12-16
+
+PR #1595 now adds `automation/learning_reconciliation.py`, a bounded,
+explicitly invoked wrapper around TaskRuntime's durable owner-scoped event
+reconciler. A trusted host scheduler supplies authenticated owner identifiers;
+the worker caps owners and page sizes, deduplicates owners, surfaces failures
+to the supervisor, and relies on per-owner CAS cursors plus idempotent event
+identities for safe retry. It never enumerates accounts, executes tasks,
+starts itself, or modifies model weights. Cross-platform CI now includes its
+focused tests and the workflow-store regressions on push and pull_request.
+
+This is not an automatically running scheduler, hosted service, or complete
+operational lifecycle. Scheduler integration, owner enumeration, health and
+alerting, bounded retry/backoff, retention and deployment controls remain
+required before production activation. Exact-head CI is pending; no local test
+execution is claimed.
+
+
+Follow-up security hardening for the learning reconciler: the worker now
+requires an explicit per-owner authorizer returning exact `True`; TaskRuntime
+also enforces its independent `learning:reconcile` permission before reading
+owner events. Input iteration is bounded even for repeated-owner generators.
+Focused tests cover denied owners, authorization service failure, and bounded
+enumeration. The learning regression workflow now includes worker and workflow
+store paths on both push and pull_request. This remains an explicitly invoked
+primitive; no scheduler or production owner enumerator is composed.
+
+
+### Opt-in learning reconciliation supervisor — 2026-12-16
+
+PR #1595 now includes
+`automation/learning_reconciliation_supervisor.py`, an explicitly started
+process-local supervisor for the bounded owner-scoped reconciliation worker.
+It accepts an owner-source callback supplied by the trusted host, retains the
+worker authorization callback plus TaskRuntime's independent
+`learning:reconcile` policy check, performs one bounded pass at a time, and
+uses capped exponential backoff. Health exposes aggregate counters/timestamps
+and stable error categories only; exception text and owner IDs are not retained.
+Shutdown joins cooperatively and refuses to close a worker while its thread is
+still alive. Dedicated lifecycle tests are included in cross-platform learning
+CI on push and pull_request.
+
+The supervisor is not yet composed into the API launcher or an OS service.
+Production still needs trusted owner enumeration, durable scheduler/leader
+coordination, alert delivery, restart policy and service-manager integration.
+Exact-head CI remains to be verified; no local test execution is claimed.
+
+
+### Authenticated active-owner enumeration primitive — 2026-12-16
+
+PR #1595 adds `BuiltInAuthService.list_active_user_ids(after_user_id, limit)`.
+It returns bounded, stable pages of enabled owner IDs only (no usernames or
+roles), excludes disabled accounts, and validates page bounds/cursors. This
+supplies a safe identity-registry primitive for a future host-owned reconciler,
+but it does not itself authorize learning writes. The independent per-owner
+worker authorizer and TaskRuntime `learning:reconcile` permission check remain
+mandatory. The supervisor is still not composed into the API launcher, and
+multi-instance leader election/durable owner-page scheduling remain open.
+Dedicated auth tests are included in the learning regression workflow.
+
+
+### Private single-owner and exact-head learning safety update — 2026-12-16
+
+The private launcher now configures built-in authentication in single-owner
+mode, disables public account signup and rejects workspaces with multiple
+human accounts. One-time administrator bootstrap remains the provisioning
+path. Windows/OCI enrollments are device principals, not human accounts.
+Retain authentication, device revocation, owner-scoped storage, consent,
+audit, backup and deletion controls.
+
+PR #1595 currently contains the bounded consent-aware learning worker,
+explicit supervisor, authenticated active-owner enumeration, dedicated
+maintenance authorization, opt-in launcher lifecycle and SQLite lease store.
+The lease is only a single-host duplicate-start guard: its generation is not
+atomically enforced in the separate workflow cursor and experience ledger
+transactions. Do not enable multi-process/multi-host reconciliation or claim
+distributed fencing until that race is eliminated and tested. At the observed
+head `a15b81208451247f0b872444c02eee1c8258e18c`, PR #1595 remained open,
+draft and unmerged; exact-head Actions were queued/pending, not green.
+
+The intelligence roadmap now explicitly records these boundaries and the
+model-independent adaptation plan. Continue recovering legacy capabilities
+bottom-up and selectively; never blindly merge stale/divergent branches or
+restore name-only skill approval, unrestricted execution, silent remote file
+access or autonomous privilege changes.
+
+
+### Exact-head CI triage and routing regression recovery — 2026-12-16
+
+A live Actions audit covered draft PRs #1592, #1594, #1595, #1598, #1599 and
+#1600. These remain separate open branches and must be reconciled by
+capability/dependency rather than merged wholesale.
+
+- **#1594 classified hybrid routing:** exact head
+  `106683e672b2627136bf036124c30eff49ab4735` had broad passing suites but
+  failures in Phase 83, Phase 85, Phase 89 and Phase 91. The specialist-worker
+  regression expected an allowlist alone to send research prompts to cloud,
+  contradicting the new policy that requires trusted public classification
+  and explicit task consent. The compatibility worker entry point is
+  intentionally local-only until a trusted classified call site exists. The
+  regression now asserts local-only behavior; a separate classified-routing
+  suite continues to cover explicit classification/consent. A test helper also
+  used `token or self.token()`, accidentally replacing an empty malformed
+  token with a valid token. It now substitutes a valid token only for
+  `None`, allowing the verifier's empty-token rejection to be tested.
+  Commits: `41f7661fd480563e31456d1b1a0a4f29540b474d` and
+  `fa2d4c10267c621d54375a6674bdd8e6683dfa7e`. New exact-head Actions were
+  queued; results must be checked before merge. This is a regression-test
+  correction, not a relaxation of cloud privacy policy.
+- **#1592 trusted skill approval:** immutable content-addressed skill artifact
+  staging and non-executing proposal preflight are present. At exact head
+  `04979fd2ed2b400ccafadd5f542667ac94c87538`, 27 observed Actions were
+  queued/pending. No green result or merge is claimed.
+- **#1595 everyday learning:** owner-scoped consent, event-idempotent outcomes,
+  bounded reconciliation and explicit supervisor are present. At exact head
+  `a15b81208451247f0b872444c02eee1c8258e18c`, 28 Actions were queued/pending.
+  The lease remains single-host coordination only, not atomic stale-writer
+  fencing.
+- **#1598 account erasure:** durable request ledger, active-work fencing,
+  ordered local erasure stages and owner-bound evidence are in progress. At
+  exact head `93bc1bd92a8e26e4524350f4daf8bc954d9a9a37`, 27 Actions were
+  queued/pending. The PR body explicitly leaves independent key destruction,
+  device credentials, exports, logs, backups, replicas and final account-wide
+  verification as remaining stages/acceptance requirements. Do not report
+  account erasure complete.
+- **#1599 owner memory erasure:** 11 of 19 observed Actions had completed
+  successfully; eight remained queued. This is still one local subsystem
+  adapter, not account-wide deletion.
+- **#1600 local OAuth erasure:** 11 of 18 observed Actions had completed
+  successfully; seven remained queued. Phase 83 unified task runtime failed.
+  Local credential deletion does not revoke remote OAuth grants; preserve
+  remote-revocation-before-local-erasure ordering and explicit pending states.
+
+No PR in this sweep is approved for merge based on these partial results.
+Recheck exact-head Actions and review dependency ancestry before promotion.
+
+
+### Follow-up exact-head regression fixes — 2026-12-16
+
+A second Actions-log inspection identified and corrected three test/integration issues without weakening runtime authorization or privacy controls:
+
+- **PR #1592 — trusted skill approval:** five hosted API launcher tests used object() as the auth dependency even though AuthorizedSkillProposalService correctly type-checks for a trusted BuiltInAuthService. The test doubles now declare the correct auth-service spec; unrelated device/inference/income test doubles remain their own types. A proposal rollback test also attempted to submit two artifacts under the same owner/skill/version despite the deliberate uniqueness constraint; the second proposal now uses a new version. Commits: 2602a1c6d7ea691ffcd24b1ae33d0260b129aecc, 9388f016816fd0160942ab486b7fc92c75cb6a47, bf7c2c53060b576919bfd3269201e74678d92ad5. Latest observed head is bf7c2c53060b576919bfd3269201e74678d92ad5; the connector had not yet returned exact-head Actions runs at inspection.
+- **PR #1600 — local OAuth erasure:** the malformed-token test helper previously used token or self.token(), replacing an intentionally empty token with a valid credential. It now uses a generated credential only when the argument is None. This is consistent with the same correction on #1594 and does not relax token validation. Commit: 2f18d7b90aa2c3f9795af0501a0988fd934c9a47. At the latest check all 18 Actions runs for this head were queued; no result yet.
+- **PR #1598 — account erasure:** destination inventory now requires both initial writer-freeze evidence and a live status-verifier check whenever the registry computes its summary. Provider outage, fence invalidation or a verifier exception keeps the destination incomplete. Tests cover fence invalidation, verifier outage and migration of the writer-fence digest column. Latest observed head: f0bebd5cfaf529984bb8864449b97ed633cf74a5; 27 Actions runs were queued/pending. Concrete cloud/backup deletion adapters and launcher composition remain blockers.
+
+These changes are committed to their existing PR branches; no new PRs were created and no branch was merged. CI status must be checked again at the exact current head before any promotion. The project is not production-ready.
+
+## Exact-head CI regression follow-up — 2026-12-17
+
+The 2026-12-17 Actions log review found and corrected several test/integration defects on existing PR branches; these are not merges and do not establish release readiness.
+
+- **PR #1598 — account erasure:** imported the shared OAuth erasure request-key digest helper used by key-inventory and completion paths; aligned the stage-order test with device credential revocation before key destruction; asserted explicit rejection of empty worker-fence evidence; corrected launcher auth test doubles to satisfy the single-owner invariant and cleanup contract. Latest additional auth mock correction was pushed after the first rerun exposed a missing mock `close` method. The branch still requires a fresh exact-head CI pass.
+- **PR #1592 — trusted skill approvals:** aligned promotion-gate tests with the stable evidence-digest mismatch error; explicitly closed a raw SQLite test connection on Windows (SQLite connection context managers do not close connections); added the missing `close` hook to the spec-constrained auth test double. Exact-head Actions must rerun.
+- **PR #1593 — intelligence roadmap:** keep the engineering strategy model-independent: Python remains the orchestration authority; TypeScript clients, Rust/C++ native components, CUDA/Triton kernels, JAX research and Mojo/MAX remain conditional on measurable benefit and stable contracts. Everyday adaptation remains retrieval, explicit preferences/corrections, verified outcomes and bounded strategy selection—not autonomous online weight training or a claim of AGI/ASI.
+- **Release discipline:** no PR is considered production-ready based on a green isolated test alone. Require the exact current head to pass all required CI, integration and security checks; verify Windows and OCI deployment paths, backup/restore, erasure propagation, operator controls and observability before release. Do not merge divergent worker-composition branches or enable sandbox execution until their stated gates are met.
+
+## ASGI and launcher regression follow-up — 2026-12-17
+
+- **PR #1592:** exact-head proposal API tests supplied `messages.append` as the ASGI `send` callable. That is synchronous, while the application correctly awaits ASGI `send`. The test harness now provides an async `send` wrapper that records messages, preserving the production ASGI contract. Commit: `3e1048d5ed1f63660925f3d90d5694e6b26c1ab0`.
+- **PR #1595:** a generic `Mock()` test double treated `assert_single_owner` as a reserved unittest assertion attribute and failed before exercising launcher cleanup. The test now uses an explicit `SimpleNamespace` implementing the private auth contract and a mock `close` method. Commit: `ccd4232f6f8e6089f7c9ada0d477499570d352d3`.
+- The above are test-harness corrections; they do not weaken authentication, ownership checks, or runtime cleanup. New exact-head Actions results are required.
+
+## Further CI triage — ASGI, private launcher, credential test and runner cancellation (2026-12-17)
+
+- PR #1592: the proposal API test harness now uses an async ASGI `send` function. The production API awaits `send` correctly; the prior synchronous list append was an invalid test double. Commit `3e1048d5ed1f63660925f3d90d5694e6b26c1ab0`.
+- PR #1595: the launcher cleanup test now uses an explicit private-auth test double with `assert_single_owner` and `close`; generic `Mock` interpreted `assert_single_owner` as a reserved assertion helper. Commit `ccd4232f6f8e6089f7c9ada0d477499570d352d3`.
+- PR #1599: fixed the credential verifier test helper so an empty token is not replaced by a valid token through `or` fallback. Commit `2aa5ed70d2f64308c49751fa516bde6915f7105c`.
+- PR #1599 also has older workflow runs marked failed after GitHub-hosted runners received shutdown/cancellation signals during long-running test suites. Treat these as interrupted evidence, not confirmed code regressions; rerun on current exact head.
+- These changes correct tests and preserve the intended auth/token validation behavior. Exact-head Actions results are still required before marking any branch green.
