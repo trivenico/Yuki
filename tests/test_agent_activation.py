@@ -37,6 +37,33 @@ class AgentActivationRegistryTests(unittest.TestCase):
             expected_digest=submitted["digest"], approve=True, now=self.now,
         )
 
+    def test_exact_activation_pin_detects_deactivation_and_replacement(self):
+        first = self.publish("1.0.0")
+        active = self.registry.activate(
+            actor_id="admin", agent_id="research", version="1.0.0",
+            expected_digest=first["digest"], now=self.now,
+        )
+        pin = {
+            "agent_id": "research", "version": active["version"],
+            "digest": active["digest"], "activated_at": active["activated_at"],
+        }
+        self.assertTrue(self.registry.is_active_pin(**pin))
+        self.registry.deactivate(
+            actor_id="admin", agent_id="research",
+            expected_version="1.0.0", expected_digest=first["digest"], now=self.now,
+        )
+        self.assertFalse(self.registry.is_active_pin(**pin))
+        second = self.publish("1.1.0")
+        replacement = self.registry.activate(
+            actor_id="admin", agent_id="research", version="1.1.0",
+            expected_digest=second["digest"], now=self.now,
+        )
+        self.assertFalse(self.registry.is_active_pin(**pin))
+        self.assertTrue(self.registry.is_active_pin(
+            agent_id="research", version=replacement["version"],
+            digest=replacement["digest"], activated_at=replacement["activated_at"],
+        ))
+
     def test_pending_manifest_cannot_be_activated(self):
         manifest = {
             "agent_id": "research", "name": "Research", "version": "1.0.0",
