@@ -1311,6 +1311,62 @@ class WorkflowRunStore:
                 "recipient_state": "claimed",
             }
 
+    def renew_handoff_inbox_claim(
+        self, *, owner_hash: str, inbox_id: int, recipient_device_id: str,
+        claimant_id: str, claim_token: str, lease_seconds: int = 60,
+    ) -> str | None:
+        """Extend a live recipient claim without reviving expired or terminal work."""
+        if not isinstance(owner_hash, str) or len(owner_hash) != 64 or any(c not in "0123456789abcdef" for c in owner_hash):
+            raise ValueError("owner_hash must be a lowercase SHA-256 digest.")
+        if type(inbox_id) is not int or inbox_id < 1:
+            raise ValueError("inbox_id must be a positive integer.")
+        for value, name in ((recipient_device_id, "recipient_device_id"), (claimant_id, "claimant_id")):
+            if not isinstance(value, str) or not value.strip() or len(value) > 200 or "\\x00" in value:
+                raise ValueError(f"{name} must be bounded non-empty text.")
+        if not isinstance(claim_token, str) or not 32 <= len(claim_token) <= 128:
+            raise ValueError("claim_token is invalid.")
+        if type(lease_seconds) is not int or not 5 <= lease_seconds <= 300:
+            raise ValueError("lease_seconds must be an integer from 5 to 300.")
+        now_dt = datetime.now(timezone.utc)
+        now = now_dt.isoformat()
+        expires = (now_dt + timedelta(seconds=lease_seconds)).isoformat()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT task_id, handoff_payload_json FROM task_handoff_inbox "
+                "WHERE owner_hash=? AND inbox_id=? AND recipient_device_id=? "
+                "AND recipient_state='claimed' AND claimed_by=? AND claim_token=? AND claim_expires_at>?",
+                (owner_hash, inbox_id, recipient_device_id.strip(), claimant_id.strip(), claim_token, now),
+            ).fetchone()
+            if row is None:
+                return None
+            try:
+                payload = json.loads(row["handoff_payload_json"])
+                expiry = datetime.fromisoformat(payload.get("expires_at"))
+                valid_expiry = expiry.tzinfo is not None and expiry.utcoffset() is not None
+            except (TypeError, ValueError, AttributeError):
+                valid_expiry = False
+                expiry = now_dt
+            task = db.execute(
+                "SELECT state FROM workflow_runs WHERE run_id=? AND owner_hash=?",
+                (row["task_id"], owner_hash),
+            ).fetchone()
+            if not valid_expiry or expiry.astimezone(timezone.utc) <= now_dt or task is None or task["state"] in _TERMINAL:
+                db.execute(
+                    "UPDATE task_handoff_inbox SET recipient_state='cancelled', claim_token=NULL, "
+                    "claimed_by=NULL, claim_expires_at=NULL WHERE owner_hash=? AND inbox_id=? "
+                    "AND recipient_state='claimed' AND claimed_by=? AND claim_token=?",
+                    (owner_hash, inbox_id, claimant_id.strip(), claim_token),
+                )
+                return None
+            updated = db.execute(
+                "UPDATE task_handoff_inbox SET claim_expires_at=? WHERE owner_hash=? AND inbox_id=? "
+                "AND recipient_device_id=? AND recipient_state='claimed' AND claimed_by=? "
+                "AND claim_token=? AND claim_expires_at>?",
+                (expires, owner_hash, inbox_id, recipient_device_id.strip(), claimant_id.strip(), claim_token, now),
+            )
+            return expires if updated.rowcount == 1 else None
+
     def acknowledge_handoff_inbox_start(
         self, *, owner_hash: str, inbox_id: int, recipient_device_id: str,
         claimant_id: str, claim_token: str,
