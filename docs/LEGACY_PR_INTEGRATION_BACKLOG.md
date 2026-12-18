@@ -1792,3 +1792,15 @@ Metadata refresh of selected foundational PRs (not a code-level audit of every f
   - #1599: six focused workflows passed; full quality gates queued.
   - #1600: six focused workflows passed; full quality gates queued. Its prior Ubuntu full-suite attempt remains inconclusive due runner shutdown; don't treat focused passes as a full suite.
 - These statuses are time-of-poll only. No local tests, full-suite completion, PR merge, or production readiness are claimed.
+
+
+## 2026-12-18 — strict conversation-history query parsing
+
+- PR #1590 commits `e2292df4d08d4bb23a273ffdf49a4e988695b647` and `9c9db79f5be6af53b2d207bd1964e2e0cb51d636` harden the authenticated history endpoint beyond cursor integer validation:
+  - raw query bytes are capped at 2 KiB;
+  - UTF-8 decoding is strict rather than silently dropping invalid bytes;
+  - malformed query syntax and duplicate query parameters are rejected;
+  - cursor remains canonical ASCII decimal and within SQLite signed-64-bit range.
+  - Regression cases include duplicate `after_sequence`, invalid percent-encoded UTF-8 and oversized raw query.
+- Latest #1590 exact head: `9c9db79f5be6af53b2d207bd1964e2e0cb51d636`; exact-head CI workflows are queued/pending. No test result is inferred from the previous head.
+- Scope remains limited to authenticated conversation history. This does not change the strict production Knowledge tool-composition boundary or authorize any new tool.
