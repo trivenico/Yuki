@@ -97,6 +97,14 @@ class KnowledgeCitationContextTests(unittest.TestCase):
                 with self.assertRaises(KnowledgeCitationError):
                     build_knowledge_citation_context([self.result(relative_path=path)])
 
+    def test_rejects_control_and_format_characters_in_source_paths(self):
+        for path in ("docs/guide\\nforged.md", "docs/guide\\tname.md",
+                     "docs/guide\\rname.md", "docs/\\u202Eevil.md"):
+            with self.subTest(path=path):
+                with self.assertRaisesRegex(KnowledgeCitationError,
+                                            "invalid_citation_relative_path"):
+                    build_knowledge_citation_context([self.result(relative_path=path)])
+
     def test_rejects_digest_tampering_and_invalid_duplicate_metadata(self):
         tampered = self.result()
         tampered["citation_id"] = "d" * 64
