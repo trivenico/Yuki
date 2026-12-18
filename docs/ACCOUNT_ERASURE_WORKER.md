@@ -35,7 +35,7 @@ per non-completed request. It never loops stages within a request, creates
 a daemon, or schedules itself. A later cycle must be triggered by the
 deployment's trusted scheduler. Running stages remain waiting for an external
 process-fence decision; lease expiry alone is not sufficient to reclaim them.
-The cycle lock rejects overlapping runs, and `close()` drains an active cycle
+Failed requests are reported and skipped by default; the host must explicitly set `retry_failed_requests=True` only after applying bounded backoff, operator review, and a retry budget. The cycle lock rejects overlapping runs, and `close()` drains an active cycle
 before preventing subsequent runs.
 
 The supervisor is deliberately not composed into the public ASGI request
