@@ -1159,3 +1159,12 @@ No local test execution, merge, deployment, or production-readiness claim is mad
 #### CI refresh — latest artifact-store head
 
 For `612eab3d7d297c0eda30ecbac1d5dce1e7ce62fb`, the push-triggered workflow list is now visible: authentication regressions, dependency audit, execution-evidence staging, inference encryption, skill-proposal safety, workflow-engine safety are queued; Yuki quality gates and durable workflow store tests are pending. None is yet a success. Branch compare remains diverged (85 commits ahead, 2 behind) even though the PR metadata currently reports mergeable; do not treat that metadata as a clean linear history or merge approval.
+
+
+### Follow-up — learning owner-namespace symlink boundary (2026-12-18)
+
+- **#1595**: reviewed the consented learning storage path. `ensure_private_directory()` resolves its argument before creating it, so checking only the final owner directory did not detect an intermediate `owners/` symlink redirected outside the private learning root.
+- Hardened `OwnerLearningService._owner_namespace()` to reject the intermediate symlink before resolution, verify the resolved parent is exactly the configured learning root, set owner-only permissions, and verify the final owner directory remains directly beneath the checked parent.
+- Added a regression test that redirects `owners/` to an external directory and confirms a learning write fails closed without creating data there.
+- Commits: `6ae70fcc7b99b50c52d760b1c9d9cade1927e17b`, `d7eb19413c556bd196c5fd230c423b560da675f9`. PR #1595 currently reports mergeable. Exact-head CI jobs are queued, not passed. No local tests were run.
+- Scope: this closes a path-resolution boundary in the local learning adapter; it is not a substitute for OS-level isolation or account-wide erasure.
