@@ -303,7 +303,7 @@ class AgentActivationRegistry:
             raise ValueError("agent_id_invalid")
         with self._db() as db:
             row = db.execute(
-                "SELECT agent_id, version, digest, activated_by, activated_at "
+                "SELECT agent_id, version, digest, activated_by, activated_at, activation_id "
                 "FROM agent_active_versions WHERE agent_id=?", (agent_id,)
             ).fetchone()
         if row is None:
