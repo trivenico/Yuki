@@ -52,12 +52,15 @@ class OAuthErasureService:
         self.revoker = revoker
 
     def _require_fence(self, owner_id: str, request_id: str) -> None:
+        fence_unavailable = False
         try:
             fenced = self.work_fence_store.is_owner_work_fenced(
                 owner_id=owner_id, request_id=request_id,
             )
-        except Exception as exc:
-            raise OAuthErasureError("oauth_owner_work_fence_unavailable") from exc
+        except Exception:
+            fence_unavailable = True
+        if fence_unavailable:
+            raise OAuthErasureError("oauth_owner_work_fence_unavailable")
         if fenced is not True:
             raise OAuthErasureError("matching_owner_work_fence_required")
 
@@ -91,11 +94,14 @@ class OAuthErasureService:
         # Persist both write fences before reading tokens or calling providers.
         # A crash between stores is recoverable: the same request can finish the
         # missing fence, while a different request is rejected by either store.
+        owner_already_erasing = False
         try:
             self.registry.begin_owner_erasure(owner_id=owner, request_id=request_id)
             self.vault.begin_owner_erasure(owner_id=owner, request_id=request_id)
-        except OAuthOwnerErasureError as exc:
-            raise OAuthErasureError("oauth_owner_already_erasing") from exc
+        except OAuthOwnerErasureError:
+            owner_already_erasing = True
+        if owner_already_erasing:
+            raise OAuthErasureError("oauth_owner_already_erasing")
 
         request_digest = request_key(request_id)
         registry_state = self.registry.owner_erasure_state(owner_id=owner)
@@ -106,10 +112,13 @@ class OAuthErasureService:
 
         # Preserve non-secret key IDs before local credential rows are deleted.
         # This inventory is consumed by the later encryption_keys stage.
+        key_inventory_failed = False
         try:
             self.vault.capture_owner_key_references(owner_id=owner, request_id=request_id)
-        except Exception as exc:
-            raise OAuthErasureError("oauth_key_inventory_capture_failed") from exc
+        except Exception:
+            key_inventory_failed = True
+        if key_inventory_failed:
+            raise OAuthErasureError("oauth_key_inventory_capture_failed")
 
         connections = self.registry.list_for_owner(owner_id=owner, limit=self.MAX_ACCOUNTS + 1)
         credentials = self.vault.list_accounts(owner_id=owner, limit=self.MAX_ACCOUNTS + 1)
@@ -129,13 +138,16 @@ class OAuthErasureService:
             (record["provider_id"], record["account_id"]) for record in credentials
         )
         for provider_id, account_id in sorted(account_keys):
+            journal_conflict = False
             try:
                 attempt = self.registry.get_erasure_attempt(
                     owner_id=owner, provider_id=provider_id,
                     account_id=account_id, request_id=request_id,
                 )
-            except ValueError as exc:
-                raise OAuthErasureError("oauth_revocation_journal_conflict") from exc
+            except ValueError:
+                journal_conflict = True
+            if journal_conflict:
+                raise OAuthErasureError("oauth_revocation_journal_conflict")
             if attempt is not None:
                 if attempt["status"] == "confirmed" and self._receipt(attempt["receipt_ref"], owner_id=owner, provider_id=provider_id, account_id=account_id):
                     continue
@@ -163,14 +175,19 @@ class OAuthErasureService:
                 ):
                     continue
                 raise OAuthErasureError("oauth_remote_revocation_requires_operator_review")
+            revocation_ambiguous = False
             try:
                 response = self.revoker(credential)
             except Exception:
+                revocation_ambiguous = True
+            if revocation_ambiguous:
                 self.registry.finish_erasure_attempt(
                     owner_id=owner, provider_id=provider_id, account_id=account_id,
                     request_id=request_id, status="ambiguous",
                 )
-                raise OAuthErasureError("oauth_remote_revocation_ambiguous") from None
+                # Raise after leaving the provider exception handler so raw
+                # provider details and token-bearing context are not retained.
+                raise OAuthErasureError("oauth_remote_revocation_ambiguous")
 
             status = response.get("status") if isinstance(response, dict) else None
             receipt_ref = response.get("receipt_ref") if isinstance(response, dict) else None
