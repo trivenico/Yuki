@@ -1661,3 +1661,16 @@ This review does not change production readiness. Yuki remains not production-re
 
 
 - Follow-up fixture review corrected the control-character regression to supply an actual newline character (rather than a literal backslash sequence). Latest PR #1585 test commit: `9f4c528a8598fdfc1550dd77f78f31a21f5e0daf`.
+
+
+## 2026-12-18 — post-model deadline enforcement
+
+- PR #1585 AgentExecutionLoop now rechecks cancellation and wall-clock budget immediately after every model adapter turn, before accepting a final answer or dispatching proposed tools. This closes the non-streaming overrun gap where a slow model could return after the configured deadline and still complete or trigger tools.
+- Added deterministic fake-clock regressions for late final answers and late tool proposals; both must stop with `limit_reached`, and the late tool must not execute.
+- Commits: `114413c07ece37cf43692064447c76733b7d8629`, `cf3c0c476636cde941025107b863cc0467c7aff4`. Exact-head CI pending.
+
+## 2026-12-18 — learning aggregate numeric hardening
+
+- PR #1595 insight analysis now rejects NaN/infinite failure thresholds and aggregate counts/totals outside the experience ledger's 10,000-record capacity. This prevents invalid floating-point configuration from silently suppressing recommendations and rejects fabricated/unbounded aggregate inputs.
+- Added regressions for non-finite thresholds and out-of-capacity counts.
+- Commits: `37fdf5ccb157071219b3b096a8bf57b64c5624e7`, `606dfb827e48d17cc0b6aeb1502beda672d56606`. Exact-head CI pending.
