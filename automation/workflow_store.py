@@ -876,6 +876,13 @@ class WorkflowRunStore:
             raise WorkflowTransitionError(
                 "handoff acceptance must use the durable one-time acceptance fence."
             )
+        if kind == "task.handoff.accepted" and (
+            not isinstance(expected_lease_owner, str) or not expected_lease_owner.strip()
+            or not isinstance(expected_lease_generation, str) or not expected_lease_generation.strip()
+        ):
+            raise WorkflowTransitionError(
+                "handoff acceptance must be bound to the current worker lease owner and generation."
+            )
         if unique_handoff_sequence is not None and (
             kind != "task.handoff.accepted" or type(unique_handoff_sequence) is not int
             or unique_handoff_sequence < 1
