@@ -1439,3 +1439,12 @@ This review does not change production readiness. Yuki remains not production-re
 - Test commit: `6c4cc4b1814ec2e657420fe7d796a2861ce98d4d`.
 - This validates the fail-closed integration contract only. It does not implement trusted device registration, device authentication, approval/revocation state, or authoritative execution-location evidence. Production acceptance remains disabled until a trusted placement authority and Windows/OCI integration tests exist.
 - No local tests were run. Exact-head CI must be checked for the new commit; queued or pending workflows are not passing evidence.
+
+
+### Implementation follow-up — source-bound handoff acceptance payload (2026-12-18)
+
+- On PR #1585, hardened the durable task journal so a `task.handoff.accepted` event cannot claim an arbitrary target worker or a different source sequence.
+- When the atomic acceptance fence is requested, the store now loads the exact persisted `task.handoff` source payload and requires the accepted event's `handoff_sequence` and `target_worker` to match it before inserting the uniqueness row or advancing the task version.
+- Added a regression test that attempts a direct store-level acceptance with an attacker-controlled target and verifies the transaction leaves both task version and acceptance fence unchanged.
+- Commits: `ad77ff9a5c4dc95e84a3bc616c67a978deb3ee5c` (store invariant), `8ac667cf3e3ede89c0eede94baf6af5683a01c81` (regression test).
+- This closes a journal-level payload substitution gap; it does not resolve activation-registry revocation races, placement authority, or crash recovery between acceptance and dispatch. No local tests were run; exact-head CI is required.
