@@ -1287,3 +1287,10 @@ Do not describe this as fixed or treat the branch as production-ready. Before en
 - Other PR #1593 checks at the inspected head include successes (workflow-engine safety, dependency audit, authentication/login regressions, execution-evidence staging, and engineering workflow), but the durable workflow store failure remains unresolved at the check-set level until a fresh run passes. Several other checks remain queued or pending.
 - Current metadata refresh: PR #1598 head `062fdcf6c46adef39b3cef5ec2a2356bd7309920` reports mergeable=true; PR #1590 head `5dab84232c09ad5201136d8b214e278001d29c50` reports mergeable=true. Their exact-head workflows remain pending/queued; neither is validated for merge. PR #1599 remains non-mergeable and blocked by the filesystem race described above.
 - No local test execution is claimed. CI evidence is limited to the specific workflow runs and snapshots noted here.
+
+
+### Follow-up — workflow-store test isolation (2026-12-18)
+
+- Repeated failures across PR #1593's durable workflow store, unified task runtime, agent coordinator, built-in authentication and supervised-worker workflows all trace to the same expired-lease fixture calling `.execute()` on the context-manager returned by `WorkflowRunStore._connect()`. The merge-ref snapshot in those logs still contains the older `closing(self.store._connect())` expression.
+- To make the fixture independent of that private connection context-manager contract, PR #1593 now opens a dedicated `sqlite3.connect(self.store.database_path)`, performs the expiry update inside the connection transaction context, and closes it in `finally`.
+- Fix commit: `92cf5ee5a17913202460ae06d17cd6bb2f469bc1`. This is a new change and has not yet been validated by CI. Wait for exact-head checks before treating the regression as resolved.
