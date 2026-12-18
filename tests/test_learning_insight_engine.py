@@ -84,7 +84,7 @@ class LearningInsightTests(unittest.TestCase):
             analyze_experience_summary(evidence)
 
     def test_non_finite_failure_thresholds_are_rejected(self):
-        for threshold in (float("nan"), float("inf"), float("-inf")):
+        for threshold in (float("nan"), float("inf"), float("-inf"), 10 ** 1000):
             with self.subTest(threshold=threshold), self.assertRaises(LearningInsightError):
                 analyze_experience_summary(summary({}), failure_threshold=threshold)
 
