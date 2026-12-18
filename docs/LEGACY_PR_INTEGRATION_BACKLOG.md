@@ -1658,3 +1658,6 @@ This review does not change production readiness. Yuki remains not production-re
 - Added regression cases for oversized and control-character expiry input.
 - Commits: `f5492d195b7ad8e563c43a68e5cd595bdd4b987c`, `15d778e8dd1fe900b6a47e695246a6252d28db61`. Exact-head CI pending.
 - Handoff acceptance still records authorization only; the specialist worker does not consume the accepted payload. Do not treat this change as a dispatch implementation or enable production handoffs.
+
+
+- Follow-up fixture review corrected the control-character regression to supply an actual newline character (rather than a literal backslash sequence). Latest PR #1585 test commit: `9f4c528a8598fdfc1550dd77f78f31a21f5e0daf`.
