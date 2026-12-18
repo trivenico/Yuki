@@ -229,8 +229,58 @@ class TaskRuntimeTests(unittest.TestCase):
         self.assertEqual(reservation["handoff_payload"]["objective"], "Research the approved topic.")
         self.assertEqual(reservation["activation_id"], accepted_event.payload["activation_id"])
         self.assertEqual(reservation["state"], "reserved")
+        claims = self.store.claim_reserved_handoff_dispatches(
+            owner_hash=owner_row["owner_hash"], claimant_id="dispatcher-a", lease_seconds=30
+        )
+        self.assertEqual(len(claims), 1)
+        claim = claims[0]
+        self.assertEqual(claim["dispatch_id"], reservation["dispatch_id"])
+        self.assertEqual(claim["claim_attempts"], 1)
+        self.assertTrue(claim["claim_token"])
         self.assertEqual(
-            reservation["dispatch_key"],
+            self.store.claim_reserved_handoff_dispatches(
+                owner_hash=owner_row["owner_hash"], claimant_id="dispatcher-b"
+            ),
+            [],
+        )
+        self.assertFalse(self.store.release_handoff_dispatch_claim(
+            dispatch_id=claim["dispatch_id"], claimant_id="dispatcher-b",
+            claim_token=claim["claim_token"],
+        ))
+        self.assertTrue(self.store.release_handoff_dispatch_claim(
+            dispatch_id=claim["dispatch_id"], claimant_id="dispatcher-a",
+            claim_token=claim["claim_token"],
+        ))
+        reclaimed = self.store.claim_reserved_handoff_dispatches(
+            owner_hash=owner_row["owner_hash"], claimant_id="dispatcher-b"
+        )
+        self.assertEqual(len(reclaimed), 1)
+        self.assertEqual(reclaimed[0]["claim_attempts"], 2)
+        self.assertNotEqual(reclaimed[0]["claim_token"], claim["claim_token"])
+        with self.assertRaises(ValueError):
+            self.store.claim_reserved_handoff_dispatches(
+                owner_hash=owner_row["owner_hash"], claimant_id="dispatcher-b",
+                lease_seconds=301,
+            )
+        self.assertEqual(
+            self.store.claim_reserved_handoff_dispatches(
+                owner_hash="f" * 64, claimant_id="other-owner"
+            ),
+            [],
+        )
+        self.assertEqual(
+            self.store.release_handoff_dispatch_claim(
+                dispatch_id=claim["dispatch_id"], claimant_id="dispatcher-a",
+                claim_token=claim["claim_token"],
+            ),
+            False,
+        )
+        self.assertEqual(
+            self.store.list_reserved_handoff_dispatches(owner_hash=owner_row["owner_hash"])[0]["state"],
+            "reserved",
+        )
+        self.assertEqual(
+            self.store.list_reserved_handoff_dispatches(owner_hash=owner_row["owner_hash"])[0]["dispatch_key"],
             __import__("hashlib").sha256(
                 (task.task_id + ":" + str(handoff_event.sequence)).encode("utf-8")
             ).hexdigest(),
