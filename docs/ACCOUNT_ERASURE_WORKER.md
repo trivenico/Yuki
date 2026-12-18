@@ -18,4 +18,30 @@
 
 This module is not a daemon, scheduler, process supervisor, API endpoint, or crash-recovery implementation. It does not create credentials, provision external destination adapters, reclaim abandoned leases, or loop until deletion finishes. A trusted host service must authenticate the owner, construct the coordinator with deployment-approved adapters and a trusted worker identity, invoke one step, persist/monitor the result, and explicitly schedule a later step or retry. A running lease requires a separate supervisor-proven worker fence before `AccountErasureLedger.reclaim_expired_stage` may be used.
 
+
+## Finite-cycle host supervisor
+
+`core.account_erasure_supervisor.AccountErasureSupervisor` is the bounded
+host-side orchestration primitive. Deployment composition supplies:
+
+- The same trusted `AccountErasureLedger` used by the coordinator.
+- An authenticated owner-ID provider; an absent owner produces an idle no-op.
+- A trusted coordinator factory that constructs an `AccountErasureCoordinator`
+  for that owner and binds it to the exact same ledger instance.
+
+Each explicit `run_cycle()` lists at most the configured number of that
+owner's requests and invokes `AccountErasureWorker.run_once` at most once
+per non-completed request. It never loops stages within a request, creates
+a daemon, or schedules itself. A later cycle must be triggered by the
+deployment's trusted scheduler. Running stages remain waiting for an external
+process-fence decision; lease expiry alone is not sufficient to reclaim them.
+The cycle lock rejects overlapping runs, and `close()` drains an active cycle
+before preventing subsequent runs.
+
+The supervisor is deliberately not composed into the public ASGI request
+runtime and is not exposed as an HTTP operation. The deployment must own its
+scheduler lifecycle, worker identity, coordinator factory, process-fencing
+adapter, and operational alerting. No cloud/provider deletion adapter or
+production erasure readiness is implied by this finite-cycle dispatcher.
+
 The worker must remain unavailable from user-facing account deletion until production adapter coverage, host supervisor recovery, backup/restore tombstone replay, external destination verification, security review, and exact-head CI are complete.
