@@ -198,6 +198,12 @@ class TaskRuntimeTests(unittest.TestCase):
         )
         self.assertEqual(binding.handler("query"), "ok")
         self.assertEqual(accepted.version, self.store.get(task.task_id).version)
+        with self.store._connect() as db:
+            fence = db.execute(
+                "SELECT handoff_sequence FROM task_handoff_acceptances WHERE task_id=?",
+                (task.task_id,),
+            ).fetchone()
+        self.assertEqual(fence["handoff_sequence"], handoff_event.sequence)
         with self.assertRaises(WorkflowConflict):
             self.runtime.accept_handoff(
                 actor_id="alice", task_id=task.task_id, handoff_sequence=handoff_event.sequence,
