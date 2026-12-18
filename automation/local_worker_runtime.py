@@ -50,7 +50,7 @@ def build_local_worker_runtime(
     allow_cloud: bool = False,
     max_tasks_per_cycle: int = 3,
     max_workers: int = 2,
-    activation_registry: AgentActivationRegistry,
+    activation_registry: AgentActivationRegistry | None = None,
     health_store: AgentHealthStore | None = None,
 ) -> LocalWorkerRuntime:
     """Build shared SQLite task state and provider-backed specialists.
