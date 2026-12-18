@@ -1458,6 +1458,17 @@ class WorkflowRunStore:
                 (outbox["task_id"], owner_hash),
             ).fetchone()
             if task is None or task["state"] in _TERMINAL:
+                db.execute(
+                    "UPDATE task_handoff_outbox SET state='cancelled', claim_token=NULL, "
+                    "claimed_by=NULL, claim_expires_at=NULL, updated_at=? "
+                    "WHERE dispatch_id=? AND owner_hash=? AND state='reserved' "
+                    "AND claimed_by=? AND claim_token=?",
+                    (now, dispatch_id, owner_hash, claimant_id.strip(), claim_token),
+                )
+                # Persist the cancellation before reporting that delivery is no
+                # longer eligible; otherwise transaction rollback would restore
+                # a stale reservation claim.
+                db.commit()
                 raise WorkflowTransitionError("source task is no longer eligible for delivery.")
             db.execute(
                 "INSERT INTO task_handoff_inbox (dispatch_key, owner_hash, task_id, "
