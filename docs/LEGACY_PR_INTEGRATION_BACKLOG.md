@@ -1168,3 +1168,14 @@ For `612eab3d7d297c0eda30ecbac1d5dce1e7ce62fb`, the push-triggered workflow list
 - Added a regression test that redirects `owners/` to an external directory and confirms a learning write fails closed without creating data there.
 - Commits: `6ae70fcc7b99b50c52d760b1c9d9cade1927e17b`, `d7eb19413c556bd196c5fd230c423b560da675f9`. PR #1595 currently reports mergeable. Exact-head CI jobs are queued, not passed. No local tests were run.
 - Scope: this closes a path-resolution boundary in the local learning adapter; it is not a substitute for OS-level isolation or account-wide erasure.
+
+
+### Follow-up — specialist worker lease renewal (2026-12-18)
+
+- **Default branch `main`**: fixed a long-running specialist execution gap. The worker previously claimed a task with a 60-second lease but did not renew it while a provider/handler was running; a valid long request could outlive the lease and fail completion or be recovered as interrupted.
+- `SpecialistTaskWorker` now accepts bounded lease settings (2–3600 seconds) and a renewal interval strictly below half the lease. A dedicated daemon heartbeat renews through `TaskRuntime.renew_lease`, preserving authorization and compare-and-swap version checks. Parallel worker instances inherit the same bounded configuration.
+- Heartbeat shutdown now occurs before the final state read. This closes the cancellation race where a cancellation could land after the worker's state check but before its completion compare-and-swap. The worker re-reads the task after stopping renewal and returns a cancelled task without attempting late completion.
+- Added a long-handler regression test using a one-second lease and periodic renewals, plus configuration-bound tests. Updated worker-supervisor test authorization to include the explicit `task:lease:renew` capability.
+- Commits on `main`: `080571bfaf5f0729a474a488bfe0f28e2f449c05`, `1c41011f144f247100d1a7a22907a487c7bbce8e`, `c95c1a7aff48a2083440dd72c050a78c7012e229`, `fd390f5af82e8f00b5f7e3376af8b6874b2729ca`.
+- No workflow runs were returned for the final head at the time of this update. An earlier push produced workflow entries that were all cancelled. No local tests were run; validation remains outstanding.
+- Scope: this renews the task lease while the synchronous handler is active. It does not make a blocked provider call interruptible; cancellation is observed when the handler returns, and external worker-process termination remains a supervisor responsibility.
