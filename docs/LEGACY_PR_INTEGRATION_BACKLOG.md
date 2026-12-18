@@ -1880,3 +1880,11 @@ Metadata refresh of selected foundational PRs (not a code-level audit of every f
 - Commits: `33c2a29996f8fe83e67b276dd376d7df1c10ec49` (API) and `833390efcac9f87e90f5f0488f75f93abc123d8c` (API regressions). These build on store/service commits `1e7260a`, `f31a7e1`, `2179d40`, `21a7069`.
 - This protects retry identity at the feedback endpoint but does not automatically derive trusted IDs from task-journal events. A future task-outcome adapter must bind IDs to authenticated owner/task/event provenance, rather than trusting arbitrary task IDs supplied by an agent.
 - CI must be refreshed against the final PR #1595 head; prior runs were queued and are not evidence for these commits. No local test execution claimed.
+
+
+## 2026-12-18 — task-event learning reconciliation retry guarantees
+
+- PR #1595 adds regression coverage for the durable task-event to learning-ledger bridge: terminal event provenance is retained as a stable `source_event_id`, and private task result content is excluded from the learning record.
+- Added a failure/retry regression: if the learning ledger write fails while replaying a page, the owner reconciliation cursor remains unchanged; retry can process the same page and record one idempotent signal before advancing the cursor.
+- Commit `c135e9d8634f4b03d216fe96d990d79400138a88` (`tests/test_task_runtime_learning.py`). This validates the existing source-of-truth design; it does not claim exactly-once external effects or automatic model-weight training.
+- Refresh CI against the new PR #1595 head before treating the regression as passed.
