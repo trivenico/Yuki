@@ -72,11 +72,24 @@ class OwnerLearningService:
 
     def _owner_namespace(self, owner_id: str) -> Path:
         key = hashlib.sha256(self._owner_id(owner_id).encode("utf-8")).hexdigest()
-        requested = self.root / "owners" / key
+        owners_root = self.root / "owners"
+        # Check the intermediate component before resolve(): resolve() follows
+        # symlinks, so checking only the final owner directory would miss an
+        # owners/ link redirected outside the private learning root.
+        if owners_root.is_symlink():
+            raise RuntimeError("learning_owner_namespace_unsafe")
+        owners_root = ensure_private_directory(owners_root)
+        if (owners_root.is_symlink() or not owners_root.is_dir()
+                or owners_root.parent != self.root):
+            raise RuntimeError("learning_owner_namespace_unsafe")
+        if os.name == "posix":
+            owners_root.chmod(0o700)
+        requested = owners_root / key
         if requested.is_symlink():
             raise RuntimeError("learning_owner_namespace_unsafe")
         namespace = ensure_private_directory(requested)
-        if namespace.is_symlink() or not namespace.is_dir():
+        if (namespace.is_symlink() or not namespace.is_dir()
+                or namespace.parent != owners_root):
             raise RuntimeError("learning_owner_namespace_unsafe")
         if os.name == "posix":
             namespace.chmod(0o700)
