@@ -149,6 +149,7 @@ class OwnerLearningService:
     def record_preference(
         self, owner_id: str, *, task_type: str, preferred_strategy: str,
         rejected_strategy: str, criterion: str = "other",
+        source_event_id: str | None = None,
     ) -> bool:
         with file_lock(self._owner_namespace(owner_id) / ".lifecycle"):
             local, training = self.consent_for_owner(owner_id)
@@ -158,6 +159,7 @@ class OwnerLearningService:
                 task_type=task_type, preferred_strategy=preferred_strategy,
                 rejected_strategy=rejected_strategy, criterion=criterion,
                 allow_local_learning=local, allow_model_training=training,
+                source_event_id=source_event_id,
             )
 
 
