@@ -1497,3 +1497,12 @@ This review does not change production readiness. Yuki remains not production-re
 - Replaced both fixture connections with independent `sqlite3.connect(self.store.database_path)` connections, transaction context management, and explicit `close()` in `finally`.
 - Commit: `bb56f6baa60bfc53e545909c8dc2a4675cf066fd` on `privacy/owner-memory-erasure-clean`.
 - New-head workflow status was not yet available at the time of this note. This repairs test setup only; it does not resolve the owner-memory erasure path-based `lstat()`/`unlink()` TOCTOU blocker documented above.
+
+
+## 2026-12-18 — specialist activation result fencing
+
+- On PR #1585, `SpecialistTaskWorker` now snapshots the active specialist manifest generation (`version`, `digest`, `activated_at`) before and after resolving its trusted handler. If the activation pin changes during catalog resolution, the handler is not dispatched.
+- After a provider handler returns, the worker re-reads the active pin and discards the generated output if the specialist was deactivated or replaced during the in-flight call. A regression test deactivates the manifest from inside the handler and verifies that the task fails without persisting the result.
+- This is a result-acceptance fence, not an interrupt mechanism: an already-running provider request cannot be stopped by this check. A narrow race remains between the final pin read and task completion because the activation registry and task journal are separate stores. A future cross-store dispatch/acceptance protocol must close that gap before treating revocation as atomic.
+- Commits on PR #1585: `ea49fde492f323d92b2e256532880587f7dc9ac9` (worker) and `1d8449267c1a72a1f9bb7be5dab760a8201c87df` (regression test).
+- Keep PR #1585 draft until exact-head CI and cross-surface acceptance checks complete. No local test execution was available in this workflow.
