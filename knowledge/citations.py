@@ -69,8 +69,6 @@ def build_knowledge_citation_context(
         if result.get("citation_format") != _CITATION_FORMAT:
             raise KnowledgeCitationError("unsupported_citation_format")
         citation_id = _digest(result, "citation_id")
-        if citation_id in seen:
-            continue
         source_path = _relative_source_path(_required_text(result, "relative_path", 1024))
         source_id = _required_text(result, "source_id")
         generation_id = _required_text(result, "generation_id")
@@ -103,6 +101,8 @@ def build_knowledge_citation_context(
         ).encode("utf-8")).hexdigest()
         if citation_id != expected_id:
             raise KnowledgeCitationError("citation_identity_mismatch")
+        if citation_id in seen:
+            continue
 
         citations.append({
             "reference": f"[K{len(citations) + 1}]",
