@@ -128,6 +128,8 @@ class AccountErasureCoordinator:
             outcome = self.auth_service.disable_and_revoke_sessions_for_erasure(
                 owner_id, request_id,
             )
+            if not isinstance(outcome, dict):
+                raise TypeError("auth_adapter_invalid_receipt")
         except Exception:
             # Cleanup is best-effort: a ledger outage must not replace the
             # original adapter exception or leak its details into the ledger.
