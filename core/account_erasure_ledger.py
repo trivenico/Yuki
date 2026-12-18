@@ -488,9 +488,12 @@ class AccountErasureLedger:
             raise ErasureValidationError("worker_fence_required")
         with self._connect() as db:
             row = db.execute(
-                "SELECT lease_owner,lease_token,lease_expires_at FROM account_erasure_stages "
-                "WHERE request_id=? AND stage_name=? AND status='running'",
-                (request_id, stage_name),
+                """SELECT s.lease_owner, s.lease_token, s.lease_expires_at
+                   FROM account_erasure_stages s
+                   JOIN account_erasure_requests r ON r.request_id=s.request_id
+                   WHERE s.request_id=? AND s.stage_name=? AND r.owner_id=?
+                     AND s.status='running'""",
+                (request_id, stage_name, owner),
             ).fetchone()
         if (row is None or row["lease_owner"] != worker
                 or row["lease_token"] != token or row["lease_expires_at"] is None
