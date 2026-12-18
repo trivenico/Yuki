@@ -1871,3 +1871,12 @@ Metadata refresh of selected foundational PRs (not a code-level audit of every f
 - Protection is opt-in at the caller boundary: callers omitting source_event_id still append comparisons. Hosted task/feedback composition must pass a stable event identity before claiming end-to-end retry safety.
 - PR #1598 additionally rejects non-string/unhashable request statuses before any erasure dispatch; latest commits 4790da11ba06d729bf83792534e44144a7fc1f43 and baa4353857531b5f006a5c8631218f61ff5527dc.
 - Verification: these commits have been pushed but no local tests were run. Exact-head CI is required; previously observed queued runs are not evidence for these new heads.
+
+
+## 2026-12-18 — learning preference replay identity reaches HTTP API
+
+- PR #1595 now accepts optional `source_event_id` on authenticated POST `/v1/learning/preferences`, validates a bounded printable-ASCII identity, and forwards it through `OwnerLearningService` into the owner-scoped preference ledger.
+- Repeated identical requests using the same event ID are idempotent; conflicting comparison reuse is rejected; requests without an event ID retain append behavior for compatibility.
+- Commits: `33c2a29996f8fe83e67b276dd376d7df1c10ec49` (API) and `833390efcac9f87e90f5f0488f75f93abc123d8c` (API regressions). These build on store/service commits `1e7260a`, `f31a7e1`, `2179d40`, `21a7069`.
+- This protects retry identity at the feedback endpoint but does not automatically derive trusted IDs from task-journal events. A future task-outcome adapter must bind IDs to authenticated owner/task/event provenance, rather than trusting arbitrary task IDs supplied by an agent.
+- CI must be refreshed against the final PR #1595 head; prior runs were queued and are not evidence for these commits. No local test execution claimed.
