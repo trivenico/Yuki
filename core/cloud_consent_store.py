@@ -248,7 +248,13 @@ class PostgresCloudConsentStore:
                         owner_hash TEXT NOT NULL,
                         task_hash TEXT NOT NULL,
                         classification TEXT NOT NULL CHECK (classification = 'public'),
-                        prompt_digest TEXT NOT NULL CHECK (prompt_digest ~ '^[0-9a-f]{64}                    )"""
+                        prompt_digest TEXT NOT NULL,
+                        destination_digest TEXT NOT NULL,
+                        expires_at TIMESTAMPTZ NOT NULL,
+                        state TEXT NOT NULL CHECK (state IN ('active', 'consumed', 'revoked')),
+                        created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+                        consumed_at TIMESTAMPTZ
+                    )"""
                 )
                 conn.execute(
                     """CREATE INDEX IF NOT EXISTS yuki_cloud_consent_owner_idx
