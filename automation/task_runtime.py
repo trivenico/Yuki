@@ -928,6 +928,37 @@ class TaskRuntime:
             lease_seconds=lease_seconds,
         )
 
+    def acknowledge_handoff_start(
+        self, *, actor_id: str, inbox_id: int, recipient_device_id: str,
+        claimant_id: str, claim_token: str,
+    ) -> bool:
+        """Record that the authenticated recipient accepted responsibility to start."""
+        actor = self._actor(actor_id)
+        if not self._allowed(actor, "task:handoff:start", str(inbox_id)):
+            raise PermissionError("specialist inbox start is not authorized.")
+        if self.handoff_delivery_verifier is None:
+            raise WorkflowTransitionError("recipient device identity and placement are not configured.")
+        owner_hash = self.store.owner_digest(actor)
+        item = self.store.get_handoff_inbox_item(
+            owner_hash=owner_hash, inbox_id=inbox_id,
+            recipient_device_id=recipient_device_id,
+        )
+        if item is None:
+            return False
+        try:
+            placement_allowed = self.handoff_delivery_verifier(
+                actor, item, recipient_device_id,
+            )
+        except Exception:
+            raise WorkflowTransitionError("recipient device verification failed.") from None
+        if placement_allowed is not True:
+            raise WorkflowTransitionError("recipient device is not authorized for this data scope.")
+        return self.store.acknowledge_handoff_inbox_start(
+            owner_hash=owner_hash, inbox_id=inbox_id,
+            recipient_device_id=recipient_device_id,
+            claimant_id=claimant_id, claim_token=claim_token,
+        )
+
     def claim_handoff_dispatches(
         self, *, actor_id: str, claimant_id: str, limit: int = 10,
         lease_seconds: int = 60,
