@@ -61,11 +61,22 @@ def test_owner_factories_pair_knowledge_schema_and_registered_handler():
     assert loop.tool_protocol is not None
 
 
-def test_denied_capability_hides_knowledge_schema_but_keeps_guarded_loop():
+def test_denied_capability_hides_schema_and_blocks_model_invented_search_call():
+    from core.tool_execution_context import ToolExecutionContext
+
     factories = build(permitted=False)
     user = SimpleNamespace(user_id="owner-1")
     assert names(factories.tools_for_user(user)) == {"public.echo"}
-    assert isinstance(factories.agent_loop_for_owner("owner-1"), AgentExecutionLoop)
+    loop = factories.agent_loop_for_owner("owner-1")
+    assert isinstance(loop, AgentExecutionLoop)
+    result = loop.tool_protocol._runtime.invoke(
+        "knowledge.search",
+        '{"query":"private roadmap"}',
+        execution_context=ToolExecutionContext(
+            actor_id="owner-1", session_token="session", request_id="request-1"
+        ),
+    )
+    assert "blocked" in result.lower()
 
 
 def test_owner_loop_rejects_schema_handler_name_mismatch():
