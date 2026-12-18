@@ -1776,3 +1776,6 @@ Metadata refresh of selected foundational PRs (not a code-level audit of every f
   - `SpecialistTaskWorker.run_once` still claims ordinary queued workflows and derives its handler from the original workflow name; it does not consume accepted handoffs or dispatch the accepted objective/context/data scope to a recipient.
   - Keep acceptance as an audited acknowledgement only. Do not represent it as task transfer. A transfer requires a durable outbox/reservation, exact activation pin, recipient claim/lease, placement proof and crash-recovery state machine tied atomically to the accepted source sequence.
 - All PRs remain drafts. CI statuses above are a point-in-time poll; no local test execution is claimed, and no branch has been merged or declared production-ready.
+
+
+- Follow-up on PR #1590: commit `03d8c81c0bd201729f06eced98b7d13f4c0a252b` adds an authenticated conversation-history API regression asserting the complete persisted Knowledge citation object is returned with its assistant message. The new exact-head poll currently exposes only the inference-encryption workflow as queued; broader PR validation has not yet been observed for this new head. Previous-head CI results must not be attributed to this commit.
