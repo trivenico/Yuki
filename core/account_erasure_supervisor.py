@@ -86,7 +86,7 @@ class AccountErasureSupervisor:
                 if status == "completed":
                     completed += 1
                     continue
-                if status not in {"accepted", "pending", "in_progress", "failed"}:
+                if status not in {"accepted", "pending", "in_progress", "partially_blocked", "failed"}:
                     raise RuntimeError("erasure_request_status_invalid")
 
                 coordinator = self.coordinator_for_owner(owner_id)
