@@ -150,7 +150,7 @@ class SpecialistWorkerTests(unittest.TestCase):
 
         def unavailable_renewal(**kwargs):
             attempted.set()
-            raise RuntimeError("temporary workflow store outage")
+            raise RuntimeError("temporary workflow store outage: secret=do-not-leak")
 
         self.runtime.renew_lease = unavailable_renewal
         try:
@@ -161,8 +161,10 @@ class SpecialistWorkerTests(unittest.TestCase):
                 lease_seconds=2, lease_renew_interval=0.05,
             )
             task_id = self.create_task()
-            with self.assertRaisesRegex(RuntimeError, "lease renewal"):
+            with self.assertRaisesRegex(RuntimeError, "lease renewal") as raised:
                 worker.run_once()
+            self.assertNotIn("do-not-leak", str(raised.exception))
+            self.assertNotIn("temporary workflow store outage", str(raised.exception))
             current = self.store.get(task_id)
             self.assertEqual(current.state, "running")
             self.assertEqual(current.lease_owner, "renewal-outage-worker")
