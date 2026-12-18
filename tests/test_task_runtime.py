@@ -229,6 +229,58 @@ class TaskRuntimeTests(unittest.TestCase):
         self.assertIsNone(claim_row["claimed_by"])
         self.assertEqual(claim_row["claim_attempts"], 1)
 
+    def test_terminal_source_cancels_claimed_recipient_inbox(self):
+        task = self.create("terminal-source-inbox")
+        owner_hash = self.store.owner_digest("alice")
+        payload = json.dumps({
+            "schema_version": 1,
+            "expires_at": "2099-01-01T00:00:00+00:00",
+            "target_worker": "research-specialist",
+            "data_scope": "local_only",
+        })
+        with self.store._connect() as db:
+            cursor = db.execute(
+                "INSERT INTO task_handoff_inbox (dispatch_key, owner_hash, task_id, "
+                "handoff_sequence, target_worker, recipient_device_id, data_scope, "
+                "handoff_payload_json, activation_version, activation_digest, "
+                "activation_activated_at, activation_id, delivered_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                ("dispatch-terminal-source", owner_hash, task.task_id, 1,
+                 "research-specialist", "windows-primary", "local_only", payload,
+                 "1.0.0", "a" * 64, "2026-12-18T00:00:00+00:00", "activation-1",
+                 "2026-12-18T00:00:00+00:00"),
+            )
+            inbox_id = cursor.lastrowid
+
+        claimed = self.store.claim_handoff_inbox_item(
+            owner_hash=owner_hash, inbox_id=inbox_id,
+            recipient_device_id="windows-primary",
+            claimant_id="specialist-worker-1",
+        )
+        self.assertIsNotNone(claimed)
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE workflow_runs SET state='succeeded' WHERE run_id=?",
+                (task.task_id,),
+            )
+
+        self.assertFalse(self.store.acknowledge_handoff_inbox_start(
+            owner_hash=owner_hash, inbox_id=inbox_id,
+            recipient_device_id="windows-primary",
+            claimant_id="specialist-worker-1",
+            claim_token=claimed["claim_token"],
+        ))
+        with self.store._connect() as db:
+            row = db.execute(
+                "SELECT recipient_state, claim_token, claimed_by, claim_expires_at "
+                "FROM task_handoff_inbox WHERE inbox_id=?",
+                (inbox_id,),
+            ).fetchone()
+        self.assertEqual(row["recipient_state"], "cancelled")
+        self.assertIsNone(row["claim_token"])
+        self.assertIsNone(row["claimed_by"])
+        self.assertIsNone(row["claim_expires_at"])
+
     def create(self, key="task-1"):
         return self.runtime.enqueue(actor_id="alice", idempotency_key=key,
                                     name="test-task", steps=self.steps)
