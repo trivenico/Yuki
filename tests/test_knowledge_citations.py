@@ -1,3 +1,5 @@
+import hashlib
+import json
 import unittest
 
 from knowledge.citations import (
@@ -28,6 +30,15 @@ class KnowledgeCitationContextTests(unittest.TestCase):
             "score": 5,
         }
         value.update(overrides)
+        identity = {key: value[key] for key in (
+            "source_id", "generation_id", "content_sha256", "chunk_id",
+            "chunk_sha256", "byte_start", "byte_end",
+        )}
+        identity["format"] = value["citation_format"]
+        value["citation_id"] = hashlib.sha256(json.dumps(
+            identity, sort_keys=True, separators=(",", ":"),
+            ensure_ascii=False, allow_nan=False,
+        ).encode("utf-8")).hexdigest()
         return value
 
     def test_builds_stable_bounded_citation_and_footnote(self):
@@ -49,7 +60,7 @@ class KnowledgeCitationContextTests(unittest.TestCase):
 
     def test_limit_is_bounded_and_applied_in_result_order(self):
         results = [
-            self.result(citation_id=("%064x" % index), chunk_id=f"chunk-{index}")
+            self.result(chunk_id=f"chunk-{index}")
             for index in range(3)
         ]
         context = build_knowledge_citation_context(results, limit=2)
