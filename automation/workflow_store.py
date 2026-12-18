@@ -1233,6 +1233,9 @@ class WorkflowRunStore:
                     "WHERE dispatch_id=? AND owner_hash=? AND state='reserved'",
                     (now, dispatch_id, owner_hash),
                 )
+                # Commit the cancellation before surfacing the expiry error;
+                # otherwise the surrounding transaction would roll it back.
+                db.commit()
                 raise WorkflowTransitionError("handoff has expired.")
             task = db.execute(
                 "SELECT state FROM workflow_runs WHERE run_id=? AND owner_hash=?",
