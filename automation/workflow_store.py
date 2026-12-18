@@ -872,6 +872,10 @@ class WorkflowRunStore:
             raise ValueError("task event payload must be an object.")
         if type(expected_version) is not int or expected_version < 0:
             raise ValueError("expected_version must be a non-negative integer.")
+        if kind == "task.handoff.accepted" and unique_handoff_sequence is None:
+            raise WorkflowTransitionError(
+                "handoff acceptance must use the durable one-time acceptance fence."
+            )
         if unique_handoff_sequence is not None and (
             kind != "task.handoff.accepted" or type(unique_handoff_sequence) is not int
             or unique_handoff_sequence < 1
