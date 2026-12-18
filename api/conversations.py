@@ -321,7 +321,18 @@ class YukiConversationAPI:
                     "task_type", "preferred_strategy", "rejected_strategy",
                     "criterion", "confirm",
                 }
-                if (set(payload) != expected or payload.get("confirm") is not True
+                allowed = expected | {"source_event_id"}
+                event_id = payload.get("source_event_id")
+                event_id_valid = (
+                    "source_event_id" not in payload
+                    or (
+                        isinstance(event_id, str) and bool(event_id.strip())
+                        and len(event_id) <= 256
+                        and all(33 <= ord(char) <= 126 for char in event_id)
+                    )
+                )
+                if (not expected.issubset(payload) or set(payload) - allowed
+                        or payload.get("confirm") is not True or not event_id_valid
                         or any(not isinstance(payload.get(key), str)
                                for key in ("task_type", "preferred_strategy",
                                            "rejected_strategy", "criterion"))
@@ -339,6 +350,7 @@ class YukiConversationAPI:
                         preferred_strategy=payload["preferred_strategy"],
                         rejected_strategy=payload["rejected_strategy"],
                         criterion=payload["criterion"],
+                        source_event_id=event_id,
                     )
                 except ValueError:
                     return await self._respond(send, 400, {"error": "invalid_preference_feedback"})
