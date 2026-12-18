@@ -1321,7 +1321,7 @@ class WorkflowRunStore:
         if type(inbox_id) is not int or inbox_id < 1:
             raise ValueError("inbox_id must be a positive integer.")
         for value, name in ((recipient_device_id, "recipient_device_id"), (claimant_id, "claimant_id")):
-            if not isinstance(value, str) or not value.strip() or len(value) > 200 or "\\x00" in value:
+            if not isinstance(value, str) or not value.strip() or len(value) > 200 or "\x00" in value:
                 raise ValueError(f"{name} must be bounded non-empty text.")
         if not isinstance(claim_token, str) or not 32 <= len(claim_token) <= 128:
             raise ValueError("claim_token is invalid.")
