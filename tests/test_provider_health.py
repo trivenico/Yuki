@@ -74,9 +74,10 @@ class ProviderHealthStoreTests(unittest.TestCase):
 
     def test_failure_after_cooldown_reopens_circuit_with_new_cooldown(self):
         self.store.record_probe(provider_id="cloud", available=False)
-        with sqlite3.connect(self.store.database_path) as db:
+        with closing(sqlite3.connect(self.store.database_path)) as db:
             old = (datetime.now(timezone.utc) - timedelta(seconds=10)).isoformat()
             db.execute("UPDATE provider_health SET circuit_opened_at=?", (old,))
+            db.commit()
         self.assertEqual(self.store.snapshot()[0]["circuit_state"], "half_open")
         self.store.record_outcome(provider_id="cloud", agent_id="research",
                                   succeeded=False, latency_ms=100, error_code="provider_timeout")
