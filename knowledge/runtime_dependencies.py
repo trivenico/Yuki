@@ -75,7 +75,9 @@ def build_sqlite_knowledge_authorization_callbacks(
                     connection
                 ).resolve_unique_active_workspace(actor_id)
             )
-        except (sqlite3.Error, RuntimeError, TypeError):
+        except (sqlite3.Error, RuntimeError, TypeError, ValueError):
+            # Invalid actor identifiers (including NULs) are ordinary scope
+            # resolution denials, not errors that should escape the adapter.
             # Database unavailability or an incompatible schema must not
             # prevent the adapter from returning a normal authorization denial.
             return None
