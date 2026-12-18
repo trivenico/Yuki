@@ -411,7 +411,7 @@ class YukiConversationAPI:
                         or not isinstance(payload.get("request_id"), str)
                         or not payload["request_id"].strip()
                         or len(payload["request_id"]) > 160
-                        or "\\x00" in payload["request_id"]
+                        or "\x00" in payload["request_id"]
                         or type(payload.get("expected_version")) is not int
                         or payload["expected_version"] < 0):
                     return await self._respond(send, 400, {"error": "invalid_request"})
@@ -464,7 +464,7 @@ class YukiConversationAPI:
                         or not isinstance(payload["request_id"], str)
                         or not payload["request_id"].strip()
                         or len(payload["request_id"]) > 160
-                        or "\\x00" in payload["request_id"]
+                        or "\x00" in payload["request_id"]
                         or type(payload["expected_version"]) is not int
                         or payload["expected_version"] < 0):
                     return await self._respond(send, 400, {"error": "invalid_request"})
