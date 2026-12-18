@@ -140,6 +140,16 @@ class KnowledgeGenerationRepositoryTests(unittest.TestCase):
         self.assertEqual(results[0]["text"], self.source_bytes.decode("utf-8"))
         self.assertEqual(results[0]["generation_id"], candidate.generation_id)
         self.assertEqual(results[0]["content_sha256"], hashlib.sha256(self.source_bytes).hexdigest())
+        self.assertEqual(results[0]["scope_id"], "scope-a")
+        self.assertTrue(results[0]["chunk_id"])
+        self.assertEqual(results[0]["chunk_sha256"], hashlib.sha256(self.source_bytes).hexdigest())
+        self.assertEqual(results[0]["chunk_ordinal"], 0)
+        self.assertEqual(results[0]["byte_start"], 0)
+        self.assertEqual(results[0]["byte_end"], len(self.source_bytes))
+        self.assertEqual(results[0]["parser_id"], "plain")
+        self.assertEqual(results[0]["parser_version"], "1")
+        self.assertEqual(results[0]["chunker_id"], "fixed")
+        self.assertEqual(results[0]["chunker_version"], "1")
         self.assertEqual(self.verifications[-1][-1], "knowledge:read")
         self.assertEqual(self.db.execute(
             "SELECT outcome FROM knowledge_authorization_audit WHERE action='knowledge:read'"
