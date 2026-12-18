@@ -809,6 +809,52 @@ class TaskRuntimeTests(unittest.TestCase):
         self.assertEqual([event.kind for event in self.store.list_task_events(task.task_id)],
                          ["task.created"])
 
+    def test_terminal_source_task_cancels_reserved_handoff_and_clears_claim(self):
+        task = self.create("terminal-cancels-handoff")
+        claimed = self.claim(task)
+        with self.store._connect() as db:
+            db.execute(
+                "INSERT INTO task_handoff_outbox "
+                "(task_id, handoff_sequence, owner_hash, dispatch_key, target_worker, "
+                "data_scope, handoff_payload_json, activation_version, activation_digest, "
+                "activation_activated_at, activation_id, state, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?, ?)",
+                (
+                    task.task_id, 2, task.owner_hash, "d" * 64, "research-specialist",
+                    "local_only", '{"schema_version":1,"target_worker":"research-specialist"}',
+                    "1.0.0", "a" * 64, "2026-12-18T00:00:00+00:00", "b" * 32,
+                    "2026-12-18T00:00:00+00:00", "2026-12-18T00:00:00+00:00",
+                ),
+            )
+        claim = self.store.claim_reserved_handoff_dispatches(
+            owner_hash=task.owner_hash, claimant_id="dispatcher-a"
+        )[0]
+        self.assertTrue(claim["claim_token"])
+        completed = self.store.transition_with_event(
+            task.task_id, expected_version=claimed.version, to_state="succeeded",
+            event_kind="task.completed", actor_id="worker-a",
+            event_payload={"state_version": claimed.version + 1},
+            result={"ok": True}, expected_lease_owner="worker-a",
+            expected_lease_generation=claimed.lease_generation,
+        )
+        self.assertEqual(completed.state, "succeeded")
+        with self.store._connect() as db:
+            row = db.execute(
+                "SELECT state, claim_token, claimed_by, claim_expires_at "
+                "FROM task_handoff_outbox WHERE task_id=?",
+                (task.task_id,),
+            ).fetchone()
+        self.assertEqual(row["state"], "cancelled")
+        self.assertIsNone(row["claim_token"])
+        self.assertIsNone(row["claimed_by"])
+        self.assertIsNone(row["claim_expires_at"])
+        self.assertEqual(
+            self.store.claim_reserved_handoff_dispatches(
+                owner_hash=task.owner_hash, claimant_id="dispatcher-b"
+            ),
+            [],
+        )
+
     def test_execution_evidence_is_owner_scoped_and_recoverable_only_after_success(self):
         self.grants.update({
             "agent:evidence:stage",
