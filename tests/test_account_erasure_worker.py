@@ -120,7 +120,7 @@ class AccountErasureWorkerTests(unittest.TestCase):
         self.ledger.get_request.return_value = self._request({
             ERASURE_STAGES[0]: "completed", ERASURE_STAGES[1]: "pending",
         })
-        del self.coordinator.run_active_work_fence_stage
+        self.coordinator.run_active_work_fence_stage = None
 
         with self.assertRaisesRegex(RuntimeError, "erasure_stage_adapter_unavailable"):
             self.worker.run_once(owner_id="owner-1", request_id="request-1")
