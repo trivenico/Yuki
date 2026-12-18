@@ -45,7 +45,7 @@ class AgentActivationRegistryTests(unittest.TestCase):
         )
         pin = {
             "agent_id": "research", "version": active["version"],
-            "digest": active["digest"], "activated_at": active["activated_at"],
+            "digest": active["digest"], "activated_at": active["activated_at"],\n            "activation_id": active["activation_id"],
         }
         self.assertTrue(self.registry.is_active_pin(**pin))
         self.registry.deactivate(
@@ -61,7 +61,35 @@ class AgentActivationRegistryTests(unittest.TestCase):
         self.assertFalse(self.registry.is_active_pin(**pin))
         self.assertTrue(self.registry.is_active_pin(
             agent_id="research", version=replacement["version"],
-            digest=replacement["digest"], activated_at=replacement["activated_at"],
+            digest=replacement["digest"], activated_at=replacement["activated_at"],\n            activation_id=replacement["activation_id"],
+        ))
+
+
+    def test_reactivation_with_same_version_and_timestamp_gets_new_generation(self):
+        approved = self.publish("1.0.0")
+        first = self.registry.activate(
+            actor_id="admin", agent_id="research", version="1.0.0",
+            expected_digest=approved["digest"], now=self.now,
+        )
+        old_pin = {
+            "agent_id": "research", "version": first["version"],
+            "digest": first["digest"], "activated_at": first["activated_at"],
+            "activation_id": first["activation_id"],
+        }
+        self.registry.deactivate(
+            actor_id="admin", agent_id="research", expected_version="1.0.0",
+            expected_digest=approved["digest"], now=self.now,
+        )
+        second = self.registry.activate(
+            actor_id="admin", agent_id="research", version="1.0.0",
+            expected_digest=approved["digest"], now=self.now,
+        )
+        self.assertEqual(first["activated_at"], second["activated_at"])
+        self.assertNotEqual(first["activation_id"], second["activation_id"])
+        self.assertFalse(self.registry.is_active_pin(**old_pin))
+        self.assertTrue(self.registry.is_active_pin(
+            agent_id="research", version=second["version"], digest=second["digest"],
+            activated_at=second["activated_at"], activation_id=second["activation_id"],
         ))
 
     def test_pending_manifest_cannot_be_activated(self):
