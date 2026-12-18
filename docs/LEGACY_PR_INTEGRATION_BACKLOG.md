@@ -2044,3 +2044,12 @@ This is an expanded metadata and patch inventory of the named open PRs, not a li
 - Commits: `a6c6e91db6def79dbfa47691d9ebb46036f7b008`, `c9ee1482c0cb6fcf9c3279cf50817cea6f424719`, `c43a9e0f6ca3dfa8bbafe4088570a27967f3b067`.
 - This closes only the claim-after-expiry gap. It does not implement recipient delivery, placement verification, activation-pin revalidation, or external side-effect exactly-once semantics.
 - Exact-head push workflows were queued/pending at last lookup; no pass claimed.
+
+
+### Knowledge search policy-revision TOCTOU fence — 2026-12-18
+
+- The production Knowledge adapter now snapshots the exact central policy revision used for its `knowledge:search` authorization decision and rejects/discards retrieved results if the host policy revision changes before response construction.
+- The adapter already re-resolves the authenticated human principal after retrieval; it now requires both principal identity and policy revision to remain unchanged.
+- Added regression that mutates the policy revision during repository search and verifies that no retrieved evidence is returned.
+- Commits: `ca8d58584ae774612d06cc2646f285faca8a3ddd`, `951b4c5105fe5bda808f3b0108e59053b51fb125`.
+- This hardens the request-scoped adapter but does not yet wire it into strict production runtime composition; that remains blocked on typed composition and end-to-end API authorization tests.
