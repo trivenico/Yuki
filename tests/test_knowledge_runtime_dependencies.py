@@ -151,6 +151,8 @@ class KnowledgeRuntimeDependencyFactoryTests(unittest.TestCase):
             setup.commit()
             self.assertEqual(callbacks.workspace_resolver(SimpleNamespace(user_id="user-a")), "workspace-a")
             self.assertEqual(callbacks.workspace_resolver(Principal("user-a", "human")), "workspace-a")
+            self.assertIsNone(callbacks.workspace_resolver(Principal("user-a", "workload")))
+            self.assertIsNone(callbacks.workspace_resolver(Principal("user-a", "service")))
 
             setup.execute(
                 "UPDATE knowledge_workspace_memberships SET status='revoked' "
