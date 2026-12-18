@@ -1116,3 +1116,27 @@ This refresh corrects the earlier snapshot using live PR metadata and exact-head
 ### Engineering decision
 
 Continue consolidation on existing branches. Before adding a new encrypted conflict-resolution ledger, design its schema and lifecycle together with owner namespace preflight, encryption-key ownership, atomic compare-and-swap, backup/restore, and account-erasure inventory. A sidecar file must not be introduced until every reader, writer, backup, restore, and deletion path recognizes it. No local test run is claimed here, and queued/pending/cancelled workflow runs are not passes.
+
+
+## Follow-up audit — 2026-12-18 07:37 +04:00
+
+This update records the latest review of the current privacy, skills, intelligence, and release-evidence branches. It is a targeted PR and source review, not a complete audit of every historical PR.
+
+### Current branch and validation status
+
+- **#1599 — owner memory erasure:** head `ebde0f59096b0f2882f9cd85b54572914bf07303`; open, draft, GitHub reports non-mergeable. Comparing `privacy/owner-memory-erasure-clean` with `integration/approval-bound-sandbox-execution-foundation` reports 316 commits ahead and 1 behind, with a diverged merge base. The latest implementation replaces the one-shot Boolean verifier with durable owner-operation admission closure, drain, and erased-tombstone ordering; it preflights symlinks, permissions, unmanaged/non-regular files and hard links before establishing the irreversible fence. Do not force-push, blindly rebase, or treat the local-memory adapter as account-wide deletion. A safe integration must reconcile the single target-side commit and inspect overlapping runtime/storage changes.
+- **#1598 — account erasure:** head `7036278de166eb3c4e9936020c4cdfd2f919eade`; open and mergeable. The latest changes require a replacement-worker stop proof before a reclaimed stage can become retryable, and reject missing/malformed proof without releasing the lease. Exact-head workflows were queued/pending in the latest sampled run list; no complete green result is established. The durable stage ledger remains a lifecycle foundation, not proof that every remote/backup/export/log/replica destination is integrated.
+- **#1600 — local OAuth erasure adapters:** closed, unmerged, explicitly superseded by #1598. Its transactional local vault/connection deletion methods and trigger-based rollback tests are not to be merged independently: #1598 is the intended integration path because it adds request-bound erasure state, owner-work fencing, provider-revocation receipts and ordering. The empty-token test-helper correction was already carried forward. No unique #1600 change is currently identified as requiring a separate PR.
+- **#1592 — trusted built-in skill dispatch:** head `5513d8a39c0ab77750e02d34299b3e175b422207`; open and mergeable. Sampled exact-head workflows include completed successes for workflow-engine safety, event inbox, execution-evidence staging, authentication, specialist activation, dependency audit, skill-proposal safety, workflow storage, hosted specialist control plane, specialist catalog, and consent-aware learning. Other integration and quality-gate jobs remain queued, so this is partial CI evidence only. The promotion gate verifies digests and reviewer separation but deliberately does not register, import, activate, or execute proposed artifacts. External Python skill execution remains subject to independent OS isolation and runtime policy.
+- **#1593 — intelligence and ASI research:** head `61d7331661984041d3ee9fe20ee5f5c80ab8f88f`; open and mergeable. The quality workflow now shards the unit suite into fresh processes across supported OS runners to reduce the previously observed exit-137 memory pressure. It also retains installed-CLI coverage across Python 3.10–3.12 and a desktop Qt smoke job. Latest sampled jobs were queued/pending; the sharding strategy is not a test pass until all shards and matrices complete. ASI remains a research ambition, not a shipped capability.
+- **#1591 — production release evidence:** head `1452aef3d3c25a1fdc3212b4322e449124bebfbe`; open, draft, mergeable. The CLI release inventory is intentionally read-only and reports all 12 areas as `not_verified`, `production_ready=false`, and blocked. It is not a cryptographic attestation or deployment gate. Keep it as an honest release checklist; do not turn configuration presence or partial CI into accepted evidence.
+
+### Integration decisions
+
+1. Resolve #1599's branch divergence using an explicit, reviewed integration strategy. Never force-push or rewrite the branch history as a shortcut.
+2. Continue account-wide deletion work through #1598; treat #1597 conversation deletion and #1600 OAuth adapters as subordinate storage stages with owner fencing, remote-revocation receipts, and retry-safe outcomes.
+3. Finish exact-head CI and authorization review for #1592 before treating skill dispatch as accepted. Keep proposed/external code non-executable until a separately reviewed sandbox is available.
+4. Require every #1593 shard and supported-platform job to complete successfully before using the workflow as release evidence.
+5. Keep #1591 blocked until independent operational evidence is recorded for every release requirement.
+
+No local test execution, merge, deployment, or production-readiness claim is made in this update.
