@@ -35,6 +35,16 @@ class AccountErasureLedgerTests(unittest.TestCase):
             stage_name=ERASURE_STAGES[0], worker_id="worker-a",
         )
 
+    def test_request_status_never_exposes_worker_lease_secrets(self):
+        claim = self._claim_first()
+        stage = self.ledger.get_request(
+            owner_id=self.owner, request_id=self.request["request_id"],
+        )["stages"][0]
+        self.assertEqual(stage["status"], "running")
+        for secret_field in ("lease_owner", "lease_token", "lease_expires_at"):
+            self.assertNotIn(secret_field, stage)
+        self.assertTrue(claim["lease_token"])
+
     def test_owner_data_access_guard_rejects_existing_erasure_tombstone(self):
         from core.account_erasure_ledger import ErasureConflict
         with self.assertRaisesRegex(ErasureConflict, "owner_erasure_tombstone"):
@@ -236,8 +246,10 @@ class AccountErasureLedgerTests(unittest.TestCase):
             owner_id=self.owner, request_id=self.request["request_id"],
         )
         self.assertEqual(state["stages"][0]["status"], "running")
-        self.assertEqual(state["stages"][0]["lease_token"], replacement["lease_token"])
-        self.assertNotEqual(state["stages"][0]["lease_token"], claim["lease_token"])
+        self.assertEqual(
+            state["stages"][0]["lease_fence_evidence_ref"],
+            "supervisor-proof:original-stopped",
+        )
 
     def test_reclaimed_lease_can_be_released_for_coordinator_retry(self):
         claim = self.ledger.claim_stage(
@@ -268,7 +280,10 @@ class AccountErasureLedgerTests(unittest.TestCase):
         )
         self.assertEqual(state["stages"][0]["status"], "failed")
         self.assertEqual(state["stages"][0]["reason_code"], "worker_reclaimed_retry")
-        self.assertEqual(state["stages"][0]["lease_fence_evidence_ref"], "supervisor-proof:worker-b-stopped")
+        self.assertEqual(
+            state["stages"][0]["lease_fence_evidence_ref"],
+            "supervisor-proof:worker-b-stopped",
+        )
         retry = self.ledger.claim_stage(
             owner_id=self.owner, request_id=self.request["request_id"],
             stage_name=ERASURE_STAGES[0], worker_id="worker-c",
@@ -303,9 +318,10 @@ class AccountErasureLedgerTests(unittest.TestCase):
             owner_id=self.owner, request_id=self.request["request_id"],
         )
         self.assertEqual(state["stages"][0]["status"], "running")
-        self.assertEqual(state["stages"][0]["lease_owner"], "worker-b")
-        self.assertEqual(state["stages"][0]["lease_token"], replacement["lease_token"])
-        self.assertNotEqual(state["stages"][0]["lease_token"], claim["lease_token"])
+        self.assertEqual(
+            state["stages"][0]["lease_fence_evidence_ref"],
+            "supervisor-proof:original-stopped",
+        )
 
     def test_expired_worker_cannot_mark_stage_failed(self):
         claim = self.ledger.claim_stage(
