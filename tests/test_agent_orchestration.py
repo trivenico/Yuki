@@ -1,4 +1,5 @@
 import unittest
+import math
 
 from core.agent_orchestration import Agent, AgentOrchestrator, AgentRegistry
 from core.permissions import PermissionGate
@@ -133,10 +134,121 @@ class AgentOrchestrationTests(unittest.TestCase):
             approvals[1].reason.rsplit(" ", 1)[-1],
         )
 
-    def test_unapproved_summary_task_does_not_request_approval(self):
-        approvals = []
+    def test_registry_from_config_enforces_explicit_agent_allowlist(self):
+        handler = lambda task, deps: {"ok": True}
+        registry = AgentRegistry.from_config(
+            (Agent("researcher", ("research",), handler),),
+            {"agent_allowlist": ["researcher"]},
+        )
+        self.assertEqual(registry.resolve("research").name, "researcher")
+        with self.assertRaisesRegex(ValueError, "allow-list"):
+            AgentRegistry.from_config(
+                (Agent("unlisted", ("research",), handler),),
+                {"agent_allowlist": ["researcher"]},
+            )
+        with self.assertRaisesRegex(ValueError, "agent_allowlist"):
+            AgentRegistry.from_config(
+                (Agent("researcher", ("research",), handler),),
+                {"agent_allowlist": "researcher"},
+            )
+        with self.assertRaises(ValueError):
+            AgentRegistry(allowed_agents=["duplicate", "duplicate"])
+
+    def test_rejects_non_json_agent_result_and_stops_dependencies(self):
+        calls = []
         registry = AgentRegistry((
-            Agent("reporter", ("reporting",), lambda task, deps: "done"),
+            Agent("researcher", ("research",), lambda task, deps: object()),
+            Agent("reporter", ("reporting",), lambda task, deps: calls.append("ran")),
+        ))
+        result = AgentOrchestrator(registry, PermissionGate(lambda request: True)).execute((
+            PlanTask("research", "Research", ("research",)),
+            PlanTask("summary", "Summarize", ("reporting",), ("research",)),
+        ))
+        self.assertEqual(result.executions[0].status, "failed")
+        self.assertEqual(
+            result.executions[0].reason,
+            "Agent handler returned an invalid or oversized result.",
+        )
+        self.assertEqual(len(result.executions), 1)
+        self.assertEqual(calls, [])
+
+    def test_rejects_non_string_keys_and_non_finite_numbers(self):
+        for invalid in ({1: "value"}, {"value": math.nan}, {"value": math.inf}):
+            with self.subTest(invalid=type(invalid).__name__):
+                registry = AgentRegistry((
+                    Agent("worker", ("research",), lambda task, deps: invalid),
+                ))
+                result = AgentOrchestrator(
+                    registry, PermissionGate(lambda request: True)
+                ).execute((PlanTask("work", "Work", ("research",)),))
+                self.assertEqual(result.executions[0].status, "failed")
+
+    def test_rejects_circular_and_oversized_results(self):
+        circular = []
+        circular.append(circular)
+        for invalid in (circular, {"payload": "x" * (64 * 1024)}):
+            with self.subTest(kind=type(invalid).__name__):
+                registry = AgentRegistry((
+                    Agent("worker", ("research",), lambda task, deps: invalid),
+                ))
+                result = AgentOrchestrator(
+                    registry, PermissionGate(lambda request: True)
+                ).execute((PlanTask("work", "Work", ("research",)),))
+                self.assertEqual(result.executions[0].status, "failed")
+
+    def test_accepts_and_detaches_json_result(self):
+        original = {"items": [1, True, None, 2.5], "label": "ok"}
+        registry = AgentRegistry((
+            Agent("worker", ("research",), lambda task, deps: original),
+        ))
+        result = AgentOrchestrator(
+            registry, PermissionGate(lambda request: True)
+        ).execute((PlanTask("work", "Work", ("research",)),))
+        self.assertTrue(result.completed)
+        self.assertEqual(result.executions[0].result, original)
+        self.assertIsNot(result.executions[0].result, original)
+        self.assertIsNot(result.executions[0].result["items"], original["items"])
+
+    def test_dependent_handler_cannot_mutate_stored_upstream_result(self):
+        observed = []
+        def mutate(task, deps):
+            deps["research"]["items"].append("tampered")
+            return {"ok": True}
+        def inspect(task, deps):
+            observed.append(list(deps["research"]["items"]))
+            return {"items": deps["research"]["items"]}
+        registry = AgentRegistry((
+            Agent("researcher", ("research",), lambda task, deps: {"items": ["trusted"]}),
+            Agent("mutator", ("mutate",), mutate),
+            Agent("reviewer", ("review",), inspect),
+        ))
+        result = AgentOrchestrator(
+            registry, PermissionGate(lambda request: True),
+        ).execute((
+            PlanTask("research", "Research", ("research",)),
+            PlanTask("mutate", "Mutate copy", ("mutate",), ("research",)),
+            PlanTask("review", "Review original", ("review",), ("research",)),
+        ))
+        self.assertTrue(result.completed)
+        self.assertEqual(observed, [["trusted"]])
+
+    def test_rejects_excessive_depth_and_node_count(self):
+        too_deep = {"a": {"b": {"c": {"d": {"e": {"f": {"g": {"h": {"i": 1}}}}}}}}}
+        too_many = list(range(1001))
+        for invalid in (too_deep, too_many):
+            registry = AgentRegistry((
+                Agent("worker", ("research",), lambda task, deps: invalid),
+            ))
+            result = AgentOrchestrator(
+                registry, PermissionGate(lambda request: True)
+            ).execute((PlanTask("work", "Work", ("research",)),))
+            self.assertEqual(result.executions[0].status, "failed")
+
+    def test_plan_cannot_waive_fresh_execution_approval(self):
+        approvals = []
+        calls = []
+        registry = AgentRegistry((
+            Agent("reporter", ("reporting",), lambda task, deps: calls.append("ran") or {"summary": "done"}),
         ))
         result = AgentOrchestrator(
             registry, PermissionGate(lambda request: approvals.append(request.action) or True)
@@ -144,7 +256,22 @@ class AgentOrchestrationTests(unittest.TestCase):
             PlanTask("summary", "Summarize", ("reporting",), requires_approval=False),
         ))
         self.assertTrue(result.completed)
-        self.assertEqual(approvals, [])
+        self.assertEqual(len(approvals), 1)
+        self.assertIn("agent:reporter:task:summary:sha256:", approvals[0])
+        self.assertEqual(calls, ["ran"])
+
+    def test_plan_cannot_waive_approval_when_approval_is_denied(self):
+        calls = []
+        registry = AgentRegistry((
+            Agent("reporter", ("reporting",), lambda task, deps: calls.append("ran"), risk="low"),
+        ))
+        result = AgentOrchestrator(
+            registry, PermissionGate(lambda request: False)
+        ).execute((
+            PlanTask("summary", "Summarize", ("reporting",), requires_approval=False),
+        ))
+        self.assertEqual(result.executions[0].status, "denied")
+        self.assertEqual(calls, [])
 
 
 if __name__ == "__main__":

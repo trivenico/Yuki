@@ -1,3 +1,4 @@
+from contextlib import closing
 import tempfile
 import unittest
 from pathlib import Path
@@ -20,21 +21,24 @@ class ProviderHealthStoreTests(unittest.TestCase):
         self.assertFalse(self.store.provider_available("local"))
         self.store.record_probe(provider_id="local", available=True)
         self.assertTrue(self.store.provider_available("local"))
-        with sqlite3.connect(self.store.database_path) as db:
+        with closing(sqlite3.connect(self.store.database_path)) as db:
             old = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
             db.execute("UPDATE provider_health SET probed_at=?", (old,))
+            db.commit()
         self.assertFalse(self.store.provider_available("local"))
 
     def test_corrupt_or_timezone_naive_probe_timestamp_fails_closed(self):
         self.store.record_probe(provider_id="cloud", available=True)
-        with sqlite3.connect(self.store.database_path) as db:
+        with closing(sqlite3.connect(self.store.database_path)) as db:
             db.execute("UPDATE provider_health SET probed_at=?", ("not-a-timestamp",))
+            db.commit()
         row = self.store.snapshot()[0]
         self.assertFalse(row["probe_fresh"])
         self.assertFalse(row["available"])
 
-        with sqlite3.connect(self.store.database_path) as db:
+        with closing(sqlite3.connect(self.store.database_path)) as db:
             db.execute("UPDATE provider_health SET probed_at=?", ("2026-01-01T00:00:00",))
+            db.commit()
         row = self.store.snapshot()[0]
         self.assertFalse(row["probe_fresh"])
         self.assertFalse(row["available"])
@@ -60,18 +64,20 @@ class ProviderHealthStoreTests(unittest.TestCase):
 
     def test_open_circuit_moves_to_half_open_after_cooldown(self):
         self.store.record_probe(provider_id="cloud", available=False)
-        with sqlite3.connect(self.store.database_path) as db:
+        with closing(sqlite3.connect(self.store.database_path)) as db:
             old = (datetime.now(timezone.utc) - timedelta(seconds=10)).isoformat()
             db.execute("UPDATE provider_health SET circuit_opened_at=?", (old,))
+            db.commit()
         row = self.store.snapshot()[0]
         self.assertEqual(row["circuit_state"], "half_open")
         self.assertFalse(row["available"])
 
     def test_failure_after_cooldown_reopens_circuit_with_new_cooldown(self):
         self.store.record_probe(provider_id="cloud", available=False)
-        with sqlite3.connect(self.store.database_path) as db:
+        with closing(sqlite3.connect(self.store.database_path)) as db:
             old = (datetime.now(timezone.utc) - timedelta(seconds=10)).isoformat()
             db.execute("UPDATE provider_health SET circuit_opened_at=?", (old,))
+            db.commit()
         self.assertEqual(self.store.snapshot()[0]["circuit_state"], "half_open")
         self.store.record_outcome(provider_id="cloud", agent_id="research",
                                   succeeded=False, latency_ms=100, error_code="provider_timeout")
