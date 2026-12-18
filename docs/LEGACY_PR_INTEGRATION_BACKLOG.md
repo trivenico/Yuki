@@ -2104,3 +2104,10 @@ Implementation commits on PR #1585:
 - `2d8b78aa869656ad2a17a6b377e2213aa56b911f` — source expiry and terminal-task check at start.
 - `4b1e23a547d11351be5926456aeeb0eaebe5f63a` — recheck active specialist activation pin at start.
 - `d68e25f126eb8d7923417b2e411b395a08d99311` — start-boundary regression updated for activation verification.
+
+
+### 2026-12-18 — recipient inbox delivery/claim/start chain exact-head CI snapshot
+
+The latest PR #1585 head is `d68e25f126eb8d7923417b2e411b395a08d99311`. Its exact-head push workflows were created but remained queued at the latest check: execution evidence staging, consent-aware learning regressions, authentication/login abuse, dependency manifest audit, durable workflow store, workflow engine safety, Yuki quality gates, and inference payload encryption. The prior run set for `6b07ca565931316166a26198eb01837577f3b267` was cancelled after the new push superseded it; this is not a pass or failure signal for the code. PR #1585 remains open/draft; GitHub's mergeable metadata was true at the latest check, which is not a substitute for CI, review, or parent-branch integration.
+
+The latest recipient-side implementation commits are `d3edb5f0`, `f6b83155`, `3738d082`, `078baefb`, `e1a40f80`, `1f50b557`, `2d8b78aa`, `4b1e23a5`, and `d68e25f1`. No local test runner is available in this session; await exact-head CI and inspect any failure logs before further extension.
