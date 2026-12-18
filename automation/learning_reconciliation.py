@@ -61,25 +61,31 @@ class LearningReconciliationWorker:
             if totals["owners"] >= self._max_owners:
                 raise LearningReconciliationWorkerError("owner_batch_limit_exceeded")
             seen.add(owner_id)
+            authorization_failed = False
             try:
-                if self._owner_authorizer(owner_id) is not True:
+                authorized = self._owner_authorizer(owner_id)
+            except Exception:
+                # Do not retain the provider exception as an implicit context:
+                # it may contain owner identifiers or identity-service details.
+                authorization_failed = True
+            else:
+                if authorized is not True:
                     raise LearningReconciliationWorkerError("owner_not_authorized")
-            except LearningReconciliationWorkerError:
-                raise
-            except Exception as exc:
-                raise LearningReconciliationWorkerError("owner_authorization_failed") from exc
+            if authorization_failed:
+                raise LearningReconciliationWorkerError("owner_authorization_failed")
+
+            reconciliation_failed = False
             try:
                 result = self._task_runtime.reconcile_learning_events(
                     actor_id=owner_id, limit=batch_size,
                 )
-            except Exception as exc:
-                # Owner identifiers must not leak into exception messages or
-                # ordinary supervisor logs. Keep the failure category stable;
-                # the authenticated host can correlate it through protected
-                # maintenance telemetry without exposing the owner identifier.
-                raise LearningReconciliationWorkerError(
-                    "owner_reconciliation_failed"
-                ) from exc
+            except Exception:
+                # Raise after leaving the except block so the underlying
+                # exception is not retained as __context__ or exposed by a
+                # traceback. Correlation belongs in protected host telemetry.
+                reconciliation_failed = True
+            if reconciliation_failed:
+                raise LearningReconciliationWorkerError("owner_reconciliation_failed")
             required = {"scanned", "recorded", "skipped", "last_event_id"}
             if not isinstance(result, dict) or not required.issubset(result):
                 raise LearningReconciliationWorkerError("reconciliation_result_invalid")
