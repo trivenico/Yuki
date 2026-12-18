@@ -264,6 +264,25 @@ class WorkflowRunStore:
                 "CREATE INDEX IF NOT EXISTS idx_handoff_inbox_owner_target "
                 "ON task_handoff_inbox(owner_hash, target_worker, inbox_id)"
             )
+            inbox_columns = {
+                row["name"] for row in db.execute("PRAGMA table_info(task_handoff_inbox)")
+            }
+            for column, declaration in (
+                ("recipient_state", "TEXT NOT NULL DEFAULT 'delivered'"),
+                ("claim_token", "TEXT"),
+                ("claimed_by", "TEXT"),
+                ("claim_expires_at", "TEXT"),
+                ("claim_attempts", "INTEGER NOT NULL DEFAULT 0"),
+            ):
+                if column not in inbox_columns:
+                    db.execute(
+                        "ALTER TABLE task_handoff_inbox ADD COLUMN "
+                        + column + " " + declaration
+                    )
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_handoff_inbox_claim "
+                "ON task_handoff_inbox(owner_hash, recipient_device_id, recipient_state, inbox_id)"
+            )
             # Backfill the uniqueness fence from any accepted events written by
             # an earlier version before this indexed table existed.
             legacy_acceptances = db.execute(
@@ -1160,6 +1179,125 @@ class WorkflowRunStore:
             "activation_id": row["activation_id"], "state": row["state"],
             "expires_at": row["expires_at"],
         }
+
+    def get_handoff_inbox_item(
+        self, *, owner_hash: str, inbox_id: int, recipient_device_id: str,
+    ) -> dict[str, Any] | None:
+        """Read a single inbox item only within its owner and device namespace."""
+        if (
+            not isinstance(owner_hash, str) or len(owner_hash) != 64
+            or any(char not in "0123456789abcdef" for char in owner_hash)
+        ):
+            raise ValueError("owner_hash must be a lowercase SHA-256 digest.")
+        if type(inbox_id) is not int or inbox_id < 1:
+            raise ValueError("inbox_id must be a positive integer.")
+        if (
+            not isinstance(recipient_device_id, str) or not recipient_device_id.strip()
+            or len(recipient_device_id) > 200 or "\x00" in recipient_device_id
+        ):
+            raise ValueError("recipient_device_id must be bounded non-empty text.")
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT * FROM task_handoff_inbox WHERE owner_hash=? AND inbox_id=? "
+                "AND recipient_device_id=?",
+                (owner_hash, inbox_id, recipient_device_id.strip()),
+            ).fetchone()
+        if row is None:
+            return None
+        return {
+            "inbox_id": row["inbox_id"], "dispatch_key": row["dispatch_key"],
+            "task_id": row["task_id"], "handoff_sequence": row["handoff_sequence"],
+            "target_worker": row["target_worker"],
+            "recipient_device_id": row["recipient_device_id"],
+            "data_scope": row["data_scope"],
+            "handoff_payload": json.loads(row["handoff_payload_json"]),
+            "activation_version": row["activation_version"],
+            "activation_digest": row["activation_digest"],
+            "activation_activated_at": row["activation_activated_at"],
+            "activation_id": row["activation_id"],
+            "delivered_at": row["delivered_at"],
+            "recipient_state": row["recipient_state"],
+        }
+
+    def claim_handoff_inbox_item(
+        self, *, owner_hash: str, inbox_id: int, recipient_device_id: str,
+        claimant_id: str, lease_seconds: int = 60,
+    ) -> dict[str, Any] | None:
+        """Lease one delivered inbox item to its bound device worker."""
+        if (
+            not isinstance(owner_hash, str) or len(owner_hash) != 64
+            or any(char not in "0123456789abcdef" for char in owner_hash)
+        ):
+            raise ValueError("owner_hash must be a lowercase SHA-256 digest.")
+        if type(inbox_id) is not int or inbox_id < 1:
+            raise ValueError("inbox_id must be a positive integer.")
+        for value, name in ((recipient_device_id, "recipient_device_id"), (claimant_id, "claimant_id")):
+            if (
+                not isinstance(value, str) or not value.strip()
+                or len(value) > 200 or "\x00" in value
+            ):
+                raise ValueError(f"{name} must be bounded non-empty text.")
+        if type(lease_seconds) is not int or not 5 <= lease_seconds <= 300:
+            raise ValueError("lease_seconds must be an integer from 5 to 300.")
+        now_dt = datetime.now(timezone.utc)
+        now = now_dt.isoformat()
+        expires = (now_dt + timedelta(seconds=lease_seconds)).isoformat()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT * FROM task_handoff_inbox WHERE owner_hash=? AND inbox_id=? "
+                "AND recipient_device_id=?",
+                (owner_hash, inbox_id, recipient_device_id.strip()),
+            ).fetchone()
+            if row is None:
+                return None
+            if row["recipient_state"] not in {"delivered", "claimed"}:
+                return None
+            if (
+                row["recipient_state"] == "claimed"
+                and row["claim_expires_at"] and row["claim_expires_at"] > now
+            ):
+                return None
+            try:
+                payload = json.loads(row["handoff_payload_json"])
+                expiry = datetime.fromisoformat(payload.get("expires_at"))
+                valid_expiry = expiry.tzinfo is not None and expiry.utcoffset() is not None
+            except (TypeError, ValueError, AttributeError):
+                valid_expiry = False
+                expiry = now_dt
+            if not valid_expiry or expiry.astimezone(timezone.utc) <= now_dt:
+                db.execute(
+                    "UPDATE task_handoff_inbox SET recipient_state='cancelled', "
+                    "claim_token=NULL, claimed_by=NULL, claim_expires_at=NULL "
+                    "WHERE inbox_id=? AND owner_hash=?",
+                    (inbox_id, owner_hash),
+                )
+                return None
+            token = secrets.token_urlsafe(32)
+            updated = db.execute(
+                "UPDATE task_handoff_inbox SET recipient_state='claimed', claim_token=?, "
+                "claimed_by=?, claim_expires_at=?, claim_attempts=claim_attempts+1 "
+                "WHERE inbox_id=? AND owner_hash=? AND recipient_device_id=? "
+                "AND recipient_state IN ('delivered','claimed') "
+                "AND (claim_token IS NULL OR claim_expires_at IS NULL OR claim_expires_at<=?)",
+                (token, claimant_id.strip(), expires, inbox_id, owner_hash,
+                 recipient_device_id.strip(), now),
+            )
+            if updated.rowcount != 1:
+                return None
+            return {
+                "inbox_id": row["inbox_id"], "dispatch_key": row["dispatch_key"],
+                "task_id": row["task_id"], "handoff_sequence": row["handoff_sequence"],
+                "target_worker": row["target_worker"],
+                "recipient_device_id": row["recipient_device_id"],
+                "data_scope": row["data_scope"], "handoff_payload": payload,
+                "activation_version": row["activation_version"],
+                "activation_digest": row["activation_digest"],
+                "activation_activated_at": row["activation_activated_at"],
+                "activation_id": row["activation_id"], "claim_token": token,
+                "claimed_by": claimant_id.strip(), "claim_expires_at": expires,
+                "recipient_state": "claimed",
+            }
 
     def deliver_handoff_dispatch(
         self, *, owner_hash: str, dispatch_id: int, claimant_id: str,
