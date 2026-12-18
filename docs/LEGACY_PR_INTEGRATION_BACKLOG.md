@@ -2033,3 +2033,14 @@ This is an expanded metadata and patch inventory of the named open PRs, not a li
 - #1308/#1309 remain an older stacked Linux service lineage; #1326/#1327/#1337/#1342 are a separate older PostgreSQL role/credential/migration lineage. They have not been rebased or ported in this batch.
 - Before selectively porting them, compare exact service lifecycle, runtime import graph, config ownership, DB connection factory, role grants, TLS identity verification and migration executor against current main and active integration branches. Old PR head/base metadata alone is insufficient evidence that code is compatible.
 - The next safe implementation unit is a small typed production-composition boundary or an isolated deployment adapter with tests—not a wholesale merge of the stacked legacy branches.
+
+
+### Handoff expiry enforcement at outbox claim — 2026-12-18
+
+- Added a dedicated normalized `expires_at` column to `task_handoff_outbox`, with a migration that backfills valid timezone-aware expiry values from existing schema-v1 payloads. Malformed or missing legacy expiry remains NULL and fails closed.
+- Atomic reservation claim now checks the source handoff expiry inside the same `BEGIN IMMEDIATE` transaction. Expired, malformed, naive, or missing expiry rows are moved to `cancelled` and have claim metadata cleared; they are never returned to a dispatcher.
+- New reservations persist the validated source expiry. Reservation listings and claim results expose the normalized deadline for trusted orchestrator inspection.
+- Added regression coverage for a reservation that expires after claim release, and updated the terminal-cancellation fixture to include a valid expiry.
+- Commits: `a6c6e91db6def79dbfa47691d9ebb46036f7b008`, `c9ee1482c0cb6fcf9c3279cf50817cea6f424719`, `c43a9e0f6ca3dfa8bbafe4088570a27967f3b067`.
+- This closes only the claim-after-expiry gap. It does not implement recipient delivery, placement verification, activation-pin revalidation, or external side-effect exactly-once semantics.
+- Exact-head push workflows were queued/pending at last lookup; no pass claimed.
