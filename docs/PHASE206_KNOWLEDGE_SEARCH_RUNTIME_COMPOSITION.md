@@ -105,3 +105,16 @@ still passes through the context-required guarded runtime, live-session
 revalidation, workspace/source authorization, current-generation checks and
 secure source verification. The host remains responsible for binding the
 capability callback to its authoritative per-user policy.
+
+## Paired owner-scoped API/runtime factories
+
+`automation.knowledge_search_runtime.build_owner_knowledge_search_runtime(...)` now returns the two callbacks consumed by the authenticated conversation runtime:
+
+- `agent_loop_for_owner(owner_id)`: resolves the trusted owner principal, derives that owner's tool schemas, verifies schema/handler name parity, and constructs the `AgentExecutionLoop` with Knowledge Search registered as context-required.
+- `tools_for_user(user)`: exposes the Knowledge Search schema only when the host capability resolver returns literal `True`.
+
+Wire both returned callbacks into the same `build_conversation_runtime(...)` call. The composition rejects owner/principal mismatches, duplicate Knowledge Search schema ownership, missing or extra handlers, and ambiguous capability results. The per-owner guarded policy also denies `knowledge.search` when that loop's capability decision was false, even if a model invents the tool name instead of receiving its schema.
+
+The capability is evaluated independently when the API builds request schemas and when the owner-specific loop is constructed. If policy changes between those points, the schema/loop may differ, but the dispatch-time policy is authoritative: a denied loop cannot execute Knowledge Search. Host callbacks must be deterministic and read authoritative grants; revocation during an actual search is still enforced by the search handler's live-session and authorization-version rechecks.
+
+This helper does not supply a default model, owner principal resolver, base tool handlers, authorization policy, workspace resolver, database, or filesystem roots. The embedding host must provide all of them and pass the returned callbacks together. Host integration and exact-head CI remain required before production enablement.
