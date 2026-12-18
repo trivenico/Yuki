@@ -96,6 +96,26 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual(data["user"]["role"], "admin")
         self.assertEqual(data["user"]["username"], "admin-user")
 
+    def test_message_endpoints_reject_invalid_request_ids_and_versions(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        path = f"/v1/conversations/{conversation['conversation_id']}/messages"
+        invalid = (
+            {"content": "hello", "request_id": "", "expected_version": 0},
+            {"content": "hello", "request_id": "   ", "expected_version": 0},
+            {"content": "hello", "request_id": "x" * 161, "expected_version": 0},
+            {"content": "hello", "request_id": "bad\\x00id", "expected_version": 0},
+            {"content": "hello", "request_id": "valid-id", "expected_version": -1},
+            {"content": "hello", "request_id": "valid-id", "expected_version": True},
+        )
+        for payload in invalid:
+            with self.subTest(payload=payload):
+                status, data, _ = self.request(
+                    "POST", path, payload, self.issued.token,
+                )
+                self.assertEqual(status, 400)
+                self.assertEqual(data, {"error": "invalid_request"})
+
+
     def test_provider_selection_requires_admin_and_explicit_scope_confirmation(self):
         calls = []
         self.app.provider_catalog = lambda: [
