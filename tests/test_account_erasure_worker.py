@@ -59,6 +59,29 @@ class AccountErasureWorkerTests(unittest.TestCase):
         )
         self.coordinator.run_conversations_stage.assert_not_called()
 
+    def test_failed_stage_at_attempt_budget_is_not_dispatched_again(self):
+        request = self._request({
+            ERASURE_STAGES[0]: "completed", ERASURE_STAGES[1]: "failed",
+        })
+        request["stages"][1]["attempts"] = 3
+        self.ledger.get_request.return_value = request
+
+        result = self.worker.run_once(owner_id="owner-1", request_id="request-1")
+
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["reason_code"], "retry_budget_exhausted")
+        self.assertEqual(result["attempts"], 3)
+        self.assertFalse(result["dispatched"])
+        self.coordinator.run_active_work_fence_stage.assert_not_called()
+
+    def test_rejects_invalid_stage_attempt_count(self):
+        request = self._request({ERASURE_STAGES[0]: "completed"})
+        request["stages"][1]["attempts"] = True
+        self.ledger.get_request.return_value = request
+
+        with self.assertRaisesRegex(RuntimeError, "erasure_stage_attempt_count_invalid"):
+            self.worker.run_once(owner_id="owner-1", request_id="request-1")
+
     def test_never_skips_blocked_stage(self):
         self.ledger.get_request.return_value = self._request({
             ERASURE_STAGES[0]: "completed", ERASURE_STAGES[1]: "blocked",
