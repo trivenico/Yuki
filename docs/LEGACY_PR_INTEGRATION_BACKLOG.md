@@ -2154,3 +2154,22 @@ PR #1585 received three additional recipient-boundary corrections:
 - Recipient inbox claim now explicitly requires both device-placement and worker-identity verifiers. Missing worker identity configuration fails closed before claim; regression added. Commits: `66fa084110999dd20c8b9deb0ed711c5852859d`, `fec64432faf3aa3142c7a846d9772247ad7e71d7`.
 
 The verifier callbacks remain integration seams. Production still requires concrete signed device/workload credentials bound to owner, device, claimant and exact target specialist. Recipient execution, completion/failure receipts, execution lease renewal, crash reconciliation and Windows/OCI integration tests remain open. No completion or exactly-once external side-effect guarantee is claimed.
+
+
+### 2026-12-18 — legacy capability file inventory and launcher recovery decision
+
+A fresh changed-file inventory confirms these are substantive, dependency-linked capabilities rather than duplicate PR titles:
+
+- **#1308 Linux worker service:** `automation/worker_service.py`, `scripts/run_worker.py`, systemd unit example, operations guide and service tests. It loads an explicit deployment-owned factory, requires `ProductionWorkerRuntime` and `ProductionSecurityRuntime`, checks readiness, runs bounded cycles, and closes worker/security resources on shutdown.
+- **#1309 Linux API service:** `api/production_service.py`, production security runtime composition, loopback-only bind default, explicit deployment bootstrap, systemd unit and factory/readiness tests. It depends on #1308's worker-service branch as its PR base in the current stack; preserve this dependency.
+- **#1326 PostgreSQL worker-role separation:** production worker runtime and role-isolation tests; base branch supplies PostgreSQL endpoint identity.
+- **#1327 migration credentials:** migration executor, systemd credential example, operational guide and migration tests; stacked on #1326.
+- **#1337 PostgreSQL service-role isolation:** broad security matrix across authorization audit, conversation storage, delegation, alerting, workload key registry, security ingestion and corresponding role-isolation tests/workflows.
+- **#1342 migration lifecycle:** provider-neutral migration lifecycle contract plus PostgreSQL adapters, task/worker lifecycle and migration tests. It is stacked on the PostgreSQL migration executor role-isolation branch and is not mergeable at this snapshot.
+- **#1389 learning insight engine:** durable experience store, deterministic insight engine, tests and continuous-learning documentation; integrate only through #1595's consent, owner-scope and replay/idempotency boundaries.
+- **#1521 owner-managed skills:** external skill catalog, skill packs, provider health, CLI and catalog tests.
+- **#1523 persistent skill runtime:** approved skill runtime, plugin loader, skill registry/catalog, application runtime and integration tests; stacked on #1521.
+
+**Closed, unmerged launcher PR #1522:** its exact head is `1b1b9c2f66863b2a45e68dbb8641417260766db2`; its `main.py` is a 610-character stdlib-first dispatcher to `yuki_cli.run_cli` or `integrated_terminal.main`. Current default-branch `main.py` is a 30 KB integrated runtime with extensive optional feature imports. The old launcher must not replace current `main.py` until the interactive terminal, CLI, startup, optional dependency and backward-compatibility contracts are reconciled. The architectural direction remains a stdlib-only lazy launcher with business logic in dedicated modules, but recovery must preserve every currently supported command and startup behavior. The old PR is closed and unmerged; it is not currently an open integration target.
+
+No legacy PR in this inventory is considered production-integrated merely because its branch exists or GitHub reports mergeable metadata. Resolve shared-file overlap and dependency bases, run exact-head CI, and retain deployment/credential acceptance gates before merge.
