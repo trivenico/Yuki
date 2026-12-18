@@ -149,6 +149,24 @@ class LearningConsentAPITests(unittest.TestCase):
             self.assertEqual(status, 400)
         self.assertEqual(self.learning.summary(owner_id)["total"], 0)
 
+    def test_structured_feedback_returns_unavailable_on_ledger_failure(self):
+        owner_id = self.auth.resolve_session(self.alice.token).user_id
+        self.learning.set_consent(
+            owner_id, local_learning=True, model_training=False, confirm=True,
+        )
+
+        def unavailable(*_args, **_kwargs):
+            raise RuntimeError("private storage failure detail")
+
+        self.learning.record_user_feedback = unavailable
+        status, body = self.request(
+            "POST", "/v1/learning/feedback", self.alice.token,
+            {"task_type": "writing", "outcome": "success", "rating": 5,
+             "source_event_id": "ui-feedback:task-8:rating:v1"},
+        )
+        self.assertEqual((status, body), (503, {"error": "learning_unavailable"}))
+        self.assertNotIn("private storage failure detail", json.dumps(body))
+
     def test_structured_feedback_rejects_unbounded_text_and_invalid_rating(self):
         owner_id = self.auth.resolve_session(self.alice.token).user_id
         self.learning.set_consent(
