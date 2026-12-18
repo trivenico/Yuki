@@ -1448,3 +1448,12 @@ This review does not change production readiness. Yuki remains not production-re
 - Added a regression test that attempts a direct store-level acceptance with an attacker-controlled target and verifies the transaction leaves both task version and acceptance fence unchanged.
 - Commits: `ad77ff9a5c4dc95e84a3bc616c67a978deb3ee5c` (store invariant), `8ac667cf3e3ede89c0eede94baf6af5683a01c81` (regression test).
 - This closes a journal-level payload substitution gap; it does not resolve activation-registry revocation races, placement authority, or crash recovery between acceptance and dispatch. No local tests were run; exact-head CI is required.
+
+
+### Implementation follow-up — mandatory durable handoff acceptance fence (2026-12-18)
+
+- Hardened `WorkflowRunStore.append_task_event` so `task.handoff.accepted` cannot be appended unless the caller supplies the positive `unique_handoff_sequence` and therefore uses the transactionally enforced one-time acceptance table.
+- This closes a direct-store API bypass where an accepted event could previously be appended without creating the durable uniqueness fence.
+- Added regression coverage asserting the unfenced append is rejected and leaves task version and acceptance table unchanged.
+- Commits: `9c5201e3adb2b589bfe60b5fb9ecee4c21f1b043` (mandatory fence), `ed0f1fc0899d155778fc7754e72b202b6a960c0e` (test).
+- This is journal integrity only. It does not resolve device placement, specialist revocation races, or accepted-but-not-dispatched crash recovery. No local tests were run; exact-head CI remains required.
