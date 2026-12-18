@@ -275,17 +275,18 @@ class SpecialistTaskWorker:
         )
         heartbeat.start()
 
-        def stop_and_get_version() -> int:
+        def stop_heartbeat_thread() -> None:
             stop_heartbeat.set()
             heartbeat.join()
-            with heartbeat_lock:
-                return lease_version
 
         try:
             if len(claimed.definition) != 1 or claimed.definition[0].get("action") != "emit":
                 raise ValueError("unsupported specialist task definition.")
             argument = claimed.definition[0].get("argument", "")
             output = handler(argument)
+            # Stop renewal before the final read so a concurrent cancellation
+            # cannot land between the state check and the completion CAS.
+            stop_heartbeat_thread()
             current = self.runtime.store.get(claimed.run_id)
             if current is None:
                 raise RuntimeError("claimed task disappeared.")
@@ -293,7 +294,6 @@ class SpecialistTaskWorker:
                 return self.runtime._record(current)
             if current.state != "running" or current.lease_owner != self.worker_id:
                 raise RuntimeError("task is no longer owned by this worker.")
-            expected_version = stop_and_get_version()
             if heartbeat_lost.is_set():
                 raise RuntimeError("specialist task lease renewal was lost.")
             if not isinstance(output, str) or not output.strip():
@@ -302,11 +302,11 @@ class SpecialistTaskWorker:
             envelope = SpecialistResult(specialist=agent_id, output=output).to_payload()
             return self.runtime.complete(
                 actor_id=self.service_actor_id, task_id=claimed.run_id,
-                expected_version=expected_version, worker_id=self.worker_id,
+                expected_version=current.version, worker_id=self.worker_id,
                 result=envelope,
             )
         except Exception:
-            stop_and_get_version()
+            stop_heartbeat_thread()
             # Redact provider/handler details; never persist secrets or prompt contents
             # from exception messages into task error state.
             current = self.runtime.store.get(claimed.run_id)
