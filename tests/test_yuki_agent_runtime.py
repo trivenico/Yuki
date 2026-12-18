@@ -1,7 +1,10 @@
+import os
+import stat
 import tempfile
 import unittest
 from pathlib import Path
 
+from core.sqlite_file_security import SQLitePathSecurityError
 from yuki_agent_runtime import TaskStore
 
 
@@ -103,6 +106,30 @@ class TaskStoreTests(unittest.TestCase):
         reopened = TaskStore(Path(self.temp.name) / "tasks.sqlite3")
         self.assertEqual(reopened.get(task["id"])["payload"], {"x": 1})
         self.assertEqual(len(reopened.list_tasks(status="queued")), 1)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX permission semantics only")
+    def test_task_database_is_owner_only(self):
+        self.assertEqual(stat.S_IMODE(Path(self.store.database).stat().st_mode), 0o600)
+
+    @unittest.skipUnless(hasattr(os, "O_NOFOLLOW"), "O_NOFOLLOW is unavailable")
+    def test_task_store_rejects_database_symlink(self):
+        target = Path(self.temp.name) / "target.sqlite3"
+        target.write_bytes(b"do not modify")
+        alias = Path(self.temp.name) / "alias.sqlite3"
+        alias.symlink_to(target)
+        with self.assertRaises(SQLitePathSecurityError):
+            TaskStore(alias)
+        self.assertEqual(target.read_bytes(), b"do not modify")
+
+    @unittest.skipUnless(os.name == "posix", "POSIX hard-link semantics only")
+    def test_task_store_rejects_database_hard_link(self):
+        target = Path(self.temp.name) / "target.sqlite3"
+        target.write_bytes(b"do not modify")
+        alias = Path(self.temp.name) / "alias.sqlite3"
+        os.link(target, alias)
+        with self.assertRaises(SQLitePathSecurityError):
+            TaskStore(alias)
+        self.assertEqual(target.read_bytes(), b"do not modify")
 
 
 if __name__ == "__main__":
