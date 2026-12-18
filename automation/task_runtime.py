@@ -930,7 +930,7 @@ class TaskRuntime:
 
     def acknowledge_handoff_start(
         self, *, actor_id: str, inbox_id: int, recipient_device_id: str,
-        claimant_id: str, claim_token: str,
+        claimant_id: str, claim_token: str, activation_registry: Any,
     ) -> bool:
         """Record that the authenticated recipient accepted responsibility to start."""
         actor = self._actor(actor_id)
@@ -938,6 +938,9 @@ class TaskRuntime:
             raise PermissionError("specialist inbox start is not authorized.")
         if self.handoff_delivery_verifier is None:
             raise WorkflowTransitionError("recipient device identity and placement are not configured.")
+        from automation.agent_activation import AgentActivationRegistry
+        if not isinstance(activation_registry, AgentActivationRegistry):
+            raise TypeError("activation_registry must be an AgentActivationRegistry.")
         owner_hash = self.store.owner_digest(actor)
         item = self.store.get_handoff_inbox_item(
             owner_hash=owner_hash, inbox_id=inbox_id,
@@ -953,6 +956,12 @@ class TaskRuntime:
             raise WorkflowTransitionError("recipient device verification failed.") from None
         if placement_allowed is not True:
             raise WorkflowTransitionError("recipient device is not authorized for this data scope.")
+        if not activation_registry.is_active_pin(
+            agent_id=item["target_worker"], version=item["activation_version"],
+            digest=item["activation_digest"], activated_at=item["activation_activated_at"],
+            activation_id=item["activation_id"],
+        ):
+            raise WorkflowTransitionError("recipient specialist activation changed; start denied.")
         return self.store.acknowledge_handoff_inbox_start(
             owner_hash=owner_hash, inbox_id=inbox_id,
             recipient_device_id=recipient_device_id,
