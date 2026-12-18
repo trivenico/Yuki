@@ -6,6 +6,7 @@ register, install, import, execute, or activate any skill artifact.
 from __future__ import annotations
 
 import hashlib
+import json
 from typing import Any
 
 from core.skill_improvement_proposals import SkillImprovementProposalStore
@@ -74,10 +75,27 @@ class SkillProposalPromotionGate:
             raise SkillProposalPromotionError("proposed_artifact_digest_mismatch")
         if verified_evidence != proposal["evidence"]:
             raise SkillProposalPromotionError("proposal_evidence_digest_mismatch")
-        verification_payload = (
-            proposal_id + "\n" + proposal["proposed_artifact_sha256"] + "\n"
-            + proposal["base_manifest_sha256"] + "\n"
-            + "\n".join(item["sha256"] for item in verified_evidence)
+        # Bind the receipt to the complete reviewed context, not only the byte
+        # digests. This prevents identical artifacts reviewed for different
+        # owners, skills, versions, or reviewers from sharing a receipt hash.
+        verification_payload = json.dumps(
+            {
+                "owner_id": owner_id,
+                "proposal_id": proposal_id,
+                "author_id": proposal["author_id"],
+                "reviewer_id": proposal["reviewer_id"],
+                "skill_name": proposal["skill_name"],
+                "version": proposal["version"],
+                "artifact_sha256": artifact_digest,
+                "base_manifest_sha256": current_base_manifest_sha256,
+                "evidence": [
+                    {"kind": item["kind"], "sha256": item["sha256"]}
+                    for item in verified_evidence
+                ],
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
         ).encode("utf-8")
         return {
             "proposal_id": proposal_id,
