@@ -888,6 +888,46 @@ class TaskRuntime:
             recipient_device_id=recipient_device_id,
         )
 
+    def claim_handoff_inbox(
+        self, *, actor_id: str, inbox_id: int, recipient_device_id: str,
+        claimant_id: str, activation_registry: Any, lease_seconds: int = 60,
+    ) -> dict[str, Any] | None:
+        """Let an authenticated, correctly placed device claim its specialist inbox item."""
+        from automation.agent_activation import AgentActivationRegistry
+        actor = self._actor(actor_id)
+        if not self._allowed(actor, "task:handoff:receive", str(inbox_id)):
+            raise PermissionError("specialist inbox receive is not authorized.")
+        if self.handoff_delivery_verifier is None:
+            raise WorkflowTransitionError("recipient device identity and placement are not configured.")
+        if not isinstance(activation_registry, AgentActivationRegistry):
+            raise TypeError("activation_registry must be an AgentActivationRegistry.")
+        owner_hash = self.store.owner_digest(actor)
+        item = self.store.get_handoff_inbox_item(
+            owner_hash=owner_hash, inbox_id=inbox_id,
+            recipient_device_id=recipient_device_id,
+        )
+        if item is None:
+            return None
+        try:
+            placement_allowed = self.handoff_delivery_verifier(
+                actor, item, recipient_device_id,
+            )
+        except Exception:
+            raise WorkflowTransitionError("recipient device verification failed.") from None
+        if placement_allowed is not True:
+            raise WorkflowTransitionError("recipient device is not authorized for this data scope.")
+        if not activation_registry.is_active_pin(
+            agent_id=item["target_worker"], version=item["activation_version"],
+            digest=item["activation_digest"], activated_at=item["activation_activated_at"],
+            activation_id=item["activation_id"],
+        ):
+            raise WorkflowTransitionError("recipient specialist activation changed; inbox claim denied.")
+        return self.store.claim_handoff_inbox_item(
+            owner_hash=owner_hash, inbox_id=inbox_id,
+            recipient_device_id=recipient_device_id, claimant_id=claimant_id,
+            lease_seconds=lease_seconds,
+        )
+
     def claim_handoff_dispatches(
         self, *, actor_id: str, claimant_id: str, limit: int = 10,
         lease_seconds: int = 60,
