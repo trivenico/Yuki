@@ -83,7 +83,7 @@ class AccountErasureSupervisorTests(unittest.TestCase):
 
     def test_reports_blocked_and_waiting_without_retrying_or_stealing(self):
         self.requests[:] = [
-            {"request_id": "blocked", "status": "failed"},
+            {"request_id": "blocked", "status": "partially_blocked"},
             {"request_id": "running", "status": "in_progress"},
         ]
         worker_coordinator = FakeCoordinator(self.ledger)
