@@ -1814,3 +1814,20 @@ Metadata refresh of selected foundational PRs (not a code-level audit of every f
   - API regressions cover empty/whitespace IDs, overlong IDs, embedded NUL, negative versions and boolean values.
 - Commits: `13d215699609f0094234c1f2f256c0ea445c3079`, `fdc48a42c08a2b0ec8543a0dbf165f309b756835`, `8ad35b7c1cad055344cde26d0637276035f4a12f`, `c98d712a35272ce65a5196efcb2d63bea6eb19e1`.
 - Latest #1590 head: `c98d712a35272ce65a5196efcb2d63bea6eb19e1`. CI workflow discovery had not yet surfaced runs for this head at the time of recording; do not infer success.
+
+
+## 2026-12-18 — parallel Knowledge, storage-health and learning regressions
+
+- PR #1590 (integration/knowledge-workspace-resolution-clean):
+  - fd6b7ca69ba05b9edb632b9b5d3afb7316a66d37, d6a4a346c298b2b7065a499f2ee92074ff3f26e6, and eb44f0b00023ed48b6ed62553040efcf244b4122 bind Knowledge citation footnotes to only search results whose excerpts are actually released under the adapter's 2,200-character output budget. A regression covers a fifth result omitted from both excerpts and citations.
+  - 3c27300f2e44d92dc2ef5e7d3959bc363a76abd6 adds a session authorization-version-change-during-retrieval regression; the output must be withheld.
+  - bee1112a7d19bd5d42e4730ad3355a471821dac0 and 63ee9afec3ee30902e109c926773b12fd07e65ae ensure denial-audit backend failures do not replace the generic fail-closed Knowledge authorization error; regression added.
+  - Latest observed head: 63ee9afec3ee30902e109c926773b12fd07e65ae. Seven workflow runs were discovered for this exact head; all were queued at the poll. PR remains draft/non-mergeable.
+- PR #1599 (privacy/owner-memory-erasure-clean):
+  - feb5d58e832ec3b62fbe4426d84fe811a478d661 makes the periodic storage-health supervisor stop and withdraw registered routes if its own monitor/controller unexpectedly fails, rather than allowing stale healthy route registrations to remain available.
+  - 6c0f7b22d2768b03f08b3a98eefbfc5ec16a13df adds a regression proving the route becomes unavailable after that monitor failure.
+  - Latest observed head: 6c0f7b22d2768b03f08b3a98eefbfc5ec16a13df. Seven workflow runs were queued/pending at the poll. PR remains draft/non-mergeable.
+- PR #1595 (learning/preference-feedback-clean):
+  - 47f6d3c0c9297af8479ad02631be92c20371fe96 adds regression coverage that replaying the same consented user-feedback event is idempotent, while reusing its event ID with a conflicting rating is rejected without adding a second record.
+  - Latest observed head: 47f6d3c0c9297af8479ad02631be92c20371fe96. No workflow run for this exact commit was returned by the GitHub run query at the time of the poll; do not infer CI status from the previous head.
+- No local tests were executed. These are targeted safety/regression improvements, not proof of complete Knowledge production composition, remote erasure, storage backend availability or production readiness.
