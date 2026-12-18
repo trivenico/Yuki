@@ -270,11 +270,16 @@ class AgentExecutionLoop:
                 for call in parsed
             ]
             next_history = [*tool_call_history, *signatures]
-            repeated_signature = next(
-                (signature for signature in signatures
-                 if tool_call_counts.get(signature, 0) >= self.max_identical_tool_call_repeats),
-                None,
-            )
+            pending_counts: dict[str, int] = {}
+            repeated_signature = None
+            for signature in signatures:
+                pending_counts[signature] = pending_counts.get(signature, 0) + 1
+                if (
+                    tool_call_counts.get(signature, 0) + pending_counts[signature]
+                    > self.max_identical_tool_call_repeats
+                ):
+                    repeated_signature = signature
+                    break
             oscillating = (
                 len(next_history) >= 4
                 and next_history[-4] == next_history[-2]
