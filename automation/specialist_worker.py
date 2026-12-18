@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 from concurrent.futures import ThreadPoolExecutor
-from threading import BoundedSemaphore, Lock
+from threading import BoundedSemaphore, Event, Lock, Thread
 from typing import Callable, Mapping
 from uuid import uuid4
 
@@ -155,6 +155,8 @@ class SpecialistTaskWorker:
         worker_id: str,
         service_actor_id: str,
         handlers: Mapping[str, Callable[[str], str]],
+        lease_seconds: int = 60,
+        lease_renew_interval: float = 20.0,
     ):
         if not isinstance(runtime, TaskRuntime):
             raise TypeError("runtime must be a TaskRuntime.")
@@ -174,7 +176,15 @@ class SpecialistTaskWorker:
         self.runtime = runtime
         self.worker_id = worker_id.strip()
         self.service_actor_id = service_actor_id.strip()
+        if type(lease_seconds) is not int or not 2 <= lease_seconds <= 3600:
+            raise ValueError("lease_seconds must be an integer from 2 to 3600.")
+        if (isinstance(lease_renew_interval, bool)
+                or not isinstance(lease_renew_interval, (int, float))
+                or not 0 < lease_renew_interval < lease_seconds / 2):
+            raise ValueError("lease_renew_interval must be positive and less than half the lease.")
         self.handlers = validated
+        self.lease_seconds = lease_seconds
+        self.lease_renew_interval = float(lease_renew_interval)
 
     def run_concurrently(
         self, *, max_workers: int = 4, max_tasks: int = 20,
@@ -203,6 +213,8 @@ class SpecialistTaskWorker:
             worker = SpecialistTaskWorker(
                 self.runtime, worker_id=worker_id,
                 service_actor_id=self.service_actor_id, handlers=self.handlers,
+                lease_seconds=self.lease_seconds,
+                lease_renew_interval=self.lease_renew_interval,
             )
             while permits.acquire(blocking=False):
                 result = worker.run_once()
@@ -220,7 +232,9 @@ class SpecialistTaskWorker:
 
     def run_once(self) -> TaskRecord | None:
         """Claim and execute at most one task; returns None if no approved task is ready."""
-        claimed = self.runtime.store.claim_next(worker_id=self.worker_id)
+        claimed = self.runtime.store.claim_next(
+            worker_id=self.worker_id, lease_seconds=self.lease_seconds,
+        )
         if claimed is None:
             return None
 
@@ -233,14 +247,45 @@ class SpecialistTaskWorker:
                 error_code="unknown_specialist",
             )
 
+        stop_heartbeat = Event()
+        heartbeat_lock = Lock()
+        lease_version = claimed.version
+        heartbeat_lost = Event()
+
+        def renew_while_running() -> None:
+            nonlocal lease_version
+            while not stop_heartbeat.wait(self.lease_renew_interval):
+                with heartbeat_lock:
+                    if stop_heartbeat.is_set():
+                        return
+                    try:
+                        renewed = self.runtime.renew_lease(
+                            actor_id=self.service_actor_id, task_id=claimed.run_id,
+                            worker_id=self.worker_id, expected_version=lease_version,
+                            lease_seconds=self.lease_seconds,
+                        )
+                    except Exception:
+                        # Never complete work after losing the authoritative lease.
+                        heartbeat_lost.set()
+                        return
+                    lease_version = renewed.version
+
+        heartbeat = Thread(
+            target=renew_while_running, name="yuki-task-lease-renewal", daemon=True,
+        )
+        heartbeat.start()
+
+        def stop_and_get_version() -> int:
+            stop_heartbeat.set()
+            heartbeat.join()
+            with heartbeat_lock:
+                return lease_version
+
         try:
             if len(claimed.definition) != 1 or claimed.definition[0].get("action") != "emit":
                 raise ValueError("unsupported specialist task definition.")
             argument = claimed.definition[0].get("argument", "")
             output = handler(argument)
-            # A running handler may not be interruptible (for example, an in-flight
-            # provider request). If an operator cancels while it runs, do not try to
-            # complete the now-terminal task or turn cancellation into a pool error.
             current = self.runtime.store.get(claimed.run_id)
             if current is None:
                 raise RuntimeError("claimed task disappeared.")
@@ -248,16 +293,20 @@ class SpecialistTaskWorker:
                 return self.runtime._record(current)
             if current.state != "running" or current.lease_owner != self.worker_id:
                 raise RuntimeError("task is no longer owned by this worker.")
+            expected_version = stop_and_get_version()
+            if heartbeat_lost.is_set():
+                raise RuntimeError("specialist task lease renewal was lost.")
             if not isinstance(output, str) or not output.strip():
                 raise ValueError("specialist returned an empty result.")
             output = output[:_MAX_OUTPUT_CHARS]
             envelope = SpecialistResult(specialist=agent_id, output=output).to_payload()
             return self.runtime.complete(
                 actor_id=self.service_actor_id, task_id=claimed.run_id,
-                expected_version=claimed.version, worker_id=self.worker_id,
+                expected_version=expected_version, worker_id=self.worker_id,
                 result=envelope,
             )
         except Exception:
+            stop_and_get_version()
             # Redact provider/handler details; never persist secrets or prompt contents
             # from exception messages into task error state.
             current = self.runtime.store.get(claimed.run_id)
