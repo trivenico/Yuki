@@ -909,8 +909,8 @@ class TaskRuntime:
         actor = self._actor(actor_id)
         if not self._allowed(actor, "task:handoff:receive", str(inbox_id)):
             raise PermissionError("specialist inbox receive is not authorized.")
-        if self.handoff_delivery_verifier is None:
-            raise WorkflowTransitionError("recipient device identity and placement are not configured.")
+        if self.handoff_delivery_verifier is None or self.handoff_recipient_verifier is None:
+            raise WorkflowTransitionError("recipient device placement and worker identity are not configured.")
         if not isinstance(activation_registry, AgentActivationRegistry):
             raise TypeError("activation_registry must be an AgentActivationRegistry.")
         owner_hash = self.store.owner_digest(actor)
