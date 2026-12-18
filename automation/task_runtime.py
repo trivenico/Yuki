@@ -629,12 +629,22 @@ class TaskRuntime:
         binding = activation_registry.resolve(agent_id=target)
         if binding is None:
             raise WorkflowTransitionError("handoff target is not currently approved and active.")
+        activation_pin = activation_registry.get_active(agent_id=target)
+        if not isinstance(activation_pin, dict) or not activation_pin.get("activation_id"):
+            raise WorkflowTransitionError("handoff target activation generation is unavailable.")
         _, delegation_fence = self._verify_worker_credential(
             run, worker_id, workload_credential, "task:handoff:accept"
         )
         self.store.append_task_event(
             task_id, kind="task.handoff.accepted", actor_id=actor,
-            payload={"handoff_sequence": handoff_sequence, "target_worker": target},
+            payload={
+                "handoff_sequence": handoff_sequence,
+                "target_worker": target,
+                "activation_version": activation_pin["version"],
+                "activation_digest": activation_pin["digest"],
+                "activation_activated_at": activation_pin["activated_at"],
+                "activation_id": activation_pin["activation_id"],
+            },
             expected_version=expected_version, expected_lease_owner=worker_id,
             expected_lease_generation=expected_lease_generation,
             delegation_fence=delegation_fence,
