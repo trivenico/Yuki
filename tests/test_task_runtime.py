@@ -15,7 +15,7 @@ class TaskRuntimeTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.store = WorkflowRunStore(str(Path(self.tmp.name) / "tasks.sqlite3"))
         self.grants = {"task:create", "task:read", "task:progress", "task:artifact",
-                       "task:complete", "task:fail", "task:cancel", "task:retry", "task:list", "task:approve", "task:handoff", "task:lease:renew"}
+                       "task:complete", "task:fail", "task:cancel", "task:retry", "task:list", "task:approve", "task:handoff", "task:handoff:accept", "task:lease:renew"}
         self.runtime = TaskRuntime(
             self.store,
             authorize=lambda actor, action, task: (actor == "alice" and action in self.grants) or (actor == "supervisor" and action == "task:recover"),
@@ -151,6 +151,87 @@ class TaskRuntimeTests(unittest.TestCase):
         self.assertEqual(event.payload["target_worker"], "research-specialist")
         self.assertEqual(event.payload["data_scope"], "local_only")
         self.assertEqual(event.payload["context_refs"], ["conversation:42", "artifact:sha256:abc"])
+
+    def test_handoff_acceptance_requires_active_manifest_and_is_one_time(self):
+        from automation.agent_activation import AgentActivationRegistry, TrustedHandlerBinding
+        from automation.agent_catalog import AgentManifestStore
+        root = Path(self.tmp.name)
+        catalog = AgentManifestStore(str(root / "agent-catalog.sqlite3"))
+        now = __import__("datetime").datetime(2026, 12, 18, tzinfo=__import__("datetime").timezone.utc)
+        manifest = {
+            "agent_id": "research-specialist", "name": "Research", "version": "1.0.0",
+            "capabilities": ["research"], "action": "emit", "permissions": [],
+        }
+        submitted = catalog.submit(owner_id="alice", manifest=manifest, now=now)
+        approved = catalog.review(
+            reviewer_id="reviewer", agent_id="research-specialist", version="1.0.0",
+            expected_digest=submitted["digest"], approve=True, now=now,
+        )
+        registry = AgentActivationRegistry(
+            str(root / "agent-activation.sqlite3"), catalog,
+            {"research-specialist": TrustedHandlerBinding(
+                lambda request: "ok", frozenset({"research"}), frozenset(),
+            )},
+        )
+        registry.activate(
+            actor_id="reviewer", agent_id="research-specialist", version="1.0.0",
+            expected_digest=approved["digest"], now=now,
+        )
+        task = self.create("handoff-accept-once")
+        claimed = self.store.claim_next(worker_id="worker-a")
+        handoff = TaskHandoff(
+            "research-specialist", "Research the approved topic.", "local_only",
+            expires_at="2099-01-01T00:00:00+00:00",
+        )
+        self.runtime.record_handoff(
+            actor_id="alice", task_id=task.task_id, expected_version=claimed.version,
+            expected_lease_generation=claimed.lease_generation,
+            worker_id="worker-a", handoff=handoff,
+        )
+        events = self.runtime.events(actor_id="alice", task_id=task.task_id)
+        handoff_event = next(event for event in events if event.kind == "task.handoff")
+        accepted, binding = self.runtime.accept_handoff(
+            actor_id="alice", task_id=task.task_id, handoff_sequence=handoff_event.sequence,
+            expected_version=self.store.get(task.task_id).version,
+            expected_lease_generation=claimed.lease_generation, worker_id="worker-a",
+            activation_registry=registry,
+        )
+        self.assertEqual(binding.handler("query"), "ok")
+        self.assertEqual(accepted.version, self.store.get(task.task_id).version)
+        with self.assertRaises(WorkflowConflict):
+            self.runtime.accept_handoff(
+                actor_id="alice", task_id=task.task_id, handoff_sequence=handoff_event.sequence,
+                expected_version=self.store.get(task.task_id).version,
+                expected_lease_generation=claimed.lease_generation, worker_id="worker-a",
+                activation_registry=registry,
+            )
+
+    def test_handoff_acceptance_rejects_unapproved_or_inactive_target(self):
+        from automation.agent_activation import AgentActivationRegistry
+        from automation.agent_catalog import AgentManifestStore
+        root = Path(self.tmp.name)
+        catalog = AgentManifestStore(str(root / "empty-agent-catalog.sqlite3"))
+        registry = AgentActivationRegistry(str(root / "empty-agent-activation.sqlite3"), catalog, {})
+        task = self.create("handoff-unapproved")
+        claimed = self.store.claim_next(worker_id="worker-a")
+        handoff = TaskHandoff(
+            "missing-specialist", "Do not run without approval.", "local_only",
+            expires_at="2099-01-01T00:00:00+00:00",
+        )
+        self.runtime.record_handoff(
+            actor_id="alice", task_id=task.task_id, expected_version=claimed.version,
+            expected_lease_generation=claimed.lease_generation,
+            worker_id="worker-a", handoff=handoff,
+        )
+        handoff_event = next(event for event in self.runtime.events(actor_id="alice", task_id=task.task_id)
+                             if event.kind == "task.handoff")
+        with self.assertRaises(WorkflowTransitionError):
+            self.runtime.accept_handoff(
+                actor_id="alice", task_id=task.task_id, handoff_sequence=handoff_event.sequence,
+                expected_version=self.store.get(task.task_id).version,
+                expected_lease_generation=claimed.lease_generation, worker_id="worker-a",
+                activation_registry=registry,
+            )
 
     def test_handoff_rejects_invalid_scope_expiry_and_unversioned_payload(self):
         invalid = (
