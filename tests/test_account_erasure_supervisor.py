@@ -189,6 +189,42 @@ class AccountErasureSupervisorTests(unittest.TestCase):
         self.assertTrue(raised.exception.__suppress_context__)
 
 
+
+    def test_malformed_later_request_prevents_any_stage_dispatch(self):
+        self.requests[:] = [
+            {"request_id": "valid-first", "status": "pending"},
+            {"request_id": "", "status": "pending"},
+        ]
+        with self.assertRaisesRegex(
+            RuntimeError, "erasure_request_summary_invalid"
+        ):
+            self.supervisor.run_cycle()
+        self.factory.assert_not_called()
+        self.coordinator.run_session_revocation_stage.assert_not_called()
+
+    def test_duplicate_request_ids_prevent_any_stage_dispatch(self):
+        self.requests[:] = [
+            {"request_id": "same-request", "status": "pending"},
+            {"request_id": "same-request", "status": "accepted"},
+        ]
+        with self.assertRaisesRegex(
+            RuntimeError, "erasure_request_batch_duplicate_request"
+        ):
+            self.supervisor.run_cycle()
+        self.factory.assert_not_called()
+        self.coordinator.run_session_revocation_stage.assert_not_called()
+
+    def test_unknown_later_status_prevents_any_stage_dispatch(self):
+        self.requests[:] = [
+            {"request_id": "valid-first", "status": "pending"},
+            {"request_id": "bad-status", "status": "unknown"},
+        ]
+        with self.assertRaisesRegex(RuntimeError, "erasure_request_status_invalid"):
+            self.supervisor.run_cycle()
+        self.factory.assert_not_called()
+        self.coordinator.run_session_revocation_stage.assert_not_called()
+
+
     def test_close_prevents_future_cycles(self):
         self.supervisor.close()
         with self.assertRaisesRegex(RuntimeError, "account_erasure_supervisor_closed"):
