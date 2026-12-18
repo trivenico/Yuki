@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -84,7 +85,6 @@ class SkillProposalPromotionGateTests(unittest.TestCase):
             "base_manifest_sha256": self.base,
             "evidence": [{"kind": "test", "sha256": self.evidence_digest}],
         }
-        import json
         expected_digest = hashlib.sha256(
             json.dumps(
                 expected_receipt, sort_keys=True, separators=(",", ":"), ensure_ascii=False
