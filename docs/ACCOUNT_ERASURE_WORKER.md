@@ -10,6 +10,7 @@
 - Stops at a blocked stage and returns its reason code; it never skips ahead.
 - Stops at an ordinary running stage and reports `awaiting_worker_recovery`; after a first reclaim it reports `awaiting_reclaimed_worker_fence` and `original_worker_fenced=true`, because the replacement worker must also be fenced before the stage is released for retry. It never treats lease expiry as proof that a process stopped and never steals a lease.
 - Dispatches exactly one explicit coordinator method. That method's `claim_stage` call remains the authoritative transactional ordering and lease check.
+- Public owner-scoped request/status projections intentionally omit worker IDs, lease tokens, and lease expiry timestamps. Trusted supervisor integrations must use the narrowly scoped ledger recovery operations; they must not expose lease credentials through status APIs or logs.
 - Rejects unknown stage states, malformed stage inventories, missing adapters and malformed adapter results.
 - Reports overall completion only when every required stage is marked completed in the ledger.
 
