@@ -1572,13 +1572,25 @@ class WorkflowRunStore:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             rows = db.execute(
-                "SELECT dispatch_id, expires_at FROM task_handoff_outbox "
+                "SELECT dispatch_id, task_id, expires_at FROM task_handoff_outbox "
                 "WHERE owner_hash=? AND state='reserved' "
                 "AND (claim_token IS NULL OR claim_expires_at IS NULL OR claim_expires_at<=?) "
                 "ORDER BY dispatch_id LIMIT ?",
                 (owner_hash, now, limit),
             ).fetchall()
             for row in rows:
+                source_task = db.execute(
+                    "SELECT state FROM workflow_runs WHERE run_id=? AND owner_hash=?",
+                    (row["task_id"], owner_hash),
+                ).fetchone()
+                if source_task is None or source_task["state"] in _TERMINAL:
+                    db.execute(
+                        "UPDATE task_handoff_outbox SET state='cancelled', claim_token=NULL, "
+                        "claimed_by=NULL, claim_expires_at=NULL, updated_at=? "
+                        "WHERE dispatch_id=? AND owner_hash=? AND state='reserved'",
+                        (now, row["dispatch_id"], owner_hash),
+                    )
+                    continue
                 try:
                     handoff_expiry = datetime.fromisoformat(row["expires_at"])
                     valid_expiry = (
