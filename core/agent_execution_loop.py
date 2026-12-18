@@ -25,6 +25,7 @@ class AgentExecutionResult:
     model_turns: int
     tool_calls: int
     elapsed_seconds: float
+    citations: tuple[dict[str, Any], ...] = ()
 
 
 class AgentExecutionLoop:
