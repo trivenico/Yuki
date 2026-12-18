@@ -234,6 +234,20 @@ class AgentExecutionLoop:
             except Exception as exc:
                 self._event("agent.model_failed", error_type=type(exc).__name__)
                 raise AgentExecutionError("model adapter request failed.") from exc
+
+            # Model adapters may overrun their deadline while blocked in a
+            # non-streaming request, or while completing the final stream
+            # event. Recheck before accepting either a final answer or tool
+            # proposals so the wall-clock budget applies to the whole turn.
+            post_model_stop = self._stop_reason(started, cancel_check)
+            if post_model_stop:
+                self._event("agent.stopped", reason=post_model_stop,
+                            model_turns=turns, tool_calls=calls_total)
+                return AgentExecutionResult(
+                    post_model_stop, "", turns, calls_total,
+                    max(0.0, self.clock() - started),
+                )
+
             turns += 1
             if not isinstance(response, Mapping) or set(response) - {"text", "tool_calls", "finish_reason"}:
                 raise AgentExecutionError("model response must contain only text, tool_calls, and optional finish_reason.")
