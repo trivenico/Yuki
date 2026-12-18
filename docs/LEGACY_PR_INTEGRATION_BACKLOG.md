@@ -1913,3 +1913,11 @@ PR #1590 added an opt-in KnowledgeSearchToolHandler production path that accepts
 Commits on #1590: 0515fdf, b50789d, ccf23fa, 5e01b48, b1a24c1.
 
 **Still not production-enabled:** strict API composition rejects generic optional tool injection. The host must bind this exact adapter inside the owner-scoped authorized agent loop, using the same ProductionSecurityContext/gateway and trusted workspace/repository resolvers. The ordinary API session authorization-version recheck remains separate from central policy authorization. Do not relax strict composition or mark Knowledge search enabled until a typed host-owned composition and end-to-end authenticated API tests prove identity, policy revision, workspace ownership, revocation, citations, restart/history, and audit behavior. Exact-head CI has not yet reported a run for the newest #1590 commit; no test pass is claimed.
+
+### Specialist handoff durable outbox reservation — 2026-12-18
+
+PR #1585 now creates a durable owner-scoped handoff outbox reservation in the same SQLite transaction that records `task.handoff.accepted` and the one-time acceptance fence. The reservation binds the exact source handoff sequence, deterministic dispatch key, target worker, data scope, bounded source payload (objective/context refs/constraints/expiry), and specialist activation generation. A read-only store query returns only `reserved` records for the supplied owner hash. The new test checks reservation contents, activation pin, stable key, reserved state, and invalid owner-hash rejection.
+
+Commits on #1585: `cdd1fd2` (schema/atomic reservation/query), `08fcbc3` (regression coverage).
+
+**This is not yet a dispatch worker or delivery guarantee.** No consumer claims reservations, no `reserved -> delivered -> started` transitions exist, and placement must still be reverified by a trusted consumer. Crash recovery, cancellation/expiry policy, activation-pin revalidation at delivery, idempotent recipient start, and uncertain external-effect handling remain required. The outbox must not be described as completed handoff execution; it is the durable reservation boundary only. No local tests were run and exact-head CI is pending.
