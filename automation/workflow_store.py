@@ -1120,7 +1120,7 @@ class WorkflowRunStore:
             rows = db.execute(
                 "SELECT dispatch_id, task_id, handoff_sequence, dispatch_key, target_worker, "
                 "data_scope, handoff_payload_json, activation_version, activation_digest, "
-                "activation_activated_at, activation_id, state, created_at, updated_at "
+                "activation_activated_at, activation_id, state, created_at, updated_at, expires_at "
                 "FROM task_handoff_outbox WHERE owner_hash=? AND state='reserved' "
                 "ORDER BY dispatch_id LIMIT ?",
                 (owner_hash, limit),
@@ -1140,6 +1140,7 @@ class WorkflowRunStore:
                 "state": row["state"],
                 "created_at": row["created_at"],
                 "updated_at": row["updated_at"],
+                "expires_at": row["expires_at"],
             } for row in rows]
 
     def claim_reserved_handoff_dispatches(
