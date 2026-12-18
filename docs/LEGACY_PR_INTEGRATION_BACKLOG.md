@@ -1421,3 +1421,12 @@ This review does not change production readiness. Yuki remains not production-re
 - Commits: `02f2fee427ed2700cdbe91c57189e6fc34c83c8b` (store schema and atomic fence), `de6b255752e90c5637fd5dee2786e2da6ea32e27` (regression assertion).
 - This makes duplicate acceptance detection indexed and transactionally serialized within the task journal. It does not solve cross-store activation-registry revocation races, device/cloud data-scope enforcement, or the crash window between acceptance and actual handler dispatch. The handler binding remains a callback and is not invoked by acceptance.
 - Exact-head CI must be checked after the final commit; no local tests were run. Do not describe this as end-to-end worker dispatch or production-ready authorization.
+
+
+### Implementation follow-up — fail-closed handoff placement gate (2026-12-18)
+
+- PR #1585 now accepts an injected trusted `handoff_placement_verifier(owner_id, task_id, handoff_payload)` in `TaskRuntime`.
+- `accept_handoff` refuses to proceed if no verifier is configured, if the verifier raises, or unless it returns the literal boolean `True`. This check occurs before activation lookup and before the durable one-time acceptance event, so a rejected placement does not consume the handoff.
+- Added a regression test for denied placement, asserting no task-version increment and no acceptance-fence row.
+- Commits: `5569933f83b8385f0e236cdedd49922ff448682f` (runtime gate), `ae75be4faeeb5c55e52d09e790cb153f7772a036` (test).
+- Important limitation: this adds a fail-closed integration seam, not the device/cloud policy engine. Production composition must provide a verifier backed by authenticated device identity, approved-device state, and authoritative execution-location evidence. A caller-supplied boolean or untrusted payload must never be treated as placement proof. Until that adapter exists and is tested on Windows and OCI, handoff acceptance should remain unavailable in production compositions.
