@@ -421,9 +421,9 @@ class YukiConversationAPI:
                 )
 
             if match and method == "GET":
-                query = self._query(scope)
-                after = query.get("after_sequence")
                 try:
+                    query = self._query(scope)
+                    after = query.get("after_sequence")
                     if after is None:
                         after_sequence = None
                     elif (
@@ -615,9 +615,17 @@ class YukiConversationAPI:
     @staticmethod
     def _query(scope):
         from urllib.parse import parse_qs
-        raw = scope.get("query_string", b"").decode("ascii", "ignore")
-        parsed = parse_qs(raw, keep_blank_values=False, max_num_fields=8)
-        return {key: values[-1] for key, values in parsed.items() if values}
+        raw_bytes = scope.get("query_string", b"")
+        if not isinstance(raw_bytes, bytes) or len(raw_bytes) > 2048:
+            raise ValueError("invalid query string")
+        raw = raw_bytes.decode("utf-8", "strict")
+        parsed = parse_qs(
+            raw, keep_blank_values=True, strict_parsing=True,
+            encoding="utf-8", errors="strict", max_num_fields=8,
+        )
+        if any(len(values) != 1 for values in parsed.values()):
+            raise ValueError("duplicate query parameter")
+        return {key: values[0] for key, values in parsed.items()}
 
     @staticmethod
     async def _respond(send, status, payload, *, headers=()):
