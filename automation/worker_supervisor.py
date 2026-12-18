@@ -18,6 +18,7 @@ class WorkerCycleReport:
     succeeded_count: int
     failed_count: int
     idle: bool
+    recovery_batch_full: bool
 
 
 class WorkerSupervisor:
@@ -80,4 +81,5 @@ class WorkerSupervisor:
             succeeded_count=succeeded,
             failed_count=failed,
             idle=idle,
+            recovery_batch_full=len(recovered) == self.recovery_limit,
         )
