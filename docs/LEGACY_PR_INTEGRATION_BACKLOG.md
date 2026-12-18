@@ -1182,3 +1182,17 @@ For `612eab3d7d297c0eda30ecbac1d5dce1e7ce62fb`, the push-triggered workflow list
 
 
 - Final cancellation-race follow-up: if cancellation wins the completion compare-and-swap after the worker's final state read, the exception path now reloads state and returns the cancelled record rather than surfacing an expected race as a worker failure. Commit: `ad5dd567615396c5f6ca880ec19eabc84d40a718`.
+
+
+### Follow-up — worker lease regression and stale-worker fencing (2026-12-18)
+
+- Corrected the specialist long-handler regression fixture to use the worker's supported minimum lease of 2 seconds and a 0.3-second renewal interval; the simulated handler runs 2.2 seconds. Commit on `main`: `19b07c51cd91634d7eb3d7e6bc18f211056c9916`.
+- Added a runtime regression proving that once the supervisor recovers an expired lease, the previous worker cannot renew it. This validates that recovery's state/version transition fences the stale worker. Commit on `main`: `10b66db21cf4037420bc74b07ddbfcc06b38582b`.
+- Main-head workflows for `10b66db` were queued/pending at review time; no successful result was available. No local tests were run.
+
+### Follow-up — malformed account-erasure adapter receipt (PR #1598)
+
+- `AccountErasureCoordinator.run_session_revocation_stage` previously assumed the authentication adapter always returned a dictionary. A malformed response such as `None` raised outside the adapter exception boundary, leaving the stage's worker lease running until expiry.
+- The adapter response is now type-checked inside the guarded boundary. Malformed receipts follow the same bounded failure path as adapter exceptions: the stage is marked failed with `auth_adapter_error`, lease ownership is cleared, and the safe type error is re-raised for operator visibility.
+- Added a regression asserting a `None` receipt cannot strand the stage lease and is retryable.
+- PR #1598 head: `8f48bc0005196841e38bfc4bbe4006d083370f64`; PR remains open and currently reports mergeable. No PR workflow runs were returned for this head, and no local tests were run.
