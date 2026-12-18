@@ -106,6 +106,25 @@ class WorkerSupervisorTests(unittest.TestCase):
         self.assertEqual(self.runtime.events(actor_id="alice", task_id=task_id)[-1].kind,
                          "task.interrupted")
 
+    def test_recovery_batch_full_signals_possible_remaining_backlog(self):
+        task_ids = [self.create_task(f"recovery-limit-{index}") for index in range(2)]
+        for task_id in task_ids:
+            claimed = self.store.claim_next(worker_id=f"crashed-{task_id}", lease_seconds=60)
+            self.assertEqual(claimed.run_id, task_id)
+            with self.store._connect() as db:
+                db.execute(
+                    "UPDATE workflow_runs SET lease_expires_at='2000-01-01T00:00:00+00:00' WHERE run_id=?",
+                    (task_id,),
+                )
+
+        report = WorkerSupervisor(
+            self.runtime, self.worker, recovery_limit=1,
+        ).run_cycle()
+
+        self.assertEqual(len(report.recovered_task_ids), 1)
+        self.assertTrue(report.recovery_batch_full)
+        self.assertFalse(report.idle)
+
     def test_supervisor_configuration_is_bounded(self):
         with self.assertRaises(ValueError):
             WorkerSupervisor(self.runtime, self.worker, max_tasks_per_cycle=0)
