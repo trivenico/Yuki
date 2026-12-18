@@ -39,7 +39,7 @@ class AuthorizationAuditFactoryTests(unittest.TestCase):
         module.PostgresAuthorizationAuditLog = FakePostgresAudit
         with patch.dict(sys.modules, {"core.postgres_authorization_audit": module}):
             repository = create_authorization_audit_repository({
-                "storage_backend": "postgres", "database_url": "postgresql://localhost/yuki",
+                "storage_backend": "postgres", "database_url": "postgresql://localhost/yuki?sslmode=verify-full",
                 "database_pool_min": 2, "database_pool_max": 5,
             })
             self.assertEqual(repository.kwargs["max_pool_size"], 5)
@@ -55,7 +55,7 @@ class AuthorizationAuditFactoryTests(unittest.TestCase):
         with patch.dict(sys.modules, {"core.postgres_authorization_audit": module}):
             with self.assertRaisesRegex(RuntimeError, "not_ready"):
                 create_authorization_audit_repository({
-                    "storage_backend": "postgres", "database_url": "postgresql://localhost/yuki",
+                    "storage_backend": "postgres", "database_url": "postgresql://localhost/yuki?sslmode=verify-full",
                 })
         self.assertTrue(Broken.instances[-1].closed)
 

@@ -62,7 +62,7 @@ class WorkloadKeyRegistryFactoryTests(unittest.TestCase):
             registry = create_workload_key_registry(
                 {
                     "storage_backend": "postgres",
-                    "database_url": "postgresql://user:pass@localhost/yuki",
+                    "database_url": "postgresql://user:pass@localhost/yuki?sslmode=verify-full",
                     "database_pool_min": 2,
                     "database_pool_max": 7,
                 },
@@ -95,7 +95,7 @@ class WorkloadKeyRegistryFactoryTests(unittest.TestCase):
                 create_workload_key_registry(
                     {
                         "storage_backend": "postgres",
-                        "database_url": "postgresql://user:pass@localhost/yuki",
+                        "database_url": "postgresql://user:pass@localhost/yuki?sslmode=verify-full",
                     },
                     authorize_admin=lambda _: True,
                 )
@@ -121,7 +121,7 @@ class WorkloadKeyRegistryFactoryTests(unittest.TestCase):
                 create_workload_key_registry(
                     {
                         "storage_backend": "postgres",
-                        "database_url": "postgresql://user:pass@localhost/yuki",
+                        "database_url": "postgresql://user:pass@localhost/yuki?sslmode=verify-full",
                         "database_pool_min": 8,
                         "database_pool_max": 2,
                     },

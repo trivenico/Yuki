@@ -85,6 +85,25 @@ class FakeResource:
 
 
 class ProductionSecurityRuntimeTests(unittest.TestCase):
+    def test_production_postgres_requires_verified_tls(self):
+        from core.production_security_runtime import _require_verified_postgres_tls
+
+        for dsn in (
+            "postgresql://example/db",
+            "postgresql://example/db?sslmode=require",
+            "postgresql://example/db?sslmode=verify-ca",
+        ):
+            with self.subTest(dsn=dsn):
+                with self.assertRaisesRegex(ValueError, "tls_requires_verify_full"):
+                    _require_verified_postgres_tls(dsn)
+
+    def test_production_postgres_accepts_verified_tls(self):
+        from core.production_security_runtime import _require_verified_postgres_tls
+
+        _require_verified_postgres_tls(
+            "postgresql://example/db?sslmode=verify-full"
+        )
+
     def setUp(self):
         self.closed = []
         self.audit = FakeAudit(self.closed)
@@ -110,7 +129,7 @@ class ProductionSecurityRuntimeTests(unittest.TestCase):
             item.stop()
 
     def create(self, **overrides):
-        config = {"storage_backend": "postgres", "database_url": "postgresql://example/db"}
+        config = {"storage_backend": "postgres", "database_url": "postgresql://example/db?sslmode=verify-full"}
         config.update(overrides.pop("config", {}))
         args = {
             "policy": Policy(),

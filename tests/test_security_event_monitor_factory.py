@@ -42,7 +42,7 @@ class SecurityEventMonitorFactoryTests(unittest.TestCase):
         with patch.dict(sys.modules, {"core.postgres_security_event_monitor": self.module()}):
             monitor = create_security_event_monitor({
                 "storage_backend": "postgres",
-                "database_url": "postgresql://user:pass@localhost/yuki",
+                "database_url": "postgresql://user:pass@localhost/yuki?sslmode=verify-full",
                 "database_pool_min": 2, "database_pool_max": 6,
                 "security_failure_threshold": 7, "security_window_seconds": 120,
             }, authorize_operator=authorizer)
@@ -66,7 +66,7 @@ class SecurityEventMonitorFactoryTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "unavailable or not migrated"):
                 create_security_event_monitor({
                     "storage_backend": "postgres",
-                    "database_url": "postgresql://user:pass@localhost/yuki",
+                    "database_url": "postgresql://user:pass@localhost/yuki?sslmode=verify-full",
                 }, authorize_operator=lambda _: True)
         self.assertTrue(SchemaFailure.instances[-1].closed)
     def test_rejects_invalid_backend_and_pool_bounds(self):
@@ -76,7 +76,7 @@ class SecurityEventMonitorFactoryTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "pool_configuration_invalid"):
                 create_security_event_monitor({
                     "storage_backend": "postgres",
-                    "database_url": "postgresql://user:pass@localhost/yuki",
+                    "database_url": "postgresql://user:pass@localhost/yuki?sslmode=verify-full",
                     "database_pool_min": 7, "database_pool_max": 2,
                 }, authorize_operator=lambda _: True)
         self.assertEqual(FakePostgresMonitor.instances, [])
