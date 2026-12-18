@@ -5,9 +5,12 @@ never accepts identity or workspace selectors from model arguments.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from typing import Any, Callable
 
+from core.authorization import AuthorizationRequest, Principal
+from core.production_security import ProductionSecurityContext
 from core.tool_execution_context import ToolExecutionContext
 from knowledge.citations import build_knowledge_citation_context
 
@@ -18,6 +21,10 @@ class KnowledgeSearchToolHandler:
     repository_for_workspace must return a request-safe repository whose
     connection lifecycle is owned by the host. Callers must not share a SQLite
     connection concurrently across request threads.
+
+    Supplying production_security enables the mandatory central authorization
+    path. The legacy non-production adapter remains usable by isolated tests and
+    local development, but must not be used in a strict production composition.
     """
 
     def __init__(
@@ -26,6 +33,7 @@ class KnowledgeSearchToolHandler:
         *,
         workspace_resolver: Callable[[Any], str | None],
         repository_for_workspace: Callable[[str], Any],
+        production_security: ProductionSecurityContext | None = None,
         max_output_chars: int = 3500,
     ):
         if not callable(getattr(auth_service, "resolve_session", None)):
@@ -34,11 +42,16 @@ class KnowledgeSearchToolHandler:
             raise TypeError("workspace_resolver must be callable")
         if not callable(repository_for_workspace):
             raise TypeError("repository_for_workspace must be callable")
+        if production_security is not None and not isinstance(
+            production_security, ProductionSecurityContext
+        ):
+            raise TypeError("production_security must be a ProductionSecurityContext")
         if type(max_output_chars) is not int or not 512 <= max_output_chars <= 3500:
             raise ValueError("max_output_chars must be an integer from 512 to 3500")
         self._auth = auth_service
         self._workspace_resolver = workspace_resolver
         self._repository_for_workspace = repository_for_workspace
+        self._production_security = production_security
         self._max_output_chars = max_output_chars
 
     def __call__(self, argument: str) -> str:
@@ -73,11 +86,28 @@ class KnowledgeSearchToolHandler:
         query = payload.get("query")
         limit = payload.get("limit", 5)
         if (not isinstance(query, str) or not query.strip() or len(query) > 2000
-                or "\x00" in query):
+                or "\\x00" in query):
             raise ValueError("invalid_knowledge_search_query")
         if type(limit) is not int or not 1 <= limit <= 5:
             raise ValueError("invalid_knowledge_search_limit")
         return query, limit
+
+    def _authorize_workspace(self, context: ToolExecutionContext, workspace_id: str) -> Principal | None:
+        security = self._production_security
+        if security is None:
+            return None
+        principal = security.require_actor(context.actor_id)
+        if principal.kind != "human" or principal.principal_id != context.actor_id:
+            raise PermissionError("knowledge principal is not an authenticated human")
+        workspace_fingerprint = hashlib.sha256(workspace_id.encode("utf-8")).hexdigest()
+        security.authorization_gateway.require(AuthorizationRequest(
+            principal=principal,
+            action="knowledge:search",
+            resource="knowledge-workspace:sha256:" + workspace_fingerprint,
+            risk="medium",
+            expected_policy_revision=security.policy_revision,
+        ))
+        return principal
 
     def invoke_with_context(self, argument: str, context: ToolExecutionContext) -> str:
         if not isinstance(context, ToolExecutionContext):
@@ -89,8 +119,9 @@ class KnowledgeSearchToolHandler:
                 return "Protected Knowledge access denied."
             workspace_id = self._workspace_resolver(principal)
             if (not isinstance(workspace_id, str) or not workspace_id.strip()
-                    or len(workspace_id) > 256 or "\x00" in workspace_id):
+                    or len(workspace_id) > 256 or "\\x00" in workspace_id):
                 return "Protected Knowledge access denied."
+            security_principal = self._authorize_workspace(context, workspace_id)
             repository = self._repository_for_workspace(workspace_id)
             if not callable(getattr(repository, "search_published", None)):
                 return "Protected Knowledge access denied."
@@ -107,6 +138,10 @@ class KnowledgeSearchToolHandler:
                     or getattr(current, "authorization_version", None)
                     != getattr(principal, "authorization_version", None)):
                 return "Protected Knowledge access denied."
+            if security_principal is not None:
+                current_security_principal = self._production_security.require_actor(context.actor_id)
+                if current_security_principal != security_principal:
+                    return "Protected Knowledge access denied."
 
             excerpts = []
             released_results = []
