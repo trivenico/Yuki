@@ -197,6 +197,52 @@ class ConversationAPITests(unittest.TestCase):
         status, _, _ = self.request("GET", "/v1/conversations", token=token)
         self.assertEqual(status, 401)
 
+    def test_authenticated_history_returns_persisted_knowledge_citations(self):
+        import hashlib
+
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        conversation_id = conversation["conversation_id"]
+        self.app.conversations.store.append_message(
+            owner_id=self.user.user_id, conversation_id=conversation_id,
+            role="user", content="Find the deployment notes",
+            idempotency_key="history-citation-user", expected_version=0,
+        )
+        citation = {
+            "reference": "[K1]", "citation_id": "",
+            "source_id": "source-1", "source": "docs/deployment.md",
+            "generation_id": "generation-1", "content_sha256": "b" * 64,
+            "chunk_id": "chunk-1", "chunk_sha256": "c" * 64,
+            "chunk_ordinal": 0, "byte_start": 0, "byte_end": 10,
+            "parser_id": "markdown", "parser_version": "1",
+            "chunker_id": "paragraph", "chunker_version": "1",
+        }
+        identity = {
+            "format": "yuki-knowledge-citation-v1",
+            "source_id": citation["source_id"],
+            "generation_id": citation["generation_id"],
+            "content_sha256": citation["content_sha256"],
+            "chunk_id": citation["chunk_id"],
+            "chunk_sha256": citation["chunk_sha256"],
+            "byte_start": citation["byte_start"],
+            "byte_end": citation["byte_end"],
+        }
+        citation["citation_id"] = hashlib.sha256(json.dumps(
+            identity, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+        ).encode("utf-8")).hexdigest()
+        self.app.conversations.store.append_message(
+            owner_id=self.user.user_id, conversation_id=conversation_id,
+            role="assistant", content="See the deployment notes [K1].",
+            idempotency_key="history-citation-assistant", expected_version=1,
+            citations=[citation],
+        )
+
+        status, history, _ = self.request(
+            "GET", f"/v1/conversations/{conversation_id}/messages",
+            token=self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(history["messages"][-1]["citations"], [citation])
+
     def test_authenticated_request_context_reaches_context_aware_tool(self):
         observed = []
 
