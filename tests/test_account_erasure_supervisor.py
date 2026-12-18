@@ -46,6 +46,18 @@ class AccountErasureSupervisorTests(unittest.TestCase):
         self.assertEqual(self.factory.call_count, 2)
         self.assertEqual(self.coordinator.run_session_revocation_stage.call_count, 2)
 
+    def test_newly_accepted_request_is_dispatchable(self):
+        self.requests[:] = [
+            {"request_id": "new-request", "status": "accepted"},
+        ]
+        report = self.supervisor.run_cycle()
+        self.assertEqual(report.request_ids, ("new-request",))
+        self.assertEqual(report.dispatched_count, 1)
+        self.factory.assert_called_once_with("owner-a")
+        self.coordinator.run_session_revocation_stage.assert_called_once_with(
+            owner_id="owner-a", request_id="new-request",
+        )
+
     def test_no_authenticated_owner_is_an_idle_noop(self):
         self.owner_provider.return_value = None
         report = self.supervisor.run_cycle()
