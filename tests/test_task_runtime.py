@@ -213,6 +213,57 @@ class TaskRuntimeTests(unittest.TestCase):
                 activation_registry=registry,
             )
 
+
+    def test_store_rechecks_handoff_expiry_inside_acceptance_transaction(self):
+        task = self.create("handoff-expiry-transaction")
+        claimed = self.store.claim_next(worker_id="worker-a")
+        handoff = TaskHandoff(
+            "research-specialist", "Do not accept after expiry.",
+            "local_only", expires_at="2099-01-01T00:00:00+00:00",
+        )
+        self.runtime.record_handoff(
+            actor_id="alice", task_id=task.task_id, expected_version=claimed.version,
+            expected_lease_generation=claimed.lease_generation,
+            worker_id="worker-a", handoff=handoff,
+        )
+        source = next(
+            item for item in self.runtime.events(actor_id="alice", task_id=task.task_id)
+            if item.kind == "task.handoff"
+        )
+        with self.store._connect() as db:
+            row = db.execute(
+                "SELECT payload_json FROM task_events WHERE task_id=? AND sequence=?",
+                (task.task_id, source.sequence),
+            ).fetchone()
+            import json
+            expired_payload = json.loads(row["payload_json"])
+            expired_payload["expires_at"] = "2000-01-01T00:00:00+00:00"
+            db.execute(
+                "UPDATE task_events SET payload_json=? WHERE task_id=? AND sequence=?",
+                (json.dumps(expired_payload), task.task_id, source.sequence),
+            )
+
+        current = self.store.get(task.task_id)
+        with self.assertRaises(WorkflowTransitionError):
+            self.store.append_task_event(
+                task.task_id, kind="task.handoff.accepted", actor_id="alice",
+                payload={
+                    "handoff_sequence": source.sequence,
+                    "target_worker": "research-specialist",
+                },
+                expected_version=current.version,
+                expected_lease_owner="worker-a",
+                expected_lease_generation=claimed.lease_generation,
+                unique_handoff_sequence=source.sequence,
+            )
+        self.assertEqual(self.store.get(task.task_id).version, current.version)
+        with self.store._connect() as db:
+            acceptance = db.execute(
+                "SELECT 1 FROM task_handoff_acceptances WHERE task_id=? AND handoff_sequence=?",
+                (task.task_id, source.sequence),
+            ).fetchone()
+        self.assertIsNone(acceptance)
+
     def test_store_rejects_acceptance_event_without_durable_fence(self):
         task = self.create("handoff-acceptance-fence-required")
         claimed = self.store.claim_next(worker_id="worker-a")
