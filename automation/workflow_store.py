@@ -825,6 +825,7 @@ class WorkflowRunStore:
         expected_lease_owner: str | None = None,
         expected_lease_generation: str | None = None,
         delegation_fence: Callable[[Any], None] | None = None,
+        unique_handoff_sequence: int | None = None,
     ):
         """Atomically append a bounded task event and increment the task version.
 
@@ -840,6 +841,11 @@ class WorkflowRunStore:
             raise ValueError("task event payload must be an object.")
         if type(expected_version) is not int or expected_version < 0:
             raise ValueError("expected_version must be a non-negative integer.")
+        if unique_handoff_sequence is not None and (
+            kind != "task.handoff.accepted" or type(unique_handoff_sequence) is not int
+            or unique_handoff_sequence < 1
+        ):
+            raise ValueError("unique_handoff_sequence is valid only for a positive handoff acceptance sequence.")
         payload_json = _bounded_json(payload, 8 * 1024, "task event payload")
         now = _now()
         with self._connect() as db:
@@ -863,6 +869,19 @@ class WorkflowRunStore:
                     raise WorkflowConflict("worker lease has expired.")
                 if expected_lease_generation is not None and row["lease_generation"] != expected_lease_generation:
                     raise WorkflowConflict("worker lease generation changed.")
+            if unique_handoff_sequence is not None:
+                source = db.execute(
+                    "SELECT kind FROM task_events WHERE task_id=? AND sequence=?",
+                    (task_id, unique_handoff_sequence),
+                ).fetchone()
+                if source is None or source["kind"] != "task.handoff":
+                    raise WorkflowTransitionError("handoff source event is missing or invalid.")
+                accepted = db.execute(
+                    "SELECT payload_json FROM task_events WHERE task_id=? AND kind=?",
+                    (task_id, "task.handoff.accepted"),
+                ).fetchall()
+                if any(json.loads(item["payload_json"]).get("handoff_sequence") == unique_handoff_sequence for item in accepted):
+                    raise WorkflowConflict("handoff has already been accepted.")
             if row["state"] in _TERMINAL:
                 expected_terminal_event = {
                     "succeeded": "task.completed",
