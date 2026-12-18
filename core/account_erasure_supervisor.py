@@ -97,7 +97,7 @@ class AccountErasureSupervisor:
                 request_id = request.get("request_id")
                 status = request.get("status")
                 if (not isinstance(request_id, str) or not request_id.strip()
-                        or len(request_id) > 100 or "\\x00" in request_id):
+                        or len(request_id) > 100 or "\x00" in request_id):
                     raise RuntimeError("erasure_request_summary_invalid")
                 if request_id in seen_request_ids:
                     raise RuntimeError("erasure_request_batch_duplicate_request")
