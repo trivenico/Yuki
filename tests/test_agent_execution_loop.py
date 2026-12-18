@@ -369,5 +369,54 @@ class AgentExecutionLoopTests(unittest.TestCase):
         self.assertEqual(result.citations, (citation,))
 
 
+
+    def test_multiple_knowledge_calls_receive_consistent_global_references(self):
+        def output_for(source, digest):
+            record = {"reference": "[K1]", "citation_id": digest * 64,
+                      "source_id": source, "source": f"docs/{source}.md"}
+            return json.dumps({
+                "trust": "untrusted_retrieval_evidence",
+                "citation_context": {
+                    "citation_format": "yuki-knowledge-citation-v1",
+                    "citations": [record],
+                    "footnotes": f"[K1] docs/{source}.md",
+                },
+            })
+        outputs = [output_for("first", "a"), output_for("second", "b")]
+        calls = []
+        def handler(raw):
+            import json as json_module
+            query = json_module.loads(raw)["query"]
+            return outputs[0] if query == "first" else outputs[1]
+        class KnowledgePolicy:
+            def authorize_tool(self, name):
+                return name == "knowledge_search"
+        protocol = StructuredToolProtocol(GuardedToolRuntime(
+            {"knowledge_search": handler}, KnowledgePolicy()
+        ))
+        observed = []
+        def model(*, messages, tools, tool_choice):
+            observed.append(list(messages))
+            if len(observed) == 1:
+                return {"text": "", "tool_calls": {"tool_calls": [
+                    {"id": "search_1", "name": "knowledge_search", "arguments": {"query": "first"}}
+                ]}}
+            if len(observed) == 2:
+                return {"text": "", "tool_calls": {"tool_calls": [
+                    {"id": "search_2", "name": "knowledge_search", "arguments": {"query": "second"}}
+                ]}}
+            return {"text": "Compare [K1] and [K2].", "tool_calls": {"tool_calls": []}}
+        definitions = [{
+            "type": "function",
+            "function": {"name": "knowledge_search", "description": "Search",
+                         "parameters": {"type": "object", "properties": {
+                             "query": {"type": "string"}}, "required": ["query"]}},
+        }]
+        result = AgentExecutionLoop(model, protocol).run("Search twice", tools=definitions)
+        self.assertEqual([item["reference"] for item in result.citations], ["[K1]", "[K2]"])
+        second_tool_message = observed[2][-1]["content"]
+        self.assertIn("[K2] docs/second.md", second_tool_message)
+
+
 if __name__ == "__main__":
     unittest.main()
