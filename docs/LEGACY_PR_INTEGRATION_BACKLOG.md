@@ -1674,3 +1674,5 @@ This review does not change production readiness. Yuki remains not production-re
 - PR #1595 insight analysis now rejects NaN/infinite failure thresholds and aggregate counts/totals outside the experience ledger's 10,000-record capacity. This prevents invalid floating-point configuration from silently suppressing recommendations and rejects fabricated/unbounded aggregate inputs.
 - Added regressions for non-finite thresholds and out-of-capacity counts.
 - Commits: `37fdf5ccb157071219b3b096a8bf57b64c5624e7`, `606dfb827e48d17cc0b6aeb1502beda672d56606`. Exact-head CI pending.
+
+- Numeric-bound follow-up: the learning threshold validator now checks the [0,1] range before finite-number conversion, so an extremely large integer is rejected cleanly rather than overflowing during `math.isfinite`. Added a 10**1000 regression input. Commits: `7971f616b65b30871c6ada073a2b83f15d48c361`, `ee5376c4db9ea0605f25d85b9de2a234bc8c7c51`.
