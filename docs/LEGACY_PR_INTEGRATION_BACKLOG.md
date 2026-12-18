@@ -243,3 +243,10 @@ The following older PR families have now been inspected at the file/patch level 
 - The manifest-authorized read gateway and audit API exist, but the gateway is not yet wired into the built-in provider handlers. The event API is intake/inspection only; events remain pending until a trusted owner-scoped dispatcher is explicitly run. The audit ledger can therefore be empty in the current hosted app.
 - Sandbox manifests/evidence do not execute code; nonce replay protection is currently process-local; Linux host observations are diagnostic only.
 - All new PRs remain drafts. Exact-head GitHub Actions were queued/pending at the latest check; no successful full quality gate or production-readiness sign-off has been observed.
+
+
+## Workspace source safety — continuation (2026-12-13)
+
+- Legacy PR #1363's descriptor-relative no-follow workspace access is selectively recovered in [PR #1574](https://github.com/trivenico/Yuki/pull/1574). It replaces the current path-based read/list/search operations with pinned root descriptors, component-by-component no-follow opens, hardlink rejection, bounded directory enumeration and actual-byte search budgets.
+- Legacy PR #1362's extra nested-directory and aggregate-budget cases are being reconciled against the recovered implementation; do not merge the legacy branch wholesale.
+- Legacy PR #1369's identity-bearing Knowledge Core source reader remains a separate next integration. It must reuse the descriptor-safe reader and preserve owner/source identity rather than introducing another path-based workspace reader.
