@@ -652,7 +652,18 @@ class KnowledgeGenerationRepository:
                 encoded = row["text"].encode("utf-8")
                 if _sha256(encoded) != row["text_sha256"]:
                     raise KnowledgeGenerationError("published_chunk_integrity_mismatch")
+                citation_id = _sha256(_canonical_json({
+                    "format": "yuki-knowledge-citation-v1",
+                    "source_id": source_id,
+                    "generation_id": generation_id,
+                    "content_sha256": row["content_sha256"],
+                    "chunk_id": row["chunk_id"],
+                    "chunk_sha256": row["text_sha256"],
+                    "byte_start": row["byte_start"],
+                    "byte_end": row["byte_end"],
+                }))
                 results.append({
+                    "citation_id": citation_id,
                     "source_id": source_id,
                     "scope_id": row["scope_id"],
                     "relative_path": row["relative_path"],
