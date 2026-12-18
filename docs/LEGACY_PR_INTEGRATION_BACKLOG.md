@@ -1951,3 +1951,52 @@ The outbox remains a reservation/claim mechanism only. No trusted delivery adapt
 - Next #1590 increment is typed host composition of the KnowledgeSearchToolHandler inside the strict owner-scoped authorized loop, with the same security context/gateway and trusted workspace resolver. Do not loosen the strict production feature gate.
 - Next #1595 increment is task-event identity derivation and reconciliation across restart/revocation boundaries; preserve cursor-on-success and idempotent event replay, and do not imply a cross-database atomic transaction or weight training.
 - All statuses are observations at this exact commit set. No local tests, merge, release, production readiness, or AGI/ASI capability is claimed.
+
+
+## Expanded legacy capability audit — 2026-12-18
+
+This pass expanded the audit beyond the current 1585–1600 integration work. The following open PRs were inspected through metadata and patch/file lists. They remain drafts on older or stacked bases; GitHub's mergeable flag is not an integration or security approval.
+
+| PR | Capability found in the patch | Recovery decision |
+|---|---|---|
+| #1308 | Linux worker service entrypoint, deployment-owned runtime bootstrap, systemd hardening, inert-by-default worker | Preserve as the worker deployment lineage; port only after verifying current ProductionWorkerRuntime and service shutdown contracts. |
+| #1309 | Linux API service entrypoint, deployment-owned ASGI bootstrap, systemd hardening, verified PostgreSQL TLS in production security runtime | Preserve as the API deployment lineage; reconcile with current API runtime and production-security ownership before porting. |
+| #1326 | Separate workflow/delegation PostgreSQL connection roles and verified TLS for both worker pools | Security-critical; compare with current database-role matrix and ensure least-privilege grants are independently exercised. |
+| #1327 | Migration DSN from systemd LoadCredential, verified TLS, migration service hardening | Preserve for OCI operations; do not reintroduce environment-file secrets or merge the branch without migration executor review. |
+| #1337 | PostgreSQL service-role isolation proofs across authorization audit, conversation store, delegation, alerting and security ingestion | High-value security evidence; reconcile against current schema and role names rather than copying old SQL assumptions. |
+| #1342 | Migration lifecycle domain contract and recovery tests | Merge-conflicted and stacked on older migration-role work; recover tests/contracts selectively after #1327/#1337 dependencies. |
+| #1389 | Deterministic learning insight engine | Candidate source for #1595; compare data contracts and consent semantics before any selective port. |
+| #1521–#1523 | Owner-managed external skill quarantine lifecycle and persistent authorization in the composed runtime | Recover only after exact skill-instance identity, manifest digest, review/revocation, and OS sandbox boundaries are preserved. |
+| #1558, #1562, #1569 | Specialist governance UI, activation-gated local workers, authenticated owner-scoped event inbox API | These are already represented in the #1585 stacked integration lineage; do not duplicate or merge side branches independently. |
+| #1579 | Bounded specialist result validation and explicit agent allow-list | Verify its exact-base relationship to #1585 and preserve result validation before provider output is committed. |
+| #1589 | Model-independent intelligence status and ASI research roadmap | Keep as evidence/evaluation documentation, not an execution dependency or claim of AGI/ASI capability. |
+
+### Deployment recovery dependency order
+
+1. Reconcile #1326, #1327 and #1337 service-role/TLS/credential contracts first; keep migration, API, worker, audit-reader and audit-writer credentials separate.
+2. Reconcile #1308 and #1309 service entrypoints against the current API/worker runtime lifecycle and production security context. Require a real deployment-owned bootstrap, readiness checks, bounded shutdown and exact OCI host acceptance.
+3. Recover #1342 migration lifecycle tests only after its credential and role dependencies have been resolved.
+4. Recover #1389 learning insights into #1595 only where source-event identity, consent, owner isolation and replay guarantees match the current ledger.
+5. Recover #1521–#1523 skill capabilities only through the current approved-manifest and exact-instance authorization chain; external Python remains quarantined until a real OS isolation boundary is available.
+
+### Implementation-language policy for Yuki
+
+Python remains the canonical application/control-plane language for API, orchestration, providers, memory, learning, security policy and most tests. Additional languages are capability-specific, optional build targets—not a rewrite requirement:
+
+- Rust: preferred for a separately packaged Windows/native companion boundary, credential-store adapters, local IPC and carefully scoped filesystem/process primitives where a native binary materially improves isolation or reliability.
+- TypeScript: web workspace, desktop/web UI and typed API client contracts.
+- C++/CUDA: only for measured GPU kernels or local inference/runtime integration that has a supported hardware target and benchmark.
+- Triton: optional GPU kernel path when profiling demonstrates a bottleneck and a reproducible GPU CI runner exists.
+- JAX: research/evaluation and optional local optimization experiments; not required by the production control plane.
+- Mojo/MAX: experimental optional backend only after toolchain maturity, deployment packaging and benchmark evidence; never a mandatory install dependency.
+- C++ (CPU): use only where profiling justifies native acceleration and a stable Python boundary is defined.
+
+No user-facing capability should require every language runtime to be installed. Each optional backend needs a feature flag, pinned toolchain/dependency, deterministic fallback, cross-platform packaging decision, benchmark and security review before activation.
+
+### Learning without mandatory model training
+
+Daily conversations and tasks can improve Yuki's usefulness without changing foundation-model weights by retaining consented preferences, structured task outcomes, approved memories, retrieval indexes, reusable plans and measured tool/provider reliability. These mechanisms adapt context and workflow selection; they do not create AGI/ASI or guarantee autonomous intelligence gains. Model-weight fine-tuning remains a separate optional research pipeline requiring explicit model-training consent, curated data governance, evaluation, rollback and release approval. No silent online weight updates.
+
+### Audit limitations
+
+This is an expanded metadata and patch inventory of the named open PRs, not a line-by-line review of every historical branch. No old PR was merged, no production deployment was performed, and no full test suite was executed by this review. Every recovered capability must be ported against the active integration base, tested on its exact resulting commit and kept disabled until its operational trust boundary is proven.
