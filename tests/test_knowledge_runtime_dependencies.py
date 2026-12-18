@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 
+from core.authorization import Principal
 from core.workspace_session_authorizer import FreshWorkspaceAuthorizer
 from knowledge.posix_source_verifier import PosixKnowledgeSourceVerifier
 from knowledge.runtime_dependencies import (
@@ -115,6 +116,8 @@ class KnowledgeRuntimeDependencyFactoryTests(unittest.TestCase):
                 lambda: sqlite3.connect(path)
             )
             self.assertIsNone(callbacks.workspace_resolver(SimpleNamespace(user_id="user-a")))
+            self.assertIsNone(callbacks.workspace_resolver(Principal("user-a", "human")))
+            self.assertIsNone(callbacks.workspace_resolver(Principal("user-a", "human")))
             self.assertIsNone(callbacks.workspace_resolver("user-a"))
             self.assertIsNone(callbacks.workspace_resolver(SimpleNamespace(user_id="")))
 
@@ -147,6 +150,7 @@ class KnowledgeRuntimeDependencyFactoryTests(unittest.TestCase):
             )
             setup.commit()
             self.assertEqual(callbacks.workspace_resolver(SimpleNamespace(user_id="user-a")), "workspace-a")
+            self.assertEqual(callbacks.workspace_resolver(Principal("user-a", "human")), "workspace-a")
 
             setup.execute(
                 "UPDATE knowledge_workspace_memberships SET status='revoked' "
