@@ -224,15 +224,34 @@ class DevicePairingService:
             return [self._device(row) for row in rows]
 
     def revoke_device(self, owner_id: str, device_id: str) -> bool:
+        """Revoke a device and atomically cancel its outstanding inference work."""
         owner_id = self._owner(owner_id)
         if not isinstance(device_id, str) or not 1 <= len(device_id) <= 128:
             return False
         with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
             changed = db.execute("""
                 UPDATE paired_devices SET revoked_at=?
                 WHERE owner_id=? AND device_id=? AND revoked_at IS NULL
             """, (_stamp(_now()), owner_id, device_id)).rowcount
-            return changed == 1
+            if changed != 1:
+                return False
+
+            # Pairing is also usable without inference_jobs being installed.
+            # When the optional job table exists, revoke and job cancellation
+            # share this transaction so no queued/running work is stranded.
+            has_jobs = db.execute("""
+                SELECT 1 FROM sqlite_master
+                WHERE type='table' AND name='inference_jobs'
+            """).fetchone()
+            if has_jobs is not None:
+                db.execute("""
+                    UPDATE inference_jobs
+                    SET status='cancelled', lease_expires_at=NULL,
+                        lease_token_hash=NULL, updated_at=?
+                    WHERE device_id=? AND status IN ('queued', 'running')
+                """, (_stamp(_now()), device_id))
+            return True
 
 
 class _Connection:
