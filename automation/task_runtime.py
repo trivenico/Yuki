@@ -136,6 +136,7 @@ class TaskRuntime:
         principal_for_actor: Callable[[str], Principal] | None = None,
         policy_revision: str | None = None,
         handoff_placement_verifier: Callable[[str, str, dict[str, Any]], bool] | None = None,
+        handoff_delivery_verifier: Callable[[str, dict[str, Any], str], bool] | None = None,
     ):
         if not isinstance(store, WorkflowRunStore):
             raise TypeError("store must be a WorkflowRunStore.")
@@ -143,6 +144,8 @@ class TaskRuntime:
             raise TypeError("authorize must be callable.")
         if handoff_placement_verifier is not None and not callable(handoff_placement_verifier):
             raise TypeError("handoff_placement_verifier must be callable.")
+        if handoff_delivery_verifier is not None and not callable(handoff_delivery_verifier):
+            raise TypeError("handoff_delivery_verifier must be callable.")
         if authorization_gateway is not None and not isinstance(authorization_gateway, AuthorizationGateway):
             raise TypeError("authorization_gateway must be an AuthorizationGateway.")
         if (authorization_gateway is None) != (principal_for_actor is None):
@@ -188,6 +191,7 @@ class TaskRuntime:
             raise TypeError("credential_clock must be callable.")
         self.store = store
         self.handoff_placement_verifier = handoff_placement_verifier
+        self.handoff_delivery_verifier = handoff_delivery_verifier
         self.authorize = authorize
         self.authorization_gateway = authorization_gateway
         self.principal_for_actor = principal_for_actor
@@ -835,6 +839,56 @@ class TaskRuntime:
         return self._record(failed)
 
 
+
+    def deliver_handoff_dispatch(
+        self, *, actor_id: str, dispatch_id: int, claimant_id: str,
+        claim_token: str, recipient_device_id: str, activation_registry: Any,
+    ) -> dict[str, Any]:
+        """Deliver a reservation to a durable inbox after identity and pin checks.
+
+        The configured verifier must authenticate the recipient device and prove
+        that its placement satisfies the handoff's data_scope. Delivery does not
+        start specialist execution.
+        """
+        from automation.agent_activation import AgentActivationRegistry
+        actor = self._actor(actor_id)
+        if not self._allowed(actor, "task:handoff:deliver", str(dispatch_id)):
+            raise PermissionError("handoff delivery is not authorized.")
+        if self.handoff_delivery_verifier is None:
+            raise WorkflowTransitionError("recipient device identity and placement are not configured.")
+        if not isinstance(activation_registry, AgentActivationRegistry):
+            raise TypeError("activation_registry must be an AgentActivationRegistry.")
+        if type(dispatch_id) is not int or dispatch_id < 1:
+            raise ValueError("dispatch_id must be a positive integer.")
+        owner_hash = self.store.owner_digest(actor)
+        reservation = next(
+            (item for item in self.store.list_reserved_handoff_dispatches(owner_hash=owner_hash, limit=100)
+             if item["dispatch_id"] == dispatch_id),
+            None,
+        )
+        if reservation is None:
+            raise KeyError("handoff reservation not found.")
+        try:
+            placement_allowed = self.handoff_delivery_verifier(
+                actor, reservation, recipient_device_id,
+            )
+        except Exception:
+            raise WorkflowTransitionError("recipient device verification failed.") from None
+        if placement_allowed is not True:
+            raise WorkflowTransitionError("recipient device is not authorized for this data scope.")
+        if not activation_registry.is_active_pin(
+            agent_id=reservation["target_worker"],
+            version=reservation["activation_version"],
+            digest=reservation["activation_digest"],
+            activated_at=reservation["activation_activated_at"],
+            activation_id=reservation["activation_id"],
+        ):
+            raise WorkflowTransitionError("recipient specialist activation changed; delivery denied.")
+        return self.store.deliver_handoff_dispatch(
+            owner_hash=owner_hash, dispatch_id=dispatch_id,
+            claimant_id=claimant_id, claim_token=claim_token,
+            recipient_device_id=recipient_device_id,
+        )
 
     def claim_handoff_dispatches(
         self, *, actor_id: str, claimant_id: str, limit: int = 10,
