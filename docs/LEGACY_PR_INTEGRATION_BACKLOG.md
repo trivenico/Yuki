@@ -1457,3 +1457,12 @@ This review does not change production readiness. Yuki remains not production-re
 - Added regression coverage asserting the unfenced append is rejected and leaves task version and acceptance table unchanged.
 - Commits: `9c5201e3adb2b589bfe60b5fb9ecee4c21f1b043` (mandatory fence), `ed0f1fc0899d155778fc7754e72b202b6a960c0e` (test).
 - This is journal integrity only. It does not resolve device placement, specialist revocation races, or accepted-but-not-dispatched crash recovery. No local tests were run; exact-head CI remains required.
+
+
+### Implementation follow-up — lease-bound handoff acceptance (2026-12-18)
+
+- Hardened the store API so a `task.handoff.accepted` event must carry both the current worker lease owner and lease generation, in addition to the mandatory durable one-time handoff sequence fence.
+- This prevents direct store callers from recording an acceptance without binding it to the worker lease that is authorized to accept the handoff.
+- Added regression coverage for missing lease owner and missing lease generation; both rejected attempts leave the task version and acceptance-fence table unchanged.
+- Commits: `82e2636583e4c0b2103f45f3795720712f2874fc` (lease binding), `4650d3752e2c8fca213425ee718b3bafd2d8ae16` (tests).
+- This is a store-level invariant, not proof of trusted device identity or durable dispatch/recovery. Those remain separate release blockers. No local tests were run.
