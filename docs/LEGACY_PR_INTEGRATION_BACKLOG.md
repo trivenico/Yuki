@@ -1713,3 +1713,11 @@ This review does not change production readiness. Yuki remains not production-re
 - The structured protocol rejects non-object Knowledge outputs before attempting citation extraction. Existing tool output remains untrusted evidence.
 - Additional commits on PR #1590 after the prior citation-persistence entry: `e51220cdd2c9d7f2fb1b161ca358a4b909760e8b`, `76c0fdfec04fcfc08e9f90e2d10ee2e3bcdb1323`, `f59e237eb5bd15bc750f9c537fc64af22615db90`, `30ca3ba3461ce8896446c1b81aa4588741b2aff5`, `a0e3f4f9f848ceecdfe322c14cd3afda27e214c0`, `003a5076720c33cf3d46825e4cbd4029a1838567`, `c67c5c05fab0e8476969c5c9b9ae79725bce3a66`.
 - Latest exact-head CI at `c67c5c05...`: Yuki quality gates and durable workflow store tests are queued. No local test execution or passing CI is claimed. Launcher composition, central authorization integration, UI citation rendering and PR base integration remain open.
+
+
+## 2026-12-18 — parallel API streaming and learning aggregate hardening
+
+- PR #1590 adds an API-level SSE regression proving the persisted structured citation array is included in the `completed` event result. The stream implementation already forwards the complete `ConversationService.reply` result; this test locks the citation field into the client-facing contract. Commit `e70eb0813edae8c31f69ff5f3c6f554856143cdd`.
+- PR #1595 closes a numeric validation gap in `learning/insight_engine.py`: global `by_outcome` values are now bounded to the same 10,000-event capacity as task-level counts and total. Added regressions for over-capacity and extremely large integer global counts. Commits `ba7c019557c54bf878c31849a3a91a57f4c7a7a0` and `410d96b9bb5496f5d0cbf1bc8d22af3691a3fe2d`.
+- Handoff dispatch remains deliberately unimplemented: current accepted-handoff events do not create recipient work, and the terminal workflow state machine cannot safely accept informal post-terminal dispatch events. Reservation/outbox, pinned target activation, authenticated placement, recipient consumption and crash-recovery state must be designed atomically before enabling transfer.
+- Exact-head CI at check: PR #1590 head `e70eb081...` had seven workflows queued; PR #1595 head `410d96b9...` had eight workflows queued/pending. No passing CI or local test execution is claimed. Both remain draft/non-mergeable; no branch rebase or merge performed.
