@@ -65,8 +65,10 @@ class TaskHandoff:
                 raise ValueError(f"{name} contains an invalid item.")
             if len(set(values)) != len(values):
                 raise ValueError(f"{name} must not contain duplicates.")
-        if not isinstance(self.expires_at, str) or not self.expires_at:
-            raise ValueError("expires_at must be an ISO-8601 timestamp.")
+        if (not isinstance(self.expires_at, str) or not self.expires_at
+                or len(self.expires_at) > 64
+                or any(ord(character) < 32 for character in self.expires_at)):
+            raise ValueError("expires_at must be a bounded ISO-8601 timestamp.")
         try:
             expiry = datetime.fromisoformat(self.expires_at.replace("Z", "+00:00"))
         except ValueError:
