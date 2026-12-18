@@ -50,6 +50,11 @@ def binding():
     }
 
 
+def test_postgres_health_requires_the_consent_schema(stores):
+    first, _second = stores
+    assert first.check_health() is True
+
+
 def test_postgres_grant_is_single_use_across_independent_pools(stores):
     first, second = stores
     values = binding()
