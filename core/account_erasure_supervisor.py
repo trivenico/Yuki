@@ -63,16 +63,22 @@ class AccountErasureSupervisor:
         try:
             if self._closed:
                 raise RuntimeError("account_erasure_supervisor_closed")
-            owner_id = self.owner_id_provider()
+            try:
+                owner_id = self.owner_id_provider()
+            except Exception:
+                raise RuntimeError("authenticated_owner_provider_unavailable") from None
             if owner_id is None:
                 return AccountErasureCycleReport((), 0, 0, 0, 0, 0, True)
             if (not isinstance(owner_id, str) or not owner_id.strip()
                     or len(owner_id) > 200 or "\x00" in owner_id):
                 raise ValueError("authenticated_owner_identity_invalid")
 
-            requests = self.ledger.list_owner_requests(
-                owner_id=owner_id, limit=self.request_limit,
-            )
+            try:
+                requests = self.ledger.list_owner_requests(
+                    owner_id=owner_id, limit=self.request_limit,
+                )
+            except Exception:
+                raise RuntimeError("erasure_request_listing_unavailable") from None
             if not isinstance(requests, list) or len(requests) > self.request_limit:
                 raise RuntimeError("erasure_request_batch_invalid")
 
@@ -96,13 +102,22 @@ class AccountErasureSupervisor:
                 if status not in {"accepted", "pending", "in_progress", "partially_blocked", "failed"}:
                     raise RuntimeError("erasure_request_status_invalid")
 
-                coordinator = self.coordinator_for_owner(owner_id)
+                try:
+                    coordinator = self.coordinator_for_owner(owner_id)
+                except Exception:
+                    raise RuntimeError("owner_erasure_coordinator_unavailable") from None
                 if (not isinstance(coordinator, AccountErasureCoordinator)
                         or coordinator.ledger is not self.ledger):
                     raise TypeError("trusted_owner_scoped_coordinator_required")
-                result = AccountErasureWorker(coordinator).run_once(
-                    owner_id=owner_id, request_id=request_id,
-                )
+                try:
+                    result = AccountErasureWorker(coordinator).run_once(
+                        owner_id=owner_id, request_id=request_id,
+                    )
+                except Exception:
+                    # Keep provider/adapter exception details and traceback
+                    # context out of scheduler-facing errors. The stage ledger
+                    # remains authoritative for any persisted attempt outcome.
+                    raise RuntimeError("owner_erasure_stage_dispatch_unavailable") from None
                 if not isinstance(result, dict):
                     raise RuntimeError("erasure_worker_result_invalid")
                 if result.get("dispatched") is True:
