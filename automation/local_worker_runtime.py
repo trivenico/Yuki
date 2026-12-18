@@ -11,6 +11,8 @@ from pathlib import Path
 from secrets import token_urlsafe
 
 from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator
+from automation.agent_activation import AgentActivationRegistry
+from automation.agent_health import AgentHealthStore
 from automation.specialist_worker import (
     SpecialistTaskWorker,
     build_handlers_from_provider_manager,
@@ -35,6 +37,8 @@ class LocalWorkerRuntime:
     coordinator: SpecialistAgentCoordinator
     operator_actor_id: str
     approval_session_id: str
+    activation_registry: AgentActivationRegistry
+    health_store: AgentHealthStore | None = None
 
 
 def build_local_worker_runtime(
@@ -46,6 +50,8 @@ def build_local_worker_runtime(
     allow_cloud: bool = False,
     max_tasks_per_cycle: int = 3,
     max_workers: int = 2,
+    activation_registry: AgentActivationRegistry | None = None,
+    health_store: AgentHealthStore | None = None,
 ) -> LocalWorkerRuntime:
     """Build shared SQLite task state and provider-backed specialists.
 
@@ -60,6 +66,10 @@ def build_local_worker_runtime(
         raise ValueError("provider_preferences and allow_cloud require provider_manager.")
     if type(allow_cloud) is not bool:
         raise ValueError("allow_cloud must be a boolean.")
+    if not isinstance(activation_registry, AgentActivationRegistry):
+        raise ValueError("activation_registry_required")
+    if health_store is not None and not isinstance(health_store, AgentHealthStore):
+        raise TypeError("health_store must be an AgentHealthStore")
     root = Path(workspace).expanduser()
     root.mkdir(parents=True, exist_ok=True)
     if type(max_tasks_per_cycle) is not int or not 1 <= max_tasks_per_cycle <= 10:
@@ -112,11 +122,14 @@ def build_local_worker_runtime(
         **role_handlers,
         **build_specialist_handlers(role_handlers),
     }
+    if set(handlers) != set(activation_registry.handler_bindings):
+        raise ValueError("activation_registry_handler_catalog_mismatch")
     worker = SpecialistTaskWorker(
         runtime,
         worker_id="yuki-local-worker",
         service_actor_id=WORKER_SERVICE_ACTOR,
         handlers=handlers,
+        activation_registry=activation_registry,
     )
     supervisor = WorkerSupervisor(
         runtime,
@@ -124,6 +137,7 @@ def build_local_worker_runtime(
         max_tasks_per_cycle=max_tasks_per_cycle,
         recovery_limit=10,
         max_workers=max_workers,
+        agent_health_store=health_store,
     )
     return LocalWorkerRuntime(
         runtime=runtime,
@@ -131,4 +145,6 @@ def build_local_worker_runtime(
         coordinator=coordinator,
         operator_actor_id=LOCAL_OPERATOR_ACTOR,
         approval_session_id=token_urlsafe(32),
+        activation_registry=activation_registry,
+        health_store=health_store,
     )

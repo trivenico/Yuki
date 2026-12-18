@@ -32,10 +32,16 @@ class LocalBrainApplicationRuntimeTests(unittest.TestCase):
         provider_runtime.closed = False
         workers = self._workers()
         planner = Mock()
+        hosted_specialists = SimpleNamespace(
+            activation_registry=object(), health_store=object(),
+        )
         with tempfile.TemporaryDirectory() as directory, patch(
             "core.local_brain_application_runtime.build_provider_application_runtime",
             return_value=provider_runtime,
         ) as build_provider, patch(
+            "core.local_brain_application_runtime.build_hosted_specialist_runtime",
+            return_value=hosted_specialists,
+        ) as build_hosted, patch(
             "core.local_brain_application_runtime.build_local_worker_runtime",
             return_value=workers,
         ) as build_workers, patch(
@@ -53,7 +59,12 @@ class LocalBrainApplicationRuntimeTests(unittest.TestCase):
         build_provider.assert_called_once()
         self.assertEqual(build_provider.call_args.kwargs["state_path"].name,
                          "provider-selection.json")
-        build_workers.assert_called_once_with(Path(directory), provider=provider)
+        build_hosted.assert_called_once_with(Path(directory), provider_runtime.adapter)
+        build_workers.assert_called_once_with(
+            Path(directory), provider=provider,
+            activation_registry=hosted_specialists.activation_registry,
+            health_store=hosted_specialists.health_store,
+        )
 
     def test_brain_planner_is_wrapped_with_specialist_capability_routing(self):
         from core.planner import Planner
@@ -102,6 +113,9 @@ class LocalBrainApplicationRuntimeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, patch(
             "core.local_brain_application_runtime.build_provider_application_runtime",
             return_value=provider_runtime,
+        ), patch(
+            "core.local_brain_application_runtime.build_hosted_specialist_runtime",
+            return_value=SimpleNamespace(activation_registry=object(), health_store=object()),
         ), patch(
             "core.local_brain_application_runtime.build_local_worker_runtime",
             side_effect=RuntimeError("worker startup failed"),

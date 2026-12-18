@@ -1,4 +1,5 @@
 import tempfile
+from dataclasses import replace
 import unittest
 from threading import Barrier, Event, Lock, Thread
 from pathlib import Path
@@ -50,6 +51,7 @@ class SpecialistWorkerTests(unittest.TestCase):
                 "agent:plan", "agent:dispatch", "agent:read"
             },
         )
+        self.worker_registries = []
 
     def create_task(self, *, approval=False):
         plan = self.coordinator.submit(
@@ -61,10 +63,42 @@ class SpecialistWorkerTests(unittest.TestCase):
         return plan.subtasks[0].task_id
 
     def worker(self, handlers, **kwargs):
+        if "activation_registry" not in kwargs:
+            catalog = AgentManifestStore(
+                str(Path(self.tmp.name) / f"worker-catalog-{len(self.worker_registries)}.sqlite")
+            )
+            submitted = catalog.submit(owner_id="owner", manifest={
+                "agent_id": "code-review", "name": "Code review", "version": "1.0.0",
+                "capabilities": ["coding"], "action": "emit", "permissions": [],
+            })
+            approved = catalog.review(
+                reviewer_id="admin", agent_id="code-review", version="1.0.0",
+                expected_digest=submitted["digest"], approve=True,
+            )
+            activations = AgentActivationRegistry(
+                str(Path(self.tmp.name) / f"worker-activations-{len(self.worker_registries)}.sqlite"),
+                catalog,
+                {"code-review": TrustedHandlerBinding(
+                    handlers["code-review"], frozenset({"coding"}), frozenset(),
+                )},
+            )
+            activations.activate(
+                actor_id="admin", agent_id="code-review", version="1.0.0",
+                expected_digest=approved["digest"],
+            )
+            self.worker_registries.append(activations)
+            kwargs["activation_registry"] = activations
         return SpecialistTaskWorker(
             self.runtime, worker_id="worker-a", service_actor_id="worker-service",
             handlers=handlers, **kwargs,
         )
+
+    def test_worker_constructor_requires_activation_registry(self):
+        with self.assertRaisesRegex(ValueError, "activation_registry_required"):
+            SpecialistTaskWorker(
+                self.runtime, worker_id="worker-a", service_actor_id="worker-service",
+                handlers={"code-review": lambda _: "unapproved"},
+            )
 
     def test_registered_handler_executes_and_persists_bounded_result(self):
         task_id = self.create_task()
@@ -76,6 +110,46 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(result.result["execution"], "text-only")
         self.assertEqual(self.runtime.events(actor_id="worker-service", task_id=task_id)[-1].kind,
                          "task.completed")
+
+    def test_unknown_specialist_claim_fails_without_leaving_task_running(self):
+        task_id = self.create_task()
+        worker = self.worker({"code-review": lambda _: "should not execute"})
+        original_claim = self.runtime.store.claim_next
+
+        def claim_with_unknown_specialist(*, worker_id):
+            claimed = original_claim(worker_id=worker_id)
+            return replace(claimed, workflow_name="agent-unregistered-task") if claimed else None
+
+        self.runtime.store.claim_next = claim_with_unknown_specialist
+        try:
+            result = worker.run_once()
+        finally:
+            self.runtime.store.claim_next = original_claim
+
+        self.assertEqual(result.task_id, task_id)
+        self.assertEqual(result.state, "failed")
+        self.assertEqual(result.error_code, "unknown_specialist")
+
+    def test_revocation_during_handler_prevents_result_commit(self):
+        holder = {}
+        def revoke_while_running(_argument):
+            registry = holder["worker"].activation_registry
+            active = registry.get_active(agent_id="code-review")
+            registry.deactivate(
+                actor_id="admin", agent_id="code-review",
+                expected_version=active["version"],
+                expected_digest=active["digest"],
+            )
+            return "result produced after revocation"
+
+        task_id = self.create_task()
+        worker = self.worker({"code-review": revoke_while_running})
+        holder["worker"] = worker
+        result = worker.run_once()
+        self.assertEqual(result.task_id, task_id)
+        self.assertEqual(result.state, "failed")
+        self.assertEqual(result.error_code, "agent_activation_revoked")
+        self.assertIsNone(result.result)
 
     def test_activation_registry_gates_execution_and_selects_trusted_handler(self):
         task_id = self.create_task()

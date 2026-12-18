@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - 'automation/hosted_specialist_runtime.py'
+      - 'automation/local_worker_runtime.py'
+      - 'core/local_brain_application_runtime.py'
       - 'automation/agent_activation.py'
       - 'automation/agent_catalog.py'
       - 'automation/agent_coordinator.py'
@@ -14,11 +16,14 @@ on:
       - 'api/launcher.py'
       - 'api/runtime.py'
       - 'tests/test_hosted_specialist_runtime.py'
+      - 'tests/test_local_worker_runtime.py'
+      - 'tests/test_local_brain_application_runtime.py'
       - 'tests/test_api_launcher.py'
       - 'tests/test_api_runtime.py'
       - 'tests/test_authenticated_agent_activation_api.py'
       - 'tests/test_authenticated_agent_manifest_api.py'
       - 'docs/AGENT_MANIFEST_CATALOG.md'
+      - 'docs/LOCAL_MVP_QUICKSTART.md'
       - '.github/workflows/hosted-specialist-control-plane.yml'
   push:
     branches: [main, integration/web-specialist-control-plane]
@@ -57,7 +62,11 @@ jobs:
         with:
           python-version: '3.11'
       - name: Compile hosted specialist runtime and API
-        run: python -m compileall -q automation/hosted_specialist_runtime.py api/agents.py api/launcher.py api/runtime.py
+        run: python -m compileall -q automation/hosted_specialist_runtime.py automation/local_worker_runtime.py core/local_brain_application_runtime.py api/agents.py api/launcher.py api/runtime.py
+      - name: Test local Brain activation integration
+        run: python -m unittest discover -s tests -p 'test_local_worker_runtime.py' -v
+      - name: Test local Brain application composition
+        run: python -m unittest discover -s tests -p 'test_local_brain_application_runtime.py' -v
       - name: Test hosted specialist composition
         run: python -m unittest discover -s tests -p 'test_hosted_specialist_runtime.py' -v
       - name: Test web launcher integration

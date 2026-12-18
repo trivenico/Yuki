@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from types import SimpleNamespace
 
 from automation.specialist_catalog import (
     build_specialist_agents,
@@ -8,6 +9,7 @@ from automation.specialist_catalog import (
     SpecialistIntentPlanner,
 )
 from automation.local_worker_runtime import build_local_worker_runtime
+from automation.hosted_specialist_runtime import build_hosted_specialist_runtime
 from core.planner import Planner
 
 
@@ -96,7 +98,14 @@ class SpecialistCatalogTests(unittest.TestCase):
                 return "bounded result"
 
         with tempfile.TemporaryDirectory() as directory:
-            local = build_local_worker_runtime(directory, provider=Provider())
+            hosted = build_hosted_specialist_runtime(
+                directory, SimpleNamespace(provider=Provider()),
+            )
+            local = build_local_worker_runtime(
+                directory, provider=Provider(),
+                activation_registry=hosted.activation_registry,
+                health_store=hosted.health_store,
+            )
         self.assertEqual(len(local.coordinator.agents), 104)
         self.assertEqual(len(local.supervisor.worker.handlers), 104)
         self.assertEqual(local.supervisor.max_tasks_per_cycle, 3)

@@ -238,7 +238,7 @@ The following older PR families have now been inspected at the file/patch level 
 - main.py remains the lazy canonical dispatcher. The real web path is main.py -> yuki_cli.py -> api.launcher -> api.runtime; business logic stays out of main.py.
 - The hosted web launcher now composes 100 curated specialist profiles plus four shared family roles, the manifest catalog, host-trusted activation bindings, health store, desired-state supervisor and audit store. Provider-backed handlers resolve the shared provider adapter's current selection on each invocation.
 - The specialist worker constructor and concurrent-worker clone path now both accept and preserve the exact activation registry. Every task handler resolution revalidates the approved manifest and trusted host binding.
-- Hosted TaskRuntime deliberately denies task execution until owner-scoped task authorization and an isolated worker service are implemented. No process starts at web startup.
+- Hosted TaskRuntime deliberately denies task execution until owner-scoped task authorization and an isolated worker service are implemented. No process starts at web startup. The local Brain CLI now reconstructs the same manifest/activation database and host handler bindings, so web-approved activations are enforced by the separate local worker process.
 - The process manager requires a host-provided isolated process adapter. No production adapter is shipped.
 - The manifest-authorized read gateway and audit API exist, but the gateway is not yet wired into the built-in provider handlers. The audit ledger can therefore be empty in the current hosted app.
 - Sandbox manifests/evidence do not execute code; nonce replay protection is currently process-local; Linux host observations are diagnostic only.

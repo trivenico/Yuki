@@ -248,8 +248,8 @@ class SpecialistTaskWorker:
             raise ValueError("service_actor_id must be bounded non-empty text.")
         if not isinstance(handlers, Mapping) or not handlers:
             raise ValueError("at least one explicit specialist handler is required.")
-        if activation_registry is not None and not isinstance(activation_registry, AgentActivationRegistry):
-            raise TypeError("activation_registry must be an AgentActivationRegistry")
+        if not isinstance(activation_registry, AgentActivationRegistry):
+            raise ValueError("activation_registry_required")
         validated = {}
         for agent_id, handler in handlers.items():
             if not isinstance(agent_id, str) or not _AGENT_ID.fullmatch(agent_id):
@@ -313,6 +313,12 @@ class SpecialistTaskWorker:
             return None
 
         agent_id = self._agent_id(claimed.workflow_name, self.handlers.keys())
+        if not agent_id:
+            return self.runtime.fail(
+                actor_id=self.service_actor_id, task_id=claimed.run_id,
+                expected_version=claimed.version, worker_id=self.worker_id,
+                error_code="unknown_specialist",
+            )
         handler = self.handlers.get(agent_id)
         if self.activation_registry is not None:
             active_binding = self.activation_registry.resolve(agent_id=agent_id)
@@ -339,6 +345,15 @@ class SpecialistTaskWorker:
                 return self.runtime._record(current)
             if current.state != "running" or current.lease_owner != self.worker_id:
                 raise RuntimeError("task is no longer owned by this worker.")
+            # Activation can be revoked while an already-started provider call is
+            # in flight. Such a call cannot be forcibly interrupted here, but its
+            # output must not be committed after revocation.
+            if self.activation_registry.resolve(agent_id=agent_id) is None:
+                return self.runtime.fail(
+                    actor_id=self.service_actor_id, task_id=claimed.run_id,
+                    expected_version=current.version, worker_id=self.worker_id,
+                    error_code="agent_activation_revoked",
+                )
             if not isinstance(output, str) or not output.strip():
                 raise ValueError("specialist returned an empty result.")
             output = output[:_MAX_OUTPUT_CHARS]

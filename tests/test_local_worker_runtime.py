@@ -1,27 +1,51 @@
 import tempfile
 import unittest
+from types import SimpleNamespace
 from pathlib import Path
 
 from automation.agent_coordinator import SubtaskSpec
+from automation.hosted_specialist_runtime import build_hosted_specialist_runtime
 from core.planner import Planner
 
 from automation.specialist_catalog import specialist_catalog
 from automation.local_worker_runtime import (
     LOCAL_OPERATOR_ACTOR,
     WORKER_SERVICE_ACTOR,
-    build_local_worker_runtime,
+    build_local_worker_runtime as _build_local_worker_runtime,
 )
 
 
+def build_local_worker_runtime(workspace, provider=None, **kwargs):
+    """Test helper: compose a real governance registry unless one is supplied."""
+    if kwargs.get("activation_registry") is None:
+        registry_provider = provider if provider is not None else FakeProvider()
+        hosted = build_hosted_specialist_runtime(
+            workspace, SimpleNamespace(provider=registry_provider),
+        )
+        kwargs["activation_registry"] = hosted.activation_registry
+        kwargs.setdefault("health_store", hosted.health_store)
+    return _build_local_worker_runtime(workspace, provider, **kwargs)
+
+
+
 class FakeProvider:
+    def __init__(self):
+        self.prompts = []
+
     def is_available(self):
         return True
 
     def generate(self, prompt):
+        self.prompts.append(prompt)
         return "bounded specialist output"
 
 
 class LocalWorkerRuntimeTests(unittest.TestCase):
+    def test_factory_rejects_missing_activation_registry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(ValueError, "activation_registry_required"):
+                _build_local_worker_runtime(directory, FakeProvider())
+
     def test_factory_shares_runtime_and_builds_all_specialists(self):
         with tempfile.TemporaryDirectory() as directory:
             built = build_local_worker_runtime(Path(directory), FakeProvider())
@@ -33,6 +57,92 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
                 | {item.agent_id for item in specialist_catalog()},
             )
             self.assertTrue((Path(directory) / "yuki_tasks.sqlite3").exists())
+
+    def test_local_worker_uses_shared_approved_activation_and_fails_closed_when_inactive(self):
+        with tempfile.TemporaryDirectory() as directory:
+            provider = FakeProvider()
+            hosted = build_hosted_specialist_runtime(
+                directory, SimpleNamespace(provider=provider),
+            )
+            built = build_local_worker_runtime(
+                directory, provider=provider,
+                activation_registry=hosted.activation_registry,
+                health_store=hosted.health_store,
+            )
+            self.assertIs(built.supervisor.worker.activation_registry, hosted.activation_registry)
+            self.assertIs(built.supervisor.agent_health_store, hosted.health_store)
+            plan = built.coordinator.submit(
+                actor_id=LOCAL_OPERATOR_ACTOR,
+                idempotency_key="inactive-specialist-plan",
+                subtasks=[SubtaskSpec(
+                    "research", "Collect public sources", ("research",),
+                )],
+            )
+            plan = built.coordinator.advance(
+                actor_id=LOCAL_OPERATOR_ACTOR, plan_id=plan.plan_id,
+            )
+            task = built.runtime.get(
+                actor_id=LOCAL_OPERATOR_ACTOR, task_id=plan.subtasks[0].task_id,
+            )
+            built.runtime.approve(
+                actor_id=LOCAL_OPERATOR_ACTOR, task_id=task.task_id,
+                session_id=built.approval_session_id, expected_version=task.version,
+            )
+            result = built.supervisor.worker.run_once()
+            self.assertEqual(result.state, "failed")
+            self.assertEqual(result.error_code, "agent_activation_required")
+            self.assertEqual(provider.prompts, [])
+
+    def test_web_approved_activation_is_shared_with_separate_local_runtime_instance(self):
+        with tempfile.TemporaryDirectory() as directory:
+            provider = FakeProvider()
+            adapter = SimpleNamespace(provider=provider)
+            web_runtime = build_hosted_specialist_runtime(directory, adapter)
+            submitted = web_runtime.manifest_store.submit(
+                owner_id="admin", manifest={
+                    "agent_id": "research", "name": "Yuki Research Generalist",
+                    "version": "1.0.0", "capabilities": ["research"],
+                    "action": "emit", "permissions": [],
+                },
+            )
+            approved = web_runtime.manifest_store.review(
+                reviewer_id="admin", agent_id="research", version="1.0.0",
+                expected_digest=submitted["digest"], approve=True,
+            )
+            web_runtime.activation_registry.activate(
+                actor_id="admin", agent_id="research", version="1.0.0",
+                expected_digest=approved["digest"],
+            )
+
+            local_control_plane = build_hosted_specialist_runtime(directory, adapter)
+            self.assertIsNotNone(
+                local_control_plane.activation_registry.resolve(agent_id="research"),
+            )
+            local = build_local_worker_runtime(
+                directory, provider=provider,
+                activation_registry=local_control_plane.activation_registry,
+                health_store=local_control_plane.health_store,
+            )
+            plan = local.coordinator.submit(
+                actor_id=LOCAL_OPERATOR_ACTOR,
+                idempotency_key="shared-approved-specialist",
+                subtasks=[SubtaskSpec(
+                    "research", "Collect public sources", ("research",),
+                )],
+            )
+            plan = local.coordinator.advance(
+                actor_id=LOCAL_OPERATOR_ACTOR, plan_id=plan.plan_id,
+            )
+            task = local.runtime.get(
+                actor_id=LOCAL_OPERATOR_ACTOR, task_id=plan.subtasks[0].task_id,
+            )
+            local.runtime.approve(
+                actor_id=LOCAL_OPERATOR_ACTOR, task_id=task.task_id,
+                session_id=local.approval_session_id, expected_version=task.version,
+            )
+            result = local.supervisor.worker.run_once()
+            self.assertEqual(result.state, "succeeded")
+            self.assertEqual(len(provider.prompts), 1)
 
     def test_local_runtime_accepts_per_specialist_provider_preferences(self):
         class RoutedManager:
@@ -95,7 +205,8 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
                 {"research", "coding", "testing", "reporting"}
                 | {item.agent_id for item in specialist_catalog()},
             )
-            self.assertTrue(all(call[2] is True for call in manager.calls[-4:]))
+            self.assertFalse(manager.calls[0][2])
+            self.assertTrue(manager.calls[-1][2])
 
     def test_local_runtime_rejects_ambiguous_provider_configuration(self):
         with tempfile.TemporaryDirectory() as directory:

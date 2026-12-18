@@ -121,14 +121,12 @@ class WorkerProcessManagerTests(unittest.TestCase):
         self.assertEqual(handle.join_calls, [10.0])
         self.assertEqual(self.manager.snapshot(), ())
 
-    def test_start_rejects_worker_without_activation_registry(self):
-        legacy = SpecialistTaskWorker(
-            self.runtime, worker_id="legacy-worker", service_actor_id="worker",
-            handlers={"research": lambda value: value},
-        )
-        supervisor = WorkerSupervisor(self.runtime, legacy)
-        with self.assertRaisesRegex(ValueError, "worker_activation_registry_mismatch"):
-            self.manager.start(worker_id="legacy-worker", supervisor=supervisor)
+    def test_worker_constructor_rejects_missing_activation_registry(self):
+        with self.assertRaisesRegex(ValueError, "activation_registry_required"):
+            SpecialistTaskWorker(
+                self.runtime, worker_id="legacy-worker", service_actor_id="worker",
+                handlers={"research": lambda value: value},
+            )
         self.assertEqual(self.adapter.handles, [])
 
     def test_start_fails_closed_for_unactivated_specialist(self):

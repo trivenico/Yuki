@@ -5,6 +5,8 @@ from threading import Event
 
 from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator, SubtaskSpec
 from automation.agent_health import AgentHealthStore
+from automation.agent_catalog import AgentManifestStore
+from automation.agent_activation import AgentActivationRegistry, TrustedHandlerBinding
 from automation.specialist_worker import SpecialistTaskWorker
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
@@ -31,9 +33,31 @@ class WorkerSupervisorServiceTests(unittest.TestCase):
                 "agent:plan", "agent:dispatch", "agent:read"
             },
         )
+        catalog = AgentManifestStore(str(Path(self.tmp.name) / "agent-catalog.sqlite"))
+        self.activation_registry = AgentActivationRegistry(
+            str(Path(self.tmp.name) / "agent-activation.sqlite"),
+            catalog,
+            {"report-agent": TrustedHandlerBinding(
+                lambda request: "Report: " + request,
+                frozenset({"reporting"}), frozenset(),
+            )},
+        )
+        submitted = catalog.submit(owner_id="admin", manifest={
+            "agent_id": "report-agent", "name": "Reporter", "version": "1.0.0",
+            "capabilities": ["reporting"], "action": "emit", "permissions": [],
+        })
+        approved = catalog.review(
+            reviewer_id="admin", agent_id="report-agent", version="1.0.0",
+            expected_digest=submitted["digest"], approve=True,
+        )
+        self.activation_registry.activate(
+            actor_id="admin", agent_id="report-agent", version="1.0.0",
+            expected_digest=approved["digest"],
+        )
         self.worker = SpecialistTaskWorker(
             self.runtime, worker_id="service-worker", service_actor_id="worker-service",
             handlers={"report-agent": lambda request: "Report: " + request},
+            activation_registry=self.activation_registry,
         )
         self.health = AgentHealthStore(str(Path(self.tmp.name) / "agent-health.sqlite"))
         self.supervisor = WorkerSupervisor(self.runtime, self.worker, agent_health_store=self.health)
