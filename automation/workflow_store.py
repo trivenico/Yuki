@@ -907,6 +907,14 @@ class WorkflowRunStore:
                 ).fetchone()
                 if source is None or source["kind"] != "task.handoff":
                     raise WorkflowTransitionError("handoff source event is missing or invalid.")
+                source_payload = json.loads(source["payload_json"])
+                if (
+                    payload.get("handoff_sequence") != unique_handoff_sequence
+                    or payload.get("target_worker") != source_payload.get("target_worker")
+                ):
+                    raise WorkflowTransitionError(
+                        "handoff acceptance payload does not match its persisted source event."
+                    )
                 try:
                     db.execute(
                         "INSERT INTO task_handoff_acceptances "
