@@ -1939,3 +1939,15 @@ PR #1585 adds token-fenced lease renewal (`renew_handoff_dispatch_claim`): only 
 Commits: `3b6776a` (terminal reservation cancellation), `7744ce3` (renewal), `b84a333` and `ab5934e` (renewal tests), `fbe4ba1` (terminal cancellation test), `7453d40` (NUL validation correction).
 
 The outbox remains a reservation/claim mechanism only. No trusted delivery adapter, recipient acceptance, device/cloud placement verifier, or exactly-once side-effect guarantee has been added. Exact-head CI must be observed before treating this increment as validated.
+
+
+### 2026-12-18 — exact-head CI refresh after handoff lifecycle hardening
+
+- PR #1585 head `7453d40dd440ed4752f4c90625f84d485511c4ce`: workflow runs are present, but every visible job is queued or pending at this observation. No result is attributed to the new renewal/cancellation commits.
+- PR #1590 head `b1a24c1da1ef8d6482cea738028e97eaabfe75fa`: no pull-request workflow runs were returned by the exact-commit query. This is unknown/not observed, not a pass.
+- PR #1595 head `b2679af1b253a6f5119fd59d5b5387c502b3d0da`: no pull-request workflow runs were returned by the exact-commit query. This is unknown/not observed, not a pass.
+- PR #1598 head `baa4353857531b5f006a5c8631218f61ff5527dc`: event inbox, agent lifecycle, durable workflow store, hosted specialist control plane, approved activation, execution evidence, workflow safety, manifest catalog, dependency audit, authentication regressions, and erasure ledger safety reported success; owner-memory, inference encryption, capability contract, specialist coordinator, worker recovery, read tools, API/runtime composition and quality gate remained queued. This is partial focused evidence only, not a full suite or production acceptance.
+- Next safe #1585 increment is not to mark reservations delivered by a bare store call. Delivery must be a typed trusted boundary that revalidates the exact activation generation and authenticated execution placement before a token-fenced state transition; recipient start must be idempotent and distinguish delivered-not-started from uncertain external effects.
+- Next #1590 increment is typed host composition of the KnowledgeSearchToolHandler inside the strict owner-scoped authorized loop, with the same security context/gateway and trusted workspace resolver. Do not loosen the strict production feature gate.
+- Next #1595 increment is task-event identity derivation and reconciliation across restart/revocation boundaries; preserve cursor-on-success and idempotent event replay, and do not imply a cross-database atomic transaction or weight training.
+- All statuses are observations at this exact commit set. No local tests, merge, release, production readiness, or AGI/ASI capability is claimed.
