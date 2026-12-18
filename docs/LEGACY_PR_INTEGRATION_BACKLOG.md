@@ -2000,3 +2000,12 @@ Daily conversations and tasks can improve Yuki's usefulness without changing fou
 ### Audit limitations
 
 This is an expanded metadata and patch inventory of the named open PRs, not a line-by-line review of every historical branch. No old PR was merged, no production deployment was performed, and no full test suite was executed by this review. Every recovered capability must be ported against the active integration base, tested on its exact resulting commit and kept disabled until its operational trust boundary is proven.
+
+
+### Exact-head verification refresh — 2026-12-18 (16:09 UTC)
+
+- #1585 head `7453d40dd440ed4752f4c90625f84d485511c4ce`: 34 visible workflow jobs were all queued or pending. No completed result observed for this head.
+- #1598 head `baa4353857531b5f006a5c8631218f61ff5527dc`: focused successes observed for durable event inbox, agent lifecycle, durable workflow store, hosted specialist control plane, approved activation, execution evidence staging, workflow safety, specialist manifest catalog, dependency audit, authentication regressions, consent-aware learning and erasure ledger safety. Owner-memory security, inference encryption, capability contract, specialist coordinator/worker recovery, read tools, API/runtime composition and full quality gate remained queued. This is partial CI evidence only.
+- #1590 head `b1a24c1da1ef8d6482cea738028e97eaabfe75fa` and #1595 head `b2679af1b253a6f5119fd59d5b5387c502b3d0da`: exact-commit pull-request workflow lookup returned no runs. Treat as not observed, not pass.
+- The expanded audit documentation was committed to this branch as `241a48012872f6b92f5d8b8e4784020ddf463349`; the language/learning architecture policy was added as `46938e57605596d755d17519c6936444c86ec493`.
+- No local tests, merge, deployment, full historical code review or production readiness claim is made. Exact-head checks must be rerun/observed after any subsequent code change.
