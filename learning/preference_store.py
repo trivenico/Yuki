@@ -16,7 +16,7 @@ from typing import Any
 
 from core.json_file_store import atomic_write_json, file_lock
 
-_SCHEMA_VERSION = 1
+_SCHEMA_VERSION = 2
 _MAX_RECORDS = 5_000
 _TASK_TYPES = frozenset({
     "coding", "research", "writing", "planning", "file_management",
@@ -65,12 +65,25 @@ class PreferenceStore:
         except (json.JSONDecodeError, RecursionError) as exc:
             raise PreferenceStoreError("preference store contains invalid JSON") from exc
         if (not isinstance(data, dict) or type(data.get("schema_version")) is not int
-                or data.get("schema_version") != _SCHEMA_VERSION
+                or data.get("schema_version") not in {1, _SCHEMA_VERSION}
                 or not isinstance(data.get("records"), list)
                 or len(data["records"]) > _MAX_RECORDS):
             raise PreferenceStoreError("preference store schema is invalid")
+        version = data["schema_version"]
+        seen_event_ids: set[str] = set()
         for record in data["records"]:
-            self._validate_record(record)
+            self._validate_record(record, legacy=(version == 1))
+            if version == 1:
+                record["source_event_id"] = None
+            else:
+                event_id = record.get("source_event_id")
+                if event_id is not None:
+                    if event_id in seen_event_ids:
+                        raise PreferenceStoreError(
+                            "preference store contains duplicate source event IDs"
+                        )
+                    seen_event_ids.add(event_id)
+        data["schema_version"] = _SCHEMA_VERSION
         return data
 
     @staticmethod
@@ -80,11 +93,13 @@ class PreferenceStore:
         return value
 
     @classmethod
-    def _validate_record(cls, item: Any) -> None:
+    def _validate_record(cls, item: Any, *, legacy: bool = False) -> None:
         expected = {
             "task_type", "preferred_strategy", "rejected_strategy",
             "criterion", "model_training_eligible", "created_at",
         }
+        if not legacy:
+            expected.add("source_event_id")
         if not isinstance(item, dict) or set(item) != expected:
             raise PreferenceStoreError("preference record is malformed")
         if not isinstance(item["task_type"], str) or item["task_type"] not in _TASK_TYPES:
@@ -106,11 +121,18 @@ class PreferenceStore:
             raise PreferenceStoreError("preference record has an invalid timestamp") from exc
         if timestamp.tzinfo is None or timestamp.utcoffset() is None:
             raise PreferenceStoreError("preference timestamp must include a timezone")
+        event_id = item.get("source_event_id")
+        if event_id is not None:
+            if (not isinstance(event_id, str) or not event_id.strip()
+                    or len(event_id) > 256
+                    or any(ord(char) < 33 or ord(char) > 126 for char in event_id)):
+                raise PreferenceStoreError("preference source event ID is malformed")
 
     def record(
         self, *, task_type: str, preferred_strategy: str,
         rejected_strategy: str, allow_local_learning: bool,
         allow_model_training: bool = False, criterion: str = "other",
+        source_event_id: str | None = None,
     ) -> bool:
         """Store one comparison only when local-learning consent is explicit.
 
@@ -131,6 +153,12 @@ class PreferenceStore:
         rejected = self._strategy(rejected_strategy, "rejected_strategy")
         if preferred == rejected:
             raise PreferenceStoreError("preferred and rejected strategies must differ")
+        if source_event_id is not None and (
+            not isinstance(source_event_id, str) or not source_event_id.strip()
+            or len(source_event_id) > 256
+            or any(ord(char) < 33 or ord(char) > 126 for char in source_event_id)
+        ):
+            raise PreferenceStoreError("preference source event ID is malformed")
         record = {
             "task_type": task_type,
             "preferred_strategy": preferred,
@@ -138,10 +166,26 @@ class PreferenceStore:
             "criterion": criterion,
             "model_training_eligible": allow_model_training,
             "created_at": datetime.now(timezone.utc).isoformat(),
+            "source_event_id": source_event_id,
         }
         with file_lock(self.path):
             self._validate_path()
             data = self._load_unlocked()
+            if source_event_id is not None:
+                existing = next((
+                    item for item in data["records"]
+                    if item.get("source_event_id") == source_event_id
+                ), None)
+                if existing is not None:
+                    comparable = (
+                        "task_type", "preferred_strategy", "rejected_strategy",
+                        "criterion", "model_training_eligible",
+                    )
+                    if any(existing.get(key) != record[key] for key in comparable):
+                        raise PreferenceStoreError(
+                            "source_event_id_conflicts_with_existing_comparison"
+                        )
+                    return True
             if len(data["records"]) >= _MAX_RECORDS:
                 raise PreferenceStoreError("preference record limit reached")
             data["records"].append(record)
