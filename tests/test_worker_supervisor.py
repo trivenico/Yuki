@@ -5,6 +5,8 @@ from pathlib import Path
 
 from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator, SubtaskSpec
 from automation.specialist_worker import SpecialistTaskWorker
+from automation.agent_catalog import AgentManifestStore
+from automation.agent_activation import AgentActivationRegistry, TrustedHandlerBinding
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
 from automation.worker_supervisor import WorkerSupervisor
@@ -31,9 +33,30 @@ class WorkerSupervisorTests(unittest.TestCase):
                 "agent:plan", "agent:dispatch", "agent:read"
             },
         )
+        self.catalog = AgentManifestStore(db)
+        handler = lambda request: "Report: " + request
+        self.activation_registry = AgentActivationRegistry(
+            db + ".activation", self.catalog,
+            {"report-agent": TrustedHandlerBinding(
+                handler, frozenset({"reporting"}), frozenset(),
+            )},
+        )
+        submitted = self.catalog.submit(owner_id="alice", manifest={
+            "agent_id": "report-agent", "name": "Reporter", "version": "1.0.0",
+            "capabilities": ["reporting"], "action": "emit", "permissions": [],
+        })
+        approved = self.catalog.review(
+            reviewer_id="admin", agent_id="report-agent", version="1.0.0",
+            expected_digest=submitted["digest"], approve=True,
+        )
+        self.activation_registry.activate(
+            actor_id="admin", agent_id="report-agent", version="1.0.0",
+            expected_digest=approved["digest"],
+        )
         self.worker = SpecialistTaskWorker(
             self.runtime, worker_id="worker-1", service_actor_id="worker-service",
-            handlers={"report-agent": lambda request: "Report: " + request},
+            handlers={"report-agent": handler},
+            activation_registry=self.activation_registry,
         )
 
     def create_task(self, key):
@@ -83,6 +106,7 @@ class WorkerSupervisorTests(unittest.TestCase):
             self.runtime, worker_id="parallel-worker",
             service_actor_id="worker-service",
             handlers={"report-agent": concurrent_handler},
+            activation_registry=self.activation_registry,
         )
         report = WorkerSupervisor(
             self.runtime, worker, max_tasks_per_cycle=2, max_workers=2,
