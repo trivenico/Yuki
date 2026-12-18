@@ -501,11 +501,14 @@ class SpecialistTaskWorker:
                 # flight. Revalidate the exact activation generation before
                 # accepting or persisting their result; revocation or
                 # replacement during generation discards the output.
-                current_pin = self.activation_registry.get_active(agent_id=agent_id)
                 if (
-                    activation_pin is None or current_pin is None
-                    or any(current_pin.get(key) != activation_pin.get(key)
-                           for key in ("version", "digest", "activated_at"))
+                    activation_pin is None
+                    or not self.activation_registry.is_active_pin(
+                        agent_id=agent_id,
+                        version=activation_pin["version"],
+                        digest=activation_pin["digest"],
+                        activated_at=activation_pin["activated_at"],
+                    )
                 ):
                     raise RuntimeError("specialist activation changed during execution.")
             heartbeat_stop.set()
@@ -526,6 +529,18 @@ class SpecialistTaskWorker:
                 raise ValueError("specialist returned an empty result.")
             output = output[:_MAX_OUTPUT_CHARS]
             envelope = SpecialistResult(specialist=agent_id, output=output).to_payload()
+            # Last point-in-time revocation check immediately before the
+            # separate task-journal completion transaction.
+            if self.activation_registry is not None and (
+                activation_pin is None
+                or not self.activation_registry.is_active_pin(
+                    agent_id=agent_id,
+                    version=activation_pin["version"],
+                    digest=activation_pin["digest"],
+                    activated_at=activation_pin["activated_at"],
+                )
+            ):
+                raise RuntimeError("specialist activation changed before result commit.")
             return self.runtime.complete(
                 actor_id=self.service_actor_id, task_id=claimed.run_id,
                 expected_version=current.version, worker_id=self.worker_id,
