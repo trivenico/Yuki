@@ -101,7 +101,7 @@ class AccountErasureSupervisor:
                     raise RuntimeError("erasure_request_summary_invalid")
                 if request_id in seen_request_ids:
                     raise RuntimeError("erasure_request_batch_duplicate_request")
-                if status not in allowed_statuses:
+                if not isinstance(status, str) or status not in allowed_statuses:
                     raise RuntimeError("erasure_request_status_invalid")
                 seen_request_ids.add(request_id)
                 validated_requests.append((request_id, status))
