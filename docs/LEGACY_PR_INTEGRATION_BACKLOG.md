@@ -1506,3 +1506,11 @@ This review does not change production readiness. Yuki remains not production-re
 - This is a result-acceptance fence, not an interrupt mechanism: an already-running provider request cannot be stopped by this check. A narrow race remains between the final pin read and task completion because the activation registry and task journal are separate stores. A future cross-store dispatch/acceptance protocol must close that gap before treating revocation as atomic.
 - Commits on PR #1585: `ea49fde492f323d92b2e256532880587f7dc9ac9` (worker) and `1d8449267c1a72a1f9bb7be5dab760a8201c87df` (regression test).
 - Keep PR #1585 draft until exact-head CI and cross-surface acceptance checks complete. No local test execution was available in this workflow.
+
+
+## 2026-12-18 — specialist activation point-in-time result fences
+
+- PR #1585 adds `AgentActivationRegistry.is_active_pin()` to compare the exact active version, digest and activation timestamp without a second catalog lookup. The worker uses it after provider generation and immediately before task-result commit; deactivation or replacement observed at either boundary discards the output.
+- Added a registry regression covering active pin, deactivation, and replacement. Commits: `fb59c52a9bce794da83cef657ff95420f34efca0` (registry), `3ad3f3e6946be194c80de8e8099e38fe3054deac` (worker), `fc279fb7c942bc97e3baaa27bd0050efbb46ba2c` (test).
+- This is explicitly a point-in-time check. The activation registry and task journal remain separate SQLite stores; a revocation can still race after the final pin read and before journal completion. It is not a lease, cannot interrupt an in-flight provider call, and does not provide atomic revocation. A shared transactional dispatch fence or durable activation lease protocol remains required.
+- Exact-head CI is required; no local tests were run and no CI pass is claimed. Keep PR #1585 draft.
