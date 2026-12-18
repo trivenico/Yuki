@@ -1,4 +1,5 @@
 """Tests for the opt-in experience ledger."""
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -81,6 +82,19 @@ class ExperienceStoreTests(unittest.TestCase):
         except (OSError, NotImplementedError):
             self.skipTest("hard links unavailable")
         with self.assertRaises(ExperienceStoreError):
+            self.store.summary()
+
+    def test_store_rejects_duplicate_persisted_source_event_ids(self):
+        self.store.record(
+            task_type="coding", outcome="success", strategy_id="plan_then_test",
+            allow_local_learning=True, source_event_id="task:42:outcome:v1",
+        )
+        data = json.loads(self.store.path.read_text(encoding="utf-8"))
+        data["records"].append(dict(data["records"][0]))
+        self.store.path.write_text(json.dumps(data), encoding="utf-8")
+        with self.assertRaisesRegex(
+            ExperienceStoreError, "duplicate source event IDs"
+        ):
             self.store.summary()
 
     def test_delete_all_clears_records(self):
