@@ -1608,3 +1608,17 @@ This review does not change production readiness. Yuki remains not production-re
 
 - Extended PR #1598 regression coverage to tombstone persistence, encryption-key inventory capture and revocation-journal lookup failures. Each failure is normalized to a stable error code without retaining the raw adapter exception as `__cause__` or `__context__`. Commit: `96c518294c794eaf960855b6175cd00f94f48cdf`.
 - PR #1594's workflow run `50263750868` checked out stale integration merge `c7352379f8c85e9698e752590cd820dac345ab32`, which included #1585 head `8ff88fa...` rather than the corrected `d5e3cad...`. Three handoff regression errors in that snapshot are the known missing `payload_json` SELECT-column defect, already corrected on #1585. Commented on #1594; require regenerated exact-base CI before interpreting the run as current validation.
+
+
+## 2026-12-18 — bounded CI sharding on the sandbox integration line
+
+- PR #1585 now carries the six-shard unit-test workflow previously introduced in PR #1593. The full unittest suite runs in fresh processes across Ubuntu, Windows and macOS with at most three shard jobs in parallel, reducing peak memory pressure after prior monolithic runs were terminated with exit 137.
+- Installed CLI packaging/first-run checks remain on Python 3.10, 3.11 and 3.12 across all three operating systems. Workload-credential regressions and the Qt offscreen smoke test remain separate jobs.
+- Commit: 69998d41372897d19758fc5a1919eb0645678b34. Exact-head push workflows were pending when inspected; this is a CI configuration change, not a passing test result.
+
+## 2026-12-18 — handoff dispatch boundary and integration branch state
+
+- Source audit confirms that TaskRuntime.accept_handoff validates and records one-time acceptance, but SpecialistTaskWorker.run_once does not consume the accepted handoff payload to select and execute the target worker/objective/context. Acceptance therefore remains an authorization/provenance record, not proof of dispatch or execution.
+- Do not enable specialist handoffs as a task-transfer mechanism until a durable dispatch reservation/outbox, dedicated consumer, activation-generation and lease fencing, authoritative device/cloud placement policy, and crash-safe uncertain-outcome recovery are implemented and tested. A crash after acceptance currently needs explicit recovery semantics; blind replay is not safe.
+- PR #1585 remains draft. The child PRs #1590, #1594, #1595, #1598, #1599 and #1600 currently report non-mergeable metadata against the updated #1585 head; no branch rebases or merges were performed. Their shared runtime/API/auth changes require dependency-aware reconciliation and regenerated exact-head/merge-queue checks.
+- Production release remains blocked; no production handoff dispatch, owner-erasure completion, or cloud execution enablement is claimed.
