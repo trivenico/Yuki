@@ -86,7 +86,7 @@ class KnowledgeSearchToolHandler:
         query = payload.get("query")
         limit = payload.get("limit", 5)
         if (not isinstance(query, str) or not query.strip() or len(query) > 2000
-                or "\\x00" in query):
+                or "\x00" in query):
             raise ValueError("invalid_knowledge_search_query")
         if type(limit) is not int or not 1 <= limit <= 5:
             raise ValueError("invalid_knowledge_search_limit")
@@ -119,7 +119,7 @@ class KnowledgeSearchToolHandler:
                 return "Protected Knowledge access denied."
             workspace_id = self._workspace_resolver(principal)
             if (not isinstance(workspace_id, str) or not workspace_id.strip()
-                    or len(workspace_id) > 256 or "\\x00" in workspace_id):
+                    or len(workspace_id) > 256 or "\x00" in workspace_id):
                 return "Protected Knowledge access denied."
             security_principal = self._authorize_workspace(context, workspace_id)
             repository = self._repository_for_workspace(workspace_id)
