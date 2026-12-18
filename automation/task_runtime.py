@@ -976,6 +976,14 @@ class TaskRuntime:
             raise WorkflowTransitionError("recipient device verification failed.") from None
         if placement_allowed is not True:
             raise WorkflowTransitionError("recipient device is not authorized for this data scope.")
+        try:
+            worker_allowed = self.handoff_recipient_verifier(
+                actor, item, recipient_device_id, claimant_id,
+            )
+        except Exception:
+            raise WorkflowTransitionError("recipient worker identity verification failed.") from None
+        if worker_allowed is not True:
+            raise WorkflowTransitionError("recipient worker identity is not authorized for this specialist.")
         if not activation_registry.is_active_pin(
             agent_id=item["target_worker"], version=item["activation_version"],
             digest=item["activation_digest"], activated_at=item["activation_activated_at"],
