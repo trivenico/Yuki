@@ -80,6 +80,26 @@ class TaskRuntimeTests(unittest.TestCase):
         )
         self.assertEqual(len(dispatches), 1)
         dispatch = dispatches[0]
+        bob_runtime = TaskRuntime(
+            self.store,
+            authorize=lambda actor, action, resource: (
+                actor == "bob" and action == "task:handoff:dispatch"
+            ),
+        )
+        self.assertEqual(
+            bob_runtime.claim_handoff_dispatches(
+                actor_id="bob", claimant_id="dispatcher-bob",
+            ),
+            [],
+        )
+        self.assertIsNone(bob_runtime.renew_handoff_dispatch_claim(
+            actor_id="bob", dispatch_id=dispatch["dispatch_id"],
+            claimant_id="dispatcher-a", claim_token=dispatch["claim_token"],
+        ))
+        self.assertFalse(bob_runtime.release_handoff_dispatch_claim(
+            actor_id="bob", dispatch_id=dispatch["dispatch_id"],
+            claimant_id="dispatcher-a", claim_token=dispatch["claim_token"],
+        ))
         self.assertEqual(dispatch["target_worker"], "research-specialist")
         self.assertEqual(dispatch["data_scope"], "local_only")
         self.assertTrue(self.runtime.renew_handoff_dispatch_claim(
