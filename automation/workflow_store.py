@@ -167,6 +167,37 @@ class WorkflowRunStore:
                 "CREATE INDEX IF NOT EXISTS idx_task_events_task_sequence "
                 "ON task_events(task_id, sequence)"
             )
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS task_handoff_acceptances (
+                    task_id TEXT NOT NULL,
+                    handoff_sequence INTEGER NOT NULL,
+                    accepted_at TEXT NOT NULL,
+                    PRIMARY KEY(task_id, handoff_sequence),
+                    FOREIGN KEY(task_id) REFERENCES workflow_runs(run_id) ON DELETE CASCADE
+                )
+            """)
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_task_handoff_acceptances_task "
+                "ON task_handoff_acceptances(task_id, accepted_at)"
+            )
+            # Backfill the uniqueness fence from any accepted events written by
+            # an earlier version before this indexed table existed.
+            legacy_acceptances = db.execute(
+                "SELECT task_id, payload_json, created_at FROM task_events "
+                "WHERE kind='task.handoff.accepted'"
+            ).fetchall()
+            for accepted_event in legacy_acceptances:
+                try:
+                    accepted_payload = json.loads(accepted_event["payload_json"])
+                    handoff_sequence = accepted_payload.get("handoff_sequence")
+                except (TypeError, ValueError):
+                    continue
+                if type(handoff_sequence) is int and handoff_sequence > 0:
+                    db.execute(
+                        "INSERT OR IGNORE INTO task_handoff_acceptances "
+                        "(task_id, handoff_sequence, accepted_at) VALUES (?, ?, ?)",
+                        (accepted_event["task_id"], handoff_sequence, accepted_event["created_at"]),
+                    )
 
     @contextmanager
     def _connect(self):
@@ -876,12 +907,14 @@ class WorkflowRunStore:
                 ).fetchone()
                 if source is None or source["kind"] != "task.handoff":
                     raise WorkflowTransitionError("handoff source event is missing or invalid.")
-                accepted = db.execute(
-                    "SELECT payload_json FROM task_events WHERE task_id=? AND kind=?",
-                    (task_id, "task.handoff.accepted"),
-                ).fetchall()
-                if any(json.loads(item["payload_json"]).get("handoff_sequence") == unique_handoff_sequence for item in accepted):
-                    raise WorkflowConflict("handoff has already been accepted.")
+                try:
+                    db.execute(
+                        "INSERT INTO task_handoff_acceptances "
+                        "(task_id, handoff_sequence, accepted_at) VALUES (?, ?, ?)",
+                        (task_id, unique_handoff_sequence, now),
+                    )
+                except sqlite3.IntegrityError:
+                    raise WorkflowConflict("handoff has already been accepted.") from None
             if row["state"] in _TERMINAL:
                 expected_terminal_event = {
                     "succeeded": "task.completed",
