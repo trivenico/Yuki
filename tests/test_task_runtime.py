@@ -232,6 +232,19 @@ class TaskRuntimeTests(unittest.TestCase):
             activation_registry=registry,
         )
         self.assertIsNotNone(recipient_claim)
+        from datetime import datetime, timedelta, timezone
+        handoff_deadline = datetime.now(timezone.utc) + timedelta(seconds=20)
+        with self.store._connect() as db:
+            inbox_row = db.execute(
+                "SELECT handoff_payload_json FROM task_handoff_inbox WHERE inbox_id=?",
+                (receipt["inbox_id"],),
+            ).fetchone()
+            bounded_payload = json.loads(inbox_row["handoff_payload_json"])
+            bounded_payload["expires_at"] = handoff_deadline.isoformat()
+            db.execute(
+                "UPDATE task_handoff_inbox SET handoff_payload_json=? WHERE inbox_id=?",
+                (json.dumps(bounded_payload), receipt["inbox_id"]),
+            )
         renewed_until = self.runtime.renew_handoff_inbox_claim(
             actor_id="alice", inbox_id=receipt["inbox_id"],
             recipient_device_id="windows-primary", claimant_id="specialist-worker-1",
@@ -239,6 +252,7 @@ class TaskRuntimeTests(unittest.TestCase):
             lease_seconds=90,
         )
         self.assertIsInstance(renewed_until, str)
+        self.assertLessEqual(datetime.fromisoformat(renewed_until), handoff_deadline)
         self.assertIsNone(self.runtime.renew_handoff_inbox_claim(
             actor_id="alice", inbox_id=receipt["inbox_id"],
             recipient_device_id="windows-primary", claimant_id="specialist-worker-1",
