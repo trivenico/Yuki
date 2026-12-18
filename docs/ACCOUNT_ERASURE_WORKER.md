@@ -16,7 +16,7 @@
 
 ## Deliberate non-goals
 
-This module is not a daemon, scheduler, process supervisor, API endpoint, or crash-recovery implementation. It does not create credentials, provision external destination adapters, reclaim abandoned leases, or loop until deletion finishes. A trusted host service must authenticate the owner, construct the coordinator with deployment-approved adapters and a trusted worker identity, invoke one step, persist/monitor the result, and explicitly schedule a later step or retry. A running lease requires a separate supervisor-proven worker fence before `AccountErasureLedger.reclaim_expired_stage` may be used.
+This module is not a daemon, scheduler, process supervisor, API endpoint, or crash-recovery implementation. It does not create credentials, provision external destination adapters, reclaim abandoned leases, or loop until deletion finishes. A trusted host service must authenticate the owner, construct the coordinator with deployment-approved adapters and a trusted worker identity, invoke one step, persist/monitor the result, and explicitly schedule a later step or retry. A running lease requires a signed supervisor receipt plus an independent host verifier before `AccountErasureLedger.reclaim_expired_stage` may be used. The verifier must bind owner, request, stage, worker, lease-token digest and attempt generation, and return literal `True`; missing or invalid verification leaves the lease untouched. The same proof gate applies to replacement-worker release.
 
 
 ## Finite-cycle host supervisor
