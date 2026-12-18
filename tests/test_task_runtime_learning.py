@@ -213,6 +213,38 @@ class TaskRuntimeLearningTests(unittest.TestCase):
         self.assertGreater(self.store.get_learning_reconciliation_cursor("alice"), 0)
         self.assertEqual(self.learning.summary("alice")["total"], 1)
 
+    def test_feedback_event_recovers_after_learning_write_failure(self):
+        self.learning.set_consent(
+            "alice", local_learning=True, model_training=False, confirm=True,
+        )
+        task, claimed = self._enqueue_and_claim("learning-feedback-recovery")
+        self.runtime.complete(
+            actor_id="alice", task_id=task.task_id,
+            expected_version=claimed.version,
+            expected_lease_generation=claimed.lease_generation,
+            worker_id="worker-a", result={"ok": True}, learning_owner_id="alice",
+        )
+        # Consume the completion event first so this test isolates feedback.
+        self.runtime.reconcile_learning_events(actor_id="alice", limit=100)
+
+        from unittest.mock import patch
+        with patch.object(
+            self.learning, "record_user_feedback",
+            side_effect=OSError("temporary preference ledger failure"),
+        ):
+            submitted = self.runtime.submit_feedback(
+                actor_id="alice", task_id=task.task_id, rating=2, corrected=True,
+            )
+        self.assertFalse(submitted["learning_recorded"])
+        self.assertEqual(self.learning.summary("alice")["by_outcome"].get("user_corrected", 0), 0)
+
+        recovered = self.runtime.reconcile_learning_events(actor_id="alice", limit=100)
+        self.assertEqual(recovered["recorded"], 1)
+        self.assertEqual(self.learning.summary("alice")["by_outcome"]["user_corrected"], 1)
+        replay = self.runtime.reconcile_learning_events(actor_id="alice", limit=100)
+        self.assertEqual(replay["scanned"], 0)
+        self.assertEqual(self.learning.summary("alice")["by_outcome"]["user_corrected"], 1)
+
     def test_reconciler_cursor_is_owner_scoped_and_compare_and_swap(self):
         self.assertEqual(self.store.get_learning_reconciliation_cursor("alice"), 0)
         self.assertEqual(
