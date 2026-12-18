@@ -24,6 +24,11 @@ class TaskRuntimeTests(unittest.TestCase):
                 owner_id == "alice" and device_id == "windows-primary"
                 and reservation["data_scope"] == "local_only"
             ),
+            handoff_recipient_verifier=lambda owner_id, item, device_id, worker_id: (
+                owner_id == "alice" and device_id == "windows-primary"
+                and item["target_worker"] == "research-specialist"
+                and worker_id.startswith("specialist-worker-")
+            ),
         )
         self.steps = [{"name": "review", "action": "emit", "argument": "inspect",
                        "requires_approval": False}]
@@ -171,6 +176,20 @@ class TaskRuntimeTests(unittest.TestCase):
         self.assertEqual(inbox["recipient_device_id"], "windows-primary")
         self.assertEqual(inbox["data_scope"], "local_only")
         self.assertEqual(outbox_state, "delivered")
+        denied_recipient_runtime = TaskRuntime(
+            self.store,
+            authorize=lambda actor, action, resource: (
+                actor == "alice" and action in self.grants
+            ),
+            handoff_delivery_verifier=lambda owner_id, item, device_id: True,
+            handoff_recipient_verifier=lambda owner_id, item, device_id, worker_id: False,
+        )
+        with self.assertRaises(WorkflowTransitionError):
+            denied_recipient_runtime.claim_handoff_inbox(
+                actor_id="alice", inbox_id=receipt["inbox_id"],
+                recipient_device_id="windows-primary", claimant_id="spoofed-worker",
+                activation_registry=registry,
+            )
         recipient_claim = self.runtime.claim_handoff_inbox(
             actor_id="alice", inbox_id=receipt["inbox_id"],
             recipient_device_id="windows-primary", claimant_id="specialist-worker-1",
