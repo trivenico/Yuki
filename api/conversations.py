@@ -406,7 +406,14 @@ class YukiConversationAPI:
                     return await self._respond(send, 404, {"error": "not_found"})
                 payload = await self._body(receive)
                 required = {"content", "request_id", "expected_version"}
-                if set(payload) != required or not isinstance(payload.get("content"), str) or not isinstance(payload.get("request_id"), str) or type(payload.get("expected_version")) is not int:
+                if (set(payload) != required
+                        or not isinstance(payload.get("content"), str)
+                        or not isinstance(payload.get("request_id"), str)
+                        or not payload["request_id"].strip()
+                        or len(payload["request_id"]) > 160
+                        or "\\x00" in payload["request_id"]
+                        or type(payload.get("expected_version")) is not int
+                        or payload["expected_version"] < 0):
                     return await self._respond(send, 400, {"error": "invalid_request"})
                 tools = self.tools_for_user(user)
                 if not isinstance(tools, list) or len(tools) > 32:
@@ -453,9 +460,13 @@ class YukiConversationAPI:
                 required = {"content", "request_id", "expected_version"}
                 if set(payload) != required:
                     return await self._respond(send, 400, {"error": "invalid_request"})
-                if not isinstance(payload["content"], str) or not isinstance(payload["request_id"], str):
-                    return await self._respond(send, 400, {"error": "invalid_request"})
-                if type(payload["expected_version"]) is not int:
+                if (not isinstance(payload["content"], str)
+                        or not isinstance(payload["request_id"], str)
+                        or not payload["request_id"].strip()
+                        or len(payload["request_id"]) > 160
+                        or "\\x00" in payload["request_id"]
+                        or type(payload["expected_version"]) is not int
+                        or payload["expected_version"] < 0):
                     return await self._respond(send, 400, {"error": "invalid_request"})
                 tools = self.tools_for_user(user)
                 if not isinstance(tools, list) or len(tools) > 32:
