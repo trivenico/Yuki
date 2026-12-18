@@ -152,6 +152,7 @@ class AgentExecutionLoop:
         ]
         turns = 0
         calls_total = 0
+        citation_records: list[dict[str, Any]] = []
         self._event("agent.started", user_chars=len(user_text), tool_count=len(tools))
 
         while turns < self.max_model_turns:
@@ -249,7 +250,8 @@ class AgentExecutionLoop:
                     raise AgentExecutionError("model returned neither a final answer nor tool calls.")
                 self._event("agent.completed", model_turns=turns, tool_calls=calls_total)
                 return AgentExecutionResult("completed", text.strip(), turns, calls_total,
-                                            max(0.0, self.clock() - started))
+                                            max(0.0, self.clock() - started),
+                                            tuple(citation_records))
 
             if calls_total + len(parsed) > self.max_tool_calls:
                 self._event("agent.stopped", reason="limit_reached", limit="tool_calls",
@@ -266,6 +268,13 @@ class AgentExecutionLoop:
             try:
                 results = self.tool_protocol.dispatch(encoded_envelope, execution_context=execution_context)
                 formatted = self.tool_protocol.format_results(results)
+                for tool_result in results:
+                    for citation in tool_result.citations:
+                        if all(existing.get("citation_id") != citation.get("citation_id")
+                               for existing in citation_records):
+                            if len(citation_records) >= 20:
+                                raise AgentExecutionError("knowledge citation budget exceeded.")
+                            citation_records.append(dict(citation))
             except Exception as exc:
                 self._event("agent.tool_dispatch_failed", error_type=type(exc).__name__)
                 raise AgentExecutionError("guarded tool dispatch failed.") from exc
