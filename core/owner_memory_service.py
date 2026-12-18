@@ -452,15 +452,27 @@ class OwnerMemoryService:
         logs, or other subsystems.
         """
         owner = self._validate_owner_id(owner_id)
-        verifier = self._owner_fence_verifier
-        if not callable(verifier):
-            raise PermissionError("owner_memory_erasure_fence_verifier_unavailable")
+        # A one-time Boolean verifier is not a durable fence: another process
+        # could acquire owner work immediately after it returns. Use the shared
+        # coordinator to close admission, drain every prior-generation lease,
+        # and persist the erased tombstone before touching local memory bytes.
+        coordinator = self.operation_coordinator
+        required = ("begin_fence", "wait_for_drain", "mark_erased")
+        if coordinator is None or not all(
+            callable(getattr(coordinator, name, None)) for name in required
+        ):
+            raise PermissionError("owner_memory_erasure_durable_coordinator_unavailable")
         try:
-            verified = verifier(owner)
+            fence = coordinator.begin_fence(owner)
+            if getattr(fence, "status", None) == "fencing":
+                coordinator.wait_for_drain(fence, timeout_seconds=30.0)
+                fence = coordinator.mark_erased(fence)
+            if getattr(fence, "status", None) != "erased":
+                raise PermissionError("owner_memory_erasure_fence_not_committed")
         except Exception as exc:
-            raise PermissionError("owner_memory_erasure_fence_verification_failed") from exc
-        if verified is not True:
-            raise PermissionError("owner_memory_erasure_requires_verified_active_work_fence")
+            if isinstance(exc, PermissionError):
+                raise
+            raise PermissionError("owner_memory_erasure_fence_failed") from exc
 
         key = hashlib.sha256(owner.encode("utf-8")).hexdigest()
         namespace = self.root / key
@@ -494,8 +506,9 @@ class OwnerMemoryService:
                     raise RuntimeError("owner_memory_file_unsafe")
 
         # Invalidate cached handles owned by this process before key destruction.
-        # The verifier must separately drain active operations and fence other
-        # processes; this WeakSet cannot provide distributed safety.
+        # The durable coordinator has already closed cross-process admission
+        # and drained prior-generation leases; this WeakSet only closes local
+        # cached handles before the OS key is destroyed.
         for open_store in tuple(self._open_stores.get(owner, ())):
             open_store.invalidate()
         self._open_stores.pop(owner, None)
