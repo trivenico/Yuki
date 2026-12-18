@@ -1262,3 +1262,11 @@ A source review of `OwnerMemoryService.delete_owner` confirms that it preflights
 
 Do not describe this as fixed or treat the branch as production-ready. Before enabling erasure, implement and test descriptor-relative namespace handling on supported POSIX hosts (open the owner root and namespace with no-follow directory flags, retain descriptors across preflight/fence/deletion, validate device/inode identity, inspect and unlink children relative to the held namespace descriptor, and fail closed on unexpected entries). Define an explicit Windows implementation and test its reparse-point behavior; if the platform cannot provide equivalent guarantees, disable this destructive path there until a reviewed platform-specific adapter exists. Account for same-UID concurrent mutation in the threat model: directory permissions alone do not isolate mutually untrusted processes running as the same OS identity. Keep the durable owner-operation fence; filesystem descriptor safety complements rather than replaces it.
 
+
+
+### Follow-up — Knowledge Core principal-kind isolation (2026-12-18)
+
+- **PR #1590**: review found that the unique-workspace resolver accepted any canonical `Principal` using only `principal_id`. A workload or service principal with an identifier colliding with a human `user_id` could therefore resolve a human workspace. The resolver now accepts canonical principals only when `kind == "human"`; workload and service principals fail closed. Legacy authenticated session objects with `user_id` retain the compatibility path.
+- Added regression assertions for both non-human principal kinds. Commits: `48d94d2dcc71839243b8f4d086d41fe4447ca557` and `5dab84232c09ad5201136d8b214e278001d29c50`.
+- Exact-head push workflows for `5dab84232c09ad5201136d8b214e278001d29c50` are pending: Yuki quality gates, durable workflow store, execution-evidence staging, dependency audit, authentication regressions, workflow-engine safety and inference encryption. No success result was available at this inspection; no local tests were run.
+- PR #1590 currently reports `mergeable=false` while the new head is being evaluated. Do not merge until GitHub reports a clean merge state, exact-head checks complete, and independent review is recorded.
