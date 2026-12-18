@@ -1379,3 +1379,13 @@ No source code was copied from either repository in this review. Recommendation:
 4. Mark capabilities implemented only after exact-head CI and cross-surface tests pass.
 
 This review does not change production readiness. Yuki remains not production-ready until exact-head CI, isolation, privacy/deletion, backup/restore, deployment and fresh-install acceptance gates are satisfied.
+
+
+### Implementation follow-up — agent loop guard (2026-12-18)
+
+- On PR #1585 branch `integration/approval-bound-sandbox-execution-foundation`, added a deterministic guard in `core/agent_execution_loop.py` for repeated canonical tool-call signatures and A-B-A-B tool-call oscillation. Signatures use tool name plus canonical arguments, not provider-generated call IDs.
+- When a loop is detected, the loop stops before dispatching the offending proposal and returns status `loop_detected`; the audit callback receives `agent.stopped` with `reason=loop_detected` and a bounded `loop_kind`.
+- Added tests in `tests/test_agent_execution_loop.py` for repeated calls, alternating calls, invalid repeat limits, and within-batch duplicate detection.
+- Commits: `4d49296e1c16b8f73b4e268c155ecdce331eca86`, `a68a28a5704a71cb7b12b4c0d88a10d48ea96c54`, `2e5ac0ac756ac6b385ddc2fa77d9f29ffb5c50bb`.
+- PR #1585 was updated with a review comment. GitHub reports the branch open and currently non-mergeable; exact-head workflow lookup returned no runs for the push event at this check, so CI status is unverified. No local tests were run.
+- Limitation: this is syntactic loop detection, not semantic no-progress detection. Different arguments can still represent a no-progress loop; evaluator/goal-state checks remain future work. This guard does not authorize tools or replace the existing guarded dispatch boundary.
