@@ -2053,3 +2053,19 @@ This is an expanded metadata and patch inventory of the named open PRs, not a li
 - Added regression that mutates the policy revision during repository search and verifies that no retrieved evidence is returned.
 - Commits: `ca8d58584ae774612d06cc2646f285faca8a3ddd`, `951b4c5105fe5bda808f3b0108e59053b51fb125`.
 - This hardens the request-scoped adapter but does not yet wire it into strict production runtime composition; that remains blocked on typed composition and end-to-end API authorization tests.
+
+
+### 2026-12-18 — owner-authorized specialist handoff dispatcher boundary
+
+PR #1585 now exposes a TaskRuntime boundary for claiming, renewing, and releasing reserved specialist handoff dispatches. Each operation requires the explicit `task:handoff:dispatch` capability; claims derive the owner digest from the authenticated actor, and renewal/release are fenced by both that owner digest and the exact claimant/token. Resource authorization for claim maintenance includes the dispatch identifier. Regression coverage exercises denied callers, cross-owner claim isolation, token/claimant mismatch, renewal, release, and reclaim.
+
+This is intentionally only an authenticated reservation-claim API for a trusted dispatcher. It does **not** deliver to a recipient inbox, revalidate the target activation pin, prove local/cloud/device placement, start recipient work, or guarantee exactly-once external effects. No public API or model-facing tool exposes this boundary. A future dispatcher must verify trusted device identity and placement, commit a durable recipient inbox entry before acknowledging delivery, and preserve the crash/uncertain-outcome rules already documented above.
+
+Implementation commits on PR #1585:
+- `6411f04308e316c6b5be83e4308cac804f94739e` — runtime owner-authorized claim/renew/release methods.
+- `f18c10e3518bf0cc49a86d8db7dd853cfbe99921` — initial regression coverage.
+- `eade78307804ed16a1615dc6111cc15d729cafc3` — owner-digest fencing in store claim maintenance.
+- `59a61944d67615a8987680dc602adccd067f5d85` — runtime passes authenticated owner digest.
+- `5cb5a29e746ebbd3033ec888cc693a2f29e90f3f` — corrected activation fixture.
+- `a23b38efed8fcd8c06946c3413ec0dd43c2ae217` — cross-owner regression.
+- `46021a8fa4f85585183caa292e6d891e2741142c` — dispatch-resource authorization for renewal.
