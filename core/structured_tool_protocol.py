@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import re
-import re
 from dataclasses import dataclass
 from typing import Any, Mapping
 
@@ -121,7 +120,7 @@ class StructuredToolProtocol:
                         reference = record.get("reference")
                         if (not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)
                                 or digest in seen or not isinstance(reference, str)
-                                or not re.fullmatch(r"\\[K[1-5]\\]", reference)):
+                                or not re.fullmatch(r"\[K[1-5]\]", reference)):
                             raise ValueError("invalid knowledge citation identity")
                         if not isinstance(record.get("source"), str) or not record["source"]:
                             raise ValueError("invalid knowledge citation source")
