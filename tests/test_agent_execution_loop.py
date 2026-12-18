@@ -149,7 +149,7 @@ class AgentExecutionLoopTests(unittest.TestCase):
         ).run("Wait within budget", tools=[])
         self.assertEqual(result.status, "limit_reached")
         self.assertEqual(result.text, "")
-        self.assertEqual(result.model_turns, 0)
+        self.assertEqual(result.model_turns, 1)
         self.assertEqual(events[-1][0], "agent.stopped")
         self.assertEqual(events[-1][1]["reason"], "limit_reached")
         self.assertFalse(any(kind == "agent.model_failed" for kind, _ in events))
@@ -169,7 +169,7 @@ class AgentExecutionLoopTests(unittest.TestCase):
         ).run("Answer within budget", tools=[])
         self.assertEqual(result.status, "limit_reached")
         self.assertEqual(result.text, "")
-        self.assertEqual(result.model_turns, 0)
+        self.assertEqual(result.model_turns, 1)
         self.assertEqual(events[-1][1]["reason"], "limit_reached")
 
     def test_non_streaming_model_overrun_cannot_dispatch_proposed_tools(self):
