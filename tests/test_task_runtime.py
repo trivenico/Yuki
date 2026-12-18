@@ -199,6 +199,19 @@ class TaskRuntimeTests(unittest.TestCase):
         self.assertEqual(inbox["recipient_device_id"], "windows-primary")
         self.assertEqual(inbox["data_scope"], "local_only")
         self.assertEqual(outbox_state, "delivered")
+        missing_worker_verifier_runtime = TaskRuntime(
+            self.store,
+            authorize=lambda actor, action, resource: (
+                actor == "alice" and action == "task:handoff:receive"
+            ),
+            handoff_delivery_verifier=lambda owner_id, item, device_id: True,
+        )
+        with self.assertRaises(WorkflowTransitionError):
+            missing_worker_verifier_runtime.claim_handoff_inbox(
+                actor_id="alice", inbox_id=receipt["inbox_id"],
+                recipient_device_id="windows-primary", claimant_id="specialist-worker-1",
+                activation_registry=registry,
+            )
         denied_recipient_runtime = TaskRuntime(
             self.store,
             authorize=lambda actor, action, resource: (
