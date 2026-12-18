@@ -113,3 +113,36 @@ def test_supervisor_snapshot_exposes_latest_route_health():
     assert supervisor.snapshot()[0].healthy is True
     assert supervisor.stop(timeout_seconds=2) is True
     assert supervisor.snapshot()[0].reason == "withdrawn"
+
+
+def test_unexpected_monitor_failure_withdraws_all_routes():
+    from threading import Event
+
+    controller, router, request = _controller_and_route()
+    original_check = controller.check
+    original_withdraw = controller.withdraw
+    calls = 0
+    withdrawn = Event()
+
+    def fail_after_initial_check(route_id):
+        nonlocal calls
+        calls += 1
+        if calls > 1:
+            raise RuntimeError("registry unavailable")
+        return original_check(route_id)
+
+    def observe_withdraw(route_id):
+        original_withdraw(route_id)
+        withdrawn.set()
+
+    supervisor = StorageHealthSupervisor(
+        controller, {"conversation": lambda: True}, interval_seconds=1,
+    )
+    with patch.object(controller, "check", side_effect=fail_after_initial_check):
+        with patch.object(controller, "withdraw", side_effect=observe_withdraw):
+            supervisor.start()
+            assert withdrawn.wait(3)
+            with pytest.raises(StorageRouteUnavailable, match="not_healthy"):
+                router.route(request)
+            assert supervisor.stop(timeout_seconds=2) is True
+    assert controller.snapshot()[0].reason == "withdrawn"
