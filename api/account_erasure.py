@@ -134,7 +134,17 @@ class AuthenticatedAccountErasureAPI:
                     except Exception:
                         pass
                     raise
-                if not receipt.get("verified") or not receipt.get("evidence_ref"):
+                evidence_ref = receipt.get("evidence_ref")
+                receipt_verified = (
+                    receipt.get("owner_found") is True
+                    and receipt.get("disabled") is True
+                    and receipt.get("verified") is True
+                    and receipt.get("remaining_unrevoked_sessions") == 0
+                    and isinstance(evidence_ref, str)
+                    and evidence_ref.startswith("auth-session-revocation:")
+                    and 1 < len(evidence_ref) <= 500
+                )
+                if not receipt_verified:
                     await asyncio.to_thread(
                         self.ledger.fail_stage,
                         owner_id=user.user_id, request_id=request["request_id"],
@@ -147,7 +157,7 @@ class AuthenticatedAccountErasureAPI:
                     owner_id=user.user_id, request_id=request["request_id"],
                     stage_name="session_revocation", worker_id="trusted-api-erasure-intake",
                     lease_token=claim["lease_token"], adapter_version="builtin-auth-session-revocation-v1",
-                    evidence_ref=receipt["evidence_ref"],
+                    evidence_ref=evidence_ref,
                 )
             elif first_stage["status"] != "completed":
                 return await self._respond(send, 503, {"error": "account_erasure_requires_operator_recovery"})
