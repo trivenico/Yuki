@@ -1196,3 +1196,50 @@ For `612eab3d7d297c0eda30ecbac1d5dce1e7ce62fb`, the push-triggered workflow list
 - The adapter response is now type-checked inside the guarded boundary. Malformed receipts follow the same bounded failure path as adapter exceptions: the stage is marked failed with `auth_adapter_error`, lease ownership is cleared, and the safe type error is re-raised for operator visibility.
 - Added a regression asserting a `None` receipt cannot strand the stage lease and is retryable.
 - PR #1598 head: `8f48bc0005196841e38bfc4bbe4006d083370f64`; PR remains open and currently reports mergeable. No PR workflow runs were returned for this head, and no local tests were run.
+
+## Repository reconciliation — 2026-12-18
+
+This update records a fresh metadata and changed-file inventory of the current open-PR chain. It is an integration map, not a claim that every PR has been code-reviewed, tested, merged, or deployed.
+
+### Current security and intelligence work
+
+| PR | Capability | Current state / next action |
+|---|---|---|
+| #1599 | Durable owner-memory erasure fence and security bootstrap | Open; exact head `3bd682f`; GitHub reports not mergeable. Owner-memory workflow and related checks were queued at the latest inspection. Resolve branch divergence before merge; retain the preflight/fence/drain/tombstone ordering. |
+| #1598 | Account-erasure ledger, finite-cycle supervisor, worker-fence receipts | Open; exact head `bce43a7`; mergeable metadata true. Exact-head workflows were pending/queued. Production signed receipt issuer, trusted verifier/replay store, process termination adapter, provider/cloud deletion transports and restore-time tombstone replay remain unimplemented. |
+| #1597 | Owner-scoped permanent conversation deletion | Open; mergeable metadata true. Re-review API/store lifecycle race and verify exact-head CI before integration. |
+| #1595 | Consent-gated preference and outcome learning | Open; mergeable metadata true. Structured preference/retrieval adaptation only; not foundation-model weight training. |
+| #1594 | Classified hybrid cloud routing and PostgreSQL consent grants | Open; mergeable metadata true. PostgreSQL integration requires a disposable configured test database; do not infer it passed when skipped or unconfigured. |
+| #1593 | Model-independent intelligence assessment and ASI research catalog | Open; mergeable metadata true. CI was changed to bounded test shards after runner exit 137; inspect all shard/platform results before treating the suite as green. |
+| #1592 | Trusted built-in skill approval dispatch and immutable artifact receipts | Open; mergeable metadata true. Keep approval digest-bound and verify exact-head CI. |
+| #1591 | Conservative production release evidence gate | Open draft; reports readiness conservatively. It is a blocker inventory, not a production attestation. |
+| #1590 | Knowledge Core unique active workspace resolution | Open; mergeable metadata true. Preferred current-base workspace-resolution candidate; requires integration into the active runtime with explicit host workspace selection and authorization. |
+| #1589 | Intelligence status, learning lifecycle, provider/model artifact verification and roadmap | Open; mergeability false; broad overlapping 60+ file change set. Do not merge wholesale. Selectively port unique code after comparing against #1590, #1595, #1594 and the #1585 integration base. |
+
+### Existing runtime capability chain to preserve
+
+The recent open-PR inventory also confirms that the following work is present in the repository backlog and must be reconciled bottom-up rather than recreated:
+
+- #1585 is the approval-bound sandbox execution foundation, stacked on #1584/#1583. It carries canonical launcher, API/runtime, authorization, workflow, evidence staging, specialist workers, local Brain, provider, learning, and production-security components. It is a broad integration branch, not a release by itself.
+- #1584 adds digest-bound sandbox evidence, nonce/replay protection, Linux host diagnostics, and specialist manifest governance UI.
+- #1583 activates approved specialists in local Brain worker execution.
+- #1582 and #1569 provide the authenticated owner-scoped durable event inbox API and hosted runtime integration.
+- #1581 and #1579 add bounded agent results, allowlisted orchestration, and provider-health integration; keep manifest grants authoritative.
+- #1580 adds desktop execution over the shared task runtime; verify desktop/CLI/API lifecycle parity and owner scoping before enabling.
+- #1578/#1573 add provider-specific live probes and outcome attribution to the local Brain runtime.
+- #1577 adds canonical launcher/hosted/local Brain composition and a dependency-free CPU similarity reference backend. Similarity alone is not semantic retrieval; do not enable it without persisted embeddings, strict owner/workspace candidate filtering, provenance and held-out retrieval benchmarks.
+- #1575/#1571 recover the desktop specialist catalog and registration of 100 specialist profiles. These profiles are bounded routing definitions, not 100 independent trained models or always-running agents.
+- #1574/#1551 recover manifest-authorized specialist read tools; #1552/#1553 recover correlated durable audit and authenticated audit/reliability operations; #1554/#1558 recover audit and manifest governance consoles.
+- #1555 is the hosted specialist control-plane integration ancestor. #1541–#1550 contain the specialist tool audit, worker fleet operations, manifest governance and activation chain. Resolve parent dependencies first; do not merge child branches independently.
+- #1588 is an older Knowledge Core workspace candidate and is superseded as the preferred base by #1590. Compare unique security fixes only; do not merge the older branch wholesale.
+
+### Integration and release rules
+
+1. Build a dependency DAG from actual PR base/head ancestry and file overlap. Merge or port bottom-up; do not treat a PR's `mergeable` metadata as proof of green CI or correct runtime composition.
+2. Before changing a PR branch, read its exact head SHA, changed files, parent/base and current workflow results. Avoid force pushes and blind rebases on diverged branches.
+3. Reuse existing modules and tests. When two PRs edit the same runtime, authorization, worker or schema path, compare behavior and tests before selecting one implementation.
+4. Run exact-head CI for every pushed change. Pending/queued jobs are not passes; skipped database integration is not a pass; local test execution must not be claimed unless it actually occurred.
+5. Keep optional CUDA C++, Triton, Rust, JAX, C++, Mojo/MAX and TypeScript backends behind explicit capability detection and stable Python interfaces. Add a backend only when there is a measured workload, parity tests, packaging support and a fallback. Do not add empty language folders or claim acceleration without benchmark evidence.
+6. Daily conversations can improve consented memory, retrieval ranking, user preference models, planning heuristics and task-success policies without retraining foundation-model weights. This does not turn a fixed model into AGI or ASI. Any model fine-tuning or autonomous research remains isolated, evaluated, reversible and human-authorized.
+7. Production release remains blocked until fresh-install and upgrade tests, exact-head CI, cross-platform runtime checks, secret/identity controls, backup/restore and deletion drills, provider failure handling, operational monitoring, and deployment acceptance evidence are complete.
+
