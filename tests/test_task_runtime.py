@@ -237,6 +237,15 @@ class TaskRuntimeTests(unittest.TestCase):
         self.assertEqual(claim["dispatch_id"], reservation["dispatch_id"])
         self.assertEqual(claim["claim_attempts"], 1)
         self.assertTrue(claim["claim_token"])
+        renewed_expiry = self.store.renew_handoff_dispatch_claim(
+            dispatch_id=claim["dispatch_id"], claimant_id="dispatcher-a",
+            claim_token=claim["claim_token"], lease_seconds=45,
+        )
+        self.assertIsInstance(renewed_expiry, str)
+        self.assertIsNone(self.store.renew_handoff_dispatch_claim(
+            dispatch_id=claim["dispatch_id"], claimant_id="dispatcher-b",
+            claim_token=claim["claim_token"],
+        ))
         self.assertEqual(
             self.store.claim_reserved_handoff_dispatches(
                 owner_hash=owner_row["owner_hash"], claimant_id="dispatcher-b"
