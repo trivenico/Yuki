@@ -272,7 +272,7 @@ class AgentActivationRegistry:
             raise ValueError("agent_id_invalid")
         with self._db() as db:
             row = db.execute(
-                "SELECT version, digest FROM agent_active_versions WHERE agent_id=?", (agent_id,)
+                "SELECT version, digest, activation_id FROM agent_active_versions WHERE agent_id=?", (agent_id,)
             ).fetchone()
         if row is None:
             return None
@@ -286,13 +286,14 @@ class AgentActivationRegistry:
         # that completed during validation cannot yield a stale binding.
         with self._db() as db:
             current = db.execute(
-                "SELECT version, digest FROM agent_active_versions WHERE agent_id=?",
+                "SELECT version, digest, activation_id FROM agent_active_versions WHERE agent_id=?",
                 (agent_id,),
             ).fetchone()
         if (
             current is None
             or current["version"] != row["version"]
             or current["digest"] != row["digest"]
+            or current["activation_id"] != row["activation_id"]
         ):
             return None
         return binding
