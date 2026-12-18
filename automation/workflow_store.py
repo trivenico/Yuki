@@ -1253,6 +1253,18 @@ class WorkflowRunStore:
                 return None
             if row["recipient_state"] not in {"delivered", "claimed"}:
                 return None
+            source_task = db.execute(
+                "SELECT state FROM workflow_runs WHERE run_id=? AND owner_hash=?",
+                (row["task_id"], owner_hash),
+            ).fetchone()
+            if source_task is None or source_task["state"] in _TERMINAL:
+                db.execute(
+                    "UPDATE task_handoff_inbox SET recipient_state='cancelled', "
+                    "claim_token=NULL, claimed_by=NULL, claim_expires_at=NULL "
+                    "WHERE inbox_id=? AND owner_hash=? AND recipient_state IN ('delivered','claimed')",
+                    (inbox_id, owner_hash),
+                )
+                return None
             if (
                 row["recipient_state"] == "claimed"
                 and row["claim_expires_at"] and row["claim_expires_at"] > now
