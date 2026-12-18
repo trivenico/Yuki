@@ -369,6 +369,41 @@ class AccountErasureLedgerTests(unittest.TestCase):
         self.assertEqual(stage["attempts"], 1)
         self.assertTrue(claim["lease_token"])
 
+    def test_worker_fence_receipt_cannot_be_replayed_for_replacement_release(self):
+        self._claim_first()
+        with self.ledger._connect() as db:
+            db.execute(
+                "UPDATE account_erasure_stages SET lease_expires_at=0 WHERE request_id=? AND stage_name=?",
+                (self.request["request_id"], ERASURE_STAGES[0]),
+            )
+
+        consumed = set()
+        def consume_once(evidence_ref, claims):
+            if evidence_ref in consumed:
+                return False
+            consumed.add(evidence_ref)
+            return self._verify_worker_fence(evidence_ref, claims)
+
+        replacement = self.ledger.reclaim_expired_stage(
+            owner_id=self.owner, request_id=self.request["request_id"],
+            stage_name=ERASURE_STAGES[0], new_worker_id="worker-b",
+            worker_fence=lambda _worker, _token: "supervisor-proof:single-use",
+            worker_fence_verifier=consume_once,
+        )
+        with self.assertRaisesRegex(ErasureConflict, "worker_fence_receipt_invalid"):
+            self.ledger.release_reclaimed_stage_for_retry(
+                owner_id=self.owner, request_id=self.request["request_id"],
+                stage_name=ERASURE_STAGES[0], worker_id="worker-b",
+                lease_token=replacement["lease_token"],
+                worker_fence=lambda _worker, _token: "supervisor-proof:single-use",
+                worker_fence_verifier=consume_once,
+            )
+        stage = self.ledger.get_request(
+            owner_id=self.owner, request_id=self.request["request_id"],
+        )["stages"][0]
+        self.assertEqual(stage["status"], "running")
+        self.assertEqual(stage["lease_fence_evidence_ref"], "supervisor-proof:single-use")
+
     def test_reclaim_verifier_exception_leaves_original_lease_untouched(self):
         self._claim_first()
         with self.ledger._connect() as db:
