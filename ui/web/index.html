@@ -58,6 +58,23 @@
             </div>
           </div>
         </details>
+        <details class="specialist-governance-panel">
+          <summary class="specialist-governance-summary">SPECIALIST GOVERNANCE</summary>
+          <div class="specialist-governance-controls">
+            <p class="integration-empty">Manifest submission, review and activation are separate administrator-controlled steps.</p>
+            <label for="specialist-governance-agent">Built-in specialist</label>
+            <select id="specialist-governance-agent"></select>
+            <label for="specialist-governance-version">Manifest version</label>
+            <input id="specialist-governance-version" maxlength="20" value="1.0.0" autocomplete="off">
+            <button id="submit-specialist-manifest" class="integration-action" type="button">Submit pending manifest</button>
+            <div class="specialist-governance-actions">
+              <button id="refresh-specialist-governance" class="quiet-button" type="button">Refresh manifests</button>
+            </div>
+            <div id="specialist-governance-status" class="specialist-audit-status" aria-live="polite">Governance data has not been loaded.</div>
+            <div id="specialist-governance-approved" class="specialist-governance-list" aria-live="polite"></div>
+            <div id="specialist-governance-pending" class="specialist-governance-list" aria-live="polite"></div>
+          </div>
+        </details>
         <p class="section-label">RECENT</p>
         <nav id="conversation-list" aria-label="Conversations"></nav>
         <div class="sidebar-bottom">

@@ -278,6 +278,209 @@
       button.disabled = false;
     }
   };
+  let specialistProfiles = [];
+  const canReadSpecialists = () => state.user && ["admin", "operator"].includes(state.user.role);
+  const canManageSpecialists = () => state.user && state.user.role === "admin";
+  const renderGovernanceActions = (container, manifestRecord, pending) => {
+    const manifest = manifestRecord.manifest || manifestRecord;
+    const digest = manifestRecord.digest;
+    const agentId = manifest.agent_id;
+    const version = manifest.version;
+    const row = document.createElement("article");
+    row.className = "specialist-governance-item";
+    const heading = document.createElement("strong");
+    heading.textContent = manifest.name + " · " + agentId + " · v" + version;
+    const detail = document.createElement("span");
+    detail.textContent = (pending ? "Pending review" : "Approved") +
+      " · SHA-256 " + String(digest || "").slice(0, 16) + "…";
+    row.append(heading, detail);
+    const actions = document.createElement("div");
+    actions.className = "specialist-governance-row-actions";
+    const runAction = async (button, action, successMessage) => {
+      button.disabled = true;
+      try {
+        await action();
+        toast(successMessage);
+        await loadSpecialistGovernance();
+      } catch (error) {
+        toast("Governance action failed: " + error.message);
+      } finally {
+        button.disabled = false;
+      }
+    };
+    if (pending && canManageSpecialists()) {
+      for (const [label, approve] of [["Approve", true], ["Reject", false]]) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "quiet-button";
+        button.textContent = label;
+        button.addEventListener("click", () => runAction(
+          button,
+          () => api("/v1/agent-manifests/" + encodeURIComponent(agentId) + "/" +
+            encodeURIComponent(version) + "/review", {
+              method: "POST", body: JSON.stringify({ digest, approve }),
+            }),
+          "Manifest " + (approve ? "approved." : "rejected."),
+        ));
+        actions.append(button);
+      }
+    } else if (!pending) {
+      const check = document.createElement("button");
+      check.type = "button";
+      check.className = "quiet-button";
+      check.textContent = "Check activation";
+      check.addEventListener("click", async () => {
+        check.disabled = true;
+        try {
+          const result = await api("/v1/agent-activations/" + encodeURIComponent(agentId));
+          const activation = result.activation;
+          actions.querySelectorAll("[data-activation-action]").forEach((item) => item.remove());
+          detail.textContent = (activation ? "Active" : "Not active") +
+            " · SHA-256 " + String(digest || "").slice(0, 16) + "…";
+          if (activation && canManageSpecialists()) {
+            const deactivate = document.createElement("button");
+            deactivate.type = "button";
+            deactivate.className = "quiet-button";
+            deactivate.textContent = "Deactivate";
+            deactivate.dataset.activationAction = "true";
+            deactivate.addEventListener("click", () => runAction(
+              deactivate,
+              () => api("/v1/agent-activations/" + encodeURIComponent(agentId), {
+                method: "DELETE",
+                body: JSON.stringify({ version: activation.version, digest: activation.digest }),
+              }),
+              "Specialist deactivated.",
+            ));
+            actions.append(deactivate);
+          } else if (!activation && canManageSpecialists()) {
+            const activate = document.createElement("button");
+            activate.type = "button";
+            activate.className = "quiet-button";
+            activate.textContent = "Activate";
+            activate.dataset.activationAction = "true";
+            activate.addEventListener("click", () => runAction(
+              activate,
+              () => api("/v1/agent-activations/" + encodeURIComponent(agentId), {
+                method: "POST", body: JSON.stringify({ version, digest }),
+              }),
+              "Specialist activated.",
+            ));
+            actions.append(activate);
+          }
+        } catch (error) {
+          detail.textContent = "Activation status unavailable: " + error.message;
+        } finally {
+          check.disabled = false;
+        }
+      });
+      actions.append(check);
+      if (canManageSpecialists()) {
+        const revoke = document.createElement("button");
+        revoke.type = "button";
+        revoke.className = "quiet-button";
+        revoke.textContent = "Revoke manifest";
+        revoke.addEventListener("click", () => runAction(
+          revoke,
+          () => api("/v1/agent-manifests/" + encodeURIComponent(agentId) + "/" +
+            encodeURIComponent(version) + "/revoke", {
+              method: "POST", body: JSON.stringify({ digest }),
+            }),
+          "Manifest revoked; future worker resolution will fail closed.",
+        ));
+        actions.append(revoke);
+      }
+    }
+    row.append(actions);
+    container.append(row);
+  };
+  const loadSpecialistGovernance = async () => {
+    const status = $("specialist-governance-status");
+    const approvedContainer = $("specialist-governance-approved");
+    const pendingContainer = $("specialist-governance-pending");
+    if (!status || !state.user) return;
+    if (!canReadSpecialists()) {
+      status.textContent = "Specialist governance requires agents:read permission.";
+      return;
+    }
+    status.textContent = "Loading specialist profiles and manifests…";
+    try {
+      const [agentsResult, approvedResult] = await Promise.all([
+        api("/v1/agents"),
+        api("/v1/agent-manifests"),
+      ]);
+      specialistProfiles = agentsResult.agents || [];
+      const select = $("specialist-governance-agent");
+      const selected = select.value;
+      select.replaceChildren();
+      specialistProfiles.forEach((agent) => {
+        const option = document.createElement("option");
+        option.value = agent.agent_id;
+        option.textContent = agent.name + " · " + agent.agent_id;
+        select.append(option);
+      });
+      if (specialistProfiles.some((agent) => agent.agent_id === selected)) select.value = selected;
+      approvedContainer.replaceChildren();
+      const approved = approvedResult.manifests || [];
+      const approvedHeading = document.createElement("p");
+      approvedHeading.className = "integration-empty";
+      approvedHeading.textContent = "Approved manifests (" + approved.length + ")";
+      approvedContainer.append(approvedHeading);
+      approved.forEach((record) => renderGovernanceActions(approvedContainer, record, false));
+      pendingContainer.replaceChildren();
+      if (canManageSpecialists()) {
+        const pendingResult = await api("/v1/agent-manifests/pending");
+        const pending = pendingResult.manifests || [];
+        const pendingHeading = document.createElement("p");
+        pendingHeading.className = "integration-empty";
+        pendingHeading.textContent = "Pending review (" + pending.length + ")";
+        pendingContainer.append(pendingHeading);
+        pending.forEach((record) => renderGovernanceActions(pendingContainer, record, true));
+      } else {
+        const readOnly = document.createElement("p");
+        readOnly.className = "integration-empty";
+        readOnly.textContent = "Manifest review and activation require administrator permission.";
+        pendingContainer.append(readOnly);
+      }
+      status.textContent = "Profiles: " + specialistProfiles.length +
+        " · Approved: " + approved.length +
+        (canManageSpecialists() ? " · Pending review loaded" : " · Read-only view");
+    } catch (error) {
+      status.textContent = "Specialist governance unavailable: " + error.message;
+    }
+  };
+  const submitSpecialistManifest = async () => {
+    const button = $("submit-specialist-manifest");
+    const status = $("specialist-governance-status");
+    const agent = specialistProfiles.find(
+      (item) => item.agent_id === $("specialist-governance-agent").value,
+    );
+    const version = $("specialist-governance-version").value.trim();
+    if (!agent) {
+      status.textContent = "Choose a built-in specialist profile first.";
+      return;
+    }
+    if (!/^[0-9]{1,5}(?:\.[0-9]{1,5}){2}$/.test(version)) {
+      status.textContent = "Version must use semantic numeric form, for example 1.0.0.";
+      return;
+    }
+    button.disabled = true;
+    try {
+      await api("/v1/agent-manifests", {
+        method: "POST",
+        body: JSON.stringify({ manifest: {
+          agent_id: agent.agent_id, name: agent.name, version,
+          capabilities: agent.capabilities, action: agent.action || "emit",
+          permissions: [],
+        } }),
+      });
+      toast("Manifest submitted for review. It is not active.");
+      await loadSpecialistGovernance();
+    } catch (error) {
+      status.textContent = "Manifest submission failed: " + error.message;
+    } finally {
+      button.disabled = false;
+    }
+  };
   const handleOAuthCallback = async () => {
     const segments = window.location.pathname.split("/");
     const provider = segments.length === 4 && segments[1] === "oauth" &&
@@ -386,7 +589,7 @@
     try {
       const data = await api("/v1/auth/login", { method: "POST", body: JSON.stringify({ username: $("username").value, password: $("password").value }) });
       state.token = data.access_token; state.user = data.user; sessionStorage.setItem("yuki_token", state.token);
-      $("account-label").textContent = data.user.username; showChat(); await loadProviderStatus(); await loadIntegrations(); await loadSpecialistAuditStatus(); await handleOAuthCallback(); await loadConversations();
+      $("account-label").textContent = data.user.username; showChat(); await loadProviderStatus(); await loadIntegrations(); await loadSpecialistAuditStatus(); await loadSpecialistGovernance(); await handleOAuthCallback(); await loadConversations();
       if (state.conversations.length) await openConversation(state.conversations[0].conversation_id); else showWelcome();
     } catch (error) { $("login-error").textContent = error.message === "invalid_credentials" ? "Incorrect username or password." : error.message; }
   });
@@ -414,6 +617,8 @@
   $("new-chat").addEventListener("click", () => newConversation().catch((error) => toast(error.message)));
   $("refresh-integrations").addEventListener("click", () => loadIntegrations());
   $("refresh-specialist-audit").addEventListener("click", () => loadSpecialistAuditStatus());
+  $("refresh-specialist-governance").addEventListener("click", () => loadSpecialistGovernance());
+  $("submit-specialist-manifest").addEventListener("click", () => submitSpecialistManifest());
   $("verify-specialist-audit").addEventListener("click", () => verifySpecialistAuditIntegrity());
   $("search-specialist-audit").addEventListener("click", () => searchSpecialistAudit());
   $("logout").addEventListener("click", async () => { try { await api("/v1/auth/logout", { method: "POST", body: "{}" }); } catch (_) {} signOut(); });
@@ -432,7 +637,7 @@
       const identity = await api("/v1/auth/me"); state.user = identity.user;
       const data = await api("/v1/conversations"); state.conversations = data.conversations || [];
       showChat(); $("account-label").textContent = state.user.username;
-      await loadProviderStatus(); await loadIntegrations(); await loadSpecialistAuditStatus(); await handleOAuthCallback(); await loadConversations();
+      await loadProviderStatus(); await loadIntegrations(); await loadSpecialistAuditStatus(); await loadSpecialistGovernance(); await handleOAuthCallback(); await loadConversations();
       if (state.conversations.length) await openConversation(state.conversations[0].conversation_id); else showWelcome();
     } catch (_) { signOut(false); }
   };
