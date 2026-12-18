@@ -1831,3 +1831,11 @@ Metadata refresh of selected foundational PRs (not a code-level audit of every f
   - 47f6d3c0c9297af8479ad02631be92c20371fe96 adds regression coverage that replaying the same consented user-feedback event is idempotent, while reusing its event ID with a conflicting rating is rejected without adding a second record.
   - Latest observed head: 47f6d3c0c9297af8479ad02631be92c20371fe96. No workflow run for this exact commit was returned by the GitHub run query at the time of the poll; do not infer CI status from the previous head.
 - No local tests were executed. These are targeted safety/regression improvements, not proof of complete Knowledge production composition, remote erasure, storage backend availability or production readiness.
+
+
+## 2026-12-18 — account-erasure supervisor dependency failure containment
+
+- PR #1598 commits `2c34745843df46aa6b3d3f1f3a06ef5b14a71362` and `0322adb83256f3e65535474422e5c154999289d2` harden the bounded account-erasure supervisor against exceptions from host-provided dependencies. Failures from the authenticated owner provider, request listing, owner-scoped coordinator factory, and one-stage worker dispatch are translated to stable generic error codes with suppressed exception chaining. The scheduler does not receive provider exception details; persisted stage state remains authoritative for attempts/outcomes.
+- Regression coverage verifies generic failure codes, no cause chaining, suppressed backend context, and that later stages are not dispatched after a dependency failure.
+- Latest PR #1598 head: `0322adb83256f3e65535474422e5c154999289d2`. Exact-head workflow results at the time of recording: Dependency manifest audit: queued; Yuki quality gates: pending; Authentication and login abuse regressions: queued; Execution evidence staging tests: queued; Durable workflow store tests: queued; Workflow engine safety tests: queued; Inference payload encryption security: queued; Account erasure ledger safety: queued.
+- PR remains draft. Mergeability metadata is not CI or integration approval. No local tests or remote deletion completion are claimed.
