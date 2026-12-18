@@ -107,7 +107,9 @@ class StructuredToolProtocol:
                     payload = json.loads(output)
                     context = payload.get("citation_context") if isinstance(payload, dict) else None
                     records = context.get("citations") if isinstance(context, dict) else None
-                    if (payload.get("trust") != "untrusted_retrieval_evidence"
+                    if (not isinstance(payload, dict)
+                            or payload.get("trust") != "untrusted_retrieval_evidence"
+                            or not isinstance(context, dict)
                             or not isinstance(records, list) or len(records) > 5
                             or context.get("citation_format") != "yuki-knowledge-citation-v1"):
                         raise ValueError("invalid knowledge citation envelope")
