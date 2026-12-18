@@ -539,6 +539,7 @@ class SpecialistTaskWorker:
                     version=activation_pin["version"],
                     digest=activation_pin["digest"],
                     activated_at=activation_pin["activated_at"],
+                    activation_id=activation_pin["activation_id"],
                 )
             ):
                 raise RuntimeError("specialist activation changed before result commit.")
