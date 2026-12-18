@@ -16,6 +16,7 @@ from typing import Any, Iterable
 _CITATION_FORMAT = "yuki-knowledge-citation-v1"
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _MAX_CITATIONS = 20
+_MAX_RESULTS_SCANNED = 200
 
 
 class KnowledgeCitationError(ValueError):
@@ -65,7 +66,9 @@ def build_knowledge_citation_context(
 
     citations: list[dict[str, Any]] = []
     seen: set[str] = set()
-    for result in results:
+    for examined, result in enumerate(results):
+        if examined >= _MAX_RESULTS_SCANNED:
+            break
         if not isinstance(result, dict):
             raise KnowledgeCitationError("invalid_citation_result")
         if result.get("citation_format") != _CITATION_FORMAT:
@@ -77,6 +80,10 @@ def build_knowledge_citation_context(
         content_sha256 = _digest(result, "content_sha256")
         chunk_id = _required_text(result, "chunk_id")
         chunk_sha256 = _digest(result, "chunk_sha256")
+        parser_id = _required_text(result, "parser_id")
+        parser_version = _required_text(result, "parser_version")
+        chunker_id = _required_text(result, "chunker_id")
+        chunker_version = _required_text(result, "chunker_version")
         ordinal = result.get("chunk_ordinal")
         byte_start = result.get("byte_start")
         byte_end = result.get("byte_end")
@@ -118,10 +125,10 @@ def build_knowledge_citation_context(
             "chunk_ordinal": ordinal,
             "byte_start": byte_start,
             "byte_end": byte_end,
-            "parser_id": _required_text(result, "parser_id"),
-            "parser_version": _required_text(result, "parser_version"),
-            "chunker_id": _required_text(result, "chunker_id"),
-            "chunker_version": _required_text(result, "chunker_version"),
+            "parser_id": parser_id,
+            "parser_version": parser_version,
+            "chunker_id": chunker_id,
+            "chunker_version": chunker_version,
         })
         seen.add(citation_id)
         if len(citations) >= limit:
