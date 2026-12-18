@@ -133,11 +133,14 @@ class TaskRuntime:
         authorization_gateway: AuthorizationGateway | None = None,
         principal_for_actor: Callable[[str], Principal] | None = None,
         policy_revision: str | None = None,
+        handoff_placement_verifier: Callable[[str, str, dict[str, Any]], bool] | None = None,
     ):
         if not isinstance(store, WorkflowRunStore):
             raise TypeError("store must be a WorkflowRunStore.")
         if authorize is not None and not callable(authorize):
             raise TypeError("authorize must be callable.")
+        if handoff_placement_verifier is not None and not callable(handoff_placement_verifier):
+            raise TypeError("handoff_placement_verifier must be callable.")
         if authorization_gateway is not None and not isinstance(authorization_gateway, AuthorizationGateway):
             raise TypeError("authorization_gateway must be an AuthorizationGateway.")
         if (authorization_gateway is None) != (principal_for_actor is None):
@@ -182,6 +185,7 @@ class TaskRuntime:
         if not callable(credential_clock):
             raise TypeError("credential_clock must be callable.")
         self.store = store
+        self.handoff_placement_verifier = handoff_placement_verifier
         self.authorize = authorize
         self.authorization_gateway = authorization_gateway
         self.principal_for_actor = principal_for_actor
@@ -600,6 +604,20 @@ class TaskRuntime:
         if not events or events[0].sequence != handoff_sequence or events[0].kind != "task.handoff":
             raise KeyError("handoff event not found.")
         payload = events[0].payload
+        if self.handoff_placement_verifier is None:
+            raise WorkflowTransitionError(
+                "handoff placement cannot be verified; execution scope is fail-closed."
+            )
+        try:
+            placement_allowed = self.handoff_placement_verifier(actor, task_id, payload)
+        except Exception:
+            raise WorkflowTransitionError(
+                "handoff placement verification failed; execution scope is fail-closed."
+            ) from None
+        if placement_allowed is not True:
+            raise WorkflowTransitionError(
+                "handoff execution location or device does not satisfy its declared data scope."
+            )
         if payload.get("schema_version") != 1:
             raise WorkflowTransitionError("handoff schema version is unsupported.")
         expiry = datetime.fromisoformat(payload["expires_at"])
