@@ -1430,3 +1430,12 @@ This review does not change production readiness. Yuki remains not production-re
 - Added a regression test for denied placement, asserting no task-version increment and no acceptance-fence row.
 - Commits: `5569933f83b8385f0e236cdedd49922ff448682f` (runtime gate), `ae75be4faeeb5c55e52d09e790cb153f7772a036` (test).
 - Important limitation: this adds a fail-closed integration seam, not the device/cloud policy engine. Production composition must provide a verifier backed by authenticated device identity, approved-device state, and authoritative execution-location evidence. A caller-supplied boolean or untrusted payload must never be treated as placement proof. Until that adapter exists and is tested on Windows and OCI, handoff acceptance should remain unavailable in production compositions.
+
+
+### Implementation follow-up — required placement authority regression coverage (2026-12-18)
+
+- On PR #1585, added a regression test proving that handoff acceptance fails closed both when no placement verifier is configured and when the configured verifier raises an exception.
+- Both paths assert that the task version remains unchanged and no durable one-time acceptance fence is written; this ensures a temporary placement-authority outage does not consume the handoff.
+- Test commit: `6c4cc4b1814ec2e657420fe7d796a2861ce98d4d`.
+- This validates the fail-closed integration contract only. It does not implement trusted device registration, device authentication, approval/revocation state, or authoritative execution-location evidence. Production acceptance remains disabled until a trusted placement authority and Windows/OCI integration tests exist.
+- No local tests were run. Exact-head CI must be checked for the new commit; queued or pending workflows are not passing evidence.
