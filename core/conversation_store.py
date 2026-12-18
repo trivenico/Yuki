@@ -7,10 +7,12 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+import hashlib
 import sqlite3
 import json
 import re
+import unicodedata
 
 from core.sqlite_file_security import prepare_private_sqlite_path
 import time
@@ -202,17 +204,62 @@ class ConversationStore:
             raise ValueError("only assistant messages may contain citations.")
         if not isinstance(citations, (list, tuple)) or len(citations) > 20:
             raise ValueError("citations must be a list of at most 20 records.")
+        required = {
+            "reference", "citation_id", "source_id", "source", "generation_id",
+            "content_sha256", "chunk_id", "chunk_sha256", "chunk_ordinal",
+            "byte_start", "byte_end", "parser_id", "parser_version",
+            "chunker_id", "chunker_version",
+        }
         checked = []
         for index, item in enumerate(citations, start=1):
-            if not isinstance(item, dict):
-                raise ValueError("citation records must be objects.")
-            digest = item.get("citation_id")
-            reference = item.get("reference")
-            source = item.get("source")
+            if not isinstance(item, dict) or set(item) != required:
+                raise ValueError("citation record schema is invalid.")
+            digest = item["citation_id"]
+            reference = item["reference"]
+            source = item["source"]
             if (not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)
                     or not isinstance(reference, str) or reference != f"[K{index}]"
-                    or not isinstance(source, str) or not source or len(source) > 1024):
+                    or not isinstance(source, str) or not source or len(source) > 1024
+                    or "\\" in source or source.startswith("/")
+                    or any(unicodedata.category(char) in {"Cc", "Cf"} for char in source)):
                 raise ValueError("citation record identity is invalid.")
+            source_path = PurePosixPath(source)
+            if (not source_path.parts or source_path.as_posix() != source
+                    or source.endswith("/")
+                    or any(part in {"", ".", ".."} for part in source_path.parts)):
+                raise ValueError("citation source path is not canonical.")
+            for field in ("source_id", "generation_id", "chunk_id", "parser_id",
+                          "parser_version", "chunker_id", "chunker_version"):
+                value = item[field]
+                if (not isinstance(value, str) or not value.strip() or len(value) > 512
+                        or any(unicodedata.category(char) in {"Cc", "Cf"} for char in value)):
+                    raise ValueError("citation provenance field is invalid.")
+            for field in ("content_sha256", "chunk_sha256"):
+                value = item[field]
+                if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
+                    raise ValueError("citation content digest is invalid.")
+            for field in ("chunk_ordinal", "byte_start", "byte_end"):
+                value = item[field]
+                if type(value) is not int or value < 0:
+                    raise ValueError("citation byte-range metadata is invalid.")
+            if item["byte_end"] <= item["byte_start"]:
+                raise ValueError("citation byte range is empty or reversed.")
+            identity = {
+                "format": "yuki-knowledge-citation-v1",
+                "source_id": item["source_id"],
+                "generation_id": item["generation_id"],
+                "content_sha256": item["content_sha256"],
+                "chunk_id": item["chunk_id"],
+                "chunk_sha256": item["chunk_sha256"],
+                "byte_start": item["byte_start"],
+                "byte_end": item["byte_end"],
+            }
+            expected = hashlib.sha256(json.dumps(
+                identity, sort_keys=True, separators=(",", ":"),
+                ensure_ascii=False, allow_nan=False,
+            ).encode("utf-8")).hexdigest()
+            if digest != expected:
+                raise ValueError("citation provenance digest does not match its metadata.")
             checked.append(dict(item))
         encoded = json.dumps(checked, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
         if len(encoded.encode("utf-8")) > 16_384:
