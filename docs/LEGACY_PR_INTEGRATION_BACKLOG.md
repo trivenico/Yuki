@@ -1154,3 +1154,8 @@ No local test execution, merge, deployment, or production-readiness claim is mad
 - **#1592**: hardened `ImmutableSkillArtifactStore` so POSIX directory entries are fsynced after shard creation and after artifact staging. The artifact parent is synced on both newly-created and already-present paths, allowing a retry to repair an interrupted prior sync. Added a POSIX-only regression test for the two sync boundaries; Windows deliberately no-ops because directory fsync is not implemented there.
 - Latest head: `612eab3d7d297c0eda30ecbac1d5dce1e7ce62fb`. No exact-head workflow runs were returned at the time of audit. GitHub reports the PR non-mergeable on the latest metadata read; inspect branch divergence and merge-base before any integration attempt. No local tests were run.
 - Scope note: this improves local filesystem crash durability; it does not provide replicated storage, backup durability, or production deployment evidence.
+
+
+#### CI refresh — latest artifact-store head
+
+For `612eab3d7d297c0eda30ecbac1d5dce1e7ce62fb`, the push-triggered workflow list is now visible: authentication regressions, dependency audit, execution-evidence staging, inference encryption, skill-proposal safety, workflow-engine safety are queued; Yuki quality gates and durable workflow store tests are pending. None is yet a success. Branch compare remains diverged (85 commits ahead, 2 behind) even though the PR metadata currently reports mergeable; do not treat that metadata as a clean linear history or merge approval.
