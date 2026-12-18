@@ -235,7 +235,8 @@ class AgentActivationRegistry:
             """, (actor_id, agent_id, target_version, expected_digest, expected_active_version, timestamp))
         return {
             "agent_id": agent_id, "version": target_version, "digest": record["digest"],
-            "state": "active", "previous_version": expected_active_version, "activated_at": timestamp,\n            "activation_id": activation_id,
+            "state": "active", "previous_version": expected_active_version, "activated_at": timestamp,
+            "activation_id": activation_id,\n            "activation_id": activation_id,
         }
 
     def deactivate(
