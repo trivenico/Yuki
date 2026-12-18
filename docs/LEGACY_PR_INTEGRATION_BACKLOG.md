@@ -1525,3 +1525,12 @@ This review does not change production readiness. Yuki remains not production-re
 - Windows fails closed when a namespace exists until a separately reviewed reparse-point-safe deletion adapter is available.
 - Residual blocker: descriptor-relative operations constrain cleanup to the pinned directory but do not make hostile same-UID entry replacement atomic. Define and enforce a stronger isolation/locking model or explicitly accept and document the same-UID threat model before claiming complete safety.
 - Exact-head CI for `fe5dc46cb7e89193448eea54f623ac91cd0b655f` was pending/queued at review; no pass is claimed. PR #1599 remains draft and merge-blocked.
+
+
+## Transactional handoff expiry enforcement (2026-12-18)
+
+- PR #1585 commits `3e552d82779e4e04de882b7e4337660ad1a9045f` and `db908e50bf3cbd8dec54ca8fc6e144a5ceaf2c77` revalidate handoff schema version, timezone-aware expiry and expiry time inside the same SQLite transaction that records one-time acceptance.
+- This closes the gap where the runtime's preflight expiry check could pass, but the handoff could expire before the durable acceptance write.
+- Regression coverage mutates the persisted source expiry to a past timestamp, attempts store-level acceptance, and verifies neither task version nor the one-time acceptance fence changes.
+- This does not solve accepted-handoff crash recovery or provide atomic activation-registry revocation. Those remain separate implementation requirements.
+- No local tests or exact-head CI pass are claimed.
