@@ -83,6 +83,21 @@ class LearningInsightTests(unittest.TestCase):
         with self.assertRaises(LearningInsightError):
             analyze_experience_summary(evidence)
 
+    def test_non_finite_failure_thresholds_are_rejected(self):
+        for threshold in (float("nan"), float("inf"), float("-inf")):
+            with self.subTest(threshold=threshold), self.assertRaises(LearningInsightError):
+                analyze_experience_summary(summary({}), failure_threshold=threshold)
+
+    def test_aggregate_counts_are_bounded_by_experience_store_capacity(self):
+        evidence = summary({"coding": {"success": 10_001}})
+        with self.assertRaises(LearningInsightError):
+            analyze_experience_summary(evidence)
+
+        evidence = summary({})
+        evidence["total"] = 10_001
+        with self.assertRaises(LearningInsightError):
+            analyze_experience_summary(evidence)
+
     def test_output_is_sorted_by_failure_rate_then_task_type(self):
         result = analyze_experience_summary(summary({
             "writing": {"success": 1, "failure": 4},
