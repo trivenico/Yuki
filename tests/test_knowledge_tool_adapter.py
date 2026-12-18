@@ -188,5 +188,61 @@ class KnowledgeSearchToolHandlerTests(unittest.TestCase):
         )
 
 
+    def test_citations_exclude_results_omitted_by_excerpt_budget(self):
+        import hashlib
+
+        results = []
+        for index in range(5):
+            source_id = f"source-{index}"
+            generation_id = f"generation-{index}"
+            chunk_id = f"chunk-{index}"
+            content_hash = str(index + 1) * 64
+            chunk_hash = chr(ord("a") + index) * 64
+            identity = {
+                "format": "yuki-knowledge-citation-v1",
+                "source_id": source_id,
+                "generation_id": generation_id,
+                "content_sha256": content_hash,
+                "chunk_id": chunk_id,
+                "chunk_sha256": chunk_hash,
+                "byte_start": 0,
+                "byte_end": 18,
+            }
+            citation_id = hashlib.sha256(json.dumps(
+                identity, sort_keys=True, separators=(",", ":"),
+                ensure_ascii=False, allow_nan=False,
+            ).encode("utf-8")).hexdigest()
+            results.append({
+                "citation_format": "yuki-knowledge-citation-v1",
+                "citation_id": citation_id,
+                "source_id": source_id,
+                "relative_path": f"notes/note-{index}.md",
+                "generation_id": generation_id,
+                "content_sha256": content_hash,
+                "chunk_id": chunk_id,
+                "chunk_sha256": chunk_hash,
+                "chunk_ordinal": 0,
+                "byte_start": 0,
+                "byte_end": 18,
+                "parser_id": "markdown",
+                "parser_version": "1",
+                "chunker_id": "paragraph",
+                "chunker_version": "1",
+                "text": "evidence " * 100,
+            })
+
+        self.repository.search_published = lambda **kwargs: results
+        payload = json.loads(self.handler.invoke_with_context(
+            '{"query":"deployment","limit":5}', self.context
+        ))
+
+        # The 2,200-character excerpt budget releases only four of five
+        # results. The fifth result must not leave a dangling citation.
+        self.assertEqual(len(payload["results"]), 4)
+        self.assertEqual(len(payload["citation_context"]["citations"]), 4)
+        self.assertIn("notes/note-3.md", payload["citation_context"]["footnotes"])
+        self.assertNotIn("notes/note-4.md", payload["citation_context"]["footnotes"])
+
+
 if __name__ == "__main__":
     unittest.main()
