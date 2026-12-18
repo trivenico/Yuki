@@ -10,6 +10,7 @@ from pathlib import PurePosixPath
 import hashlib
 import json
 import re
+from itertools import islice
 from typing import Any, Iterable
 
 
@@ -66,9 +67,7 @@ def build_knowledge_citation_context(
 
     citations: list[dict[str, Any]] = []
     seen: set[str] = set()
-    for examined, result in enumerate(results):
-        if examined >= _MAX_RESULTS_SCANNED:
-            break
+    for result in islice(results, _MAX_RESULTS_SCANNED):
         if not isinstance(result, dict):
             raise KnowledgeCitationError("invalid_citation_result")
         if result.get("citation_format") != _CITATION_FORMAT:
