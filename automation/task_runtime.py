@@ -20,7 +20,7 @@ from core.delegation_authority import DelegationAuthority
 from core.authorization import AuthorizationRequest, Principal
 from core.authorization_gateway import AuthorizationGateway
 
-_EVENT_KINDS = frozenset({"task.created", "task.approved", "task.progress", "task.artifact", "task.completed", "task.failed", "task.cancelled", "task.interrupted"})
+_EVENT_KINDS = frozenset({"task.created", "task.approved", "task.progress", "task.handoff", "task.artifact", "task.completed", "task.failed", "task.cancelled", "task.interrupted"})
 _CODE = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
 
 
@@ -33,6 +33,57 @@ class TaskEvent:
     actor_id: str
     payload: dict[str, Any]
     created_at: str
+
+
+@dataclass(frozen=True)
+class TaskHandoff:
+    """Versioned, bounded transfer of task context between approved workers."""
+    target_worker: str
+    objective: str
+    data_scope: str
+    context_refs: tuple[str, ...] = ()
+    constraints: tuple[str, ...] = ()
+    expires_at: str = ""
+    schema_version: int = 1
+
+    def to_payload(self) -> dict[str, Any]:
+        if type(self.schema_version) is not int or self.schema_version != 1:
+            raise ValueError("unsupported task handoff schema version.")
+        if not isinstance(self.target_worker, str) or not self.target_worker.strip() or len(self.target_worker) > 100 or "\\x00" in self.target_worker:
+            raise ValueError("target_worker must be bounded non-empty text.")
+        if not isinstance(self.objective, str) or not self.objective.strip() or len(self.objective) > 2000 or "\\x00" in self.objective:
+            raise ValueError("objective must be bounded non-empty text.")
+        if self.data_scope not in {"local_only", "cloud_only", "this_device_only", "any_approved"}:
+            raise ValueError("data_scope is invalid.")
+        for values, name, maximum, item_maximum in (
+            (self.context_refs, "context_refs", 20, 300),
+            (self.constraints, "constraints", 20, 500),
+        ):
+            if not isinstance(values, tuple) or len(values) > maximum:
+                raise ValueError(f"{name} must be a bounded tuple.")
+            if any(not isinstance(value, str) or not value.strip() or len(value) > item_maximum or "\\x00" in value for value in values):
+                raise ValueError(f"{name} contains an invalid item.")
+            if len(set(values)) != len(values):
+                raise ValueError(f"{name} must not contain duplicates.")
+        if not isinstance(self.expires_at, str) or not self.expires_at:
+            raise ValueError("expires_at must be an ISO-8601 timestamp.")
+        try:
+            expiry = datetime.fromisoformat(self.expires_at.replace("Z", "+00:00"))
+        except ValueError:
+            raise ValueError("expires_at must be an ISO-8601 timestamp.") from None
+        if expiry.tzinfo is None or expiry.utcoffset() is None:
+            raise ValueError("expires_at must include a timezone.")
+        if expiry <= datetime.now(timezone.utc):
+            raise ValueError("expires_at must be in the future.")
+        return {
+            "schema_version": self.schema_version,
+            "target_worker": self.target_worker.strip(),
+            "objective": self.objective.strip(),
+            "data_scope": self.data_scope,
+            "context_refs": list(self.context_refs),
+            "constraints": list(self.constraints),
+            "expires_at": expiry.astimezone(timezone.utc).isoformat(),
+        }
 
 
 @dataclass(frozen=True)
@@ -492,6 +543,36 @@ class TaskRuntime:
         return self.store.list_task_events(
             task_id, after_sequence=after_sequence, limit=limit,
         )
+
+    def record_handoff(
+        self, *, actor_id: str, task_id: str, expected_version: int,
+        expected_lease_generation: str, worker_id: str, handoff: TaskHandoff,
+        workload_credential: str | None = None,
+    ) -> TaskRecord:
+        """Append an owner-scoped handoff under the current worker lease and CAS version."""
+        actor = self._actor(actor_id)
+        if not self._allowed(actor, "task:handoff", task_id):
+            raise PermissionError("task handoff is not authorized.")
+        if not isinstance(handoff, TaskHandoff):
+            raise TypeError("handoff must be a TaskHandoff.")
+        payload = handoff.to_payload()
+        run = self.store.get_for_owner(task_id, owner_id=actor)
+        if run is None:
+            raise KeyError("task not found.")
+        if run.state != "running":
+            raise WorkflowTransitionError("handoff can only be recorded for a running task.")
+        if not expected_lease_generation or run.lease_generation != expected_lease_generation:
+            raise WorkflowConflict("worker lease generation changed; reload the claimed lease.")
+        _, delegation_fence = self._verify_worker_credential(
+            run, worker_id, workload_credential, "task:handoff"
+        )
+        self.store.append_task_event(
+            task_id, kind="task.handoff", actor_id=actor, payload=payload,
+            expected_version=expected_version, expected_lease_owner=worker_id,
+            expected_lease_generation=expected_lease_generation,
+            delegation_fence=delegation_fence,
+        )
+        return self._record(self.store.get_for_owner(task_id, owner_id=actor))
 
     def record_progress(self, *, actor_id: str, task_id: str, expected_version: int, expected_lease_generation: str | None = None,
                         worker_id: str, message: str, percent: int | None = None,
