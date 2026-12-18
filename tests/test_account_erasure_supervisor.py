@@ -204,7 +204,7 @@ class AccountErasureSupervisorTests(unittest.TestCase):
 
     def test_nul_request_id_prevents_any_stage_dispatch(self):
         self.requests[:] = [
-            {"request_id": "bad\\x00id", "status": "pending"},
+            {"request_id": "bad\x00id", "status": "pending"},
         ]
         with self.assertRaisesRegex(
             RuntimeError, "erasure_request_summary_invalid"
