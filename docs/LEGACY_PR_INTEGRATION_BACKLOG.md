@@ -1779,3 +1779,16 @@ Metadata refresh of selected foundational PRs (not a code-level audit of every f
 
 
 - Follow-up on PR #1590: commit `03d8c81c0bd201729f06eced98b7d13f4c0a252b` adds an authenticated conversation-history API regression asserting the complete persisted Knowledge citation object is returned with its assistant message. The new exact-head poll currently exposes only the inference-encryption workflow as queued; broader PR validation has not yet been observed for this new head. Previous-head CI results must not be attributed to this commit.
+
+
+## 2026-12-18 — conversation history cursor hardening and CI refresh
+
+- PR #1590 commits `a83cbcd79445194c015d6df72bb5820576c03bfa` and `efc87b1a11999bf1bf664141570295d31d0eb7f6` harden authenticated conversation-history pagination. The API now accepts only canonical ASCII decimal `after_sequence` values in the signed 64-bit storage range; malformed, signed, decimal, full-width Unicode, oversized and overflow values return `400 invalid_pagination`. Regression tests added. This is API input hardening, not a substitute for owner-scoped storage authorization.
+- Latest observed PR #1590 head: `efc87b1a11999bf1bf664141570295d31d0eb7f6`. Exact-head workflows: durable workflow store pending; quality, dependency, authentication, workflow safety, evidence staging and inference encryption queued. No pass is claimed for this new head.
+- CI refresh for other current known heads:
+  - #1585: five focused workflows passed; full quality gates and inference encryption queued.
+  - #1595: five focused workflows passed; learning regressions, full quality gates and inference encryption queued.
+  - #1598: five focused workflows passed; account-erasure ledger, full quality gates and inference encryption queued.
+  - #1599: six focused workflows passed; full quality gates queued.
+  - #1600: six focused workflows passed; full quality gates queued. Its prior Ubuntu full-suite attempt remains inconclusive due runner shutdown; don't treat focused passes as a full suite.
+- These statuses are time-of-poll only. No local tests, full-suite completion, PR merge, or production readiness are claimed.
