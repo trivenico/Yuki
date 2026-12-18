@@ -141,6 +141,18 @@ class KnowledgeGenerationRepository:
             raise KnowledgeGenerationError(f"invalid_{name}")
         return value
 
+    @classmethod
+    def _timestamp(cls, value: str, name: str) -> str:
+        """Require an explicit timezone and persist a canonical UTC timestamp."""
+        text = cls._text(value, name, 64)
+        try:
+            parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError:
+            raise KnowledgeGenerationError(f"invalid_{name}") from None
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            raise KnowledgeGenerationError(f"invalid_{name}")
+        return parsed.astimezone(timezone.utc).isoformat()
+
     def _authorization(self, session_token: str, workspace_id: str,
                         source_id: str, action: str) -> tuple[str, str]:
         token = self._text(session_token, "session_token", 512)
@@ -290,7 +302,7 @@ class KnowledgeGenerationRepository:
         parser_ver = self._text(parser_version, "parser_version", 100)
         chunker = self._text(chunker_id, "chunker_id", 100)
         chunker_ver = self._text(chunker_version, "chunker_version", 100)
-        timestamp = self._text(created_at, "created_at", 64)
+        timestamp = self._timestamp(created_at, "created_at")
         prepared: list[dict[str, Any]] = []
         total_bytes = 0
         for ordinal, item in enumerate(chunks):
@@ -473,7 +485,7 @@ class KnowledgeGenerationRepository:
         if (verified_actor, verified_revision) != (actor, revision):
             raise KnowledgeGenerationError("authorization_context_changed_during_source_verification")
         actor, revision = verified_actor, verified_revision
-        timestamp = self._text(activated_at, "activated_at", 64)
+        timestamp = self._timestamp(activated_at, "activated_at")
         try:
             self._db.execute("BEGIN IMMEDIATE")
             if not self._local_authorized(actor, workspace_id, source_id, "knowledge:ingest", revision):
