@@ -202,6 +202,16 @@ class AccountErasureSupervisorTests(unittest.TestCase):
         self.factory.assert_not_called()
         self.coordinator.run_session_revocation_stage.assert_not_called()
 
+    def test_nul_request_id_prevents_any_stage_dispatch(self):
+        self.requests[:] = [
+            {"request_id": "bad\\x00id", "status": "pending"},
+        ]
+        with self.assertRaisesRegex(
+            RuntimeError, "erasure_request_summary_invalid"
+        ):
+            self.supervisor.run_cycle()
+        self.factory.assert_not_called()
+
     def test_duplicate_request_ids_prevent_any_stage_dispatch(self):
         self.requests[:] = [
             {"request_id": "same-request", "status": "pending"},
