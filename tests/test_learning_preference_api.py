@@ -141,6 +141,17 @@ class LearningPreferenceAPITests(unittest.TestCase):
             self.learning.preference_summary(self.user)["total_comparisons"], 0,
         )
 
+    def test_strategy_recommendation_rejects_nested_path_segments(self):
+        self.learning.set_consent(
+            self.user, local_learning=True, model_training=False, confirm=True,
+        )
+        status, data = self.request(
+            "GET", "/v1/learning/recommendations/coding/extra",
+            token=self.session.token,
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(data, {"error": "invalid_task_type"})
+
     def test_preference_feedback_is_owner_scoped_and_consent_gated(self):
         payload = {
             "task_type": "coding", "preferred_strategy": "plan_first",
