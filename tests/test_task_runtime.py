@@ -199,6 +199,14 @@ class TaskRuntimeTests(unittest.TestCase):
         )
         self.assertEqual(binding.handler("query"), "ok")
         self.assertEqual(accepted.version, self.store.get(task.task_id).version)
+        accepted_event = next(
+            event for event in self.runtime.events(actor_id="alice", task_id=task.task_id)
+            if event.kind == "task.handoff.accepted"
+        )
+        self.assertEqual(accepted_event.payload["activation_version"], "1.0.0")
+        self.assertEqual(accepted_event.payload["activation_digest"], approved["digest"])
+        self.assertRegex(accepted_event.payload["activation_id"], r"^[a-f0-9]{32}$")
+        self.assertEqual(accepted_event.payload["activation_activated_at"], now.isoformat())
         with self.store._connect() as db:
             fence = db.execute(
                 "SELECT handoff_sequence FROM task_handoff_acceptances WHERE task_id=?",
