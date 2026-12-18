@@ -313,6 +313,23 @@ class AgentActivationRegistry:
             self._approved_binding(agent_id, row["version"], row["digest"])
         except AgentActivationConflict:
             return None
+        # Catalog validation is performed against a separate store. Re-read the
+        # exact activation generation so deactivation/replacement during that
+        # validation cannot return a stale active pin to a caller.
+        with self._db() as db:
+            current = db.execute(
+                "SELECT version, digest, activated_at, activation_id "
+                "FROM agent_active_versions WHERE agent_id=?",
+                (agent_id,),
+            ).fetchone()
+        if (
+            current is None
+            or current["version"] != row["version"]
+            or current["digest"] != row["digest"]
+            or current["activated_at"] != row["activated_at"]
+            or current["activation_id"] != row["activation_id"]
+        ):
+            return None
         return dict(row)
 
     def is_active_pin(
