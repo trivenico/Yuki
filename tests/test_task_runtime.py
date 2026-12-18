@@ -222,6 +222,12 @@ class TaskRuntimeTests(unittest.TestCase):
         self.assertEqual(recipient_claim["recipient_state"], "claimed")
         self.assertEqual(recipient_claim["target_worker"], "research-specialist")
         self.assertEqual(recipient_claim["handoff_payload"]["data_scope"], "local_only")
+        with self.assertRaises(WorkflowTransitionError):
+            denied_recipient_runtime.acknowledge_handoff_start(
+                actor_id="alice", inbox_id=receipt["inbox_id"],
+                recipient_device_id="windows-primary", claimant_id="specialist-worker-1",
+                claim_token=recipient_claim["claim_token"], activation_registry=registry,
+            )
         self.assertTrue(self.runtime.acknowledge_handoff_start(
             actor_id="alice", inbox_id=receipt["inbox_id"],
             recipient_device_id="windows-primary", claimant_id="specialist-worker-1",
