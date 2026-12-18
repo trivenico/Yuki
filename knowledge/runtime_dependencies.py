@@ -56,7 +56,13 @@ def build_sqlite_knowledge_authorization_callbacks(
     def workspace_resolver(principal: Any) -> str | None:
         """Resolve scope from the authenticated principal used by tool adapters."""
         try:
-            actor_id = getattr(principal, "user_id", None)
+            # Production authorization passes the canonical Principal type,
+            # whose stable actor identifier is principal_id. Keep user_id as a
+            # compatibility path for authenticated session objects used by
+            # older local adapters; never accept a bare string as identity.
+            actor_id = getattr(principal, "principal_id", None)
+            if actor_id is None:
+                actor_id = getattr(principal, "user_id", None)
         except Exception:
             # Principal implementations may be lazy proxies; a broken identity
             # accessor must deny scope resolution rather than escape the guard.
