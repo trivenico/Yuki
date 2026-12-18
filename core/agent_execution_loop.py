@@ -274,7 +274,9 @@ class AgentExecutionLoop:
                                for existing in citation_records):
                             if len(citation_records) >= 20:
                                 raise AgentExecutionError("knowledge citation budget exceeded.")
-                            citation_records.append(dict(citation))
+                            record = dict(citation)
+                            record["reference"] = f"[K{len(citation_records) + 1}]"
+                            citation_records.append(record)
             except Exception as exc:
                 self._event("agent.tool_dispatch_failed", error_type=type(exc).__name__)
                 raise AgentExecutionError("guarded tool dispatch failed.") from exc
