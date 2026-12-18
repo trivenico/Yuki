@@ -122,6 +122,29 @@ class TaskRuntimeTests(unittest.TestCase):
             actor_id="alice", claimant_id="dispatcher-b",
         )
         self.assertEqual(reclaimed[0]["dispatch_id"], dispatch["dispatch_id"])
+        denied_delivery_runtime = TaskRuntime(
+            self.store,
+            authorize=lambda actor, action, resource: (
+                actor == "alice" and action == "task:handoff:deliver"
+            ),
+            handoff_delivery_verifier=lambda owner_id, reservation, device_id: False,
+        )
+        with self.assertRaises(WorkflowTransitionError):
+            denied_delivery_runtime.deliver_handoff_dispatch(
+                actor_id="alice", dispatch_id=reclaimed[0]["dispatch_id"],
+                claimant_id="dispatcher-b", claim_token=reclaimed[0]["claim_token"],
+                recipient_device_id="unapproved-device", activation_registry=registry,
+            )
+        with self.store._connect() as db:
+            inbox_count = db.execute(
+                "SELECT COUNT(*) FROM task_handoff_inbox"
+            ).fetchone()[0]
+            reserved_state = db.execute(
+                "SELECT state FROM task_handoff_outbox WHERE dispatch_id=?",
+                (reclaimed[0]["dispatch_id"],),
+            ).fetchone()["state"]
+        self.assertEqual(inbox_count, 0)
+        self.assertEqual(reserved_state, "reserved")
         receipt = self.runtime.deliver_handoff_dispatch(
             actor_id="alice", dispatch_id=reclaimed[0]["dispatch_id"],
             claimant_id="dispatcher-b", claim_token=reclaimed[0]["claim_token"],
