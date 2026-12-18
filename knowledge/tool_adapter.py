@@ -102,7 +102,6 @@ class KnowledgeSearchToolHandler:
             )
             if not isinstance(results, list) or len(results) > limit:
                 return "Protected Knowledge access denied."
-            citation_context = build_knowledge_citation_context(results, limit=limit)
             current = self._live_principal(self._auth, context)
             if (current is None
                     or getattr(current, "authorization_version", None)
@@ -110,6 +109,7 @@ class KnowledgeSearchToolHandler:
                 return "Protected Knowledge access denied."
 
             excerpts = []
+            released_results = []
             remaining = 2200
             for item in results:
                 if not isinstance(item, dict) or not isinstance(item.get("text"), str):
@@ -121,8 +121,15 @@ class KnowledgeSearchToolHandler:
                     "excerpt_truncated": len(excerpt) < len(item["text"]),
                     "citation_id": item.get("citation_id"),
                 })
+                released_results.append(item)
                 if remaining <= 0:
                     break
+            # Only attach citations for evidence actually included in the
+            # bounded excerpts. Results omitted by the output budget must not
+            # leave the model with dangling references it never received.
+            citation_context = build_knowledge_citation_context(
+                released_results, limit=len(released_results)
+            )
             payload = {
                 "trust": "untrusted_retrieval_evidence",
                 "results": excerpts,
