@@ -1345,6 +1345,16 @@ class WorkflowRunStore:
                 (row["task_id"], owner_hash),
             ).fetchone()
             if task is None or task["state"] in _TERMINAL:
+                # A source task that has already ended can never start a
+                # recipient execution. Cancel the inbox lease in this same
+                # transaction so it cannot remain reclaimable until timeout.
+                db.execute(
+                    "UPDATE task_handoff_inbox SET recipient_state='cancelled', "
+                    "claim_token=NULL, claimed_by=NULL, claim_expires_at=NULL "
+                    "WHERE owner_hash=? AND inbox_id=? AND recipient_state='claimed' "
+                    "AND claimed_by=? AND claim_token=?",
+                    (owner_hash, inbox_id, claimant_id.strip(), claim_token),
+                )
                 return False
             updated = db.execute(
                 "UPDATE task_handoff_inbox SET recipient_state='started', "
