@@ -2122,3 +2122,11 @@ The latest recipient-side implementation commits are `d3edb5f0`, `f6b83155`, `37
 **Learning API (#1595):** The GET learning recommendation route now accepts exactly one canonical task-type path segment, rejecting nested path suffixes instead of accidentally interpreting the last segment as the task type. Added regression coverage. Commits: `d798893cefc442df1fd8e64f49786aaa5d2a1d95`, `5df5938e7f1898f3522e524bccfee82470e76343`.
 
 These are targeted boundary hardenings, not production integration completion. Exact-head CI must run on the new commits; no local tests were executed in this session.
+
+
+### 2026-12-18 — exact-head CI refresh after parallel hardening batch
+
+- PR #1585 head `3f671c6141e693c9875056bd67ecdf1c9daa736c`: eight exact-head push workflows exist; all were pending/queued at the latest poll. No pass claimed.
+- PR #1590 head `9f1a74fa781b8d7816f21447f4c2cbf9013570d5`: workflow engine safety and dependency manifest audit succeeded; execution evidence, auth regressions, durable workflow store, inference encryption and quality gates remain queued. Earlier focused successes on this head remain valid; no complete quality-gate result.
+- PR #1595 head `5df5938e7f1898f3522e524bccfee82470e76343`: durable workflow store succeeded; learning regressions, workflow safety, auth, dependency audit, execution evidence, inference encryption and quality gates remain queued. Prior successes on the older `e20d095` head do not validate this newer head.
+- PR #1585, #1590 and #1595 remain open draft. GitHub mergeable metadata is not CI or integration approval. No local test execution was available in this session.
