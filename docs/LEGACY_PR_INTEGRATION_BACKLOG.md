@@ -1582,3 +1582,10 @@ This review does not change production readiness. Yuki remains not production-re
 - PR #1595 now emits the stable `owner_reconciliation_failed` error category without embedding the owner identifier in exception text. A regression uses a private owner identifier and asserts it is absent from the raised exception message.
 - This protects ordinary logs and supervisor-facing errors from disclosing owner identifiers. The original exception remains chained for protected debugging; hosts must still avoid logging chained exception details into untrusted telemetry.
 - Commit: `0dc1e36e5176660ac62fe9ef308b5f88c2f8c00d`. Exact-head workflows were queued/pending when checked; no pass is claimed. PR #1595 remains non-mergeable.
+
+
+## 2026-12-18 — learning reconciliation exception-context isolation
+
+- Follow-up on PR #1595 removes the original authorization/runtime exception from both `__cause__` and `__context__` when converting failures to stable worker error categories. This closes the traceback exposure left by message-only redaction; protected host telemetry remains the appropriate place for separately controlled correlation and diagnostics.
+- Regression tests assert that neither exception link is retained and that a private owner marker is absent from the public error.
+- Commits: `df21021eabc8dd791790128051e4987cccaadeab` (worker) and `ae601111457ce27d37ab44134a1ef405885ff32d` (tests). Exact-head workflows were queued/pending at inspection; no pass is claimed. PR #1595 remains non-mergeable.
