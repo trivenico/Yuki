@@ -1644,3 +1644,17 @@ This review does not change production readiness. Yuki remains not production-re
 - Knowledge citation source paths now reject non-canonical POSIX spellings (duplicate separators, dot segments and trailing directory separators) and escape Markdown/HTML metacharacters before emitting footnotes. This prevents filenames from creating unintended links, formatting or raw HTML in rendered citation context.
 - Added regression cases for path normalization and Markdown escaping; corrected test expectations for the escaped output.
 - Commits on PR #1590: `03cd2cacb93bf610daf453daeae2f9b2c051d67f`, `42cecf4ecb4287beb9eb69248c092ec48f27ba69`, `f8553756227e6131a925c7d629f5ec400d5e3922`. CI is pending; no test result is claimed.
+
+
+## 2026-12-18 — bounded Knowledge citation processing
+
+- PR #1590 now validates parser/chunker provenance before duplicate suppression and caps citation-result iteration at 200 inputs. This prevents malformed duplicate records from bypassing provenance checks and prevents an unbounded iterable of duplicate records from consuming unbounded CPU.
+- Added regression coverage for malformed duplicate provenance and exact scan-bound behavior.
+- Commits: `3867f5b246b93101279a979d7a10f31986949d1b`, `6774ea9a9c1e0ca4d4c73a69ac157f2840a63f95`, `c49f573737c63b7fddbea1cbbf203d3c4e00637a`, `1bcd61343d0b5901e5aa056a7ee511a0ddc2e97a`. Exact-head CI pending.
+
+## 2026-12-18 — bounded task handoff expiry input
+
+- PR #1585 bounds handoff expiry strings to 64 characters and rejects control characters before ISO-8601 parsing. The persisted timestamp continues to be normalized to UTC; this narrows malformed/unbounded input at the schema boundary without enabling handoff dispatch.
+- Added regression cases for oversized and control-character expiry input.
+- Commits: `f5492d195b7ad8e563c43a68e5cd595bdd4b987c`, `15d778e8dd1fe900b6a47e695246a6252d28db61`. Exact-head CI pending.
+- Handoff acceptance still records authorization only; the specialist worker does not consume the accepted payload. Do not treat this change as a dispatch implementation or enable production handoffs.
