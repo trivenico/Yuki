@@ -252,6 +252,56 @@ class TaskRuntimeTests(unittest.TestCase):
             ).fetchone()
         self.assertIsNone(fence)
 
+    def test_handoff_acceptance_fails_closed_without_trusted_placement_verifier(self):
+        from automation.agent_activation import AgentActivationRegistry
+        from automation.agent_catalog import AgentManifestStore
+        root = Path(self.tmp.name)
+        catalog = AgentManifestStore(str(root / "missing-placement-catalog.sqlite3"))
+        registry = AgentActivationRegistry(str(root / "missing-placement-activation.sqlite3"), catalog, {})
+        task = self.create("handoff-placement-verifier-required")
+        claimed = self.store.claim_next(worker_id="worker-a")
+        handoff = TaskHandoff(
+            "research-specialist", "Do not accept without trusted placement evidence.",
+            "local_only", expires_at="2099-01-01T00:00:00+00:00",
+        )
+        self.runtime.record_handoff(
+            actor_id="alice", task_id=task.task_id, expected_version=claimed.version,
+            expected_lease_generation=claimed.lease_generation,
+            worker_id="worker-a", handoff=handoff,
+        )
+        event = next(item for item in self.runtime.events(actor_id="alice", task_id=task.task_id)
+                     if item.kind == "task.handoff")
+        runtimes = (
+            TaskRuntime(
+                self.store,
+                authorize=lambda actor, action, task_id: actor == "alice" and action in self.grants,
+            ),
+            TaskRuntime(
+                self.store,
+                authorize=lambda actor, action, task_id: actor == "alice" and action in self.grants,
+                handoff_placement_verifier=lambda owner_id, task_id, payload: (_ for _ in ()).throw(
+                    RuntimeError("placement authority unavailable")
+                ),
+            ),
+        )
+        for runtime in runtimes:
+            with self.subTest(verifier=runtime.handoff_placement_verifier), self.assertRaises(
+                WorkflowTransitionError
+            ):
+                runtime.accept_handoff(
+                    actor_id="alice", task_id=task.task_id, handoff_sequence=event.sequence,
+                    expected_version=self.store.get(task.task_id).version,
+                    expected_lease_generation=claimed.lease_generation,
+                    worker_id="worker-a", activation_registry=registry,
+                )
+            self.assertEqual(self.store.get(task.task_id).version, claimed.version + 1)
+            with self.store._connect() as db:
+                fence = db.execute(
+                    "SELECT 1 FROM task_handoff_acceptances WHERE task_id=?",
+                    (task.task_id,),
+                ).fetchone()
+            self.assertIsNone(fence)
+
     def test_handoff_acceptance_rejects_unapproved_or_inactive_target(self):
         from automation.agent_activation import AgentActivationRegistry
         from automation.agent_catalog import AgentManifestStore
