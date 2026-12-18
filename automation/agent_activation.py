@@ -255,6 +255,21 @@ class AgentActivationRegistry:
             _, binding = self._approved_binding(agent_id, row["version"], row["digest"])
         except AgentActivationConflict:
             return None
+
+        # Catalog validation uses a separate store and may take time. Re-read
+        # the activation pin afterward so a deactivation or version replacement
+        # that completed during validation cannot yield a stale binding.
+        with self._db() as db:
+            current = db.execute(
+                "SELECT version, digest FROM agent_active_versions WHERE agent_id=?",
+                (agent_id,),
+            ).fetchone()
+        if (
+            current is None
+            or current["version"] != row["version"]
+            or current["digest"] != row["digest"]
+        ):
+            return None
         return binding
 
     def get_active(self, *, agent_id: str) -> dict | None:
