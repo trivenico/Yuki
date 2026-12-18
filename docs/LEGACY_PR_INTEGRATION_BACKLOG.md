@@ -1622,3 +1622,11 @@ This review does not change production readiness. Yuki remains not production-re
 - Do not enable specialist handoffs as a task-transfer mechanism until a durable dispatch reservation/outbox, dedicated consumer, activation-generation and lease fencing, authoritative device/cloud placement policy, and crash-safe uncertain-outcome recovery are implemented and tested. A crash after acceptance currently needs explicit recovery semantics; blind replay is not safe.
 - PR #1585 remains draft. The child PRs #1590, #1594, #1595, #1598, #1599 and #1600 currently report non-mergeable metadata against the updated #1585 head; no branch rebases or merges were performed. Their shared runtime/API/auth changes require dependency-aware reconciliation and regenerated exact-head/merge-queue checks.
 - Production release remains blocked; no production handoff dispatch, owner-erasure completion, or cloud execution enablement is claimed.
+
+
+## 2026-12-18 — Knowledge Core citation contract follow-up
+
+- PR #1590 adds `knowledge/citations.py`, a bounded presentation adapter for the existing versioned `yuki-knowledge-citation-v1` retrieval metadata. It validates source-relative paths, provenance fields and byte ranges; recomputes the canonical SHA-256 identity; deduplicates stable citation IDs; and emits compact `[K#]` footnotes without copying retrieved source text into citation metadata.
+- Added `tests/test_knowledge_citations.py` for deterministic output, deduplication, limits, malformed metadata, path traversal and canonical identity validation.
+- Commits: `c9075fc3c6c68674fbd6f696a687f5b93f3b208d`, `0875922438888433c160d5785cb874e57a52b41c`, `0fac181af91c2e0b93ce8bfda8fb1349c560af4c`, `609868473e6dd667c96b6f9dd3bac8d2092c4555`.
+- This remains an additive adapter, not chat/UI integration, authorization, or source verification. The caller must pass same-request results from the protected repository. Exact-head CI is pending; PR #1590 remains non-mergeable/diverged from the current #1585 base and must be reconciled before merge.
