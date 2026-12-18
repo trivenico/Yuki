@@ -163,6 +163,31 @@ class KnowledgeSearchToolHandlerTests(unittest.TestCase):
         self.assertEqual(self.auth.calls, 2)
         self.assertEqual(len(self.repository.calls), 1)
 
+
+    def test_authorization_version_change_during_retrieval_prevents_release(self):
+        class VersionChangesDuringRead:
+            def __init__(self):
+                self.calls = 0
+
+            def resolve_session(self, token):
+                self.calls += 1
+                return type("LivePrincipal", (), {
+                    "user_id": "owner-1",
+                    "authorization_version": 3 if self.calls == 1 else 4,
+                })()
+
+        auth = VersionChangesDuringRead()
+        handler = KnowledgeSearchToolHandler(
+            auth,
+            workspace_resolver=lambda principal: "workspace-1",
+            repository_for_workspace=lambda workspace: self.repository,
+        )
+        output = handler.invoke_with_context('{"query":"deployment"}', self.context)
+        self.assertEqual(output, "Protected Knowledge access denied.")
+        self.assertEqual(auth.calls, 2)
+        self.assertEqual(len(self.repository.calls), 1)
+
+
     def test_invalid_citation_digest_fails_closed(self):
         self.repository.search_published = lambda **kwargs: [{
             "citation_format": "yuki-knowledge-citation-v1",
