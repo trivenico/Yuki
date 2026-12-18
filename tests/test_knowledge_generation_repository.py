@@ -75,7 +75,7 @@ class KnowledgeGenerationRepositoryTests(unittest.TestCase):
     def tearDown(self):
         self.db.close()
 
-    def stage(self, token="live-session", data=None):
+    def stage(self, token="live-session", data=None, created_at="2026-12-02T12:00:00Z"):
         data = self.source_bytes if data is None else data
         return self.repo.stage_generation(
             session_token=token, workspace_id="workspace-a", source_id="source-a",
@@ -83,8 +83,25 @@ class KnowledgeGenerationRepositoryTests(unittest.TestCase):
             source_bytes=data, parser_id="plain", parser_version="1",
             chunker_id="fixed", chunker_version="1",
             chunks=[{"text": data.decode("utf-8"), "byte_start": 0, "byte_end": len(data)}],
-            created_at="2026-12-02T12:00:00Z",
+            created_at=created_at,
         )
+
+    def test_stage_rejects_timestamps_without_timezone_or_valid_iso_format(self):
+        for value in ("not-a-time", "2026-12-02T12:00:00"):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(KnowledgeGenerationError, "invalid_created_at"):
+                    self.stage(created_at=value)
+
+    def test_activation_rejects_timestamps_without_timezone_or_valid_iso_format(self):
+        candidate = self.stage()
+        for value in ("not-a-time", "2026-12-02T12:01:00"):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(KnowledgeGenerationError, "invalid_activated_at"):
+                    self.repo.activate_generation(
+                        session_token="live-session", workspace_id="workspace-a",
+                        source_id="source-a", generation_id=candidate.generation_id,
+                        activated_at=value,
+                    )
 
     def test_stage_is_invisible_until_atomic_activation(self):
         candidate = self.stage()
