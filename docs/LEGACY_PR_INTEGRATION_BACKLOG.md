@@ -2236,3 +2236,17 @@ The #1595 quality-gate run `50297339280` reported the Ubuntu Python 3.11 unit-te
 
 
 Additional #1585 recipient-claim expiry regression: commit `1330e9e9adbb2abae2bd6b923f07669176815872` adds coverage for an inbox claim whose claim lease remains live after the source handoff expiry. Renewal must return no lease and atomically cancel the row, clearing the claim token, claimant and lease expiry. Exact-head CI has been triggered; no pass is claimed.
+
+
+### 2026-12-18 — recipient execution credential issuance (not handler execution)
+
+PR #1585 adds the next recipient lifecycle boundary:
+- `task_handoff_inbox` now migrates execution lifecycle fields: state, SHA-256 token hash, claimant, lease expiry and issuance timestamp.
+- `WorkflowRunStore.issue_handoff_execution_lease` mints one cryptographically random, one-time credential only for an already-started, owner/device-scoped inbox row whose source task remains non-terminal and whose versioned handoff expiry remains valid. Only the token hash is persisted; the raw token is returned once. Lease expiry is capped at the handoff deadline.
+- Invalid/expired source evidence or a terminal/missing source moves an unissued started row to `uncertain` and returns no credential. Existing active/uncertain issuance cannot be replayed or silently reissued.
+- `TaskRuntime.issue_handoff_execution_lease` requires a separate `task:handoff:execute` grant and rechecks placement, recipient worker identity and exact active specialist activation pin before issuing.
+- Regression coverage verifies one-time issuance, hashed-at-rest token storage, lease expiry cap, replay denial and expired-handoff fail-closed behavior.
+
+Commits: `02980dde403ca0a5137e669d27610019b2c0488a`, `ee54fbeae5b864fb30e3c97d15fa45e1e39d757d`, `6b1952abd161a8cb58c20da9f2d28d3f5592b784`, `51212bc1d71bffbfb22222704cf12978678d63e4`, `61bca9f8e7b4d276bb131d4ee146e81bda7f7ba0`, `62be525eb046c4c96931a9690cc1120db91ad872`.
+
+This is credential issuance only: no recipient handler is dispatched, no completion/failure receipt is accepted, no lease renewal is implemented, and no automatic recovery occurs after a crash or lease expiry. A lost one-time token leaves the execution requiring explicit operator reconciliation; do not reissue it or assume exactly-once side effects. The verifier callbacks remain integration seams rather than signed device/workload credential adapters. Exact-head CI is pending.
