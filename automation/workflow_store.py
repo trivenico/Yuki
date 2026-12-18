@@ -1196,6 +1196,35 @@ class WorkflowRunStore:
                 })
         return claimed
 
+    def renew_handoff_dispatch_claim(
+        self, *, dispatch_id: int, claimant_id: str, claim_token: str,
+        lease_seconds: int = 60,
+    ) -> str | None:
+        """Extend a live reservation claim; stale or expired tokens cannot revive it."""
+        if type(dispatch_id) is not int or dispatch_id < 1:
+            raise ValueError("dispatch_id must be a positive integer.")
+        if (
+            not isinstance(claimant_id, str) or not claimant_id.strip()
+            or len(claimant_id) > 200 or "\\x00" in claimant_id
+        ):
+            raise ValueError("claimant_id must be bounded non-empty text.")
+        if not isinstance(claim_token, str) or not 32 <= len(claim_token) <= 128:
+            raise ValueError("claim_token is invalid.")
+        if type(lease_seconds) is not int or not 5 <= lease_seconds <= 300:
+            raise ValueError("lease_seconds must be an integer from 5 to 300.")
+        now_dt = datetime.now(timezone.utc)
+        now = now_dt.isoformat()
+        expires = (now_dt + timedelta(seconds=lease_seconds)).isoformat()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            updated = db.execute(
+                "UPDATE task_handoff_outbox SET claim_expires_at=?, updated_at=? "
+                "WHERE dispatch_id=? AND state='reserved' AND claimed_by=? "
+                "AND claim_token=? AND claim_expires_at>?",
+                (expires, now, dispatch_id, claimant_id.strip(), claim_token, now),
+            )
+            return expires if updated.rowcount == 1 else None
+
     def release_handoff_dispatch_claim(
         self, *, dispatch_id: int, claimant_id: str, claim_token: str,
     ) -> bool:
