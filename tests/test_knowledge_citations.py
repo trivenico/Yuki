@@ -1,0 +1,87 @@
+import unittest
+
+from knowledge.citations import (
+    KnowledgeCitationError,
+    build_knowledge_citation_context,
+)
+
+
+class KnowledgeCitationContextTests(unittest.TestCase):
+    def result(self, **overrides):
+        value = {
+            "citation_format": "yuki-knowledge-citation-v1",
+            "citation_id": "a" * 64,
+            "source_id": "source-1",
+            "relative_path": "docs/guide.md",
+            "generation_id": "generation-1",
+            "content_sha256": "b" * 64,
+            "chunk_id": "chunk-1",
+            "chunk_sha256": "c" * 64,
+            "chunk_ordinal": 0,
+            "byte_start": 0,
+            "byte_end": 42,
+            "parser_id": "markdown",
+            "parser_version": "1",
+            "chunker_id": "fixed",
+            "chunker_version": "1",
+            "text": "not copied into citation metadata",
+            "score": 5,
+        }
+        value.update(overrides)
+        return value
+
+    def test_builds_stable_bounded_citation_and_footnote(self):
+        result = self.result()
+        context = build_knowledge_citation_context([result])
+        self.assertEqual(context["citation_format"], "yuki-knowledge-citation-v1")
+        self.assertEqual(context["citations"][0]["reference"], "[K1]")
+        self.assertEqual(context["citations"][0]["source"], "docs/guide.md")
+        self.assertIn("[K1] `docs/guide.md`", context["footnotes"])
+        self.assertNotIn("not copied", context["footnotes"])
+        self.assertNotIn("text", context["citations"][0])
+        self.assertNotIn("score", context["citations"][0])
+
+    def test_deduplicates_identical_citation_ids(self):
+        context = build_knowledge_citation_context([
+            self.result(), self.result(relative_path="docs/other.md")
+        ])
+        self.assertEqual(len(context["citations"]), 1)
+
+    def test_limit_is_bounded_and_applied_in_result_order(self):
+        results = [
+            self.result(citation_id=("%064x" % index), chunk_id=f"chunk-{index}")
+            for index in range(3)
+        ]
+        context = build_knowledge_citation_context(results, limit=2)
+        self.assertEqual([item["chunk_id"] for item in context["citations"]],
+                         ["chunk-0", "chunk-1"])
+        for invalid in (0, 21, True, 1.5):
+            with self.subTest(invalid=invalid):
+                with self.assertRaises(KnowledgeCitationError):
+                    build_knowledge_citation_context(results, limit=invalid)
+
+    def test_rejects_untrusted_or_malformed_evidence(self):
+        cases = [
+            {"citation_format": "unknown"},
+            {"citation_id": "not-a-digest"},
+            {"relative_path": "../outside.txt"},
+            {"relative_path": "/etc/passwd"},
+            {"relative_path": r"docs\\private.txt"},
+            {"chunk_ordinal": True},
+            {"byte_end": 0},
+            {"parser_version": ""},
+        ]
+        for change in cases:
+            with self.subTest(change=change):
+                with self.assertRaises(KnowledgeCitationError):
+                    build_knowledge_citation_context([self.result(**change)])
+
+    def test_rejects_non_result_inputs(self):
+        for value in ("text", b"bytes", {"not": "a result"}, [None]):
+            with self.subTest(value=value):
+                with self.assertRaises(KnowledgeCitationError):
+                    build_knowledge_citation_context(value)
+
+
+if __name__ == "__main__":
+    unittest.main()
