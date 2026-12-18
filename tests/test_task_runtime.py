@@ -213,6 +213,30 @@ class TaskRuntimeTests(unittest.TestCase):
                 (task.task_id,),
             ).fetchone()
         self.assertEqual(fence["handoff_sequence"], handoff_event.sequence)
+        with self.store._connect() as db:
+            owner_row = db.execute(
+                "SELECT owner_hash FROM workflow_runs WHERE run_id=?", (task.task_id,)
+            ).fetchone()
+        reservations = self.store.list_reserved_handoff_dispatches(
+            owner_hash=owner_row["owner_hash"]
+        )
+        self.assertEqual(len(reservations), 1)
+        reservation = reservations[0]
+        self.assertEqual(reservation["task_id"], task.task_id)
+        self.assertEqual(reservation["handoff_sequence"], handoff_event.sequence)
+        self.assertEqual(reservation["target_worker"], "research-specialist")
+        self.assertEqual(reservation["data_scope"], "local_only")
+        self.assertEqual(reservation["handoff_payload"]["objective"], "Research the approved topic.")
+        self.assertEqual(reservation["activation_id"], accepted_event.payload["activation_id"])
+        self.assertEqual(reservation["state"], "reserved")
+        self.assertEqual(
+            reservation["dispatch_key"],
+            __import__("hashlib").sha256(
+                (task.task_id + ":" + str(handoff_event.sequence)).encode("utf-8")
+            ).hexdigest(),
+        )
+        with self.assertRaises(ValueError):
+            self.store.list_reserved_handoff_dispatches(owner_hash="invalid")
         with self.assertRaises(WorkflowConflict):
             self.runtime.accept_handoff(
                 actor_id="alice", task_id=task.task_id, handoff_sequence=handoff_event.sequence,
