@@ -434,9 +434,24 @@ class SpecialistTaskWorker:
 
         agent_id = self._agent_id(claimed.workflow_name, self.handlers.keys())
         handler = self.handlers.get(agent_id)
+        activation_pin = None
         if self.activation_registry is not None:
+            # Capture the exact activation generation around resolution. A
+            # handler resolved from a pin that changed during catalog lookup
+            # must not be allowed to start.
+            initial_pin = self.activation_registry.get_active(agent_id=agent_id)
             active_binding = self.activation_registry.resolve(agent_id=agent_id)
-            handler = active_binding.handler if active_binding is not None else None
+            resolved_pin = self.activation_registry.get_active(agent_id=agent_id)
+            same_pin = (
+                initial_pin is not None and resolved_pin is not None
+                and all(initial_pin.get(key) == resolved_pin.get(key)
+                        for key in ("version", "digest", "activated_at"))
+            )
+            if same_pin and active_binding is not None:
+                activation_pin = resolved_pin
+                handler = active_binding.handler
+            else:
+                handler = None
         if handler is None:
             return self.runtime.fail(
                 actor_id=self.service_actor_id, task_id=claimed.run_id,
@@ -481,6 +496,18 @@ class SpecialistTaskWorker:
                 raise ValueError("unsupported specialist task definition.")
             argument = claimed.definition[0].get("argument", "")
             output = handler(argument)
+            if self.activation_registry is not None:
+                # Specialist provider calls are not interruptible once in
+                # flight. Revalidate the exact activation generation before
+                # accepting or persisting their result; revocation or
+                # replacement during generation discards the output.
+                current_pin = self.activation_registry.get_active(agent_id=agent_id)
+                if (
+                    activation_pin is None or current_pin is None
+                    or any(current_pin.get(key) != activation_pin.get(key)
+                           for key in ("version", "digest", "activated_at"))
+                ):
+                    raise RuntimeError("specialist activation changed during execution.")
             heartbeat_stop.set()
             heartbeat.join(timeout=max(1.0, self.heartbeat_interval_seconds + 1.0))
             if heartbeat.is_alive() or heartbeat_failed[0]:
