@@ -1359,6 +1359,7 @@ class WorkflowRunStore:
                     (owner_hash, inbox_id, claimant_id.strip(), claim_token),
                 )
                 return None
+            expires = min(expires, expiry.astimezone(timezone.utc).isoformat())
             updated = db.execute(
                 "UPDATE task_handoff_inbox SET claim_expires_at=? WHERE owner_hash=? AND inbox_id=? "
                 "AND recipient_device_id=? AND recipient_state='claimed' AND claimed_by=? "
