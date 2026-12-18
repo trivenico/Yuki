@@ -1489,3 +1489,11 @@ This review does not change production readiness. Yuki remains not production-re
 - Commits: `b44bfc4a2e6a256abf568f5db7f4be35144a3989` (implementation) and `80b210f4e6bc93b47f4e5d77e793a39b3b9cbb95` (test).
 - This closes only the stale-read window during resolution. It does **not** pin activation after `resolve()` returns, coordinate catalog revocation with execution, or provide durable dispatch/recovery. A binding retained by a caller can still outlive later deactivation. A cross-process execution-pin/lease protocol and dispatch idempotency/recovery remain required before specialist handoffs can be production-enabled.
 - Exact-head push workflows at `80b210f4e6bc93b47f4e5d77e793a39b3b9cbb95`: 7 queued, no passing result confirmed. No local tests were run.
+
+
+### PR #1599 durable workflow-store test fixture repair (2026-12-18)
+
+- The exact-head durable workflow-store CI job for #1599 failed in two lease-expiry tests because the tests passed the `WorkflowRunStore._connect()` generator context manager to `contextlib.closing` and then called `.execute()` on the context manager.
+- Replaced both fixture connections with independent `sqlite3.connect(self.store.database_path)` connections, transaction context management, and explicit `close()` in `finally`.
+- Commit: `bb56f6baa60bfc53e545909c8dc2a4675cf066fd` on `privacy/owner-memory-erasure-clean`.
+- New-head workflow status was not yet available at the time of this note. This repairs test setup only; it does not resolve the owner-memory erasure path-based `lstat()`/`unlink()` TOCTOU blocker documented above.
