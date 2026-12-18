@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from pathlib import PurePosixPath
 import hashlib
+import unicodedata
 import json
 import re
 from itertools import islice
@@ -39,7 +40,8 @@ def _digest(result: dict[str, Any], field: str) -> str:
 
 
 def _relative_source_path(value: str) -> str:
-    if "\\" in value or value.startswith("/"):
+    if ("\\" in value or value.startswith("/")
+            or any(unicodedata.category(char) in {"Cc", "Cf"} for char in value)):
         raise KnowledgeCitationError("invalid_citation_relative_path")
     path = PurePosixPath(value)
     if (path.is_absolute() or not path.parts or path.as_posix() != value
