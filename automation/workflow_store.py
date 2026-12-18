@@ -211,12 +211,32 @@ class WorkflowRunStore:
                 ("claimed_by", "TEXT"),
                 ("claim_expires_at", "TEXT"),
                 ("claim_attempts", "INTEGER NOT NULL DEFAULT 0"),
+                ("expires_at", "TEXT"),
             ):
                 if column not in outbox_columns:
                     db.execute(
                         "ALTER TABLE task_handoff_outbox ADD COLUMN "
                         + column + " " + declaration
                     )
+            # Backfill normalized handoff deadlines. Invalid legacy payloads
+            # remain NULL and are cancelled by the claim path (fail closed).
+            legacy_outbox = db.execute(
+                "SELECT dispatch_id, handoff_payload_json FROM task_handoff_outbox "
+                "WHERE expires_at IS NULL"
+            ).fetchall()
+            for legacy in legacy_outbox:
+                try:
+                    legacy_payload = json.loads(legacy["handoff_payload_json"])
+                    parsed_expiry = datetime.fromisoformat(legacy_payload.get("expires_at"))
+                    if parsed_expiry.tzinfo is None or parsed_expiry.utcoffset() is None:
+                        continue
+                    normalized_expiry = parsed_expiry.astimezone(timezone.utc).isoformat()
+                except (TypeError, ValueError, AttributeError):
+                    continue
+                db.execute(
+                    "UPDATE task_handoff_outbox SET expires_at=? WHERE dispatch_id=?",
+                    (normalized_expiry, legacy["dispatch_id"]),
+                )
             db.execute(
                 "CREATE INDEX IF NOT EXISTS idx_handoff_outbox_owner_state "
                 "ON task_handoff_outbox(owner_hash, state, dispatch_id)"
@@ -1073,14 +1093,15 @@ class WorkflowRunStore:
                     "INSERT INTO task_handoff_outbox ("
                     "task_id, handoff_sequence, owner_hash, dispatch_key, target_worker, "
                     "data_scope, handoff_payload_json, activation_version, activation_digest, "
-                    "activation_activated_at, activation_id, state, created_at, updated_at"
-                    ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?, ?)",
+                    "activation_activated_at, activation_id, state, created_at, updated_at, expires_at"
+                    ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?, ?, ?)",
                     (
                         task_id, unique_handoff_sequence, row["owner_hash"], dispatch_key,
                         source_payload["target_worker"], source_payload["data_scope"],
                         _bounded_json(source_payload, 8 * 1024, "handoff outbox payload"),
                         payload["activation_version"], payload["activation_digest"],
                         payload["activation_activated_at"], payload["activation_id"], now, now,
+                        source_payload["expires_at"],
                     ),
                 )
             return TaskEvent(cursor.lastrowid, task_id, sequence, kind, actor_id.strip(),
@@ -1151,13 +1172,30 @@ class WorkflowRunStore:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             rows = db.execute(
-                "SELECT dispatch_id FROM task_handoff_outbox "
+                "SELECT dispatch_id, expires_at FROM task_handoff_outbox "
                 "WHERE owner_hash=? AND state='reserved' "
                 "AND (claim_token IS NULL OR claim_expires_at IS NULL OR claim_expires_at<=?) "
                 "ORDER BY dispatch_id LIMIT ?",
                 (owner_hash, now, limit),
             ).fetchall()
             for row in rows:
+                try:
+                    handoff_expiry = datetime.fromisoformat(row["expires_at"])
+                    valid_expiry = (
+                        handoff_expiry.tzinfo is not None
+                        and handoff_expiry.utcoffset() is not None
+                    )
+                except (TypeError, ValueError):
+                    valid_expiry = False
+                    handoff_expiry = now_dt
+                if not valid_expiry or handoff_expiry.astimezone(timezone.utc) <= now_dt:
+                    db.execute(
+                        "UPDATE task_handoff_outbox SET state='cancelled', claim_token=NULL, "
+                        "claimed_by=NULL, claim_expires_at=NULL, updated_at=? "
+                        "WHERE dispatch_id=? AND owner_hash=? AND state='reserved'",
+                        (now, row["dispatch_id"], owner_hash),
+                    )
+                    continue
                 token = secrets.token_urlsafe(32)
                 updated = db.execute(
                     "UPDATE task_handoff_outbox SET claim_token=?, claimed_by=?, "
@@ -1193,6 +1231,7 @@ class WorkflowRunStore:
                     "claimed_by": record["claimed_by"],
                     "claim_expires_at": record["claim_expires_at"],
                     "claim_attempts": record["claim_attempts"],
+                    "expires_at": record["expires_at"],
                 })
         return claimed
 
