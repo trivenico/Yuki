@@ -47,7 +47,7 @@ class KnowledgeCitationContextTests(unittest.TestCase):
         self.assertEqual(context["citation_format"], "yuki-knowledge-citation-v1")
         self.assertEqual(context["citations"][0]["reference"], "[K1]")
         self.assertEqual(context["citations"][0]["source"], "docs/guide.md")
-        self.assertIn("[K1] `docs/guide.md`", context["footnotes"])
+        self.assertIn("[K1] docs/guide\\.md", context["footnotes"])
         self.assertNotIn("not copied", context["footnotes"])
         self.assertNotIn("text", context["citations"][0])
         self.assertNotIn("score", context["citations"][0])
@@ -86,6 +86,17 @@ class KnowledgeCitationContextTests(unittest.TestCase):
             with self.subTest(change=change):
                 with self.assertRaises(KnowledgeCitationError):
                     build_knowledge_citation_context([self.result(**change)])
+
+    def test_escapes_markdown_in_source_paths(self):
+        context = build_knowledge_citation_context([self.result(relative_path="docs/<img>.md")])
+        self.assertIn(r"docs/\\<img\\>\\.md", context["footnotes"])
+        self.assertNotIn("<img>", context["footnotes"])
+
+    def test_rejects_noncanonical_source_paths(self):
+        for path in ("docs//guide.md", "docs/./guide.md", "docs/"):
+            with self.subTest(path=path):
+                with self.assertRaises(KnowledgeCitationError):
+                    build_knowledge_citation_context([self.result(relative_path=path)])
 
     def test_rejects_digest_tampering_and_invalid_duplicate_metadata(self):
         tampered = self.result()
