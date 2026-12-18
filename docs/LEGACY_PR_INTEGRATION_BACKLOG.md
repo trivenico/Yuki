@@ -2018,3 +2018,18 @@ This is an expanded metadata and patch inventory of the named open PRs, not a li
 - Added API regression coverage for identical replay, conflicting reuse and malformed/secret-bearing identifiers.
 - Runtime commit: `a041fad663c02546ca0f5ec56fac7ebe46297802`; regression test commit: `8fc70b27f74b7f13e70752237947a5a2f0746946`.
 - Exact-head workflow lookup for `8fc70b27f74b7f13e70752237947a5a2f0746946` returned no pull-request or push runs. This is unobserved CI, not a pass. The capability remains in an open draft PR and is not production acceptance.
+
+
+### Learning feedback API error semantics — 2026-12-18
+
+- Reused source_event_id with conflicting content now returns HTTP 409 feedback_event_conflict, distinct from malformed feedback (400), consent denial (409 learning_consent_required) and unexpected ledger/service failure (503 learning_unavailable).
+- The API catches the specific ExperienceStoreError conflict without returning exception text; unexpected exceptions are redacted and mapped to service unavailable rather than incorrectly reported as client input errors.
+- Added regression asserting the conflict status/body and a simulated ledger outage that verifies no private exception detail is returned.
+- Commits: cecd21334dcb9a0ddee22d178c13edd419e770fb, 232c34aaaba5d1ba821a1d783fd3d7eec9f9124d, e20d095a6293475362eae224822d27678169e21b.
+- Push workflow lookup for the latest commit returned pending/queued jobs; no pass claimed.
+
+### Deployment and integration implementation constraints
+
+- #1308/#1309 remain an older stacked Linux service lineage; #1326/#1327/#1337/#1342 are a separate older PostgreSQL role/credential/migration lineage. They have not been rebased or ported in this batch.
+- Before selectively porting them, compare exact service lifecycle, runtime import graph, config ownership, DB connection factory, role grants, TLS identity verification and migration executor against current main and active integration branches. Old PR head/base metadata alone is insufficient evidence that code is compatible.
+- The next safe implementation unit is a small typed production-composition boundary or an isolated deployment adapter with tests—not a wholesale merge of the stacked legacy branches.
