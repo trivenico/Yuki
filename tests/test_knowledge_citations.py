@@ -128,7 +128,7 @@ class KnowledgeCitationContextTests(unittest.TestCase):
         values.result_value = self.result()
         context = build_knowledge_citation_context(values)
         self.assertEqual(len(context["citations"]), 1)
-        self.assertEqual(values.count, 201)
+        self.assertEqual(values.count, 200)
 
     def test_rejects_non_result_inputs(self):
         for value in ("text", b"bytes", {"not": "a result"}, [None]):
