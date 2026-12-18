@@ -40,7 +40,9 @@ def _relative_source_path(value: str) -> str:
     if "\\" in value or value.startswith("/"):
         raise KnowledgeCitationError("invalid_citation_relative_path")
     path = PurePosixPath(value)
-    if path.is_absolute() or not path.parts or any(part in {"", ".", ".."} for part in path.parts):
+    if (path.is_absolute() or not path.parts or path.as_posix() != value
+            or value.endswith("/")
+            or any(part in {"", ".", ".."} for part in path.parts)):
         raise KnowledgeCitationError("invalid_citation_relative_path")
     return value
 
@@ -127,11 +129,11 @@ def build_knowledge_citation_context(
 
     lines = []
     for item in citations:
-        # Inline-code labels keep paths unlinked and prevent Markdown syntax
-        # in a filename from being interpreted as formatting or a URL.
-        source = item["source"].replace("`", "\\`")
+        # Escape Markdown metacharacters so filenames cannot create links,
+        # formatting, or raw HTML in the rendered footnote.
+        source = re.sub(r"([\\`*_{}\[\]()#+.!|>~<>-])", r"\\\1", item["source"])
         lines.append(
-            f'{item["reference"]} `{source}` '
+            f'{item["reference"]} {source} '
             f'(chunk {item["chunk_ordinal"]}, bytes {item["byte_start"]}-{item["byte_end"]}; '
             f'citation {item["citation_id"]})'
         )
