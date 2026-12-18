@@ -1238,9 +1238,14 @@ class WorkflowRunStore:
 
     def renew_handoff_dispatch_claim(
         self, *, dispatch_id: int, claimant_id: str, claim_token: str,
-        lease_seconds: int = 60,
+        lease_seconds: int = 60, owner_hash: str | None = None,
     ) -> str | None:
         """Extend a live reservation claim; stale or expired tokens cannot revive it."""
+        if owner_hash is not None and (
+            not isinstance(owner_hash, str) or len(owner_hash) != 64
+            or any(ch not in "0123456789abcdef" for ch in owner_hash)
+        ):
+            raise ValueError("owner_hash must be a lowercase SHA-256 digest.")
         if type(dispatch_id) is not int or dispatch_id < 1:
             raise ValueError("dispatch_id must be a positive integer.")
         if (
@@ -1260,15 +1265,21 @@ class WorkflowRunStore:
             updated = db.execute(
                 "UPDATE task_handoff_outbox SET claim_expires_at=?, updated_at=? "
                 "WHERE dispatch_id=? AND state='reserved' AND claimed_by=? "
-                "AND claim_token=? AND claim_expires_at>?",
-                (expires, now, dispatch_id, claimant_id.strip(), claim_token, now),
+                "AND claim_token=? AND claim_expires_at>? AND (? IS NULL OR owner_hash=?)",
+                (expires, now, dispatch_id, claimant_id.strip(), claim_token, now, owner_hash, owner_hash),
             )
             return expires if updated.rowcount == 1 else None
 
     def release_handoff_dispatch_claim(
         self, *, dispatch_id: int, claimant_id: str, claim_token: str,
+        owner_hash: str | None = None,
     ) -> bool:
         """Release a still-current reservation claim without changing its state."""
+        if owner_hash is not None and (
+            not isinstance(owner_hash, str) or len(owner_hash) != 64
+            or any(ch not in "0123456789abcdef" for ch in owner_hash)
+        ):
+            raise ValueError("owner_hash must be a lowercase SHA-256 digest.")
         if type(dispatch_id) is not int or dispatch_id < 1:
             raise ValueError("dispatch_id must be a positive integer.")
         if (
@@ -1284,8 +1295,9 @@ class WorkflowRunStore:
             updated = db.execute(
                 "UPDATE task_handoff_outbox SET claim_token=NULL, claimed_by=NULL, "
                 "claim_expires_at=NULL, updated_at=? WHERE dispatch_id=? AND state='reserved' "
-                "AND claimed_by=? AND claim_token=? AND claim_expires_at>?",
-                (now, dispatch_id, claimant_id.strip(), claim_token, now),
+                "AND claimed_by=? AND claim_token=? AND claim_expires_at>? "
+                "AND (? IS NULL OR owner_hash=?)",
+                (now, dispatch_id, claimant_id.strip(), claim_token, now, owner_hash, owner_hash),
             )
             return updated.rowcount == 1
 
