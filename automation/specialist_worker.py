@@ -445,7 +445,7 @@ class SpecialistTaskWorker:
             same_pin = (
                 initial_pin is not None and resolved_pin is not None
                 and all(initial_pin.get(key) == resolved_pin.get(key)
-                        for key in ("version", "digest", "activated_at"))
+                        for key in ("version", "digest", "activated_at", "activation_id"))
             )
             if same_pin and active_binding is not None:
                 activation_pin = resolved_pin
@@ -508,6 +508,7 @@ class SpecialistTaskWorker:
                         version=activation_pin["version"],
                         digest=activation_pin["digest"],
                         activated_at=activation_pin["activated_at"],
+                        activation_id=activation_pin["activation_id"],
                     )
                 ):
                     raise RuntimeError("specialist activation changed during execution.")
