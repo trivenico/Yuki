@@ -152,5 +152,27 @@ class OwnerLearningServiceTests(unittest.TestCase):
         self.assertEqual(self.service.summary("bob")["total"], 1)
 
 
+    def test_user_feedback_replay_is_idempotent_and_conflicting_replay_is_rejected(self):
+        from learning.experience_store import ExperienceStoreError
+
+        self.service.set_consent(
+            "alice", local_learning=True, model_training=False, confirm=True,
+        )
+        kwargs = {
+            "task_type": "coding",
+            "outcome": "success",
+            "rating": 5,
+            "source_event_id": "feedback:task-42:rating:v1",
+        }
+        self.assertTrue(self.service.record_user_feedback("alice", **kwargs))
+        self.assertTrue(self.service.record_user_feedback("alice", **kwargs))
+        self.assertEqual(self.service.summary("alice")["total"], 1)
+        with self.assertRaisesRegex(ExperienceStoreError, "conflicts"):
+            self.service.record_user_feedback(
+                "alice", **{**kwargs, "rating": 2},
+            )
+        self.assertEqual(self.service.summary("alice")["total"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()
