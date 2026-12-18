@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import pytest
 
 from automation.knowledge_search_runtime import build_owner_knowledge_search_runtime
-from core.agent_execution_loop import AgentExecutionLoop
+from core.agent_execution_loop import AgentExecutionError, AgentExecutionLoop
 from knowledge.sqlite_generation_repository import KnowledgeGenerationRepository
 
 
@@ -77,6 +77,16 @@ def test_denied_capability_hides_schema_and_blocks_model_invented_search_call():
         ),
     )
     assert "blocked" in result.lower()
+    loop.model = lambda **kwargs: {
+        "text": "",
+        "tool_calls": {"tool_calls": [{
+            "id": "invented-1",
+            "name": "knowledge.search",
+            "arguments": {"query": "private roadmap"},
+        }]},
+    }
+    with pytest.raises(AgentExecutionError, match="not exposed"):
+        loop.run("search my private notes", tools=factories.tools_for_user(user))
 
 
 def test_owner_loop_rejects_schema_handler_name_mismatch():
