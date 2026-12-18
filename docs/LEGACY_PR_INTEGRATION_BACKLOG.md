@@ -1888,3 +1888,11 @@ Metadata refresh of selected foundational PRs (not a code-level audit of every f
 - Added a failure/retry regression: if the learning ledger write fails while replaying a page, the owner reconciliation cursor remains unchanged; retry can process the same page and record one idempotent signal before advancing the cursor.
 - Commit `c135e9d8634f4b03d216fe96d990d79400138a88` (`tests/test_task_runtime_learning.py`). This validates the existing source-of-truth design; it does not claim exactly-once external effects or automatic model-weight training.
 - Refresh CI against the new PR #1595 head before treating the regression as passed.
+
+
+## 2026-12-18 — explicit task feedback recovery regression
+
+- PR #1595 now adds `test_feedback_event_recovers_after_learning_write_failure` in commit `b2679af1b253a6f5119fd59d5b5387c502b3d0da`.
+- The test isolates the durable `task.feedback` event after consuming the task completion event, simulates a preference-ledger outage during submission, and verifies the task event remains the source of truth. The bounded reconciler subsequently records the feedback and a second replay scans no additional event.
+- This closes a test-coverage gap in the task-event → user-feedback recovery path. It does not claim a transactional commit across the task journal and separate learning ledger; durable event replay and idempotent source identity remain the recovery mechanism.
+- CI must be refreshed for the new #1595 head before treating this test as passed.
