@@ -103,7 +103,7 @@ class ConversationAPITests(unittest.TestCase):
             {"content": "hello", "request_id": "", "expected_version": 0},
             {"content": "hello", "request_id": "   ", "expected_version": 0},
             {"content": "hello", "request_id": "x" * 161, "expected_version": 0},
-            {"content": "hello", "request_id": "bad\\x00id", "expected_version": 0},
+            {"content": "hello", "request_id": "bad\x00id", "expected_version": 0},
             {"content": "hello", "request_id": "valid-id", "expected_version": -1},
             {"content": "hello", "request_id": "valid-id", "expected_version": True},
         )
