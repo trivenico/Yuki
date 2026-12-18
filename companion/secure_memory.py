@@ -51,7 +51,24 @@ class EncryptedMemoryStore(MemoryStore):
             raise RuntimeError("A secure operating-system keyring is required for encrypted memory.") from exc
         self._keyring = keyring_module
         self._aesgcm = aesgcm_class
+        self._invalidated = False
         self._key = self._load_or_create_key()
+
+    def _ensure_active(self) -> None:
+        if self._invalidated or not isinstance(self._key, bytes) or len(self._key) != 32:
+            raise RuntimeError("encrypted_memory_handle_invalidated")
+
+    def invalidate(self) -> None:
+        """Disable this handle after in-flight operations using its lock finish.
+
+        MemoryStore operations hold this same re-entrant lock across decrypt,
+        mutation and atomic replacement. Taking it here prevents invalidation
+        from racing an already-admitted operation in this process. A shared
+        owner-operation coordinator is still required across processes/hosts.
+        """
+        with self._lock:
+            self._invalidated = True
+            self._key = None
 
     def _load_or_create_key(self) -> bytes:
         try:
@@ -81,15 +98,19 @@ class EncryptedMemoryStore(MemoryStore):
 
     def export_key_for_encrypted_backup(self, profile_id: str) -> bytes:
         """Return authenticated key metadata for inclusion only inside an encrypted archive."""
-        from core.profile_identity import profile_memory_keyring_account
-        if self._keyring_account != profile_memory_keyring_account(profile_id):
-            raise RuntimeError("Memory key does not belong to the requested profile.")
-        payload = {
-            "schema_version": 1,
-            "profile_id": profile_id,
-            "key": base64.b64encode(self._key).decode("ascii"),
-        }
-        return json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        # Serialize key export with invalidation so a concurrent erasure cannot
+        # clear/revoke this handle while backup metadata is being materialized.
+        with self._lock:
+            self._ensure_active()
+            from core.profile_identity import profile_memory_keyring_account
+            if self._keyring_account != profile_memory_keyring_account(profile_id):
+                raise RuntimeError("Memory key does not belong to the requested profile.")
+            payload = {
+                "schema_version": 1,
+                "profile_id": profile_id,
+                "key": base64.b64encode(self._key).decode("ascii"),
+            }
+            return json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
     @staticmethod
     def import_key_from_encrypted_backup(
@@ -190,6 +211,7 @@ class EncryptedMemoryStore(MemoryStore):
         return validated
 
     def _load(self) -> list[dict]:
+        self._ensure_active()
         try:
             if self.path.stat().st_size > EncryptedMemoryStore.MAX_FILE_BYTES:
                 raise RuntimeError("Encrypted memory file exceeds the 10 MB safety limit.")
@@ -217,6 +239,7 @@ class EncryptedMemoryStore(MemoryStore):
         return self._validate_entries(entries)
 
     def _save(self, entries: list[dict]) -> None:
+        self._ensure_active()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         nonce = os.urandom(12)
         plaintext = json.dumps(
@@ -238,6 +261,7 @@ class EncryptedMemoryStore(MemoryStore):
                 handle.write(envelope)
                 handle.flush()
                 os.fsync(handle.fileno())
+            self._ensure_active()
             os.replace(temp_name, self.path)
             if os.name == "posix":
                 # Persist the directory entry as well as file contents so a

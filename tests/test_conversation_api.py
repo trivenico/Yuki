@@ -2,6 +2,7 @@ import asyncio
 import json
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -343,6 +344,115 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual([item["role"] for item in history], ["user", "assistant"])
         self.assertEqual(history[-1]["content"], "Hello from Yuki")
 
+
+    def test_stream_disconnect_signals_generation_cancellation_and_finishes_worker(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        cid = conversation["conversation_id"]
+        started = threading.Event()
+        worker_finished = threading.Event()
+        observed = {}
+
+        def fake_reply(**kwargs):
+            started.set()
+            observed["cancel_callback"] = kwargs["cancellation_requested"]
+            deadline = time.monotonic() + 3
+            while not kwargs["cancellation_requested"]():
+                if time.monotonic() >= deadline:
+                    raise AssertionError("disconnect did not cancel generation")
+                time.sleep(0.01)
+            worker_finished.set()
+            return {"status": "cancelled", "text": ""}
+
+        self.app.conversations.reply = fake_reply
+
+        async def run():
+            body = json.dumps({
+                "content": "Disconnect test", "request_id": "disconnect-request-1",
+                "expected_version": 0,
+            }).encode()
+            incoming = [
+                {"type": "http.request", "body": body, "more_body": False},
+                {"type": "http.disconnect"},
+            ]
+            sent = []
+            async def receive():
+                if incoming:
+                    return incoming.pop(0)
+                await asyncio.Future()
+            async def send(message):
+                sent.append(message)
+            await self.app(
+                {"type": "http", "method": "POST",
+                 "path": f"/v1/conversations/{cid}/messages/stream",
+                 "headers": [(b"authorization", f"Bearer {self.issued.token}".encode())],
+                 "query_string": b""},
+                receive, send,
+            )
+            return sent
+
+        sent = asyncio.run(run())
+        self.assertTrue(started.is_set())
+        self.assertTrue(worker_finished.is_set())
+        self.assertTrue(observed["cancel_callback"]())
+        self.assertEqual(sent[0]["status"], 200)
+        with self.app._active_lock:
+            self.assertNotIn(
+                (self.user.user_id, cid, "disconnect-request-1"),
+                self.app._active_generations,
+            )
+
+    def test_stream_request_task_cancellation_stops_and_joins_generation(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        cid = conversation["conversation_id"]
+        worker_finished = threading.Event()
+        observed = {}
+
+        def fake_reply(**kwargs):
+            observed["cancel_callback"] = kwargs["cancellation_requested"]
+            deadline = time.monotonic() + 3
+            while not kwargs["cancellation_requested"]():
+                if time.monotonic() >= deadline:
+                    raise AssertionError("request task cancellation did not stop generation")
+                time.sleep(0.01)
+            worker_finished.set()
+            return {"status": "cancelled", "text": ""}
+
+        self.app.conversations.reply = fake_reply
+
+        async def run():
+            response_started = asyncio.Event()
+            body = json.dumps({
+                "content": "Task cancellation test", "request_id": "task-cancel-request-1",
+                "expected_version": 0,
+            }).encode()
+            incoming = [{"type": "http.request", "body": body, "more_body": False}]
+            async def receive():
+                if incoming:
+                    return incoming.pop(0)
+                await asyncio.Future()
+            async def send(message):
+                if message["type"] == "http.response.start":
+                    response_started.set()
+            task = asyncio.create_task(self.app(
+                {"type": "http", "method": "POST",
+                 "path": f"/v1/conversations/{cid}/messages/stream",
+                 "headers": [(b"authorization", f"Bearer {self.issued.token}".encode())],
+                 "query_string": b""},
+                receive, send,
+            ))
+            await asyncio.wait_for(response_started.wait(), timeout=2)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+
+        asyncio.run(run())
+        self.assertTrue(worker_finished.is_set())
+        self.assertTrue(observed["cancel_callback"]())
+        with self.app._active_lock:
+            self.assertNotIn(
+                (self.user.user_id, cid, "task-cancel-request-1"),
+                self.app._active_generations,
+            )
 
     def test_authenticated_cancel_endpoint_only_cancels_active_owned_generation(self):
         conversation = self.app.conversations.create(owner_id=self.user.user_id)

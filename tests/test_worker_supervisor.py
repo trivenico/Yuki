@@ -1,6 +1,6 @@
 import tempfile
 import unittest
-from threading import Barrier, Lock
+from threading import Barrier, Event, Lock, Thread
 from pathlib import Path
 
 from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator, SubtaskSpec
@@ -105,6 +105,68 @@ class WorkerSupervisorTests(unittest.TestCase):
         self.assertEqual(self.runtime.events(actor_id="alice", task_id=task_id)[-1].kind,
                          "task.interrupted")
 
+
+
+    def test_pre_requested_shutdown_does_not_recover_or_mutate_tasks(self):
+        task_id = self.create_task("shutdown-before-cycle")
+        claimed = self.store.claim_next(worker_id="crashed-worker", lease_seconds=60)
+        self.assertEqual(claimed.run_id, task_id)
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE workflow_runs SET lease_expires_at='2000-01-01T00:00:00+00:00' WHERE run_id=?",
+                (task_id,),
+            )
+        stop = Event()
+        stop.set()
+
+        report = WorkerSupervisor(self.runtime, self.worker).run_cycle(stop_event=stop)
+
+        self.assertEqual(report.recovered_task_ids, ())
+        self.assertEqual(report.processed_count, 0)
+        self.assertEqual(self.store.get(task_id).state, "running")
+        self.assertEqual(self.store.get(task_id).lease_owner, "crashed-worker")
+
+    def test_shutdown_stops_new_claims_inside_a_running_cycle(self):
+        first = self.create_task("shutdown-first")
+        second = self.create_task("shutdown-second")
+        entered = Event()
+        release = Event()
+
+        def blocking_handler(request):
+            entered.set()
+            if not release.wait(5):
+                raise RuntimeError("test handler release timed out")
+            return "Report: " + request
+
+        worker = SpecialistTaskWorker(
+            self.runtime, worker_id="shutdown-worker",
+            service_actor_id="worker-service",
+            handlers={"report-agent": blocking_handler},
+        )
+        supervisor = WorkerSupervisor(
+            self.runtime, worker, max_tasks_per_cycle=2, max_workers=1,
+        )
+        stop = Event()
+        result = {}
+
+        thread = Thread(
+            target=lambda: result.setdefault(
+                "health", supervisor.run_forever(stop_event=stop),
+            ),
+        )
+        thread.start()
+        self.assertTrue(entered.wait(5))
+        stop.set()
+        release.set()
+        thread.join(5)
+
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(result["health"].status, "stopped")
+        self.assertEqual(result["health"].stopped_reason, "stop_requested")
+        self.assertEqual(result["health"].processed_tasks, 1)
+        self.assertEqual(self.store.get(first).state, "succeeded")
+        self.assertEqual(self.store.get(second).state, "queued")
+
     def test_supervisor_configuration_is_bounded(self):
         with self.assertRaises(ValueError):
             WorkerSupervisor(self.runtime, self.worker, max_tasks_per_cycle=0)
@@ -132,6 +194,36 @@ class WorkerSupervisorTests(unittest.TestCase):
         report = WorkerSupervisor(self.runtime, self.worker).run_cycle()
         self.assertTrue(report.idle)
         self.assertEqual(report.processed_count, 0)
+
+
+
+    def test_run_forever_stops_cleanly_when_closed_during_idle_wait(self):
+        supervisor = WorkerSupervisor(self.runtime, self.worker)
+        published = []
+
+        def close_during_wait(_delay):
+            supervisor.close()
+
+        health = supervisor.run_forever(
+            wait=close_during_wait,
+            on_health=published.append,
+        )
+
+        self.assertEqual(health.status, "stopped")
+        self.assertEqual(health.stopped_reason, "supervisor_closed")
+        self.assertEqual(health.consecutive_errors, 0)
+        self.assertFalse(any(item.status == "degraded" for item in published))
+
+    def test_run_forever_rejects_closed_supervisor_before_health_publish(self):
+        supervisor = WorkerSupervisor(self.runtime, self.worker)
+        supervisor.close()
+        published = []
+
+        with self.assertRaisesRegex(RuntimeError, "closed"):
+            supervisor.run_forever(on_health=published.append)
+
+        self.assertEqual(published, [])
+        self.assertEqual(self.store.list_for_owner(owner_id="alice"), [])
 
     def test_close_rejects_future_cycles(self):
         supervisor = WorkerSupervisor(self.runtime, self.worker)

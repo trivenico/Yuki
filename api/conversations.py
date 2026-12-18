@@ -142,29 +142,27 @@ class YukiConversationAPI:
                 return await self._respond(send, 401, {"error": "authentication_required"})
 
             if path == "/v1/memory/consent" and method == "GET":
-                if self.memory_consent_store is None:
+                if self.memory_service is None:
                     return await self._respond(send, 503, {"error": "memory_consent_unavailable"})
                 try:
-                    enabled = await asyncio.to_thread(
-                        self.memory_consent_store.is_enabled, user.user_id
-                    )
+                    status = await asyncio.to_thread(self.memory_service.status, user)
                 except Exception:
                     return await self._respond(send, 503, {"error": "memory_consent_unavailable"})
-                return await self._respond(send, 200, {"enabled": enabled})
+                return await self._respond(send, 200, status)
 
             if path == "/v1/memory/consent" and method == "PUT":
-                if self.memory_consent_store is None:
+                if self.memory_service is None:
                     return await self._respond(send, 503, {"error": "memory_consent_unavailable"})
                 payload = await self._body(receive)
                 if set(payload) != {"enabled", "confirm"} or type(payload.get("enabled")) is not bool or payload.get("confirm") is not True:
                     return await self._respond(send, 400, {"error": "explicit_confirmation_required"})
                 try:
-                    await asyncio.to_thread(
-                        self.memory_consent_store.set_enabled, user.user_id, payload["enabled"]
+                    status = await asyncio.to_thread(
+                        self.memory_service.set_enabled, user, payload["enabled"]
                     )
                 except Exception:
                     return await self._respond(send, 503, {"error": "memory_consent_unavailable"})
-                return await self._respond(send, 200, {"enabled": payload["enabled"]})
+                return await self._respond(send, 200, status)
 
             if path == "/v1/memory" and method in {"GET", "POST"}:
                 if self.memory_service is None:
@@ -524,7 +522,22 @@ class YukiConversationAPI:
             finally:
                 with self._active_lock:
                     self._active_generations.pop(active_key, None)
-                loop.call_soon_threadsafe(events.put_nowait, sentinel)
+                def enqueue_terminal():
+                    # The bounded queue may be full if the consumer is slow or
+                    # the connection has just disconnected. Always make room
+                    # for the terminal marker so the ASGI coroutine can finish.
+                    while events.full():
+                        try:
+                            events.get_nowait()
+                        except asyncio.QueueEmpty:
+                            break
+                    events.put_nowait(sentinel)
+                try:
+                    loop.call_soon_threadsafe(enqueue_terminal)
+                except RuntimeError:
+                    # The event loop is already shutting down; the worker has
+                    # no live consumer to notify.
+                    pass
 
         await send({
             "type": "http.response.start",
@@ -538,11 +551,19 @@ class YukiConversationAPI:
         })
         worker = asyncio.create_task(asyncio.to_thread(run))
         async def watch_disconnect():
-            while True:
-                incoming = await receive()
-                if incoming.get("type") == "http.disconnect":
-                    cancellation.set()
-                    return
+            try:
+                while True:
+                    incoming = await receive()
+                    if incoming.get("type") == "http.disconnect":
+                        cancellation.set()
+                        return
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                # A failed ASGI receive channel is not evidence that the client
+                # is still connected. Stop generation and let cleanup finish.
+                cancellation.set()
+                raise
         disconnect_watcher = asyncio.create_task(watch_disconnect())
         try:
             while True:
@@ -554,16 +575,25 @@ class YukiConversationAPI:
                 await send({"type": "http.response.body", "body": frame.encode("utf-8"), "more_body": True})
             await worker
             await send({"type": "http.response.body", "body": b"", "more_body": False})
+        except asyncio.CancelledError:
+            cancellation.set()
+            # ASGI servers may cancel the request task directly rather than
+            # delivering http.disconnect. Keep the context-use scope alive
+            # until the synchronous generation worker has actually exited.
+            await worker
+            raise
         except Exception:
             cancellation.set()
-            # A disconnected client must not turn the worker into an unobserved task.
+            # A failed send/disconnected client must not orphan the worker.
             await worker
             raise
         finally:
             disconnect_watcher.cancel()
             try:
                 await disconnect_watcher
-            except asyncio.CancelledError:
+            except (asyncio.CancelledError, Exception):
+                # The watcher already signals cancellation on receive failure.
+                # Do not leak an unobserved watcher exception during teardown.
                 pass
 
     async def _principal(self, scope):

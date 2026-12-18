@@ -47,6 +47,73 @@ class EncryptedMemoryTests(unittest.TestCase):
         self.assertEqual(reopened.list()[0]["id"], saved["id"])
         self.assertEqual(reopened.list()[0]["text"], "private memory")
 
+    def test_invalidated_handle_cannot_read_write_or_export_key(self):
+        self.store.add("cached private memory")
+        self.store.invalidate()
+        with self.assertRaisesRegex(RuntimeError, "handle_invalidated"):
+            self.store.list()
+        with self.assertRaisesRegex(RuntimeError, "handle_invalidated"):
+            self.store.add("must not be written")
+        with self.assertRaisesRegex(RuntimeError, "handle_invalidated"):
+            self.store.export_key_for_encrypted_backup("profile")
+        self.assertNotIn("must not be written", self.path.read_text(encoding="utf-8"))
+
+    def test_invalidation_waits_for_an_in_process_operation_lock(self):
+        import threading
+
+        entered = threading.Event()
+        finished = threading.Event()
+
+        def invalidate():
+            entered.set()
+            self.store.invalidate()
+            finished.set()
+
+        # Simulate an operation that has entered the MemoryStore critical section.
+        self.store._lock.acquire()
+        worker = threading.Thread(target=invalidate)
+        try:
+            worker.start()
+            self.assertTrue(entered.wait(1))
+            self.assertFalse(finished.is_set())
+        finally:
+            self.store._lock.release()
+        worker.join(2)
+        self.assertFalse(worker.is_alive())
+        self.assertTrue(finished.is_set())
+        with self.assertRaisesRegex(RuntimeError, "handle_invalidated"):
+            self.store.list()
+
+    def test_backup_key_export_serializes_with_invalidation(self):
+        import threading
+
+        started = threading.Event()
+        finished = threading.Event()
+        errors = []
+
+        def export():
+            started.set()
+            try:
+                self.store.export_key_for_encrypted_backup("not-this-profile")
+            except Exception as exc:
+                errors.append(exc)
+            finally:
+                finished.set()
+
+        self.store._lock.acquire()
+        worker = threading.Thread(target=export)
+        try:
+            worker.start()
+            self.assertTrue(started.wait(1))
+            self.assertFalse(finished.is_set())
+        finally:
+            self.store._lock.release()
+        worker.join(2)
+        self.assertFalse(worker.is_alive())
+        self.assertTrue(finished.is_set())
+        self.assertEqual(len(errors), 1)
+        self.assertRegex(str(errors[0]), "does not belong")
+
     def test_tampering_fails_closed_and_preserves_ciphertext(self):
         self.store.add("do not lose me")
         envelope = json.loads(self.path.read_text(encoding="utf-8"))

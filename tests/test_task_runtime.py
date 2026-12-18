@@ -1,6 +1,9 @@
 import sqlite3
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+from unittest.mock import patch
 from contextlib import closing
 from pathlib import Path
 
@@ -493,6 +496,41 @@ class TaskRuntimeTests(unittest.TestCase):
                                           expected_version=failed.version)
         self.assertEqual(again.task_id, retried.task_id)
 
+    def test_concurrent_retry_requests_share_one_creation_event(self):
+        task = self.create("retry-concurrent-source")
+        claimed = self.claim(task)
+        failed = self.runtime.fail(
+            actor_id="alice", task_id=task.task_id,
+            expected_version=claimed.version,
+            expected_lease_generation=claimed.lease_generation,
+            worker_id="worker-a", error_code="provider_error",
+        )
+        append_barrier = Barrier(2)
+        append_original = self.store.append_task_event
+
+        def synchronized_append(*args, **kwargs):
+            payload = kwargs.get("payload", {})
+            if payload.get("retry_of") == task.task_id:
+                append_barrier.wait(timeout=5)
+            return append_original(*args, **kwargs)
+
+        with patch.object(self.store, "append_task_event", side_effect=synchronized_append):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                futures = [
+                    pool.submit(
+                        self.runtime.retry_failed,
+                        actor_id="alice", task_id=task.task_id,
+                        expected_version=failed.version,
+                    )
+                    for _ in range(2)
+                ]
+                results = [future.result(timeout=10) for future in futures]
+
+        self.assertEqual(results[0].task_id, results[1].task_id)
+        events = self.runtime.events(actor_id="alice", task_id=results[0].task_id)
+        self.assertEqual([event.kind for event in events], ["task.created"])
+        self.assertEqual(events[0].payload["retry_of"], task.task_id)
+
     def test_retry_rejects_stale_version_and_requires_fresh_approval(self):
         protected_steps = [{"name": "protected", "action": "emit", "argument": "work",
                             "requires_approval": True}]
@@ -534,6 +572,7 @@ class TaskRuntimeTests(unittest.TestCase):
         recovered = self.runtime.recover_expired(actor_id="supervisor")
         self.assertEqual([item.task_id for item in recovered], [task.task_id])
         self.assertEqual(recovered[0].state, "interrupted")
+        self.assertIsNone(recovered[0].lease_generation)
         events = self.runtime.events(actor_id="alice", task_id=task.task_id)
         self.assertEqual(events[-1].kind, "task.interrupted")
         self.assertFalse(events[-1].payload["automatic_replay"])

@@ -699,16 +699,37 @@ class TaskRuntime:
             definition=original.definition,
             owner_hash=original.owner_hash,
         )
+        retry_event = {
+            "name": retried.workflow_name,
+            "step_count": len(retried.definition),
+            "retry_of": original.run_id,
+            "source_state": original.state,
+            "source_version": original.version,
+            "approval_required": self.store._requires_approval(original.definition),
+        }
         existing_events = self.store.list_task_events(retried.run_id, limit=1)
         if not existing_events:
-            self.store.append_task_event(
-                retried.run_id, kind="task.created", actor_id=actor,
-                payload={"name": retried.workflow_name, "step_count": len(retried.definition),
-                         "retry_of": original.run_id, "source_state": original.state,
-                         "source_version": original.version,
-                         "approval_required": self.store._requires_approval(original.definition)},
-                expected_version=retried.version,
-            )
+            try:
+                self.store.append_task_event(
+                    retried.run_id, kind="task.created", actor_id=actor,
+                    payload=retry_event, expected_version=retried.version,
+                )
+            except WorkflowConflict:
+                # A concurrent retry request may have won the initial-event CAS.
+                # Treat it as success only when the durable event proves it was
+                # the same retry operation; otherwise preserve the conflict.
+                existing_events = self.store.list_task_events(retried.run_id, limit=1)
+                if (
+                    not existing_events
+                    or existing_events[0].kind != "task.created"
+                    or existing_events[0].payload != retry_event
+                ):
+                    raise
+        elif (
+            existing_events[0].kind != "task.created"
+            or existing_events[0].payload != retry_event
+        ):
+            raise WorkflowConflict("retry task exists without its expected creation event.")
         return self._record(self.store.get(retried.run_id))
 
     def recover_expired(

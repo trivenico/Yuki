@@ -162,18 +162,37 @@ class ConversationRuntimeTests(unittest.TestCase):
                 def set_enabled(self, owner_id, enabled):
                     return None
             consent = Consent()
+            coordinator = SimpleNamespace(
+                acquire=lambda *args, **kwargs: None,
+                protect=lambda *args, **kwargs: None,
+                release=lambda *args, **kwargs: None,
+            )
             runtime = build_conversation_runtime(
                 {"storage_backend": "sqlite", "workspace": directory},
                 auth_service=auth, agent_loop=_loop(),
                 memory_consent_store=consent,
+                memory_operation_coordinator=coordinator,
             )
             self.assertIs(runtime.app.memory_consent_store, consent)
             self.assertIsInstance(runtime.app.memory_service, OwnerMemoryService)
+            self.assertIs(runtime.app.memory_service.operation_coordinator, coordinator)
             self.assertIs(
                 runtime.app.conversations.memory_for_owner.__self__,
                 runtime.app.memory_service,
             )
             runtime.close()
+
+    def test_runtime_rejects_memory_without_owner_operation_coordinator(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            class Consent:
+                def is_enabled(self, owner_id): return False
+                def set_enabled(self, owner_id, enabled): return None
+            with self.assertRaisesRegex(ValueError, "authenticated_memory_requires_owner_operation_coordinator"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(), memory_consent_store=Consent(),
+                )
 
     def test_runtime_wires_owner_learning_service_to_authenticated_api(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -556,7 +575,144 @@ class ConversationRuntimeTests(unittest.TestCase):
             )
             self.assertIsInstance(runtime.app, AuthenticatedAgentRegistryAPI)
             self.assertIs(runtime.app.agent_deployment_supervisor, deployment)
+            health_results = runtime.storage_health_supervisor.start()
+            self.assertEqual(
+                {item.route_id for item in health_results},
+                {
+                    "conversation-primary-health",
+                    "authentication-primary-health",
+                    "task-lifecycle-primary-health",
+                    "specialist-control-primary-health",
+                },
+            )
+            self.assertTrue(all(item.healthy is True for item in health_results))
             runtime.close()
+
+
+
+    def test_runtime_starts_storage_monitor_and_stops_it_before_resources(self):
+        from core.storage_health import StorageHealthController
+        from core.storage_health_supervisor import StorageHealthSupervisor
+        from core.storage_routing import (
+            DataClassification, DataLocality, StorageDomain, StorageOperation,
+            StorageRegistration, StorageRegistry, StorageRequest, StorageRouteUnavailable,
+            StorageRouter,
+        )
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            registry = StorageRegistry()
+            registry.register(StorageRegistration(
+                route_id="conversation", domain=StorageDomain.CONVERSATION,
+                service="conversation_repository", backend="sqlite",
+                locality=DataLocality.LOCAL, repository=object(),
+                capabilities=frozenset({StorageOperation.READ}),
+                approved=True, healthy=True,
+            ))
+            request = StorageRequest(
+                StorageDomain.CONVERSATION, DataClassification.LOCAL_ONLY,
+                StorageOperation.READ, owner_id="owner-1",
+            )
+            router = StorageRouter(registry)
+            supervisor = StorageHealthSupervisor(
+                StorageHealthController(registry), {"conversation": lambda: True},
+            )
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                storage_health_supervisor=supervisor,
+            )
+            runtime.start()
+            self.assertEqual(router.route(request).route_id, "conversation")
+            runtime.close()
+            with self.assertRaisesRegex(StorageRouteUnavailable, "not_healthy"):
+                router.route(request)
+            self.assertTrue(runtime._closed)
+
+    def test_runtime_does_not_close_resources_when_health_monitor_cannot_stop(self):
+        from core.storage_health import StorageHealthController
+        from core.storage_health_supervisor import StorageHealthSupervisor
+        from core.storage_routing import (
+            DataLocality, StorageDomain, StorageOperation, StorageRegistration, StorageRegistry,
+        )
+
+        class Resource:
+            def __init__(self):
+                self.closed = False
+            def close(self):
+                self.closed = True
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            registry = StorageRegistry()
+            registry.register(StorageRegistration(
+                route_id="conversation", domain=StorageDomain.CONVERSATION,
+                service="conversation_repository", backend="sqlite",
+                locality=DataLocality.LOCAL, repository=object(),
+                capabilities=frozenset({StorageOperation.READ}),
+                approved=True, healthy=True,
+            ))
+            # A deliberately blocked probe exercises the retryable shutdown gate.
+            from threading import Event
+            entered, release = Event(), Event()
+            def probe():
+                entered.set()
+                release.wait(3)
+                return True
+            supervisor = StorageHealthSupervisor(
+                StorageHealthController(registry), {"conversation": probe},
+                interval_seconds=1,
+            )
+            resource = Resource()
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                storage_health_supervisor=supervisor,
+                owned_resources=(resource,),
+            )
+            runtime.start()
+            # Wait for the periodic probe to enter, then let the first shutdown
+            # time out while the worker is still using its dependency.
+            self.assertTrue(entered.wait(2))
+            original_stop = supervisor.stop
+            with patch.object(supervisor, "stop", return_value=False):
+                with self.assertRaisesRegex(RuntimeError, "API shutdown resource cleanup failed") as caught:
+                    runtime.close()
+            self.assertRegex(str(caught.exception.__cause__.__cause__), "did_not_stop")
+            self.assertFalse(resource.closed)
+            release.set()
+            with patch.object(supervisor, "stop", wraps=original_stop):
+                runtime.close()
+            self.assertTrue(resource.closed)
+
+
+    def test_asgi_startup_fails_and_closes_resources_when_storage_probe_fails(self):
+        import asyncio
+        import tempfile
+        from pathlib import Path
+        from core.storage_health_composition import build_conversation_storage_health_supervisor
+
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+            )
+            supervisor = build_conversation_storage_health_supervisor(runtime.store, auth)
+            supervisor._probes["conversation-primary-health"] = lambda: False
+            runtime.storage_health_supervisor = supervisor
+            events = [{"type": "lifespan.startup"}]
+            sent = []
+            async def receive():
+                return events.pop(0)
+            async def send(message):
+                sent.append(message)
+            asyncio.run(runtime({"type": "lifespan"}, receive, send))
+            self.assertEqual([message["type"] for message in sent], ["lifespan.startup.failed"])
+            self.assertTrue(runtime._closed)
+            self.assertEqual(supervisor.snapshot()[0].reason, "withdrawn")
 
 if __name__ == "__main__":
     unittest.main()

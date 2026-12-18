@@ -87,6 +87,30 @@ def _normalize_entry(entry: Mapping[str, Any]) -> dict[str, Any]:
     return result
 
 
+def _conflict_map_from_candidates(candidates: Any) -> dict[str, list[str]]:
+    if not isinstance(candidates, (list, tuple)) or len(candidates) > 100:
+        raise MemoryContextError("Consented memory returned invalid conflict metadata.")
+    conflicts: dict[str, list[str]] = {}
+    for candidate in candidates:
+        if not isinstance(candidate, Mapping):
+            raise MemoryContextError("Consented memory returned invalid conflict metadata.")
+        left, right = candidate.get("left_id"), candidate.get("right_id")
+        signals = candidate.get("signals")
+        if (not isinstance(left, str) or not left or len(left) > 128
+                or not isinstance(right, str) or not right or len(right) > 128
+                or not isinstance(signals, (list, tuple)) or not signals
+                or len(signals) > 8
+                or any(not isinstance(signal, str) or signal not in _ALLOWED_CONFLICT_SIGNALS
+                       for signal in signals)):
+            raise MemoryContextError("Consented memory returned invalid conflict metadata.")
+        for memory_id in (left, right):
+            conflicts.setdefault(memory_id, [])
+            for signal in signals:
+                if signal not in conflicts[memory_id]:
+                    conflicts[memory_id].append(signal)
+    return conflicts
+
+
 def _conflict_map(memory: Any) -> dict[str, list[str]]:
     find_conflicts = getattr(memory, "contradiction_candidates", None)
     if not callable(find_conflicts):
@@ -142,16 +166,27 @@ def build_memory_context_system_text(
     if type(max_chars) is not int or not 256 <= max_chars <= 8000:
         raise ValueError("max_chars must be between 256 and 8000.")
     try:
-        enabled = getattr(memory, "context_enabled", False)
-        if type(enabled) is not bool:
-            raise ValueError("memory consent state must be boolean.")
-        if not enabled:
-            return None
-        retrieve = getattr(memory, "context_entries", None)
-        if not callable(retrieve):
-            raise TypeError("consented memory must provide context_entries().")
-        entries = retrieve(query=query, limit=max_entries)
-        conflicts = _conflict_map(memory)
+        snapshot_reader = getattr(memory, "context_snapshot", None)
+        if callable(snapshot_reader):
+            snapshot = snapshot_reader(query=query, limit=max_entries)
+            if not isinstance(snapshot, Mapping) or type(snapshot.get("enabled")) is not bool:
+                raise ValueError("memory context snapshot is invalid.")
+            if not snapshot["enabled"]:
+                return None
+            entries = snapshot.get("entries")
+            conflict_source = snapshot.get("conflicts")
+            conflicts = _conflict_map_from_candidates(conflict_source)
+        else:
+            enabled = getattr(memory, "context_enabled", False)
+            if type(enabled) is not bool:
+                raise ValueError("memory consent state must be boolean.")
+            if not enabled:
+                return None
+            retrieve = getattr(memory, "context_entries", None)
+            if not callable(retrieve):
+                raise TypeError("consented memory must provide context_entries().")
+            entries = retrieve(query=query, limit=max_entries)
+            conflicts = _conflict_map(memory)
     except MemoryContextError:
         raise
     except Exception as exc:

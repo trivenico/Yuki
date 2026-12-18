@@ -11,6 +11,45 @@ Strict web mode currently enables owner-scoped chat and provider selection throu
 
 The command-line web entrypoint does not manufacture a security context from environment variables. A deployment must import `api.launcher.create_app` from trusted host bootstrap code and pass the context explicitly. Starting the canonical web command in production/public mode without that bootstrap fails closed before loading config or initializing providers.
 
+## Trusted host bootstrap factory
+
+The repository now provides `api.production_bootstrap.build_production_security_context()`
+as the common composition point for a deployment-owned host bootstrap. It creates
+the durable local authorization audit writer and gateway, then validates them
+through `ProductionSecurityContext`. The host must still inject:
+
+- A real policy implementation whose revision is managed by the deployment.
+- Actor and workload identity resolvers backed by the trusted authentication /
+  workload-credential systems (never request fields or environment-supplied IDs).
+- An independently administered `AuthorizationAuditAnchor` implementation.
+- An absolute, private persistent path for the local audit database.
+
+Example host composition (the anchor and identity resolver implementations are
+deployment-owned and intentionally not fabricated by this package):
+
+```python
+from api.launcher import create_app
+from api.production_bootstrap import build_production_security_context
+
+security = build_production_security_context(
+    audit_database_path="/var/lib/yuki/authorization-audit.sqlite3",
+    policy=deployment_policy,
+    principal_for_actor=trusted_actor_resolver,
+    principal_for_worker=trusted_worker_resolver,
+    policy_revision=deployment_policy.revision,
+    audit_anchor=independent_anchor,
+)
+app = create_app(production_security=security)
+```
+
+The factory refuses relative audit paths and unprovisioned/mismatched/stale
+anchors. It does not create or reset an anchor, bootstrap credentials, start the
+ASGI server, publish checkpoints, or start specialist workers. The host must
+supervise `security.audit_maintenance().run_once()` independently and must
+alert on failure. This is a reusable composition seam, not a complete OCI
+deployment: no production anchor backend, identity provider, policy package,
+TLS proxy, systemd unit, or secret provisioning is bundled here.
+
 ## Independent audit checkpoint and readiness requirements
 
 Strict production security now requires a host-supplied independent AuthorizationAuditAnchor. The local SQLite authorization audit remains hash chained, but the external anchor protects the retained prefix against privileged local rewrite or truncation. Production bootstrap verifies the anchor and chain before accepting the security context and rechecks both integrity and checkpoint freshness through verify_audit_integrity().
@@ -21,7 +60,7 @@ Strict API runtimes expose GET /health/ready. It re-verifies audit integrity and
 
 ## Scheduled audit maintenance
 
-The deployment scheduler should invoke `production_security.audit_maintenance().run_once()` on a monitored interval. This job is bound to the exact durable audit writer and independent anchor held by the validated production security context. The bounded job verifies the local chain and current external checkpoint before publishing, publishes a newer head or refreshes an unchanged head, then verifies the result. Exceptions must fail the scheduled job and trigger alerting; do not mark the cycle healthy when the anchor is unavailable. Anchor adapters must durably enforce monotonic event IDs, reject conflicting hashes for an existing event ID, and make identical checkpoint publication idempotent. Initial anchor provisioning remains a separate operator-controlled step.
+The deployment scheduler should invoke `production_security.audit_maintenance().run_once()` on a monitored interval. This job is bound to the exact durable audit writer and independent anchor held by the validated production security context. The bounded job verifies the local chain and current external checkpoint before publishing a newer head, then re-reads and verifies the exact event ID and hash. An unchanged head is not republished merely to refresh its timestamp. Exceptions must fail the scheduled job and trigger alerting; do not mark the cycle healthy when the anchor is unavailable. Anchor adapters must durably enforce monotonic event IDs, reject conflicting hashes for an existing event ID, and make identical checkpoint publication idempotent. Initial anchor provisioning remains a separate operator-controlled step.
 
 ## Separate specialist worker deployment boundary
 

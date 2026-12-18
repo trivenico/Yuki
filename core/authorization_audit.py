@@ -35,7 +35,18 @@ class AuthorizationAuditCheckpoint:
 
 @runtime_checkable
 class AuthorizationAuditAnchor(Protocol):
-    """Independent append-only checkpoint service; implementation is host supplied."""
+    """Host-supplied independent monotonic checkpoint service.
+
+    Production implementations must provide linearizable monotonic publication:
+    reject lower event IDs and conflicting hashes for an existing event ID,
+    treat an identical (event_id, event_hash) publication as the same chain
+    head, refresh/return its service-assigned publication timestamp, and provide
+    read-after-write visibility from latest(). Callers compare event ID/hash for
+    chain identity; they must not assume the remote timestamp equals the local
+    request timestamp. The backing control plane must be independently
+    administered from the host and local audit database. A Protocol/type check
+    cannot prove these operational guarantees.
+    """
 
     def publish(self, checkpoint: AuthorizationAuditCheckpoint) -> None: ...
     def latest(self) -> AuthorizationAuditCheckpoint | None: ...
@@ -266,6 +277,13 @@ class AuthorizationAuditCheckpointPublisher:
                 raise RuntimeError("authorization_audit_anchor_head_mismatch")
         self.anchor.publish(current)
         published = self.anchor.latest()
-        if published != current:
+        # Independent services may assign their own publication timestamp.
+        # The authoritative checkpoint identity is the monotonic event ID/hash;
+        # dataclass equality would incorrectly reject a durable matching head.
+        if (
+            not isinstance(published, AuthorizationAuditCheckpoint)
+            or published.event_id != current.event_id
+            or not hmac.compare_digest(published.event_hash, current.event_hash)
+        ):
             raise RuntimeError("authorization_audit_anchor_publication_unconfirmed")
         return current

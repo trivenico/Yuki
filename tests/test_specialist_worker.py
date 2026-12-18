@@ -183,6 +183,53 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(result.task_id, task_id)
         self.assertEqual(result.state, "succeeded")
 
+    def test_stuck_heartbeat_never_races_terminal_failure_write(self):
+        import time
+        task_id = self.create_task()
+        renewal_started = Event()
+        release_renewal = Event()
+        renewal_finished = Event()
+        original_renew = self.runtime.renew_lease
+
+        def blocked_renew(*args, **kwargs):
+            renewal_started.set()
+            try:
+                if not release_renewal.wait(timeout=5):
+                    raise TimeoutError("test renewal timeout")
+                return original_renew(*args, **kwargs)
+            finally:
+                # Do not tear down the temporary SQLite database while the
+                # deliberately blocked heartbeat still owns its connection.
+                renewal_finished.set()
+
+        self.runtime.renew_lease = blocked_renew
+        worker = self.worker(
+            {"code-review": lambda _: (renewal_started.wait(timeout=3), "finished")[1]},
+            lease_seconds=5, heartbeat_interval_seconds=0.05,
+        )
+        outcome = {}
+
+        def run():
+            try:
+                outcome["result"] = worker.run_once()
+            except Exception as exc:
+                outcome["error"] = exc
+
+        thread = Thread(target=run)
+        thread.start()
+        thread.join(timeout=4)
+        self.assertFalse(thread.is_alive(), "worker did not return after heartbeat shutdown timeout")
+        self.assertIsInstance(outcome.get("error"), RuntimeError)
+        self.assertIn("left to lease expiry", str(outcome["error"]))
+        # The in-flight heartbeat was deliberately held beyond both bounded joins;
+        # no competing terminal write may mark the task failed.
+        self.assertEqual(self.store.get(task_id).state, "running")
+        release_renewal.set()
+        self.assertTrue(
+            renewal_finished.wait(timeout=3),
+            "blocked heartbeat did not finish before SQLite teardown",
+        )
+
     def test_cancellation_during_handler_prevents_late_completion(self):
         task_id = self.create_task()
         started = Event()
@@ -211,6 +258,47 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(self.store.get(task_id).state, "cancelled")
         events = self.store.list_task_events(task_id)
         self.assertEqual(events[-1].kind, "task.cancelled")
+
+    def test_cancellation_after_heartbeat_tick_returns_cancelled_cleanly(self):
+        task_id = self.create_task()
+        renewal_attempted = Event()
+        release = Event()
+        outcome = {}
+
+        original_renew = self.runtime.renew_lease
+        def observed_renew(*args, **kwargs):
+            renewed = original_renew(*args, **kwargs)
+            # Signal only after the durable version increment is committed so
+            # the cancelling thread never races the heartbeat's own write.
+            renewal_attempted.set()
+            return renewed
+
+        self.runtime.renew_lease = observed_renew
+        def slow_handler(_argument):
+            if not renewal_attempted.wait(timeout=3):
+                raise TimeoutError("heartbeat did not run")
+            if not release.wait(timeout=5):
+                raise TimeoutError("test handler timed out")
+            return "provider response after cancellation"
+
+        worker = self.worker(
+            {"code-review": slow_handler},
+            lease_seconds=5, heartbeat_interval_seconds=1.0,
+        )
+        thread = Thread(target=lambda: outcome.setdefault("result", worker.run_once()))
+        thread.start()
+        self.assertTrue(renewal_attempted.wait(timeout=3))
+        running = self.store.get(task_id)
+        cancelled = self.runtime.cancel(
+            actor_id="alice", task_id=task_id, expected_version=running.version,
+        )
+        self.assertEqual(cancelled.state, "cancelled")
+        release.set()
+        thread.join(timeout=5)
+        self.assertFalse(thread.is_alive(), "worker did not exit after cancellation")
+        self.assertEqual(outcome["result"].state, "cancelled")
+        self.assertEqual(self.store.get(task_id).state, "cancelled")
+        self.assertEqual(self.store.list_task_events(task_id)[-1].kind, "task.cancelled")
 
     def test_handler_failure_is_redacted_and_terminal(self):
         task_id = self.create_task()
@@ -354,6 +442,60 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(len(results), 2)
         self.assertTrue(all(result.state == "succeeded" for result in results))
         self.assertEqual(peak_active, 2)
+
+    def test_parallel_worker_pool_stops_claiming_and_drains_in_flight_work(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="graceful-stop-plan",
+            subtasks=[
+                SubtaskSpec("first", "First task", ("coding",), requires_approval=False),
+                SubtaskSpec("second", "Second task", ("coding",), requires_approval=False),
+            ],
+        )
+        plan = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        stop = Event()
+        calls = []
+
+        def handler(argument):
+            calls.append(argument)
+            stop.set()
+            return "finished: " + argument
+
+        results = self.worker({"code-review": handler}).run_concurrently(
+            max_workers=1, max_tasks=2, stop_event=stop,
+        )
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0].state, "succeeded")
+        self.assertEqual(len(calls), 1)
+        states = [self.store.get(item.task_id).state for item in plan.subtasks]
+        self.assertEqual(states.count("succeeded"), 1)
+        self.assertEqual(states.count("queued"), 1)
+
+    def test_parallel_worker_pool_rejects_invalid_stop_event(self):
+        with self.assertRaises(TypeError):
+            self.worker({"code-review": lambda _: "ok"}).run_concurrently(
+                stop_event=object(),
+            )
+
+    def test_parallel_worker_pool_preserves_workload_credential_provider(self):
+        class Verifier:
+            def verify(self, token, *, expected_audience, expected_task_id,
+                       expected_lease_generation, now):
+                raise AssertionError("no task should be claimed in this configuration test")
+
+        runtime = TaskRuntime(
+            self.store, authorize=self.runtime.authorize,
+            workload_credential_verifier=Verifier(),
+            workload_audience="yuki-specialist",
+        )
+        worker = SpecialistTaskWorker(
+            runtime, worker_id="credential-pool",
+            service_actor_id="worker-service",
+            handlers={"code-review": lambda text: text},
+            workload_credential_provider=lambda action, task_id, worker_id: "credential",
+        )
+        # Child workers are constructed before attempting to claim. This catches
+        # configuration being dropped when the bounded pool fans out.
+        self.assertEqual(worker.run_concurrently(max_workers=1, max_tasks=1), ())
 
     def test_parallel_worker_pool_respects_task_budget_and_argument_bounds(self):
         plan = self.coordinator.submit(

@@ -150,6 +150,8 @@ class StrictConversationRuntimeSecurityTests(unittest.TestCase):
             require_central_authorization=True,
             agent_loop_for_owner=lambda owner: make_loop(gateway, principal)[0],
         )
+        # Readiness is meaningful only after mandatory storage probes have run.
+        runtime.start()
         return runtime, gateway
 
     def test_production_readiness_returns_200_for_verified_audit_anchor(self):
