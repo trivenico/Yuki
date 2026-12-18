@@ -80,19 +80,23 @@ def _service(tmp_path, owner="owner-a", *, fence_verifier=lambda owner_id: True,
     return service, consent, keyring, digest
 
 
-def test_delete_owner_requires_verified_work_fence_and_does_not_mutate(tmp_path):
-    service, consent, keyring, digest = _service(tmp_path, fence_verifier=lambda owner_id: False)
+def test_delete_owner_uses_durable_coordinator_not_boolean_verifier(tmp_path):
+    called = []
+    service, consent, keyring, digest = _service(
+        tmp_path, fence_verifier=lambda owner_id: called.append(owner_id) or False,
+    )
     namespace = service.root / digest
     namespace.mkdir()
     (namespace / "memory.enc.json").write_text("ciphertext", encoding="utf-8")
 
-    with pytest.raises(PermissionError, match="active_work_fence"):
-        service.delete_owner("owner-a")
+    result = service.delete_owner("owner-a")
 
-    assert consent.is_enabled("owner-a") is True
-    assert keyring.get_password("yuki-companion-memory", "owner-" + digest) == "encoded-key"
-    assert (namespace / "memory.enc.json").exists()
-
+    assert result["key_deleted_or_absent"] is True
+    assert called == []
+    assert [event[0] for event in service.operation_coordinator.events] == [
+        "begin_fence", "wait_for_drain", "mark_erased",
+    ]
+    assert consent.is_enabled("owner-a") is False
 
 
 def test_delete_owner_fails_closed_without_trusted_fence_verifier(tmp_path):
@@ -121,41 +125,6 @@ def test_delete_owner_fails_closed_without_trusted_fence_verifier(tmp_path):
 
 
 
-def test_delete_owner_rejects_non_boolean_truthy_fence_result(tmp_path):
-    service, consent, keyring, digest = _service(
-        tmp_path, fence_verifier=lambda owner_id: 1,
-    )
-    namespace = service.root / digest
-    namespace.mkdir()
-    memory_file = namespace / "memory.enc.json"
-    memory_file.write_text("ciphertext", encoding="utf-8")
-
-    with pytest.raises(PermissionError, match="verified_active_work_fence"):
-        service.delete_owner("owner-a")
-
-    assert consent.is_enabled("owner-a") is True
-    assert keyring.get_password("yuki-companion-memory", "owner-" + digest) == "encoded-key"
-    assert memory_file.read_text(encoding="utf-8") == "ciphertext"
-
-
-def test_delete_owner_wraps_fence_verifier_failure_without_mutation(tmp_path):
-    def fail_verification(owner_id):
-        raise RuntimeError("coordinator unavailable")
-
-    service, consent, keyring, digest = _service(
-        tmp_path, fence_verifier=fail_verification,
-    )
-    namespace = service.root / digest
-    namespace.mkdir()
-    memory_file = namespace / "memory.enc.json"
-    memory_file.write_text("ciphertext", encoding="utf-8")
-
-    with pytest.raises(PermissionError, match="verification_failed"):
-        service.delete_owner("owner-a")
-
-    assert consent.is_enabled("owner-a") is True
-    assert keyring.get_password("yuki-companion-memory", "owner-" + digest) == "encoded-key"
-    assert memory_file.read_text(encoding="utf-8") == "ciphertext"
 
 
 
