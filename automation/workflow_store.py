@@ -180,6 +180,31 @@ class WorkflowRunStore:
                 "CREATE INDEX IF NOT EXISTS idx_task_handoff_acceptances_task "
                 "ON task_handoff_acceptances(task_id, accepted_at)"
             )
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS task_handoff_outbox (
+                    dispatch_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    task_id TEXT NOT NULL,
+                    handoff_sequence INTEGER NOT NULL,
+                    owner_hash TEXT NOT NULL,
+                    dispatch_key TEXT NOT NULL UNIQUE,
+                    target_worker TEXT NOT NULL,
+                    data_scope TEXT NOT NULL,
+                    handoff_payload_json TEXT NOT NULL,
+                    activation_version TEXT NOT NULL,
+                    activation_digest TEXT NOT NULL,
+                    activation_activated_at TEXT NOT NULL,
+                    activation_id TEXT NOT NULL,
+                    state TEXT NOT NULL CHECK(state IN ('reserved', 'delivered', 'started', 'uncertain', 'completed', 'cancelled')),
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE(task_id, handoff_sequence),
+                    FOREIGN KEY(task_id) REFERENCES workflow_runs(run_id) ON DELETE CASCADE
+                )
+            """)
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_handoff_outbox_owner_state "
+                "ON task_handoff_outbox(owner_hash, state, dispatch_id)"
+            )
             # Backfill the uniqueness fence from any accepted events written by
             # an earlier version before this indexed table existed.
             legacy_acceptances = db.execute(
@@ -1010,8 +1035,65 @@ class WorkflowRunStore:
                 "VALUES (?, ?, ?, ?, ?, ?)",
                 (task_id, sequence, kind, actor_id.strip(), payload_json, now),
             )
+            if kind == "task.handoff.accepted":
+                # Reserve a durable outbox record in the same transaction as
+                # acceptance. This is not delivery or execution: consumers must
+                # separately verify placement and transition the dispatch state.
+                source_payload = json.loads(source["payload_json"])
+                dispatch_key = hashlib.sha256(
+                    (task_id + ":" + str(unique_handoff_sequence)).encode("utf-8")
+                ).hexdigest()
+                db.execute(
+                    "INSERT INTO task_handoff_outbox ("
+                    "task_id, handoff_sequence, owner_hash, dispatch_key, target_worker, "
+                    "data_scope, handoff_payload_json, activation_version, activation_digest, "
+                    "activation_activated_at, activation_id, state, created_at, updated_at"
+                    ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?, ?)",
+                    (
+                        task_id, unique_handoff_sequence, row["owner_hash"], dispatch_key,
+                        source_payload["target_worker"], source_payload["data_scope"],
+                        _bounded_json(source_payload, 8 * 1024, "handoff outbox payload"),
+                        payload["activation_version"], payload["activation_digest"],
+                        payload["activation_activated_at"], payload["activation_id"], now, now,
+                    ),
+                )
             return TaskEvent(cursor.lastrowid, task_id, sequence, kind, actor_id.strip(),
                              json.loads(payload_json), now)
+
+    def list_reserved_handoff_dispatches(self, *, owner_hash: str, limit: int = 50):
+        """Return owner-scoped outbox reservations awaiting a trusted consumer."""
+        if (
+            not isinstance(owner_hash, str) or len(owner_hash) != 64
+            or any(char not in "0123456789abcdef" for char in owner_hash)
+        ):
+            raise ValueError("owner_hash must be a lowercase SHA-256 digest.")
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("limit must be an integer from 1 to 100.")
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT dispatch_id, task_id, handoff_sequence, dispatch_key, target_worker, "
+                "data_scope, handoff_payload_json, activation_version, activation_digest, "
+                "activation_activated_at, activation_id, state, created_at, updated_at "
+                "FROM task_handoff_outbox WHERE owner_hash=? AND state='reserved' "
+                "ORDER BY dispatch_id LIMIT ?",
+                (owner_hash, limit),
+            ).fetchall()
+            return [{
+                "dispatch_id": row["dispatch_id"],
+                "task_id": row["task_id"],
+                "handoff_sequence": row["handoff_sequence"],
+                "dispatch_key": row["dispatch_key"],
+                "target_worker": row["target_worker"],
+                "data_scope": row["data_scope"],
+                "handoff_payload": json.loads(row["handoff_payload_json"]),
+                "activation_version": row["activation_version"],
+                "activation_digest": row["activation_digest"],
+                "activation_activated_at": row["activation_activated_at"],
+                "activation_id": row["activation_id"],
+                "state": row["state"],
+                "created_at": row["created_at"],
+                "updated_at": row["updated_at"],
+            } for row in rows]
 
     def list_task_events(self, task_id: str, *, after_sequence: int = 0, limit: int = 100):
         from automation.task_runtime import TaskEvent
