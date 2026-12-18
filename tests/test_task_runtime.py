@@ -222,6 +222,70 @@ class TaskRuntimeTests(unittest.TestCase):
             )
 
 
+    def test_accept_handoff_rejects_malformed_expiry_as_transition_error(self):
+        from automation.agent_activation import AgentActivationRegistry, TrustedHandlerBinding
+        from automation.agent_catalog import AgentManifestStore
+        import json
+
+        root = Path(self.tmp.name)
+        catalog = AgentManifestStore(str(root / "malformed-expiry-catalog.sqlite3"))
+        now = __import__("datetime").datetime(2026, 12, 18, tzinfo=__import__("datetime").timezone.utc)
+        manifest = {
+            "agent_id": "research-specialist", "name": "Research", "version": "1.0.0",
+            "capabilities": ["research"], "action": "emit", "permissions": [],
+        }
+        submitted = catalog.submit(owner_id="alice", manifest=manifest, now=now)
+        approved = catalog.review(
+            reviewer_id="reviewer", agent_id="research-specialist", version="1.0.0",
+            expected_digest=submitted["digest"], approve=True, now=now,
+        )
+        registry = AgentActivationRegistry(
+            str(root / "malformed-expiry-activation.sqlite3"), catalog,
+            {"research-specialist": TrustedHandlerBinding(
+                lambda request: "ok", frozenset({"research"}), frozenset(),
+            )},
+        )
+        registry.activate(
+            actor_id="reviewer", agent_id="research-specialist", version="1.0.0",
+            expected_digest=approved["digest"], now=now,
+        )
+        task = self.create("handoff-malformed-expiry")
+        claimed = self.store.claim_next(worker_id="worker-a")
+        self.runtime.record_handoff(
+            actor_id="alice", task_id=task.task_id, expected_version=claimed.version,
+            expected_lease_generation=claimed.lease_generation, worker_id="worker-a",
+            handoff=TaskHandoff(
+                "research-specialist", "Validate malformed expiry.", "local_only",
+                expires_at="2099-01-01T00:00:00+00:00",
+            ),
+        )
+        source = next(
+            event for event in self.runtime.events(actor_id="alice", task_id=task.task_id)
+            if event.kind == "task.handoff"
+        )
+        with self.store._connect() as db:
+            row = db.execute(
+                "SELECT payload_json FROM task_events WHERE task_id=? AND sequence=?",
+                (task.task_id, source.sequence),
+            ).fetchone()
+            payload = json.loads(row["payload_json"])
+            payload["expires_at"] = "not-a-timestamp"
+            db.execute(
+                "UPDATE task_events SET payload_json=? WHERE task_id=? AND sequence=?",
+                (json.dumps(payload), task.task_id, source.sequence),
+            )
+        with self.assertRaises(WorkflowTransitionError):
+            self.runtime.accept_handoff(
+                actor_id="alice", task_id=task.task_id, handoff_sequence=source.sequence,
+                expected_version=self.store.get(task.task_id).version,
+                expected_lease_generation=claimed.lease_generation, worker_id="worker-a",
+                activation_registry=registry,
+            )
+        self.assertFalse(any(
+            event.kind == "task.handoff.accepted"
+            for event in self.runtime.events(actor_id="alice", task_id=task.task_id)
+        ))
+
     def test_store_rechecks_handoff_expiry_inside_acceptance_transaction(self):
         task = self.create("handoff-expiry-transaction")
         claimed = self.store.claim_next(worker_id="worker-a")
