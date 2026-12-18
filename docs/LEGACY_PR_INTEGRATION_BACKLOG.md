@@ -2228,3 +2228,8 @@ Commits on #1585:
 This remains a **pre-start lease renewal only**. It does not mint an execution credential, authorize handler execution, acknowledge completion/failure, or reconcile an uncertain external side effect. The recipient start acknowledgement still clears the pre-start claim token and transitions the inbox row to `started`; the next protocol increment must create a separate durable execution identity with explicit expiry, replay fencing and authenticated completion/reconciliation semantics. Do not reuse the pre-start claim token for execution receipts and do not promise exactly-once external effects.
 
 Exact-head CI for #1585 commit `21e395f203e1649ebd0ff7599258a8341fc6c653` has been triggered; no result is claimed yet. The durable workflow-store check from the preceding #1308 run succeeded, while its quality-gate matrix was still in progress at the last poll. Keep both PRs open and draft until exact-head validation completes.
+
+
+### 2026-12-18 — CI runner interruption distinguished from a product-test failure
+
+The #1595 quality-gate run `50297339280` reported the Ubuntu Python 3.11 unit-test job as failed, but inspection of job `155145004864` shows the runner received a shutdown signal and the process exited with code 143 while the suite was running. The visible test output through that point was passing; there is no failing assertion or traceback in the retrieved tail. Treat this as an interrupted/infrastructure-ambiguous run, not evidence of a learning regression and not a successful full-suite pass. Request a clean exact-head rerun before acceptance.
