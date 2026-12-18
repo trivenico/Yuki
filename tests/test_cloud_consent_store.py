@@ -312,7 +312,14 @@ class PostgresCloudConsentStoreContractTests(unittest.TestCase):
         connection.execute.return_value.fetchone.return_value = {"healthy": 1}
 
         self.assertTrue(store.check_health())
-        connection.execute.assert_called_once_with("SELECT 1 AS healthy")
+        self.assertEqual(connection.execute.call_count, 2)
+        schema_query = connection.execute.call_args_list[0].args[0]
+        self.assertIn("FROM yuki_cloud_consent_grants", schema_query)
+        self.assertIn("consumed_at", schema_query)
+        self.assertEqual(
+            connection.execute.call_args_list[1].args[0],
+            "SELECT 1 AS healthy",
+        )
 
     def test_health_check_does_not_hide_database_failures(self):
         from core.cloud_consent_store import PostgresCloudConsentStore
