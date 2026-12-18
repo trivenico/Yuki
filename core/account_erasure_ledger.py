@@ -407,9 +407,11 @@ class AccountErasureLedger:
         """Reclaim only after an external supervisor proves the old worker stopped.
 
         worker_fence returns an evidence reference. A separate trusted verifier must
-        validate its signed contents against the exact owner, request, stage,
-        worker, lease-token digest and attempt generation supplied as claims.
-        The database state is rechecked under BEGIN IMMEDIATE after verification.
+        authenticate and atomically consume its one-time signed receipt against the
+        exact owner, request, stage, worker, lease-token digest and attempt generation.
+        Receipt consumption must be replay-resistant in the trusted evidence store.
+        The database state is rechecked under BEGIN IMMEDIATE; a consumed receipt is
+        never reusable if the subsequent ledger transaction loses a race.
         """
         owner = self._owner(owner_id)
         request_id = _text(request_id, "request_id", 100)
@@ -494,6 +496,9 @@ class AccountErasureLedger:
         The initial reclaim fences the original worker. Before making the stage
         claimable, this second proof must establish that the replacement worker
         has also stopped; otherwise it could continue side effects after retry.
+        The verifier must atomically consume a distinct, one-time receipt in its
+        trusted evidence store. Reusing a receipt fails closed, even if a later
+        ledger compare-and-swap does not commit.
         """
         owner = self._owner(owner_id)
         request_id = _text(request_id, "request_id", 100)
