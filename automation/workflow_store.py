@@ -919,6 +919,18 @@ class WorkflowRunStore:
                 if source is None or source["kind"] != "task.handoff":
                     raise WorkflowTransitionError("handoff source event is missing or invalid.")
                 source_payload = json.loads(source["payload_json"])
+                if source_payload.get("schema_version") != 1:
+                    raise WorkflowTransitionError("handoff source schema version is unsupported.")
+                try:
+                    source_expiry = datetime.fromisoformat(
+                        str(source_payload.get("expires_at", "")).replace("Z", "+00:00")
+                    )
+                except (TypeError, ValueError):
+                    raise WorkflowTransitionError("handoff source expiry is invalid.") from None
+                if source_expiry.tzinfo is None or source_expiry.utcoffset() is None:
+                    raise WorkflowTransitionError("handoff source expiry must include a timezone.")
+                if source_expiry.astimezone(timezone.utc) <= datetime.now(timezone.utc):
+                    raise WorkflowTransitionError("handoff has expired.")
                 if (
                     payload.get("handoff_sequence") != unique_handoff_sequence
                     or payload.get("target_worker") != source_payload.get("target_worker")
