@@ -71,7 +71,9 @@ class WorkerSupervisor:
         processed = len(results)
         succeeded = sum(result.state == "succeeded" for result in results)
         failed = sum(result.state == "failed" for result in results)
-        idle = processed < self.max_tasks_per_cycle
+        # A cycle that recovered expired leases performed useful work even
+        # when no queued task was available to execute.
+        idle = processed == 0 and not recovered
         return WorkerCycleReport(
             recovered_task_ids=tuple(record.task_id for record in recovered),
             processed_count=processed,
