@@ -1453,7 +1453,7 @@ class WorkflowRunStore:
         if type(inbox_id) is not int or inbox_id < 1:
             raise ValueError("inbox_id must be a positive integer.")
         for value, name in ((recipient_device_id, "recipient_device_id"), (claimant_id, "claimant_id")):
-            if not isinstance(value, str) or not value.strip() or len(value) > 200 or "\\x00" in value:
+            if not isinstance(value, str) or not value.strip() or len(value) > 200 or "\x00" in value:
                 raise ValueError(f"{name} must be bounded non-empty text.")
         if type(lease_seconds) is not int or not 5 <= lease_seconds <= 300:
             raise ValueError("lease_seconds must be an integer from 5 to 300.")
@@ -1499,6 +1499,7 @@ class WorkflowRunStore:
             if updated.rowcount != 1:
                 return None
             return {"execution_token": token, "lease_expires_at": lease_expiry}
+
     def deliver_handoff_dispatch(
         self, *, owner_hash: str, dispatch_id: int, claimant_id: str,
         claim_token: str, recipient_device_id: str,
