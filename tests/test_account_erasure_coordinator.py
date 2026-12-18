@@ -113,6 +113,23 @@ class AccountErasureCoordinatorTests(unittest.TestCase):
         self.assertEqual(stage["reason_code"], "auth_adapter_error")
         self.assertNotIn("sensitive-provider-detail", str(stage))
 
+    def test_malformed_auth_adapter_receipt_releases_stage_for_retry(self):
+        with patch.object(
+            self.auth, "disable_and_revoke_sessions_for_erasure", return_value=None,
+        ):
+            with self.assertRaisesRegex(TypeError, "auth_adapter_invalid_receipt"):
+                self.coordinator.run_session_revocation_stage(
+                    owner_id=self.owner.user_id,
+                    request_id=self.request["request_id"],
+                )
+        stage = self.ledger.get_request(
+            owner_id=self.owner.user_id, request_id=self.request["request_id"],
+        )["stages"][0]
+        self.assertEqual(stage["status"], "failed")
+        self.assertEqual(stage["reason_code"], "auth_adapter_error")
+        self.assertIsNone(stage["lease_owner"])
+        self.assertIsNone(stage["lease_token"])
+
     def test_auth_adapter_error_is_preserved_when_ledger_cleanup_fails(self):
         original = RuntimeError("auth adapter failed")
         with patch.object(
