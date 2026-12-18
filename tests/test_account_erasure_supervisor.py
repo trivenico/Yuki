@@ -50,6 +50,12 @@ class AccountErasureSupervisorTests(unittest.TestCase):
         self.owner_provider.return_value = None
         report = self.supervisor.run_cycle()
         self.assertTrue(report.idle)
+        self.assertEqual(report.request_ids, ())
+        self.assertEqual(report.dispatched_count, 0)
+        self.assertEqual(report.completed_count, 0)
+        self.assertEqual(report.failed_count, 0)
+        self.assertEqual(report.blocked_count, 0)
+        self.assertEqual(report.waiting_count, 0)
         self.ledger.list_owner_requests.assert_not_called()
 
     def test_rejects_invalid_owner_before_listing_requests(self):
