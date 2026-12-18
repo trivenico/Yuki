@@ -112,7 +112,7 @@ class ApprovedSkillRuntimeTests(unittest.TestCase):
         self.runtime.approve_invocation("weather", "sunny")
         self.assertTrue(self.runtime.invoke("weather", "sunny").ok)
 
-        self.assertTrue(self.store.revoke(candidate.name, candidate.content_sha256))
+        self.assertTrue(self.store.revoke(self.candidate.name, self.candidate.content_sha256))
         with self.assertRaises(ValueError):
             self.runtime.approve_invocation("weather", "sunny")
         result = self.runtime.invoke("weather", "sunny")
@@ -141,7 +141,7 @@ class ApprovedSkillRuntimeTests(unittest.TestCase):
         class RevokingApprovals(OneShotSkillApprovals):
             def consume(inner_self, name, argument):
                 consumed = super(RevokingApprovals, inner_self).consume(name, argument)
-                self.store.revoke(self.candidate.name, self.candidate.content_sha256)
+                self.assertTrue(self.store.revoke(candidate.name, candidate.content_sha256))
                 return consumed
 
         runtime.invocation_approvals = RevokingApprovals()
