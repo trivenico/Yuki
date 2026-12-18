@@ -273,6 +273,11 @@ class WorkflowRunStore:
                 ("claimed_by", "TEXT"),
                 ("claim_expires_at", "TEXT"),
                 ("claim_attempts", "INTEGER NOT NULL DEFAULT 0"),
+                ("execution_state", "TEXT NOT NULL DEFAULT 'not_started'"),
+                ("execution_token_hash", "TEXT"),
+                ("execution_claimant", "TEXT"),
+                ("execution_lease_expires_at", "TEXT"),
+                ("execution_started_at", "TEXT"),
             ):
                 if column not in inbox_columns:
                     db.execute(
@@ -1434,6 +1439,66 @@ class WorkflowRunStore:
             )
             return updated.rowcount == 1
 
+    def issue_handoff_execution_lease(
+        self, *, owner_hash: str, inbox_id: int, recipient_device_id: str,
+        claimant_id: str, lease_seconds: int = 60,
+    ) -> dict[str, str] | None:
+        """Mint one hashed-at-rest execution credential for a started inbox item.
+
+        The credential is returned once. Expired or uncertain executions are not
+        silently reissued; recovery requires an explicit reconciliation protocol.
+        """
+        if not isinstance(owner_hash, str) or len(owner_hash) != 64 or any(c not in "0123456789abcdef" for c in owner_hash):
+            raise ValueError("owner_hash must be a lowercase SHA-256 digest.")
+        if type(inbox_id) is not int or inbox_id < 1:
+            raise ValueError("inbox_id must be a positive integer.")
+        for value, name in ((recipient_device_id, "recipient_device_id"), (claimant_id, "claimant_id")):
+            if not isinstance(value, str) or not value.strip() or len(value) > 200 or "\\x00" in value:
+                raise ValueError(f"{name} must be bounded non-empty text.")
+        if type(lease_seconds) is not int or not 5 <= lease_seconds <= 300:
+            raise ValueError("lease_seconds must be an integer from 5 to 300.")
+        now_dt = datetime.now(timezone.utc)
+        now = now_dt.isoformat()
+        token = secrets.token_urlsafe(48)
+        token_hash = hashlib.sha256(token.encode("ascii")).hexdigest()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT task_id, handoff_payload_json, execution_state FROM task_handoff_inbox "
+                "WHERE owner_hash=? AND inbox_id=? AND recipient_device_id=? AND recipient_state='started'",
+                (owner_hash, inbox_id, recipient_device_id.strip()),
+            ).fetchone()
+            if row is None or row["execution_state"] != "not_started":
+                return None
+            try:
+                payload = json.loads(row["handoff_payload_json"])
+                expiry = datetime.fromisoformat(payload.get("expires_at"))
+                valid_expiry = expiry.tzinfo is not None and expiry.utcoffset() is not None
+            except (TypeError, ValueError, AttributeError):
+                valid_expiry = False
+                expiry = now_dt
+            task = db.execute(
+                "SELECT state FROM workflow_runs WHERE run_id=? AND owner_hash=?",
+                (row["task_id"], owner_hash),
+            ).fetchone()
+            if not valid_expiry or expiry.astimezone(timezone.utc) <= now_dt or task is None or task["state"] in _TERMINAL:
+                db.execute(
+                    "UPDATE task_handoff_inbox SET execution_state='uncertain' "
+                    "WHERE owner_hash=? AND inbox_id=? AND recipient_state='started' AND execution_state='not_started'",
+                    (owner_hash, inbox_id),
+                )
+                return None
+            lease_expiry = min(now_dt + timedelta(seconds=lease_seconds), expiry.astimezone(timezone.utc)).isoformat()
+            updated = db.execute(
+                "UPDATE task_handoff_inbox SET execution_state='active', execution_token_hash=?, "
+                "execution_claimant=?, execution_lease_expires_at=?, execution_started_at=? "
+                "WHERE owner_hash=? AND inbox_id=? AND recipient_device_id=? "
+                "AND recipient_state='started' AND execution_state='not_started'",
+                (token_hash, claimant_id.strip(), lease_expiry, now, owner_hash, inbox_id, recipient_device_id.strip()),
+            )
+            if updated.rowcount != 1:
+                return None
+            return {"execution_token": token, "lease_expires_at": lease_expiry}
     def deliver_handoff_dispatch(
         self, *, owner_hash: str, dispatch_id: int, claimant_id: str,
         claim_token: str, recipient_device_id: str,
