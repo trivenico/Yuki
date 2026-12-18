@@ -144,6 +144,31 @@ class SpecialistWorkerTests(unittest.TestCase):
         events = self.runtime.events(actor_id="worker-service", task_id=task_id)
         self.assertEqual(events[-1].kind, "task.cancelled")
 
+    def test_lease_renewal_error_does_not_mark_owned_task_failed(self):
+        attempted = Event()
+        original_renew = self.runtime.renew_lease
+
+        def unavailable_renewal(**kwargs):
+            attempted.set()
+            raise RuntimeError("temporary workflow store outage")
+
+        self.runtime.renew_lease = unavailable_renewal
+        try:
+            worker = SpecialistTaskWorker(
+                self.runtime, worker_id="renewal-outage-worker",
+                service_actor_id="worker-service",
+                handlers={"code-review": lambda _: (attempted.wait(timeout=5) or "finished")},
+                lease_seconds=2, lease_renew_interval=0.05,
+            )
+            task_id = self.create_task()
+            with self.assertRaisesRegex(RuntimeError, "lease renewal"):
+                worker.run_once()
+            current = self.store.get(task_id)
+            self.assertEqual(current.state, "running")
+            self.assertEqual(current.lease_owner, "renewal-outage-worker")
+        finally:
+            self.runtime.renew_lease = original_renew
+
     def test_handler_failure_is_redacted_and_terminal(self):
         task_id = self.create_task()
         result = self.worker({
