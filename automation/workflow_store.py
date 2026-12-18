@@ -201,6 +201,22 @@ class WorkflowRunStore:
                     FOREIGN KEY(task_id) REFERENCES workflow_runs(run_id) ON DELETE CASCADE
                 )
             """)
+            outbox_columns = {
+                row["name"] for row in db.execute(
+                    "PRAGMA table_info(task_handoff_outbox)"
+                ).fetchall()
+            }
+            for column, declaration in (
+                ("claim_token", "TEXT"),
+                ("claimed_by", "TEXT"),
+                ("claim_expires_at", "TEXT"),
+                ("claim_attempts", "INTEGER NOT NULL DEFAULT 0"),
+            ):
+                if column not in outbox_columns:
+                    db.execute(
+                        "ALTER TABLE task_handoff_outbox ADD COLUMN "
+                        + column + " " + declaration
+                    )
             db.execute(
                 "CREATE INDEX IF NOT EXISTS idx_handoff_outbox_owner_state "
                 "ON task_handoff_outbox(owner_hash, state, dispatch_id)"
@@ -1094,6 +1110,105 @@ class WorkflowRunStore:
                 "created_at": row["created_at"],
                 "updated_at": row["updated_at"],
             } for row in rows]
+
+    def claim_reserved_handoff_dispatches(
+        self, *, owner_hash: str, claimant_id: str, limit: int = 10,
+        lease_seconds: int = 60,
+    ):
+        """Atomically lease pending handoff reservations to one dispatcher.
+
+        Expired claims are reclaimable. The opaque claim token fences stale
+        dispatchers; this method does not authorize delivery or execution.
+        """
+        if (
+            not isinstance(owner_hash, str) or len(owner_hash) != 64
+            or any(char not in "0123456789abcdef" for char in owner_hash)
+        ):
+            raise ValueError("owner_hash must be a lowercase SHA-256 digest.")
+        if (
+            not isinstance(claimant_id, str) or not claimant_id.strip()
+            or len(claimant_id) > 200 or "\x00" in claimant_id
+        ):
+            raise ValueError("claimant_id must be bounded non-empty text.")
+        if type(limit) is not int or not 1 <= limit <= 50:
+            raise ValueError("limit must be an integer from 1 to 50.")
+        if type(lease_seconds) is not int or not 5 <= lease_seconds <= 300:
+            raise ValueError("lease_seconds must be an integer from 5 to 300.")
+        now_dt = datetime.now(timezone.utc)
+        now = now_dt.isoformat()
+        expires = (now_dt + timedelta(seconds=lease_seconds)).isoformat()
+        claimed = []
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            rows = db.execute(
+                "SELECT dispatch_id FROM task_handoff_outbox "
+                "WHERE owner_hash=? AND state='reserved' "
+                "AND (claim_token IS NULL OR claim_expires_at IS NULL OR claim_expires_at<=?) "
+                "ORDER BY dispatch_id LIMIT ?",
+                (owner_hash, now, limit),
+            ).fetchall()
+            for row in rows:
+                token = secrets.token_urlsafe(32)
+                updated = db.execute(
+                    "UPDATE task_handoff_outbox SET claim_token=?, claimed_by=?, "
+                    "claim_expires_at=?, claim_attempts=claim_attempts+1, updated_at=? "
+                    "WHERE dispatch_id=? AND owner_hash=? AND state='reserved' "
+                    "AND (claim_token IS NULL OR claim_expires_at IS NULL OR claim_expires_at<=?)",
+                    (token, claimant_id.strip(), expires, now, row["dispatch_id"], owner_hash, now),
+                )
+                if updated.rowcount != 1:
+                    continue
+                record = db.execute(
+                    "SELECT dispatch_id, task_id, handoff_sequence, dispatch_key, target_worker, "
+                    "data_scope, handoff_payload_json, activation_version, activation_digest, "
+                    "activation_activated_at, activation_id, state, created_at, updated_at, "
+                    "claim_token, claimed_by, claim_expires_at, claim_attempts "
+                    "FROM task_handoff_outbox WHERE dispatch_id=?",
+                    (row["dispatch_id"],),
+                ).fetchone()
+                claimed.append({
+                    "dispatch_id": record["dispatch_id"],
+                    "task_id": record["task_id"],
+                    "handoff_sequence": record["handoff_sequence"],
+                    "dispatch_key": record["dispatch_key"],
+                    "target_worker": record["target_worker"],
+                    "data_scope": record["data_scope"],
+                    "handoff_payload": json.loads(record["handoff_payload_json"]),
+                    "activation_version": record["activation_version"],
+                    "activation_digest": record["activation_digest"],
+                    "activation_activated_at": record["activation_activated_at"],
+                    "activation_id": record["activation_id"],
+                    "state": record["state"],
+                    "claim_token": record["claim_token"],
+                    "claimed_by": record["claimed_by"],
+                    "claim_expires_at": record["claim_expires_at"],
+                    "claim_attempts": record["claim_attempts"],
+                })
+        return claimed
+
+    def release_handoff_dispatch_claim(
+        self, *, dispatch_id: int, claimant_id: str, claim_token: str,
+    ) -> bool:
+        """Release a still-current reservation claim without changing its state."""
+        if type(dispatch_id) is not int or dispatch_id < 1:
+            raise ValueError("dispatch_id must be a positive integer.")
+        if (
+            not isinstance(claimant_id, str) or not claimant_id.strip()
+            or len(claimant_id) > 200 or "\x00" in claimant_id
+        ):
+            raise ValueError("claimant_id must be bounded non-empty text.")
+        if not isinstance(claim_token, str) or not 32 <= len(claim_token) <= 128:
+            raise ValueError("claim_token is invalid.")
+        now = _now()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            updated = db.execute(
+                "UPDATE task_handoff_outbox SET claim_token=NULL, claimed_by=NULL, "
+                "claim_expires_at=NULL, updated_at=? WHERE dispatch_id=? AND state='reserved' "
+                "AND claimed_by=? AND claim_token=? AND claim_expires_at>?",
+                (now, dispatch_id, claimant_id.strip(), claim_token, now),
+            )
+            return updated.rowcount == 1
 
     def list_task_events(self, task_id: str, *, after_sequence: int = 0, limit: int = 100):
         from automation.task_runtime import TaskEvent
