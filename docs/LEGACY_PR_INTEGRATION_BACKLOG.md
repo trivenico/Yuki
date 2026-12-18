@@ -1516,3 +1516,12 @@ This review does not change production readiness. Yuki remains not production-re
 - Exact-head CI is required; no local tests were run and no CI pass is claimed. Keep PR #1585 draft.
 
 - Added a second worker regression, `test_activation_revocation_at_result_commit_boundary_discards_output`, which revokes the activation between the post-handler check and the final pre-commit check and asserts the generated output is not committed. Commit: `634ba3fe1741f74cd4dc968367931f6a26401225`.
+
+
+## Owner-memory erasure descriptor-relative mitigation (2026-12-18)
+
+- PR #1599 commits `238aba66e84eda98a8ec8af8f26686858b3ab23c` and `fe5dc46cb7e89193448eea54f623ac91cd0b655f` replace POSIX pathname cleanup with pinned root/namespace directory descriptors, no-follow directory opens, descriptor-relative enumeration/stat/unlink, and device/inode verification before namespace removal.
+- A path-swap regression renames the opened namespace after preflight and replaces the original path with a symlink-bearing directory; cleanup remains bound to the pinned namespace and preserves the outside target.
+- Windows fails closed when a namespace exists until a separately reviewed reparse-point-safe deletion adapter is available.
+- Residual blocker: descriptor-relative operations constrain cleanup to the pinned directory but do not make hostile same-UID entry replacement atomic. Define and enforce a stronger isolation/locking model or explicitly accept and document the same-UID threat model before claiming complete safety.
+- Exact-head CI for `fe5dc46cb7e89193448eea54f623ac91cd0b655f` was pending/queued at review; no pass is claimed. PR #1599 remains draft and merge-blocked.
