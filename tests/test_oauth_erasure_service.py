@@ -183,6 +183,19 @@ class OAuthErasureServiceTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             self._store_account(account="new-account")
 
+    def test_work_fence_exception_is_redacted_without_retaining_context(self):
+        self._store_account()
+        service = self._service(self._revoker)
+        with patch.object(
+            self.fence, "is_owner_work_fenced",
+            side_effect=RuntimeError("private-owner-identifier fence backend detail"),
+        ):
+            with self.assertRaisesRegex(OAuthErasureError, "oauth_owner_work_fence_unavailable") as raised:
+                service.erase_owner(self.owner, request_id=self.request_id)
+        self.assertIsNone(raised.exception.__cause__)
+        self.assertIsNone(raised.exception.__context__)
+        self.assertNotIn("private-owner-identifier", str(raised.exception))
+
     def test_ambiguous_remote_outcome_is_journaled_and_never_retried(self):
         self._store_account()
         self._fence()
@@ -192,8 +205,10 @@ class OAuthErasureServiceTests(unittest.TestCase):
             calls.append("attempt")
             raise TimeoutError("provider response lost")
 
-        with self.assertRaisesRegex(OAuthErasureError, "oauth_remote_revocation_ambiguous"):
+        with self.assertRaisesRegex(OAuthErasureError, "oauth_remote_revocation_ambiguous") as raised:
             self._service(ambiguous).erase_owner(self.owner, request_id=self.request_id)
+        self.assertIsNone(raised.exception.__cause__)
+        self.assertIsNone(raised.exception.__context__)
         with self.assertRaisesRegex(OAuthErasureError, "oauth_remote_revocation_requires_operator_review"):
             self._service(self._revoker).erase_owner(self.owner, request_id=self.request_id)
         self.assertEqual(calls, ["attempt"])
