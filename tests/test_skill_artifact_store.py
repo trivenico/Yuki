@@ -58,6 +58,16 @@ class ImmutableSkillArtifactStoreTests(unittest.TestCase):
         with self.assertRaises(SkillArtifactStoreError):
             self.store.read(digest)
 
+    def test_new_artifact_fsyncs_parent_directory_after_file_contents(self):
+        if __import__("os").name == "nt":
+            self.skipTest("directory fsync is not supported by this implementation on Windows")
+        from unittest.mock import patch
+
+        with patch.object(self.store, "_fsync_directory", wraps=self.store._fsync_directory) as sync:
+            result = self.store.stage(b"durability-check")
+        self.assertEqual(sync.call_count, 2)  # shard creation and artifact entry
+        self.assertEqual(sync.call_args_list[-1].args[0], self.root / result["artifact_id"][:2])
+
     def test_concurrent_duplicate_staging_is_idempotent(self):
         data = b"same concurrent artifact"
         with ThreadPoolExecutor(max_workers=8) as pool:
