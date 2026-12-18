@@ -1140,3 +1140,10 @@ This update records the latest review of the current privacy, skills, intelligen
 5. Keep #1591 blocked until independent operational evidence is recorded for every release requirement.
 
 No local test execution, merge, deployment, or production-readiness claim is made in this update.
+
+
+### Follow-up — trusted skill promotion receipt hardening (2026-12-18)
+
+- **#1592** now computes `verification_sha256` over canonical JSON binding the owner, proposal, author, independent reviewer, skill name/version, artifact digest, base-manifest digest, and evidence kind/digest pairs. The prior fingerprint omitted several review-context fields and therefore was not a complete proposal-context receipt.
+- Added a regression assertion for the complete canonical payload. The gate remains non-activating: it does not register, import, execute, or activate the proposal.
+- Latest head: `eecfb2ae577c08389fd7f7ac9ba995aac117bb26`. The branch currently compares as 82 commits ahead and 2 behind its target. GitHub reports mergeable at the latest metadata refresh, but the diverged history must be reconciled deliberately before merge. Exact-head workflow results have not appeared yet; no local tests were run.
