@@ -1147,3 +1147,10 @@ No local test execution, merge, deployment, or production-readiness claim is mad
 - **#1592** now computes `verification_sha256` over canonical JSON binding the owner, proposal, author, independent reviewer, skill name/version, artifact digest, base-manifest digest, and evidence kind/digest pairs. The prior fingerprint omitted several review-context fields and therefore was not a complete proposal-context receipt.
 - Added a regression assertion for the complete canonical payload. The gate remains non-activating: it does not register, import, execute, or activate the proposal.
 - Latest head: `eecfb2ae577c08389fd7f7ac9ba995aac117bb26`. The branch currently compares as 82 commits ahead and 2 behind its target. GitHub reports mergeable at the latest metadata refresh, but the diverged history must be reconciled deliberately before merge. Exact-head workflow results have not appeared yet; no local tests were run.
+
+
+### Follow-up — immutable artifact crash durability (2026-12-18)
+
+- **#1592**: hardened `ImmutableSkillArtifactStore` so POSIX directory entries are fsynced after shard creation and after artifact staging. The artifact parent is synced on both newly-created and already-present paths, allowing a retry to repair an interrupted prior sync. Added a POSIX-only regression test for the two sync boundaries; Windows deliberately no-ops because directory fsync is not implemented there.
+- Latest head: `612eab3d7d297c0eda30ecbac1d5dce1e7ce62fb`. No exact-head workflow runs were returned at the time of audit. GitHub reports the PR non-mergeable on the latest metadata read; inspect branch divergence and merge-base before any integration attempt. No local tests were run.
+- Scope note: this improves local filesystem crash durability; it does not provide replicated storage, backup durability, or production deployment evidence.
