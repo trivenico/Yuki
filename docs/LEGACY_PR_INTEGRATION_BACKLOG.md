@@ -1589,3 +1589,10 @@ This review does not change production readiness. Yuki remains not production-re
 - Follow-up on PR #1595 removes the original authorization/runtime exception from both `__cause__` and `__context__` when converting failures to stable worker error categories. This closes the traceback exposure left by message-only redaction; protected host telemetry remains the appropriate place for separately controlled correlation and diagnostics.
 - Regression tests assert that neither exception link is retained and that a private owner marker is absent from the public error.
 - Commits: `df21021eabc8dd791790128051e4987cccaadeab` (worker) and `ae601111457ce27d37ab44134a1ef405885ff32d` (tests). Exact-head workflows were queued/pending at inspection; no pass is claimed. PR #1595 remains non-mergeable.
+
+
+## 2026-12-18 — specialist handoff acceptance CI correction
+
+- PR #1585's Phase 85 specialist-worker matrix exposed a shared failure in WorkflowRunStore.append_task_event: the source handoff lookup selected only kind, while the acceptance transaction also reads payload_json to validate schema version, expiry and target-worker binding.
+- The query now selects both kind and payload_json. Existing task-runtime regressions exercise successful one-time acceptance, transactional expiry revalidation and rejection of target substitution.
+- Commit: d5e3cad71aa6471dedd16ce6597d8a3fdbd23a20. Fresh exact-head CI is required; no pass is claimed. PR #1585 remains draft and must not be treated as production-ready handoff dispatch.
