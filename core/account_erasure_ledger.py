@@ -9,6 +9,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+import hashlib
 import secrets
 import sqlite3
 import time
@@ -436,7 +437,7 @@ class AccountErasureLedger:
         fence_claims = {
             "owner_id": owner, "request_id": request_id, "stage_name": stage_name,
             "worker_id": row["lease_owner"],
-            "lease_token_sha256": __import__("hashlib").sha256(
+            "lease_token_sha256": hashlib.sha256(
                 row["lease_token"].encode("utf-8")
             ).hexdigest(),
             "attempt": row["attempts"],
@@ -521,7 +522,7 @@ class AccountErasureLedger:
         fence_claims = {
             "owner_id": owner, "request_id": request_id, "stage_name": stage_name,
             "worker_id": worker,
-            "lease_token_sha256": __import__("hashlib").sha256(
+            "lease_token_sha256": hashlib.sha256(
                 token.encode("utf-8")
             ).hexdigest(),
             "attempt": row["attempts"],
