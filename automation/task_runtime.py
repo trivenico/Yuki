@@ -1074,6 +1074,7 @@ class TaskRuntime:
             recipient_device_id=recipient_device_id, claimant_id=claimant_id,
             lease_seconds=lease_seconds,
         )
+
     def claim_handoff_dispatches(
         self, *, actor_id: str, claimant_id: str, limit: int = 10,
         lease_seconds: int = 60,
