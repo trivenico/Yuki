@@ -98,6 +98,18 @@ class LearningInsightTests(unittest.TestCase):
         with self.assertRaises(LearningInsightError):
             analyze_experience_summary(evidence)
 
+
+    def test_global_outcome_aggregates_are_bounded_by_ledger_capacity(self):
+        evidence = summary({"coding": {"success": 1}})
+        evidence["by_outcome"]["success"] = 10_001
+        with self.assertRaises(LearningInsightError):
+            analyze_experience_summary(evidence)
+
+        evidence = summary({})
+        evidence["by_outcome"]["failure"] = 10 ** 1000
+        with self.assertRaises(LearningInsightError):
+            analyze_experience_summary(evidence)
+
     def test_output_is_sorted_by_failure_rate_then_task_type(self):
         result = analyze_experience_summary(summary({
             "writing": {"success": 1, "failure": 4},
