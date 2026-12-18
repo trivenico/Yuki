@@ -206,6 +206,51 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(result.error_code, "specialist_handler_failed")
         self.assertIsNone(result.result)
 
+    def test_activation_revocation_at_result_commit_boundary_discards_output(self):
+        task_id = self.create_task()
+        catalog = AgentManifestStore(str(Path(self.tmp.name) / "commit-fence-catalog.sqlite"))
+        submitted = catalog.submit(owner_id="owner", manifest={
+            "agent_id": "code-review", "name": "Code review", "version": "1.0.0",
+            "capabilities": ["coding"], "action": "emit", "permissions": [],
+        })
+        approved = catalog.review(
+            reviewer_id="admin", agent_id="code-review", version="1.0.0",
+            expected_digest=submitted["digest"], approve=True,
+        )
+        activations = AgentActivationRegistry(
+            str(Path(self.tmp.name) / "commit-fence-activations.sqlite"), catalog,
+            {"code-review": TrustedHandlerBinding(
+                lambda _: "generated-but-not-committed",
+                frozenset({"coding"}), frozenset(),
+            )},
+        )
+        active = activations.activate(
+            actor_id="admin", agent_id="code-review", version="1.0.0",
+            expected_digest=approved["digest"],
+        )
+        original_check = activations.is_active_pin
+        checks = {"count": 0}
+
+        def revoke_between_checks(**pin):
+            checks["count"] += 1
+            if checks["count"] == 2:
+                activations.deactivate(
+                    actor_id="admin", agent_id="code-review",
+                    expected_version="1.0.0", expected_digest=approved["digest"],
+                )
+            return original_check(**pin)
+
+        activations.is_active_pin = revoke_between_checks
+        result = self.worker(
+            {"code-review": lambda _: "untrusted-worker-override"},
+            activation_registry=activations,
+        ).run_once()
+        self.assertEqual(result.task_id, task_id)
+        self.assertEqual(result.state, "failed")
+        self.assertEqual(result.error_code, "specialist_handler_failed")
+        self.assertIsNone(result.result)
+        self.assertEqual(checks["count"], 2)
+
     def test_unapproved_task_is_not_claimed(self):
         task_id = self.create_task(approval=True)
         self.assertIsNone(self.worker({"code-review": lambda _: "should not run"}).run_once())
