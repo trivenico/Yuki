@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import hashlib
+import os
+import stat
+from types import SimpleNamespace
 
 import pytest
 
@@ -243,3 +246,37 @@ def test_delete_owner_retries_existing_erased_tombstone_without_reopening(tmp_pa
 
     assert result["key_deleted_or_absent"] is True
     assert [event[0] for event in coordinator.events] == ["begin_fence"]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX directory-descriptor behavior")
+def test_delete_owner_cleanup_stays_on_pinned_namespace_after_path_swap(tmp_path):
+    service, consent, keyring, digest = _service(tmp_path)
+    namespace = service.root / digest
+    namespace.mkdir()
+    (namespace / "memory.enc.json").write_text("ciphertext", encoding="utf-8")
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    protected = outside / "protected.txt"
+    protected.write_text("must remain", encoding="utf-8")
+    moved = service.root / (digest + ".pinned")
+
+    coordinator = service.operation_coordinator
+    original_begin = coordinator.begin_fence
+
+    def swap_namespace(owner):
+        # Simulate replacement of the pathname after preflight/open but before
+        # cleanup. The cleanup must continue using the already-open directory.
+        namespace.rename(moved)
+        namespace.mkdir()
+        (namespace / "memory.enc.json").symlink_to(protected)
+        return original_begin(owner)
+
+    coordinator.begin_fence = swap_namespace
+    result = service.delete_owner("owner-a")
+
+    assert result["files_unlinked"] == 1
+    assert result["namespace_removed"] is False
+    assert protected.read_text(encoding="utf-8") == "must remain"
+    assert (namespace / "memory.enc.json").is_symlink()
+    assert not (moved / "memory.enc.json").exists()
