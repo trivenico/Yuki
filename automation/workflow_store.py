@@ -913,7 +913,7 @@ class WorkflowRunStore:
                     raise WorkflowConflict("worker lease generation changed.")
             if unique_handoff_sequence is not None:
                 source = db.execute(
-                    "SELECT kind FROM task_events WHERE task_id=? AND sequence=?",
+                    "SELECT kind, payload_json FROM task_events WHERE task_id=? AND sequence=?",
                     (task_id, unique_handoff_sequence),
                 ).fetchone()
                 if source is None or source["kind"] != "task.handoff":
