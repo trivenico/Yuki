@@ -6,6 +6,7 @@ models, change permissions, or execute code.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 from typing import Any
 
 
@@ -44,6 +45,7 @@ def analyze_experience_summary(
     if type(min_samples) is not int or not 1 <= min_samples <= 10_000:
         raise LearningInsightError("min_samples must be an integer from 1 to 10000")
     if (isinstance(failure_threshold, bool) or not isinstance(failure_threshold, (int, float))
+            or not math.isfinite(failure_threshold)
             or not 0.0 <= failure_threshold <= 1.0):
         raise LearningInsightError("failure_threshold must be between 0 and 1")
     grouped = summary.get("by_task_type")
@@ -53,7 +55,7 @@ def analyze_experience_summary(
     outcomes = ("success", "partial", "failure", "user_corrected")
     if not isinstance(grouped, dict) or not isinstance(by_outcome, dict):
         raise LearningInsightError("task and outcome aggregates are required")
-    if type(total) is not int or total < 0:
+    if type(total) is not int or not 0 <= total <= 10_000:
         raise LearningInsightError("total must be a non-negative integer")
     if type(training_eligible) is not int or not 0 <= training_eligible <= total:
         raise LearningInsightError("training eligibility count is invalid")
@@ -73,7 +75,7 @@ def analyze_experience_summary(
         values = {}
         for outcome in outcomes:
             value = counts[outcome]
-            if type(value) is not int or value < 0:
+            if type(value) is not int or not 0 <= value <= 10_000:
                 raise LearningInsightError("outcome counts must be non-negative integers")
             values[outcome] = value
             observed_by_outcome[outcome] += value
