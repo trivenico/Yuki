@@ -1205,7 +1205,7 @@ class WorkflowRunStore:
             raise ValueError("dispatch_id must be a positive integer.")
         if (
             not isinstance(claimant_id, str) or not claimant_id.strip()
-            or len(claimant_id) > 200 or "\\x00" in claimant_id
+            or len(claimant_id) > 200 or "\x00" in claimant_id
         ):
             raise ValueError("claimant_id must be bounded non-empty text.")
         if not isinstance(claim_token, str) or not 32 <= len(claim_token) <= 128:
