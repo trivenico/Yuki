@@ -314,6 +314,11 @@ class SpecialistTaskWorker:
                 # Cancellation may win the final compare-and-swap after the
                 # pre-completion read; treat that expected race as a normal result.
                 return self.runtime._record(current)
+            if heartbeat_lost.is_set():
+                # A failed renewal is ambiguous: the store may be temporarily
+                # unavailable. Do not convert infrastructure uncertainty into
+                # a terminal task failure; leave the lease for expiry recovery.
+                raise
             if current is None or current.state != "running" or current.lease_owner != self.worker_id:
                 raise
             return self.runtime.fail(
