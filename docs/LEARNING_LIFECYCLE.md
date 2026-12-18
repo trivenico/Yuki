@@ -211,3 +211,6 @@ unfortunate point. Do not run multiple web workers or multiple hosts with this
 supervisor until lease generation is enforced atomically at the learning-write
 and cursor-advance transaction boundary. The current integration is a defensive
 single-host duplicate-start guard, not a claim of fully fenced distributed HA.
+
+
+Pairwise preference records now support an optional bounded source-event identity. Replaying the same durable event with identical comparison fields is idempotent; reusing its identity for a different comparison is rejected. Preference ledger schema v1 is read compatibly and upgraded in memory to schema v2, with the next write persisting null identities for legacy rows. This prevents retry-driven duplicate comparisons when a caller supplies a stable event key. Callers that omit the key retain append semantics; hosted API/task-event composition must pass a stable identity before claiming end-to-end replay protection.
