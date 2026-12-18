@@ -51,6 +51,7 @@ on:
       - "tests/test_knowledge_retrieval_repository.py"
       - "tests/test_oauth_connection_registry.py"
       - "docs/ACCOUNT_ERASURE_LIFECYCLE.md"
+      - "docs/ACCOUNT_ERASURE_WORKER.md"
       - "docs/LEARNING_LIFECYCLE.md"
       - "docs/OAUTH_OWNER_ERASURE.md"
       - ".github/workflows/account-erasure-ledger.yml"
