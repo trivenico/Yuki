@@ -1,0 +1,129 @@
+"""Finite-cycle host supervision for owner-scoped account erasure.
+
+This is an explicitly invoked scheduler unit, not a daemon. It processes at
+most one stage per request in a bounded cycle and never steals running leases.
+A deployment scheduler must invoke run_cycle for the authenticated owner.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from threading import Lock
+from typing import Callable
+
+from core.account_erasure_coordinator import AccountErasureCoordinator
+from core.account_erasure_ledger import AccountErasureLedger
+from core.account_erasure_worker import AccountErasureWorker
+
+
+@dataclass(frozen=True)
+class AccountErasureCycleReport:
+    request_ids: tuple[str, ...]
+    dispatched_count: int
+    completed_count: int
+    blocked_count: int
+    waiting_count: int
+    idle: bool
+
+
+class AccountErasureSupervisor:
+    """Run one bounded stage-dispatch pass for the currently authenticated owner."""
+
+    def __init__(
+        self,
+        ledger: AccountErasureLedger,
+        coordinator_for_owner: Callable[[str], AccountErasureCoordinator],
+        owner_id_provider: Callable[[], str | None],
+        *,
+        request_limit: int = 20,
+    ) -> None:
+        if not isinstance(ledger, AccountErasureLedger):
+            raise TypeError("ledger_must_be_account_erasure_ledger")
+        if not callable(coordinator_for_owner):
+            raise TypeError("trusted_coordinator_factory_required")
+        if not callable(owner_id_provider):
+            raise TypeError("authenticated_owner_provider_required")
+        if type(request_limit) is not int or not 1 <= request_limit <= 100:
+            raise ValueError("request_limit_must_be_between_1_and_100")
+        self.ledger = ledger
+        self.coordinator_for_owner = coordinator_for_owner
+        self.owner_id_provider = owner_id_provider
+        self.request_limit = request_limit
+        self._cycle_lock = Lock()
+        self._closed = False
+
+    def run_cycle(self) -> AccountErasureCycleReport:
+        """Process at most request_limit requests, one stage per request."""
+        if not self._cycle_lock.acquire(blocking=False):
+            raise RuntimeError("account_erasure_cycle_already_running")
+        try:
+            if self._closed:
+                raise RuntimeError("account_erasure_supervisor_closed")
+            owner_id = self.owner_id_provider()
+            if owner_id is None:
+                return AccountErasureCycleReport((), 0, 0, 0, 0, True)
+            if (not isinstance(owner_id, str) or not owner_id.strip()
+                    or len(owner_id) > 200 or "\x00" in owner_id):
+                raise ValueError("authenticated_owner_identity_invalid")
+
+            requests = self.ledger.list_owner_requests(
+                owner_id=owner_id, limit=self.request_limit,
+            )
+            if not isinstance(requests, list) or len(requests) > self.request_limit:
+                raise RuntimeError("erasure_request_batch_invalid")
+
+            request_ids: list[str] = []
+            dispatched = completed = blocked = waiting = 0
+            for request in requests:
+                if not isinstance(request, dict):
+                    raise RuntimeError("erasure_request_summary_invalid")
+                request_id = request.get("request_id")
+                status = request.get("status")
+                if (not isinstance(request_id, str) or not request_id.strip()
+                        or len(request_id) > 100):
+                    raise RuntimeError("erasure_request_summary_invalid")
+                request_ids.append(request_id)
+                if status == "completed":
+                    completed += 1
+                    continue
+                if status not in {"pending", "in_progress", "failed"}:
+                    raise RuntimeError("erasure_request_status_invalid")
+
+                coordinator = self.coordinator_for_owner(owner_id)
+                if (not isinstance(coordinator, AccountErasureCoordinator)
+                        or coordinator.ledger is not self.ledger):
+                    raise TypeError("trusted_owner_scoped_coordinator_required")
+                result = AccountErasureWorker(coordinator).run_once(
+                    owner_id=owner_id, request_id=request_id,
+                )
+                if not isinstance(result, dict):
+                    raise RuntimeError("erasure_worker_result_invalid")
+                if result.get("dispatched") is True:
+                    dispatched += 1
+                stage_status = result.get("status")
+                if stage_status == "completed":
+                    # The worker dispatches only one stage; request completion
+                    # is counted only when the ledger summary says completed
+                    # on a subsequent cycle.
+                    pass
+                elif stage_status == "blocked":
+                    blocked += 1
+                elif stage_status in {
+                    "awaiting_worker_recovery", "awaiting_reclaimed_worker_fence",
+                    "draining",
+                }:
+                    waiting += 1
+                elif stage_status not in {"pending", "failed", "in_progress"}:
+                    # Do not hide unexpected adapter states behind a successful
+                    # cycle report. The caller's scheduler should surface failure.
+                    raise RuntimeError("erasure_worker_status_unrecognized")
+            return AccountErasureCycleReport(
+                tuple(request_ids), dispatched, completed, blocked, waiting,
+                not request_ids,
+            )
+        finally:
+            self._cycle_lock.release()
+
+    def close(self) -> None:
+        """Stop future cycles and drain the currently executing finite cycle."""
+        with self._cycle_lock:
+            self._closed = True
