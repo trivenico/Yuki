@@ -183,6 +183,40 @@ class OAuthErasureServiceTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             self._store_account(account="new-account")
 
+    def test_tombstone_failure_does_not_retain_adapter_exception(self):
+        self._fence()
+        with patch.object(
+            self.registry, "begin_owner_erasure",
+            side_effect=RuntimeError("private tombstone backend detail"),
+        ):
+            with self.assertRaisesRegex(OAuthErasureError, "oauth_owner_already_erasing") as raised:
+                self._service(self._revoker).erase_owner(self.owner, request_id=self.request_id)
+        self.assertIsNone(raised.exception.__cause__)
+        self.assertIsNone(raised.exception.__context__)
+
+    def test_key_inventory_failure_does_not_retain_adapter_exception(self):
+        self._fence()
+        with patch.object(
+            self.vault, "capture_owner_key_references",
+            side_effect=RuntimeError("private key inventory detail"),
+        ):
+            with self.assertRaisesRegex(OAuthErasureError, "oauth_key_inventory_capture_failed") as raised:
+                self._service(self._revoker).erase_owner(self.owner, request_id=self.request_id)
+        self.assertIsNone(raised.exception.__cause__)
+        self.assertIsNone(raised.exception.__context__)
+
+    def test_revocation_journal_failure_does_not_retain_adapter_exception(self):
+        self._store_account()
+        self._fence()
+        with patch.object(
+            self.registry, "get_erasure_attempt",
+            side_effect=ValueError("private journal backend detail"),
+        ):
+            with self.assertRaisesRegex(OAuthErasureError, "oauth_revocation_journal_conflict") as raised:
+                self._service(self._revoker).erase_owner(self.owner, request_id=self.request_id)
+        self.assertIsNone(raised.exception.__cause__)
+        self.assertIsNone(raised.exception.__context__)
+
     def test_work_fence_exception_is_redacted_without_retaining_context(self):
         self._store_account()
         service = self._service(self._revoker)
