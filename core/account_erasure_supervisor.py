@@ -82,16 +82,33 @@ class AccountErasureSupervisor:
             if not isinstance(requests, list) or len(requests) > self.request_limit:
                 raise RuntimeError("erasure_request_batch_invalid")
 
-            request_ids: list[str] = []
-            dispatched = completed = failed = blocked = waiting = 0
+            # Validate the complete bounded batch before dispatching any
+            # irreversible stage. A malformed later row must not allow earlier
+            # rows to be processed before the scheduler discovers bad input.
+            validated_requests: list[tuple[str, str]] = []
+            seen_request_ids: set[str] = set()
+            allowed_statuses = {
+                "accepted", "pending", "in_progress", "partially_blocked",
+                "failed", "completed",
+            }
             for request in requests:
                 if not isinstance(request, dict):
                     raise RuntimeError("erasure_request_summary_invalid")
                 request_id = request.get("request_id")
                 status = request.get("status")
                 if (not isinstance(request_id, str) or not request_id.strip()
-                        or len(request_id) > 100):
+                        or len(request_id) > 100 or "\\x00" in request_id):
                     raise RuntimeError("erasure_request_summary_invalid")
+                if request_id in seen_request_ids:
+                    raise RuntimeError("erasure_request_batch_duplicate_request")
+                if status not in allowed_statuses:
+                    raise RuntimeError("erasure_request_status_invalid")
+                seen_request_ids.add(request_id)
+                validated_requests.append((request_id, status))
+
+            request_ids: list[str] = []
+            dispatched = completed = failed = blocked = waiting = 0
+            for request_id, status in validated_requests:
                 request_ids.append(request_id)
                 if status == "completed":
                     completed += 1
@@ -99,9 +116,6 @@ class AccountErasureSupervisor:
                 if status == "failed" and not self.retry_failed_requests:
                     failed += 1
                     continue
-                if status not in {"accepted", "pending", "in_progress", "partially_blocked", "failed"}:
-                    raise RuntimeError("erasure_request_status_invalid")
-
                 try:
                     coordinator = self.coordinator_for_owner(owner_id)
                 except Exception:
