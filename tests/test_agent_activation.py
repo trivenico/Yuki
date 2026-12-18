@@ -45,7 +45,8 @@ class AgentActivationRegistryTests(unittest.TestCase):
         )
         pin = {
             "agent_id": "research", "version": active["version"],
-            "digest": active["digest"], "activated_at": active["activated_at"],\n            "activation_id": active["activation_id"],
+            "digest": active["digest"], "activated_at": active["activated_at"],
+            "activation_id": active["activation_id"],
         }
         self.assertTrue(self.registry.is_active_pin(**pin))
         self.registry.deactivate(
@@ -61,7 +62,8 @@ class AgentActivationRegistryTests(unittest.TestCase):
         self.assertFalse(self.registry.is_active_pin(**pin))
         self.assertTrue(self.registry.is_active_pin(
             agent_id="research", version=replacement["version"],
-            digest=replacement["digest"], activated_at=replacement["activated_at"],\n            activation_id=replacement["activation_id"],
+            digest=replacement["digest"], activated_at=replacement["activated_at"],
+            activation_id=replacement["activation_id"],
         ))
 
 
