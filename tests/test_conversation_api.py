@@ -344,6 +344,49 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual(history[-1]["content"], "Hello from Yuki")
 
 
+
+    def test_stream_completion_includes_persisted_structured_citations(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        cid = conversation["conversation_id"]
+        citation = {"reference": "[K1]", "citation_id": "a" * 64,
+                    "source_id": "source-1", "source": "docs/guide.md"}
+        original_reply = self.app.conversations.reply
+        def reply(**kwargs):
+            return {
+                "conversation_id": cid, "status": "completed",
+                "answer": "See [K1].", "citations": [citation],
+                "version": 2, "model_turns": 1, "tool_calls": 1,
+                "replayed": False,
+            }
+        self.app.conversations.reply = reply
+        async def run():
+            body = json.dumps({
+                "content": "Find guide", "request_id": "stream-citation",
+                "expected_version": 0,
+            }).encode()
+            events = [{"type": "http.request", "body": body, "more_body": False}]
+            sent = []
+            async def receive():
+                if events:
+                    return events.pop(0)
+                await asyncio.Future()
+            async def send(message):
+                sent.append(message)
+            await self.app(
+                {"type": "http", "method": "POST",
+                 "path": f"/v1/conversations/{cid}/messages/stream",
+                 "headers": [(b"authorization", f"Bearer {self.issued.token}".encode())],
+                 "query_string": b""},
+                receive, send,
+            )
+            return sent
+        try:
+            sent = asyncio.run(run())
+        finally:
+            self.app.conversations.reply = original_reply
+        stream = b"".join(item.get("body", b"") for item in sent[1:]).decode()
+        self.assertIn('"citations":[{"reference":"[K1]"', stream)
+
     def test_authenticated_cancel_endpoint_only_cancels_active_owned_generation(self):
         conversation = self.app.conversations.create(owner_id=self.user.user_id)
         cid = conversation["conversation_id"]
