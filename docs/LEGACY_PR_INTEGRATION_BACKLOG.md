@@ -1921,3 +1921,11 @@ PR #1585 now creates a durable owner-scoped handoff outbox reservation in the sa
 Commits on #1585: `cdd1fd2` (schema/atomic reservation/query), `08fcbc3` (regression coverage).
 
 **This is not yet a dispatch worker or delivery guarantee.** No consumer claims reservations, no `reserved -> delivered -> started` transitions exist, and placement must still be reverified by a trusted consumer. Crash recovery, cancellation/expiry policy, activation-pin revalidation at delivery, idempotent recipient start, and uncertain external-effect handling remain required. The outbox must not be described as completed handoff execution; it is the durable reservation boundary only. No local tests were run and exact-head CI is pending.
+
+### Specialist handoff dispatcher claim leases — 2026-12-18
+
+PR #1585 adds atomic, owner-scoped leases for reserved handoff outbox rows. The store migrates claim metadata columns (`claim_token`, `claimed_by`, `claim_expires_at`, `claim_attempts`) and exposes `claim_reserved_handoff_dispatches` plus token-fenced `release_handoff_dispatch_claim`. Claims use `BEGIN IMMEDIATE`, bounded batch/lease values, opaque per-claim tokens, and reclaim rows whose lease expired. A stale or different claimant cannot release another dispatcher's claim. Claiming does not change the outbox from `reserved`, and no delivery/execution is authorized by this API.
+
+Commits on #1585: `fc2eca7` (lease schema and atomic claim/release), `b58f8d2` (exclusive-claim, release, reclaim and owner isolation tests).
+
+**Remaining:** verify actual lease-expiry recovery with deterministic clock tests; introduce a typed trusted dispatcher that verifies current device/cloud placement and exact active specialist pin; implement delivery/start state transitions with recipient idempotency and uncertain-outcome recovery. Do not expose these store methods directly to model tools or UI. Exact-head CI pending; no local tests run or pass claimed.
