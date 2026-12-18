@@ -22,6 +22,12 @@ class AccountErasureSupervisorTests(unittest.TestCase):
             {"request_id": "request-b", "status": "pending"},
         ]
         self.ledger.list_owner_requests.return_value = self.requests
+        self.ledger.get_request.return_value = {
+            "stages": [
+                {"stage_name": name, "status": "pending"}
+                for name in ERASURE_STAGES
+            ],
+        }
         self.coordinator = FakeCoordinator(self.ledger)
         self.factory = Mock(return_value=self.coordinator)
         self.owner_provider = Mock(return_value="owner-a")
@@ -62,27 +68,29 @@ class AccountErasureSupervisorTests(unittest.TestCase):
             {"request_id": "blocked", "status": "failed"},
             {"request_id": "running", "status": "in_progress"},
         ]
-        results = iter((
-            {"status": "blocked", "dispatched": False},
-            {"status": "awaiting_worker_recovery", "dispatched": False},
-        ))
         worker_coordinator = FakeCoordinator(self.ledger)
-        worker_coordinator.run_session_revocation_stage = Mock(
-            side_effect=lambda **_: next(results),
-        )
+        worker_coordinator.run_session_revocation_stage = Mock(return_value={
+            "status": "blocked", "dispatched": False,
+        })
         self.factory.return_value = worker_coordinator
-        # The worker reads each request state from the ledger before dispatch.
-        stage_rows = []
-        for _ in range(2):
-            stage_rows.append({"stage_name": ERASURE_STAGES[0], "status": "pending"})
+        pending = [
+            {"stage_name": name, "status": "pending"}
+            for name in ERASURE_STAGES
+        ]
+        running = [
+            {"stage_name": name,
+             "status": "completed" if index == 0 else
+                       "running" if index == 1 else "pending"}
+            for index, name in enumerate(ERASURE_STAGES)
+        ]
         self.ledger.get_request.side_effect = [
-            {"stages": stage_rows},
-            {"stages": stage_rows},
+            {"stages": pending},
+            {"stages": running},
         ]
         report = self.supervisor.run_cycle()
         self.assertEqual(report.blocked_count, 1)
         self.assertEqual(report.waiting_count, 1)
-        self.assertEqual(worker_coordinator.run_session_revocation_stage.call_count, 2)
+        self.assertEqual(worker_coordinator.run_session_revocation_stage.call_count, 1)
 
     def test_close_prevents_future_cycles(self):
         self.supervisor.close()
