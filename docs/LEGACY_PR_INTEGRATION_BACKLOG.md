@@ -1315,3 +1315,67 @@ This section supersedes earlier head/status snapshots above where they differ. I
 - **PR #1599** remains at `3bd682f9d91f5c2f36b9d72b7ac9a69c3652dd53`; GitHub reports open and non-mergeable. The path-based owner-memory deletion TOCTOU finding remains unresolved. Descriptor-relative operations alone do not settle malicious same-UID mutation; the threat model and platform-specific Windows reparse-point behavior must be explicit.
 - This refresh was performed through GitHub metadata/source inspection. No local tests, database integration tests, merge, deployment, or production acceptance were performed. Keep the release gate closed.
 
+
+## External architecture review — PraisonAI and Girru (2026-12-18)
+
+### Scope and evidence
+
+Reviewed public repository metadata, README/architecture/feature documentation, security policy and license files:
+- PraisonAI: https://github.com/MervinPraison/PraisonAI (default branch main; MIT license).
+- Girru: https://github.com/Dpro-at/Girru (GitHub metadata reports default branch develop; MIT license; feature and storage documentation read from develop).
+
+This is an architecture/documentation review, not a complete source-code audit, benchmark reproduction, or dependency/license audit. Feature claims and benchmark figures are attributed to project documentation and have not been independently reproduced. Girru's feature catalog describes status against main although GitHub reports develop as its default branch; verify source at a pinned commit before adopting any feature claim.
+
+### PraisonAI — patterns worth adapting
+
+1. Explicit agent stack: prompt, context, harness, loop, graph and managed execution. Yuki should keep prompt construction, retrieval, tool policy, bounded iteration, orchestration and execution placement as separate contracts.
+2. Bounded execution: iteration, time and spend ceilings; explicit stop reasons; repeated-tool-call and A-B oscillation detection. Enforce these in Yuki's existing TaskRuntime/Brain path, not an unrestricted autonomous loop.
+3. Graph orchestration: typed route, parallel fan-out/join, repeat-with-limit, conditional and handoff nodes. Reconcile with existing specialist profiles and workflow runtime; do not add a second orchestration engine.
+4. Managed execution distinction: model reasoning location differs from tool execution location. Extend Yuki's OCI + Windows architecture with typed placement such as cloud, named_device or approved_sandbox, bound to data classification. Never treat a local subprocess or command filter as isolation.
+5. Evaluation-gated model handover: evaluate a candidate local model on held-out task cases, route only eligible task classes after thresholds pass, automatically revert on regression, and retain evidence. This improves routing without online weight training.
+6. Protocol/package boundaries: keep lightweight core contracts separate from optional browser, MCP, sandbox, deployment, bot/channel and model-training adapters; lazy-load optional dependencies and enforce dependency direction in CI.
+7. Operational evidence: structured run events, checkpoint/replay, failure classification and deterministic retry policy. Replay must be idempotent and must not repeat external side effects without fresh authorization/idempotency keys.
+8. Security lesson: PraisonAI's own security policy distinguishes guardrails from isolation. Restricted builtins, import filters, subprocesses and string-based shell filters do not contain hostile code. Keep untrusted/model-written code in a genuinely isolated backend and fail closed if unavailable.
+
+### Girru — patterns worth adapting
+
+1. Single owner per datum: one authoritative owner per field; files are projections or reviewed inputs; IDs are references, never permissions; stale writes fail with version/CAS checks. This complements Yuki's owner-scoped event/task architecture.
+2. Layered scoped memory: separate working, experiential and factual memory; organize by owner/project/task/person; support pinned facts, time validity, replacement history and provenance while preserving Yuki's local-only/cloud classification and consent boundaries.
+3. Memory as evidence: retain exact source/memory IDs, versions, timestamps, trust class and retrieval rationale for each answer. Add an explainable retrieval trace to Knowledge Core rather than unsupported confidence scores.
+4. Hybrid retrieval and temporal recall: combine lexical ranking with persisted embeddings, query-context resolution, multilingual tokenization, reranking and explicit current-vs-historical semantics. Keep Yuki's CPU cosine reference backend disabled until persisted embeddings, owner/workspace filtering, provenance and held-out recall benchmarks exist.
+5. Human-governed learning: proposal inbox, conflict detection, versioned edits, review/restore, and routine-vs-sensitive approval tiers. Integrate with Yuki's consent-aware learning ledger; never turn conversation feedback into automatic model-weight training.
+6. Cross-tool handoffs: structured done/remaining/next/blockers/files_touched/open_questions notes let Windows, OCI workers, CLI and specialists resume tasks without copying entire transcripts. Bind handoffs to owner/task scope, source version and untrusted-content labels.
+7. Coding-tool memory: one canonical project brief plus MCP/editor adapters is useful only when each session is bound to an authenticated project and grants; a filesystem path or memory ID must never grant authority.
+8. Memory health and self-tests: read-only scheduled retrieval, backup and consistency checks can detect drift without mutating data. Repair/deletion remains explicitly approved.
+9. Declarative team/setup manifests: make specialist teams, tools and schedules installable/reviewable. Treat manifests as untrusted; verify digests/signatures, permissions, provenance and compatibility before activation.
+
+### Yuki implementation map
+
+| Priority | Implementation | Existing lineage | Acceptance evidence |
+|---|---|---|---|
+| P0 | Run budget, deadline, iteration ceiling, stop reason and doom-loop detector | #1585 runtime + #1593 intelligence | Deterministic repeated-call, A-B oscillation, budget/time, cancellation tests; no repeated side effects |
+| P0 | Canonical owner/version/provenance memory contract and retrieval trace | #1590 + #1595 + #1376 lineage | Cross-owner/workspace denial, stale-write rejection, source citations and temporal replacement tests |
+| P0 | Structured task handoff across cloud/device/specialist workers | #1580 + #1582/#1585 | Schema round-trip, owner/task binding and offline device queue tests |
+| P0 | Explicit execution placement and isolation capability contract | #1585 + #1537 | Classification tests; no fallback from unavailable device/sandbox; host subprocess never marked isolated |
+| P1 | Typed workflow graph nodes: route/parallel/join/repeat/condition/handoff | #1555–#1585 chain | Bounded fan-out, deterministic joins, idempotent retries and checkpoint recovery |
+| P1 | Evaluation-gated local-model routing and rollback | #1577 + provider health lineage | Held-out task set, per-class thresholds, regression rollback and audit record |
+| P1 | Versioned agent/team setup manifests and safe promotion | #1592 + specialist manifest governance | Digest/signature verification, explicit grants, review, revocation and rollback |
+| P2 | Read-only memory doctor and scheduled retrieval self-test | #1595 + #1590 | No writes in health mode; reproducible recall/latency/leakage reports |
+| P2 | Cross-tool memory/handoff adapters (MCP/CLI/editor) | #1585 + #1590 | Authenticated project binding, audit, CAS writes and scope enforcement |
+
+### Licensing and reuse decision
+
+Both repositories publish MIT licenses. MIT permits use, copying, modification, distribution and sublicensing subject to retaining copyright and permission notices in copies or substantial portions. This does not automatically license every dependency, model, asset, logo, dataset or bundled third-party component.
+
+Before copying implementation code into Yuki: pin the upstream commit and file paths; confirm file-level license/header coverage; inspect dependencies and asset licenses independently; preserve copyright and MIT permission notices in copied files or a third-party notices file; record provenance in Yuki's license inventory and SBOM; and adapt/test the code against Yuki's security model.
+
+No source code was copied from either repository in this review. Recommendation: port architectural patterns into Yuki's existing runtime and selectively transplant small, license-cleared components only after source-level review. Do not import a second memory store, orchestration framework, agent registry or desktop runtime.
+
+### Immediate next batch
+
+1. Implement a dependency-free execution-budget/loop-guard contract in the canonical TaskRuntime/Brain path, with deterministic tests and explicit stop reasons.
+2. Define a versioned structured handoff schema and adapt existing worker boundaries.
+3. Add retrieval provenance and temporal metadata to Knowledge Core design/tests before enabling embeddings.
+4. Mark capabilities implemented only after exact-head CI and cross-surface tests pass.
+
+This review does not change production readiness. Yuki remains not production-ready until exact-head CI, isolation, privacy/deletion, backup/restore, deployment and fresh-install acceptance gates are satisfied.
