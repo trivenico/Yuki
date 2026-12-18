@@ -272,6 +272,11 @@ class TaskRuntimeTests(unittest.TestCase):
             recipient_device_id="windows-primary", claimant_id="specialist-worker-1",
             claim_token=recipient_claim["claim_token"], activation_registry=registry,
         ))
+        self.assertIsNone(self.runtime.issue_handoff_execution_lease(
+            actor_id="alice", inbox_id=receipt["inbox_id"],
+            recipient_device_id="windows-primary", claimant_id="specialist-worker-2",
+            activation_registry=registry,
+        ))
         execution = self.runtime.issue_handoff_execution_lease(
             actor_id="alice", inbox_id=receipt["inbox_id"],
             recipient_device_id="windows-primary", claimant_id="specialist-worker-1",
