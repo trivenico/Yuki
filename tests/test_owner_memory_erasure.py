@@ -35,7 +35,37 @@ class Keyring:
         self.values.pop((service, account), None)
 
 
-def _service(tmp_path, owner="owner-a", *, fence_verifier=lambda owner_id: True):
+class ErasureCoordinator:
+    def __init__(self, *, fence_status="fencing", fail_drain=False):
+        self.fence_status = fence_status
+        self.fail_drain = fail_drain
+        self.events = []
+
+    def acquire(self, owner, purpose, *, ttl_seconds):
+        raise AssertionError("owner work must remain closed during erasure")
+
+    def protect(self, lease):
+        raise AssertionError("owner work must remain closed during erasure")
+
+    def release(self, lease):
+        return True
+
+    def begin_fence(self, owner):
+        self.events.append(("begin_fence", owner))
+        return SimpleNamespace(owner_id=owner, generation=7, status=self.fence_status)
+
+    def wait_for_drain(self, fence, *, timeout_seconds):
+        self.events.append(("wait_for_drain", fence.generation, timeout_seconds))
+        if self.fail_drain:
+            raise TimeoutError("owner_operations_still_active")
+
+    def mark_erased(self, fence):
+        self.events.append(("mark_erased", fence.generation))
+        return SimpleNamespace(owner_id=fence.owner_id, generation=fence.generation, status="erased")
+
+
+def _service(tmp_path, owner="owner-a", *, fence_verifier=lambda owner_id: True,
+             coordinator=None):
     digest = hashlib.sha256(owner.encode("utf-8")).hexdigest()
     keyring = Keyring({("yuki-companion-memory", "owner-" + digest): "encoded-key"})
     consent = Consent()
@@ -45,6 +75,7 @@ def _service(tmp_path, owner="owner-a", *, fence_verifier=lambda owner_id: True)
         consent,
         keyring_module=keyring,
         owner_fence_verifier=fence_verifier,
+        operation_coordinator=coordinator or ErasureCoordinator(),
     )
     return service, consent, keyring, digest
 
@@ -74,13 +105,14 @@ def test_delete_owner_fails_closed_without_trusted_fence_verifier(tmp_path):
         tmp_path / "owner-memory",
         consent,
         keyring_module=keyring,
+        operation_coordinator=None,
     )
     namespace = service.root / digest
     namespace.mkdir()
     memory_file = namespace / "memory.enc.json"
     memory_file.write_text("ciphertext", encoding="utf-8")
 
-    with pytest.raises(PermissionError, match="fence_verifier_unavailable"):
+    with pytest.raises(PermissionError, match="durable_coordinator_unavailable"):
         service.delete_owner(owner)
 
     assert consent.is_enabled(owner) is True
@@ -193,3 +225,52 @@ def test_delete_owner_stops_if_keyring_deletion_fails(tmp_path):
 
     assert consent.is_enabled("owner-a") is False
     assert memory_file.exists()
+
+
+
+def test_delete_owner_closes_admission_and_drains_before_key_destruction(tmp_path):
+    coordinator = ErasureCoordinator()
+    service, consent, keyring, digest = _service(tmp_path, coordinator=coordinator)
+    namespace = service.root / digest
+    namespace.mkdir()
+    (namespace / "memory.enc.json").write_text("ciphertext", encoding="utf-8")
+
+    result = service.delete_owner("owner-a")
+
+    assert result["key_deleted_or_absent"] is True
+    assert [event[0] for event in coordinator.events] == [
+        "begin_fence", "wait_for_drain", "mark_erased",
+    ]
+    assert consent.is_enabled("owner-a") is False
+
+
+def test_delete_owner_drain_timeout_preserves_memory_and_key(tmp_path):
+    coordinator = ErasureCoordinator(fail_drain=True)
+    service, consent, keyring, digest = _service(tmp_path, coordinator=coordinator)
+    namespace = service.root / digest
+    namespace.mkdir()
+    memory_file = namespace / "memory.enc.json"
+    memory_file.write_text("ciphertext", encoding="utf-8")
+
+    with pytest.raises(PermissionError, match="fence_failed"):
+        service.delete_owner("owner-a")
+
+    assert consent.is_enabled("owner-a") is True
+    assert keyring.get_password("yuki-companion-memory", "owner-" + digest) == "encoded-key"
+    assert memory_file.read_text(encoding="utf-8") == "ciphertext"
+    assert [event[0] for event in coordinator.events] == [
+        "begin_fence", "wait_for_drain",
+    ]
+
+
+def test_delete_owner_retries_existing_erased_tombstone_without_reopening(tmp_path):
+    coordinator = ErasureCoordinator(fence_status="erased")
+    service, consent, keyring, digest = _service(tmp_path, coordinator=coordinator)
+    namespace = service.root / digest
+    namespace.mkdir()
+    (namespace / "memory.enc.json").write_text("ciphertext", encoding="utf-8")
+
+    result = service.delete_owner("owner-a")
+
+    assert result["key_deleted_or_absent"] is True
+    assert [event[0] for event in coordinator.events] == ["begin_fence"]
