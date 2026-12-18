@@ -137,7 +137,7 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
                 actor_id=LOCAL_OPERATOR_ACTOR, task_id=plan.subtasks[0].task_id,
             )
             local.runtime.approve(
-                actor_id=LOCAL_OPERATOR_ACTOR, task_id=task.run_id,
+                actor_id=LOCAL_OPERATOR_ACTOR, task_id=task.task_id,
                 session_id=local.approval_session_id, expected_version=task.version,
             )
             result = local.supervisor.worker.run_once()
