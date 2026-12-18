@@ -42,9 +42,10 @@ class LearningReconciliationWorkerTests(unittest.TestCase):
             def reconcile_learning_events(self, *, actor_id, limit):
                 raise OSError("ledger unavailable")
 
-        worker = LearningReconciliationWorker(Runtime(), owner_authorizer=lambda owner: owner == "alice")
-        with self.assertRaisesRegex(LearningReconciliationWorkerError, "owner_reconciliation_failed"):
-            worker.run_once(["alice"])
+        worker = LearningReconciliationWorker(Runtime(), owner_authorizer=lambda owner: owner == "private-owner-identifier")
+        with self.assertRaisesRegex(LearningReconciliationWorkerError, "owner_reconciliation_failed") as raised:
+            worker.run_once(["private-owner-identifier"])
+        self.assertNotIn("private-owner-identifier", str(raised.exception))
 
     def test_invalid_worker_result_fails_closed(self):
         class Runtime:
