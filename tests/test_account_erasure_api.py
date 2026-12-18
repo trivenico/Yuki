@@ -96,6 +96,27 @@ class AccountErasureAPITests(unittest.TestCase):
         with self.assertRaises(Exception):
             self.auth.authenticate("owner-a", "CorrectHorseBatteryStaple!2026")
 
+    def test_unverified_session_revocation_receipt_cannot_complete_stage(self):
+        self.auth.disable_and_revoke_sessions_for_erasure = lambda owner_id, request_id: {
+            "owner_found": True, "verified": True,
+            "remaining_unrevoked_sessions": 0,
+            "evidence_ref": "auth-session-revocation:forged",
+            # Missing disabled=True must fail closed even if other fields look valid.
+        }
+        body = b'{"confirm":true,"idempotency_key":"delete-unverified","recovery_token":"0123456789abcdef0123456789abcdef"}'
+        status, _ = self._call(
+            "/v1/account/erasure", method="POST", token=self.token_a, body=body,
+        )
+        self.assertEqual(status, 503)
+        request = self.ledger.list_owner_requests(owner_id=self.owner_id, limit=1)[0]
+        stage = self.ledger.get_stage(
+            owner_id=self.owner_id, request_id=request["request_id"],
+            stage_name="session_revocation",
+        )
+        self.assertEqual(stage["status"], "failed")
+        self.assertEqual(stage["reason_code"], "session_revocation_unverified")
+        self.assertIsNotNone(self.auth.resolve_session(self.token_a))
+
     def test_session_revocation_adapter_error_releases_stage_lease(self):
         def fail_revocation(owner_id, request_id):
             raise RuntimeError("simulated auth storage failure")
