@@ -1756,3 +1756,23 @@ Metadata refresh of selected foundational PRs (not a code-level audit of every f
 
 
 - Latest Knowledge persistence hardening on PR #1590 (2026-12-18): conversation storage now accepts only the exact v1 citation metadata schema, validates canonical relative source paths and bounded provenance fields, and recomputes the SHA-256 citation identity before persistence. Regression coverage rejects tampered digests, unexpected metadata keys and traversal paths. This protects the durable metadata boundary; it does not replace source authorization or strict production composition.
+
+
+## 2026-12-18 — exact-head CI and production-boundary audit (parallel batch)
+
+- Refreshed PR heads and push-triggered CI:
+  - #1585 `6e5b76759358c16b4a05bd4dcd045f7451a65352`: durable workflow store, workflow safety, evidence staging, dependency audit and authentication regressions passed; full quality gate and inference payload encryption remain queued.
+  - #1590 `1f0ca498cbf9988055cf85d2eac38c2ab3e525e9`: all seven exact-head workflows are queued. Citation persistence validation is hardened, but no passing CI is established.
+  - #1595 `410d96b9bb5496f5d0cbf1bc8d22af3691a3fe2d`: workflow safety, authentication, durable store, dependency audit and evidence staging passed; learning regressions, inference encryption and quality gates remain queued.
+  - #1598 `3e345362f5c6b03a1a2ab74abaea39fb6eadac21`: durable store, authentication, workflow safety, evidence staging and dependency audit passed; account-erasure ledger, inference encryption and full quality gate remain queued.
+  - #1600 `2f18d7b90aa2c3f9795af0501a0988fd934c9a47`: workflow, dependency, authentication, evidence, durable-store and inference-encryption focused checks passed; full quality gate remains queued.
+  - #1596 `3e6ea7cf352aa52c266e7426d52697550c70510f`: its exact-head workflow set remains queued/pending.
+- Production Knowledge source audit on #1590:
+  - `KnowledgeSearchToolHandler` is request-context-only and revalidates the live session authorization version after repository search; it derives workspace through a host resolver and rejects model-supplied identity/workspace selectors.
+  - The current strict `build_conversation_runtime(require_central_authorization=True)` still rejects `tools_for_user` and the optional-feature injection points. The ordinary conversation API calls `tools_for_user(user)` and passes a trusted `ToolExecutionContext`, but this is not itself proof that the handler is bound to the same central `AuthorizationGateway` and policy revision.
+  - Therefore do not wire Knowledge through a generic tools callback or relax strict composition. The next implementation needs a dedicated host-owned Knowledge composition contract that verifies principal equality, exact gateway and policy revision, trusted workspace/repository ownership, same-request citation provenance, authorization revocation, and restart/history behavior.
+- Handoff source audit on #1585:
+  - `TaskRuntime.accept_handoff` validates the handoff source, placement verifier, expiry, active specialist and workload credential, then atomically records a one-time accepted event and returns the resolved binding.
+  - `SpecialistTaskWorker.run_once` still claims ordinary queued workflows and derives its handler from the original workflow name; it does not consume accepted handoffs or dispatch the accepted objective/context/data scope to a recipient.
+  - Keep acceptance as an audited acknowledgement only. Do not represent it as task transfer. A transfer requires a durable outbox/reservation, exact activation pin, recipient claim/lease, placement proof and crash-recovery state machine tied atomically to the accepted source sequence.
+- All PRs remain drafts. CI statuses above are a point-in-time poll; no local test execution is claimed, and no branch has been merged or declared production-ready.
