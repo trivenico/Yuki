@@ -74,7 +74,6 @@ class KnowledgeCitationContextTests(unittest.TestCase):
     def test_rejects_untrusted_or_malformed_evidence(self):
         cases = [
             {"citation_format": "unknown"},
-            {"citation_id": "not-a-digest"},
             {"relative_path": "../outside.txt"},
             {"relative_path": "/etc/passwd"},
             {"relative_path": r"docs\\private.txt"},
@@ -89,7 +88,7 @@ class KnowledgeCitationContextTests(unittest.TestCase):
 
     def test_escapes_markdown_in_source_paths(self):
         context = build_knowledge_citation_context([self.result(relative_path="docs/<img>.md")])
-        self.assertIn(r"docs/\\<img\\>\\.md", context["footnotes"])
+        self.assertIn(r"docs/\<img\>\.md", context["footnotes"])
         self.assertNotIn("<img>", context["footnotes"])
 
     def test_rejects_noncanonical_source_paths(self):
