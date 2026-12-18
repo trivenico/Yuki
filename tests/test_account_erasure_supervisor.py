@@ -234,6 +234,16 @@ class AccountErasureSupervisorTests(unittest.TestCase):
         self.factory.assert_not_called()
         self.coordinator.run_session_revocation_stage.assert_not_called()
 
+    def test_non_string_later_status_prevents_any_stage_dispatch(self):
+        self.requests[:] = [
+            {"request_id": "valid-first", "status": "pending"},
+            {"request_id": "bad-status", "status": ["pending"]},
+        ]
+        with self.assertRaisesRegex(RuntimeError, "erasure_request_status_invalid"):
+            self.supervisor.run_cycle()
+        self.factory.assert_not_called()
+        self.coordinator.run_session_revocation_stage.assert_not_called()
+
 
     def test_close_prevents_future_cycles(self):
         self.supervisor.close()
