@@ -134,9 +134,10 @@ class AuthenticatedAccountErasureAPI:
                     except Exception:
                         pass
                     raise
-                evidence_ref = receipt.get("evidence_ref")
+                evidence_ref = receipt.get("evidence_ref") if isinstance(receipt, dict) else None
                 receipt_verified = (
-                    receipt.get("owner_found") is True
+                    isinstance(receipt, dict)
+                    and receipt.get("owner_found") is True
                     and receipt.get("disabled") is True
                     and receipt.get("verified") is True
                     and receipt.get("remaining_unrevoked_sessions") == 0
