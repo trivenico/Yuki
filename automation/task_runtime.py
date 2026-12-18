@@ -859,7 +859,7 @@ class TaskRuntime:
     ) -> str | None:
         """Renew an owner's active dispatch claim; expired claims cannot revive."""
         actor = self._actor(actor_id)
-        if not self._allowed(actor, "task:handoff:dispatch", ""):
+        if not self._allowed(actor, "task:handoff:dispatch", str(dispatch_id)):
             raise PermissionError("handoff dispatch is not authorized.")
         return self.store.renew_handoff_dispatch_claim(
             dispatch_id=dispatch_id, claimant_id=claimant_id,
