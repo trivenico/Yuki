@@ -1704,3 +1704,12 @@ This review does not change production readiness. Yuki remains not production-re
 - Citation references are deduplicated and renumbered across multiple Knowledge calls. The structured tool protocol only extracts citations from the explicitly registered `knowledge_search` tool and fails closed on malformed envelopes. Tool text remains marked untrusted for model reasoning.
 - Regression coverage added for protocol extraction/malformed metadata, agent result propagation, conversation service round-trip, store validation/round-trip and additive migration of an existing database.
 - Latest PR #1590 head: `9207c6348cf0744b2b0ddfa46d4b81970fcb2025`. No exact-head workflow run was returned at the time of this check; tests have not been run locally. PR remains draft/non-mergeable against base `365bdea6a0b682ae357bb361a80829db3429deb1`. No hosted-chat production enablement is claimed: launcher composition, central authorization integration and UI rendering remain separate work.
+
+
+## 2026-12-18 — multi-call citation reference consistency and integration regressions
+
+- The agent loop now normalizes citation references before returning tool evidence to the model, not merely before persistence. When multiple Knowledge calls return local [K1] references, the loop deduplicates by citation ID, assigns stable conversation-turn references [K1]...[K20], and rewrites each tool result's citation metadata and footnotes to the same global references. Duplicate evidence reuses the original reference.
+- Added regression coverage for two sequential Knowledge calls, confirming that the second tool result shown to the model uses [K2] and the completed result carries both references.
+- The structured protocol rejects non-object Knowledge outputs before attempting citation extraction. Existing tool output remains untrusted evidence.
+- Additional commits on PR #1590 after the prior citation-persistence entry: `e51220cdd2c9d7f2fb1b161ca358a4b909760e8b`, `76c0fdfec04fcfc08e9f90e2d10ee2e3bcdb1323`, `f59e237eb5bd15bc750f9c537fc64af22615db90`, `30ca3ba3461ce8896446c1b81aa4588741b2aff5`, `a0e3f4f9f848ceecdfe322c14cd3afda27e214c0`, `003a5076720c33cf3d46825e4cbd4029a1838567`, `c67c5c05fab0e8476969c5c9b9ae79725bce3a66`.
+- Latest exact-head CI at `c67c5c05...`: Yuki quality gates and durable workflow store tests are queued. No local test execution or passing CI is claimed. Launcher composition, central authorization integration, UI citation rendering and PR base integration remain open.
