@@ -4,7 +4,7 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
-from automation.task_runtime import TaskRuntime
+from automation.task_runtime import TaskHandoff, TaskRuntime
 from automation.execution_evidence_stager import StagedEvidenceDenied
 from automation.workflow_store import WorkflowConflict, WorkflowRunStore, WorkflowTransitionError
 
@@ -15,7 +15,7 @@ class TaskRuntimeTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.store = WorkflowRunStore(str(Path(self.tmp.name) / "tasks.sqlite3"))
         self.grants = {"task:create", "task:read", "task:progress", "task:artifact",
-                       "task:complete", "task:fail", "task:cancel", "task:retry", "task:list", "task:approve", "task:lease:renew"}
+                       "task:complete", "task:fail", "task:cancel", "task:retry", "task:list", "task:approve", "task:handoff", "task:lease:renew"}
         self.runtime = TaskRuntime(
             self.store,
             authorize=lambda actor, action, task: (actor == "alice" and action in self.grants) or (actor == "supervisor" and action == "task:recover"),
@@ -126,6 +126,65 @@ class TaskRuntimeTests(unittest.TestCase):
         self.assertFalse(hasattr(summary, "result"))
         with self.assertRaises(PermissionError):
             self.runtime.list_task_summaries(actor_id="supervisor")
+
+    def test_versioned_handoff_is_owner_scoped_lease_bound_and_persisted(self):
+        task = self.create("handoff-event")
+        claimed = self.store.claim_next(worker_id="worker-a")
+        handoff = TaskHandoff(
+            target_worker="research-specialist",
+            objective="Verify the supplied design assumptions.",
+            data_scope="local_only",
+            context_refs=("conversation:42", "artifact:sha256:abc"),
+            constraints=("Do not upload source material.",),
+            expires_at="2099-01-01T00:00:00+00:00",
+        )
+        updated = self.runtime.record_handoff(
+            actor_id="alice", task_id=task.task_id,
+            expected_version=claimed.version,
+            expected_lease_generation=claimed.lease_generation,
+            worker_id="worker-a", handoff=handoff,
+        )
+        self.assertEqual(updated.version, claimed.version + 1)
+        event = self.runtime.events(actor_id="alice", task_id=task.task_id)[-1]
+        self.assertEqual(event.kind, "task.handoff")
+        self.assertEqual(event.payload["schema_version"], 1)
+        self.assertEqual(event.payload["target_worker"], "research-specialist")
+        self.assertEqual(event.payload["data_scope"], "local_only")
+        self.assertEqual(event.payload["context_refs"], ["conversation:42", "artifact:sha256:abc"])
+
+    def test_handoff_rejects_invalid_scope_expiry_and_unversioned_payload(self):
+        invalid = (
+            TaskHandoff("worker", "objective", "all_data", expires_at="2099-01-01T00:00:00+00:00"),
+            TaskHandoff("worker", "objective", "local_only", expires_at="2099-01-01T00:00:00"),
+            TaskHandoff("worker", "objective", "local_only", expires_at="2000-01-01T00:00:00+00:00"),
+            TaskHandoff("worker", "objective", "local_only", expires_at="2099-01-01T00:00:00+00:00", schema_version=True),
+        )
+        for handoff in invalid:
+            with self.subTest(handoff=handoff), self.assertRaises(ValueError):
+                handoff.to_payload()
+
+    def test_handoff_requires_current_lease_and_handoff_permission(self):
+        task = self.create("handoff-auth")
+        claimed = self.store.claim_next(worker_id="worker-a")
+        handoff = TaskHandoff(
+            "research-specialist", "Review safely.", "this_device_only",
+            expires_at="2099-01-01T00:00:00+00:00",
+        )
+        with self.assertRaises(WorkflowConflict):
+            self.runtime.record_handoff(
+                actor_id="alice", task_id=task.task_id,
+                expected_version=claimed.version,
+                expected_lease_generation="stale-generation",
+                worker_id="worker-a", handoff=handoff,
+            )
+        denied = TaskRuntime(self.store, authorize=lambda actor, action, task_id: action != "task:handoff")
+        with self.assertRaises(PermissionError):
+            denied.record_handoff(
+                actor_id="alice", task_id=task.task_id,
+                expected_version=claimed.version,
+                expected_lease_generation=claimed.lease_generation,
+                worker_id="worker-a", handoff=handoff,
+            )
 
     def test_event_stream_supports_bounded_incremental_pages(self):
         task = self.create("event-pagination")
