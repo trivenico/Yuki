@@ -221,18 +221,21 @@ class AccountErasureLedgerTests(unittest.TestCase):
             stage_name=ERASURE_STAGES[0], new_worker_id="worker-b",
             worker_fence=lambda _worker, _token: "supervisor-proof:retry-42",
         )
+        stopped = []
         released = self.ledger.release_reclaimed_stage_for_retry(
             owner_id=self.owner, request_id=self.request["request_id"],
             stage_name=ERASURE_STAGES[0], worker_id="worker-b",
             lease_token=replacement["lease_token"],
+            worker_fence=lambda worker, token: stopped.append((worker, token)) or "supervisor-proof:worker-b-stopped",
         )
+        self.assertEqual(stopped, [("worker-b", replacement["lease_token"])])
         self.assertTrue(released["retryable"])
         state = self.ledger.get_request(
             owner_id=self.owner, request_id=self.request["request_id"],
         )
         self.assertEqual(state["stages"][0]["status"], "failed")
         self.assertEqual(state["stages"][0]["reason_code"], "worker_reclaimed_retry")
-        self.assertEqual(state["stages"][0]["lease_fence_evidence_ref"], "supervisor-proof:retry-42")
+        self.assertEqual(state["stages"][0]["lease_fence_evidence_ref"], "supervisor-proof:worker-b-stopped")
         retry = self.ledger.claim_stage(
             owner_id=self.owner, request_id=self.request["request_id"],
             stage_name=ERASURE_STAGES[0], worker_id="worker-c",
