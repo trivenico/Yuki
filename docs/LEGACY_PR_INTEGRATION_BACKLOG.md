@@ -1389,3 +1389,14 @@ This review does not change production readiness. Yuki remains not production-re
 - Commits: `4d49296e1c16b8f73b4e268c155ecdce331eca86`, `a68a28a5704a71cb7b12b4c0d88a10d48ea96c54`, `2e5ac0ac756ac6b385ddc2fa77d9f29ffb5c50bb`.
 - PR #1585 was updated with a review comment. GitHub reports the branch open and currently non-mergeable; exact-head workflow lookup returned no runs for the push event at this check, so CI status is unverified. No local tests were run.
 - Limitation: this is syntactic loop detection, not semantic no-progress detection. Different arguments can still represent a no-progress loop; evaluator/goal-state checks remain future work. This guard does not authorize tools or replace the existing guarded dispatch boundary.
+
+
+### Implementation follow-up — versioned task handoff (2026-12-18)
+
+- On PR #1585 branch `integration/approval-bound-sandbox-execution-foundation`, added immutable `TaskHandoff` schema version 1 in `automation/task_runtime.py`.
+- Handoff fields are bounded and validated: target worker, objective, one of the four explicit data scopes, bounded unique context references and constraints, and a timezone-aware future expiry. Payloads normalize expiry to UTC.
+- Added `TaskRuntime.record_handoff`, which requires the dedicated `task:handoff` authorization, an owner-scoped running task, current lease generation, worker lease ownership, compare-and-swap task version, and the configured workload delegation fence when enabled. The handoff is appended as a durable `task.handoff` event; it does not execute or automatically route work to the target worker.
+- Added regression tests for persistence/schema fields, invalid scopes/expiry/version, stale lease generation and denied handoff permission.
+- Commits: `31ee14a6cd3b3bd57aeffccf9695964d8937e1bf` (runtime), `7064418b2e2550b57eff230ac32e08f43e7b775a` (tests), `9aa378bde83c5f9d4cb0471825a15568f4e3d42e` (validation correction).
+- Exact-head workflow lookup at `9aa378bde83c5f9d4cb0471825a15568f4e3d42e` returned no pull-request runs. No local tests were run; behavior remains unverified by CI.
+- Remaining integration work: a trusted dispatcher must resolve the target worker against approved manifests and device/capability policy, enforce scope and expiry at consumption time, and prevent duplicate handoff consumption. This event schema alone does not constitute worker-to-worker execution or device routing.
