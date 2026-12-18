@@ -7,6 +7,8 @@ stable citation context for answer-generation and UI adapters.
 from __future__ import annotations
 
 from pathlib import PurePosixPath
+import hashlib
+import json
 import re
 from typing import Any, Iterable
 
@@ -85,6 +87,22 @@ def build_knowledge_citation_context(
                 raise KnowledgeCitationError(f"invalid_citation_{field}")
         if byte_end <= byte_start:
             raise KnowledgeCitationError("invalid_citation_byte_range")
+        canonical_identity = {
+            "format": _CITATION_FORMAT,
+            "source_id": source_id,
+            "generation_id": generation_id,
+            "content_sha256": content_sha256,
+            "chunk_id": chunk_id,
+            "chunk_sha256": chunk_sha256,
+            "byte_start": byte_start,
+            "byte_end": byte_end,
+        }
+        expected_id = hashlib.sha256(json.dumps(
+            canonical_identity, sort_keys=True, separators=(",", ":"),
+            ensure_ascii=False, allow_nan=False,
+        ).encode("utf-8")).hexdigest()
+        if citation_id != expected_id:
+            raise KnowledgeCitationError("citation_identity_mismatch")
 
         citations.append({
             "reference": f"[K{len(citations) + 1}]",
