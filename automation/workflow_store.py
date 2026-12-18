@@ -938,6 +938,39 @@ class WorkflowRunStore:
                     raise WorkflowTransitionError(
                         "handoff acceptance payload does not match its persisted source event."
                     )
+                activation_id = payload.get("activation_id")
+                activation_digest = payload.get("activation_digest")
+                activation_version = payload.get("activation_version")
+                activation_time = payload.get("activation_activated_at")
+                if (
+                    not isinstance(activation_id, str)
+                    or len(activation_id) != 32
+                    or any(char not in "0123456789abcdef" for char in activation_id)
+                    or not isinstance(activation_digest, str)
+                    or len(activation_digest) != 64
+                    or any(char not in "0123456789abcdef" for char in activation_digest)
+                    or not isinstance(activation_version, str)
+                    or not activation_version
+                    or len(activation_version) > 64
+                    or not isinstance(activation_time, str)
+                    or not activation_time
+                    or len(activation_time) > 64
+                ):
+                    raise WorkflowTransitionError(
+                        "handoff acceptance must persist a valid specialist activation generation."
+                    )
+                try:
+                    parsed_activation_time = datetime.fromisoformat(
+                        activation_time.replace("Z", "+00:00")
+                    )
+                except ValueError:
+                    raise WorkflowTransitionError(
+                        "handoff activation timestamp is invalid."
+                    ) from None
+                if parsed_activation_time.tzinfo is None or parsed_activation_time.utcoffset() is None:
+                    raise WorkflowTransitionError(
+                        "handoff activation timestamp must include a timezone."
+                    )
                 try:
                     db.execute(
                         "INSERT INTO task_handoff_acceptances "
