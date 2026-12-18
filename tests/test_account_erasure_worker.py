@@ -81,6 +81,31 @@ class AccountErasureWorkerTests(unittest.TestCase):
         self.assertFalse(result["dispatched"])
         self.coordinator.run_active_work_fence_stage.assert_not_called()
 
+    def test_reclaimed_running_stage_reports_second_fence_requirement(self):
+        request = self._request({
+            ERASURE_STAGES[0]: "completed", ERASURE_STAGES[1]: "running",
+        })
+        request["stages"][1]["lease_fence_evidence_ref"] = "supervisor-proof:old-worker"
+        self.ledger.get_request.return_value = request
+
+        result = self.worker.run_once(owner_id="owner-1", request_id="request-1")
+
+        self.assertEqual(result["status"], "awaiting_reclaimed_worker_fence")
+        self.assertTrue(result["original_worker_fenced"])
+        self.assertFalse(result["dispatched"])
+        self.coordinator.run_active_work_fence_stage.assert_not_called()
+
+    def test_unreclaimed_running_stage_reports_initial_worker_recovery(self):
+        self.ledger.get_request.return_value = self._request({
+            ERASURE_STAGES[0]: "completed", ERASURE_STAGES[1]: "running",
+        })
+
+        result = self.worker.run_once(owner_id="owner-1", request_id="request-1")
+
+        self.assertEqual(result["status"], "awaiting_worker_recovery")
+        self.assertFalse(result["original_worker_fenced"])
+        self.assertFalse(result["dispatched"])
+
     def test_returns_completed_only_when_every_stage_is_completed(self):
         self.ledger.get_request.return_value = self._request({
             name: "completed" for name in ERASURE_STAGES
