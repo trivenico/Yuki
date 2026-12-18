@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+import sqlite3
 from pathlib import Path
 
 from core.conversation_store import (
@@ -363,6 +364,31 @@ class ConversationStoreTests(unittest.TestCase):
                 role="assistant", content="hello", idempotency_key="bad-assistant-cite",
                 citations=[{"reference": "[K2]", "citation_id": "not-a-digest", "source": "x"}],
             )
+
+
+
+    def test_existing_conversation_database_gets_additive_citation_column(self):
+        path = Path(self.tempdir.name) / "legacy-conversations.sqlite3"
+        db = sqlite3.connect(path)
+        db.execute("""
+            CREATE TABLE conversation_messages (
+                message_id TEXT PRIMARY KEY,
+                conversation_id TEXT NOT NULL,
+                sequence INTEGER NOT NULL,
+                role TEXT NOT NULL,
+                content TEXT NOT NULL,
+                idempotency_key TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+        """)
+        db.commit()
+        db.close()
+        migrated = ConversationStore(path)
+        with migrated._connect() as connection:
+            columns = {row["name"] for row in connection.execute(
+                "PRAGMA table_info(conversation_messages)"
+            )}
+        self.assertIn("citations_json", columns)
 
 
 if __name__ == "__main__":
