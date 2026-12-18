@@ -1410,3 +1410,14 @@ This review does not change production readiness. Yuki remains not production-re
 - Commits: `1725f71944dc0df5ea1978ded3edc469bb34e82c` (runtime), `832f13b029641a46bfd60ae600941452d9a15111` (store), `33d98a1e0d59ff0d57a5953610d9e5dcc8a990e9` (tests).
 - Exact-head push workflows at `33d98a1e0d59ff0d57a5953610d9e5dcc8a990e9` are pending/queued; no pass is confirmed and no local tests were run.
 - Important boundary: acceptance resolves the active manifest before writing the task-journal fence, but the activation registry and workflow journal are separate SQLite stores. A concurrent manifest deactivation can race that resolution; this is not a cross-store atomic authorization transaction. The returned handler binding is a trusted host callback, not an automatic invocation. Scope/device enforcement, cross-store revocation fencing, and crash/recovery semantics remain required before enabling autonomous dispatch.
+
+
+### Implementation follow-up — indexed handoff acceptance fence (2026-12-18)
+
+- On PR #1585, replaced the linear scan of every prior `task.handoff.accepted` event with a dedicated SQLite `task_handoff_acceptances` table keyed by `(task_id, handoff_sequence)`.
+- The uniqueness row is inserted inside the same `BEGIN IMMEDIATE` transaction as the task version update and accepted event append. Duplicate insertion is translated to `WorkflowConflict`; transaction rollback prevents a fence row without its corresponding accepted event.
+- Store initialization backfills the table from previously persisted accepted events, so opening an existing journal upgrades the fence without discarding event history.
+- Added a regression assertion that acceptance persists the indexed fence row.
+- Commits: `02f2fee427ed2700cdbe91c57189e6fc34c83c8b` (store schema and atomic fence), `de6b255752e90c5637fd5dee2786e2da6ea32e27` (regression assertion).
+- This makes duplicate acceptance detection indexed and transactionally serialized within the task journal. It does not solve cross-store activation-registry revocation races, device/cloud data-scope enforcement, or the crash window between acceptance and actual handler dispatch. The handler binding remains a callback and is not invoked by acceptance.
+- Exact-head CI must be checked after the final commit; no local tests were run. Do not describe this as end-to-end worker dispatch or production-ready authorization.
