@@ -259,5 +259,26 @@ class KnowledgeRuntimeDependencyFactoryTests(unittest.TestCase):
             self.db.rollback()
 
 
+    def test_denial_audit_failure_does_not_escape_backend_exception(self):
+        authorizer = FreshWorkspaceAuthorizer(
+            resolve_session=lambda token: None,
+            membership_check=lambda actor, workspace, source, action, revision: False,
+            audit=lambda event: (_ for _ in ()).throw(
+                RuntimeError("private audit backend detail")
+            ),
+        )
+        with self.assertRaisesRegex(
+            PermissionError, "workspace authorization unavailable"
+        ) as raised:
+            authorizer.authorize(
+                session_token="session-token",
+                workspace_id="workspace-a",
+                resource_id="source-a",
+                action="knowledge:read",
+                policy_revision="policy-1",
+            )
+        self.assertNotIn("private audit backend detail", str(raised.exception))
+
+
 if __name__ == "__main__":
     unittest.main()
