@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+import re
 from dataclasses import dataclass
 from typing import Any, Mapping
 
@@ -37,6 +38,7 @@ class StructuredToolResult:
     call_id: str
     name: str
     output: str
+    citations: tuple[dict[str, Any], ...] = ()
 
 
 def parse_tool_calls(response: str) -> tuple[StructuredToolCall, ...]:
@@ -100,7 +102,35 @@ class StructuredToolProtocol:
         for call in calls:
             argument = json.dumps(call.arguments, ensure_ascii=False, separators=(",", ":"))
             output = self._runtime.invoke(call.name, argument, execution_context=execution_context)
-            results.append(StructuredToolResult(call.call_id, call.name, output))
+            citations: tuple[dict[str, Any], ...] = ()
+            if call.name == "knowledge_search":
+                try:
+                    payload = json.loads(output)
+                    context = payload.get("citation_context") if isinstance(payload, dict) else None
+                    records = context.get("citations") if isinstance(context, dict) else None
+                    if (payload.get("trust") != "untrusted_retrieval_evidence"
+                            or not isinstance(records, list) or len(records) > 5
+                            or context.get("citation_format") != "yuki-knowledge-citation-v1"):
+                        raise ValueError("invalid knowledge citation envelope")
+                    checked = []
+                    seen = set()
+                    for record in records:
+                        if not isinstance(record, dict):
+                            raise ValueError("invalid knowledge citation record")
+                        digest = record.get("citation_id")
+                        reference = record.get("reference")
+                        if (not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)
+                                or digest in seen or not isinstance(reference, str)
+                                or not re.fullmatch(r"\\[K[1-5]\\]", reference)):
+                            raise ValueError("invalid knowledge citation identity")
+                        if not isinstance(record.get("source"), str) or not record["source"]:
+                            raise ValueError("invalid knowledge citation source")
+                        seen.add(digest)
+                        checked.append(dict(record))
+                    citations = tuple(checked)
+                except (TypeError, ValueError, json.JSONDecodeError) as exc:
+                    raise ToolProtocolError("knowledge tool returned invalid citation metadata.") from exc
+            results.append(StructuredToolResult(call.call_id, call.name, output, citations))
         return tuple(results)
 
     @staticmethod
