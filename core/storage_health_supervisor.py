@@ -98,6 +98,20 @@ class StorageHealthSupervisor:
                     self._controller.check(route_id)
                 except KeyError:
                     return
+                except Exception:
+                    # An unexpected controller/registry failure means the
+                    # monitor can no longer prove route health. Stop monitoring
+                    # and withdraw every route rather than leave stale healthy
+                    # registrations available to the router.
+                    self._stop_event.set()
+                    for candidate in reversed(tuple(self._probes)):
+                        try:
+                            self._controller.withdraw(candidate)
+                        except Exception:
+                            # Best-effort withdrawal; the deployment must keep
+                            # underlying resources open if shutdown is unclean.
+                            pass
+                    return
 
     def stop(self, *, timeout_seconds: float = 10.0) -> bool:
         """Stop checks and withdraw routes; False means resources must stay open."""
