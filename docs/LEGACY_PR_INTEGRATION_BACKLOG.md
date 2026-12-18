@@ -2253,3 +2253,14 @@ This is credential issuance only: no recipient handler is dispatched, no complet
 
 
 Execution-lease claimant binding hardening on #1585: commit `058c863669d591ffe740c86b5b3d72236cac4780` persists the exact `started_by` worker identity when the recipient claim transitions to `started`; execution credential issuance now requires that same claimant, not merely another worker that independently passes a broad specialist verifier. Commit `129f8f101c89a3461c4019cf9f3620b38c28c54b` adds a regression where a different otherwise-valid specialist worker is denied before the rightful starter receives the one-time token. Legacy started inbox rows without this provenance fail closed for execution issuance.
+
+
+### 2026-12-18 — latest parallel CI snapshot after recipient execution-lease identity fence
+
+- #1585 head `129f8f101c89a3461c4019cf9f3620b38c28c54b`: exact-head push workflow set created; quality-gate matrix had 29 queued jobs at the latest poll, no conclusions yet.
+- #1308 head `e054662ec6a953af19e1442804a4b2afe8a8eefc`: three focused jobs succeeded, one Python 3.11 Windows job was running, remaining matrix jobs queued; no full-suite result yet.
+- #1590 head `9f1a74fa781b8d7816f21447f4c2cbf9013570d5`: seven quality-gate jobs succeeded, six platform test jobs were running, no failures observed at this poll.
+- #1595 head `5df5938e7f1898f3522e524bccfee82470e76343`: seven quality-gate jobs succeeded; Ubuntu Python 3.11 job exited during runner shutdown (exit 143, no failing assertion visible in retrieved log tail); five other platform jobs running. This remains interrupted/ambiguous, not a clean pass.
+- #1598 head `baa4353857531b5f006a5c8631218f61ff5527dc`: seven jobs succeeded; Ubuntu Python 3.10 and 3.12 jobs both received runner shutdown signals during otherwise passing test output; four platform jobs cancelled and six queued. Treat the two failures as runner interruptions, not confirmed product-test defects, and do not call the suite green.
+
+No merge/release decision should be made from partial matrix results. Obtain clean exact-head quality-gate completion, then separately verify the required deployment/database integration tests.
