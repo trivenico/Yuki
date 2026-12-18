@@ -128,7 +128,7 @@ class KnowledgeSearchToolHandler:
             # bounded excerpts. Results omitted by the output budget must not
             # leave the model with dangling references it never received.
             citation_context = build_knowledge_citation_context(
-                released_results, limit=len(released_results)
+                released_results, limit=limit
             )
             payload = {
                 "trust": "untrusted_retrieval_evidence",
