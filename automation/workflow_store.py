@@ -241,6 +241,29 @@ class WorkflowRunStore:
                 "CREATE INDEX IF NOT EXISTS idx_handoff_outbox_owner_state "
                 "ON task_handoff_outbox(owner_hash, state, dispatch_id)"
             )
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS task_handoff_inbox (
+                    inbox_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    dispatch_key TEXT NOT NULL UNIQUE,
+                    owner_hash TEXT NOT NULL,
+                    task_id TEXT NOT NULL,
+                    handoff_sequence INTEGER NOT NULL,
+                    target_worker TEXT NOT NULL,
+                    recipient_device_id TEXT NOT NULL,
+                    data_scope TEXT NOT NULL,
+                    handoff_payload_json TEXT NOT NULL,
+                    activation_version TEXT NOT NULL,
+                    activation_digest TEXT NOT NULL,
+                    activation_activated_at TEXT NOT NULL,
+                    activation_id TEXT NOT NULL,
+                    delivered_at TEXT NOT NULL,
+                    FOREIGN KEY(task_id) REFERENCES workflow_runs(run_id) ON DELETE CASCADE
+                )
+            """)
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_handoff_inbox_owner_target "
+                "ON task_handoff_inbox(owner_hash, target_worker, inbox_id)"
+            )
             # Backfill the uniqueness fence from any accepted events written by
             # an earlier version before this indexed table existed.
             legacy_acceptances = db.execute(
@@ -1106,6 +1129,121 @@ class WorkflowRunStore:
                 )
             return TaskEvent(cursor.lastrowid, task_id, sequence, kind, actor_id.strip(),
                              json.loads(payload_json), now)
+
+    def deliver_handoff_dispatch(
+        self, *, owner_hash: str, dispatch_id: int, claimant_id: str,
+        claim_token: str, recipient_device_id: str,
+    ) -> dict[str, Any]:
+        """Atomically write a durable recipient inbox record and mark outbox delivered.
+
+        This is a delivery acknowledgement, not recipient execution. Replays for
+        the same dispatch/device return the existing inbox receipt.
+        """
+        if (
+            not isinstance(owner_hash, str) or len(owner_hash) != 64
+            or any(char not in "0123456789abcdef" for char in owner_hash)
+        ):
+            raise ValueError("owner_hash must be a lowercase SHA-256 digest.")
+        if type(dispatch_id) is not int or dispatch_id < 1:
+            raise ValueError("dispatch_id must be a positive integer.")
+        if (
+            not isinstance(claimant_id, str) or not claimant_id.strip()
+            or len(claimant_id) > 200 or "\x00" in claimant_id
+        ):
+            raise ValueError("claimant_id must be bounded non-empty text.")
+        if not isinstance(claim_token, str) or not 32 <= len(claim_token) <= 128:
+            raise ValueError("claim_token is invalid.")
+        if (
+            not isinstance(recipient_device_id, str) or not recipient_device_id.strip()
+            or len(recipient_device_id) > 200 or "\x00" in recipient_device_id
+        ):
+            raise ValueError("recipient_device_id must be bounded non-empty text.")
+        now_dt = datetime.now(timezone.utc)
+        now = now_dt.isoformat()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            outbox = db.execute(
+                "SELECT * FROM task_handoff_outbox WHERE dispatch_id=? AND owner_hash=?",
+                (dispatch_id, owner_hash),
+            ).fetchone()
+            if outbox is None:
+                raise KeyError("handoff dispatch not found.")
+            if outbox["state"] == "delivered":
+                inbox = db.execute(
+                    "SELECT * FROM task_handoff_inbox WHERE dispatch_key=?",
+                    (outbox["dispatch_key"],),
+                ).fetchone()
+                if inbox is None or inbox["recipient_device_id"] != recipient_device_id:
+                    raise WorkflowConflict("handoff delivery receipt does not match the recipient.")
+                return {
+                    "inbox_id": inbox["inbox_id"], "dispatch_key": inbox["dispatch_key"],
+                    "target_worker": inbox["target_worker"],
+                    "recipient_device_id": inbox["recipient_device_id"],
+                    "delivered_at": inbox["delivered_at"], "state": "delivered",
+                }
+            if (
+                outbox["state"] != "reserved"
+                or outbox["claimed_by"] != claimant_id.strip()
+                or outbox["claim_token"] != claim_token
+                or not outbox["claim_expires_at"]
+                or outbox["claim_expires_at"] <= now
+            ):
+                raise WorkflowConflict("handoff dispatch claim is stale or unavailable.")
+            try:
+                expiry = datetime.fromisoformat(outbox["expires_at"])
+                valid_expiry = expiry.tzinfo is not None and expiry.utcoffset() is not None
+            except (TypeError, ValueError):
+                valid_expiry = False
+                expiry = now_dt
+            if not valid_expiry or expiry.astimezone(timezone.utc) <= now_dt:
+                db.execute(
+                    "UPDATE task_handoff_outbox SET state='cancelled', claim_token=NULL, "
+                    "claimed_by=NULL, claim_expires_at=NULL, updated_at=? "
+                    "WHERE dispatch_id=? AND owner_hash=? AND state='reserved'",
+                    (now, dispatch_id, owner_hash),
+                )
+                raise WorkflowTransitionError("handoff has expired.")
+            task = db.execute(
+                "SELECT state FROM workflow_runs WHERE run_id=? AND owner_hash=?",
+                (outbox["task_id"], owner_hash),
+            ).fetchone()
+            if task is None or task["state"] in _TERMINAL:
+                raise WorkflowTransitionError("source task is no longer eligible for delivery.")
+            db.execute(
+                "INSERT INTO task_handoff_inbox (dispatch_key, owner_hash, task_id, "
+                "handoff_sequence, target_worker, recipient_device_id, data_scope, "
+                "handoff_payload_json, activation_version, activation_digest, "
+                "activation_activated_at, activation_id, delivered_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    outbox["dispatch_key"], owner_hash, outbox["task_id"],
+                    outbox["handoff_sequence"], outbox["target_worker"],
+                    recipient_device_id.strip(), outbox["data_scope"],
+                    outbox["handoff_payload_json"], outbox["activation_version"],
+                    outbox["activation_digest"], outbox["activation_activated_at"],
+                    outbox["activation_id"], now,
+                ),
+            )
+            updated = db.execute(
+                "UPDATE task_handoff_outbox SET state='delivered', claim_token=NULL, "
+                "claimed_by=NULL, claim_expires_at=NULL, updated_at=? "
+                "WHERE dispatch_id=? AND owner_hash=? AND state='reserved' "
+                "AND claim_token=? AND claimed_by=? AND claim_expires_at>?",
+                (now, dispatch_id, owner_hash, claim_token, claimant_id.strip(), now),
+            )
+            if updated.rowcount != 1:
+                raise WorkflowConflict("handoff dispatch claim changed during delivery.")
+            inbox = db.execute(
+                "SELECT inbox_id, dispatch_key, target_worker, recipient_device_id, delivered_at "
+                "FROM task_handoff_inbox WHERE dispatch_key=?",
+                (outbox["dispatch_key"],),
+            ).fetchone()
+            return {
+                "inbox_id": inbox["inbox_id"], "dispatch_key": inbox["dispatch_key"],
+                "target_worker": inbox["target_worker"],
+                "recipient_device_id": inbox["recipient_device_id"],
+                "delivered_at": inbox["delivered_at"], "state": "delivered",
+            }
 
     def list_reserved_handoff_dispatches(self, *, owner_hash: str, limit: int = 50):
         """Return owner-scoped outbox reservations awaiting a trusted consumer."""
