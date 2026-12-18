@@ -1733,3 +1733,23 @@ This review does not change production readiness. Yuki remains not production-re
 - PR #1599 head `726a0ce1428a6cc18a61c99cbe5db7b747ea9979`: focused dependency, auth, workflow, durable-store, evidence, and inference-encryption checks passed; full quality gate remained queued. Windows reparse-safe deletion and same-UID mutation threat boundaries remain open.
 - PR #1600 head `2f18d7b90aa2c3f9795af0501a0988fd934c9a47`: focused security/workflow/evidence/encryption checks passed. The Ubuntu Python 3.11 full-suite run ended after a GitHub Actions runner shutdown while Knowledge repository tests were in progress. The income API tests in that log all passed; this run does not establish an income API defect, but it is not a successful full-suite run either. A fresh full-suite run is required.
 - No PR in this set is production-ready. Current exact-head CI state, ancestry, production composition, cross-platform acceptance, restore drills, and operational evidence remain release blockers.
+
+
+## Historical capability recovery — dependency and status refresh (2026-12-18)
+
+Metadata refresh of selected foundational PRs (not a code-level audit of every file):
+
+| PR | Capability | Latest observed state | Integration constraint |
+|---|---|---|---|
+| #1376 | Knowledge Core retrieval, source verification, request-scoped tools | Open draft; head `0a847b13370c7e306f62b5068beb06e4bd27f7d4`; mergeable metadata true | Deep historical dependency chain; selectively port secure primitives into #1590, do not merge the old stack wholesale |
+| #1498 | Shared Yuki application runtime and local Brain/chat composition | Open draft; head `c1372c4cbc11ea2f972c6e870d4ff5b11d8c7f06`; mergeable metadata true | Ancestor of many surfaces; compare launcher/runtime ancestry before attempting integration |
+| #1537 | Device task queue and specialist worker deployment | Open draft; head `8c59f515607d0d8db3b915c4f958003eedc4188a`; mergeable metadata true | Device grant store is not yet launcher-composed; keep remote device execution deny-by-default |
+| #1577 | Canonical launcher, hosted/local Brain, CPU similarity reference | Open draft; head `2404548b4483180258d09bd9ac0fe648a5974fde`; mergeable metadata false | Preserve canonical launcher; CPU cosine similarity is not semantic retrieval without persisted embeddings and evaluation |
+| #1580 | Desktop tasks on shared specialist runtime | Open draft; head `13b83cdc57ba06b74c78c390b9d4a71dcaae6871`; mergeable metadata true | Verify same owner/task store and CLI/API/desktop lifecycle parity before enabling |
+| #1592 | Trusted built-in skill approval dispatch | Open draft; head `612eab3d7d297c0eda30ecbac1d5dce1e7ce62fb`; mergeable metadata true | Immutable approval/artifact evidence does not authorize arbitrary external Python; retain quarantine |
+| #1593 | Evidence-based AGI/ASI research assessment and catalog | Open draft; head `92cf5ee5a17913202460ae06d17cd6bb2f469bc1`; mergeable metadata false | Research catalog is not an implemented AGI/ASI capability; require measurable evals and safe experiments |
+| #1594 | Classified consent for hybrid cloud routing | Open draft; head `66f90dd37782941ac8ab7961083f92837c7659c5`; mergeable metadata true | Standard production factory does not yet compose the cloud authorization dependencies; keep cloud routing disabled there |
+
+- Mergeability is GitHub metadata only; it does not prove required checks, security review, or parent integration.
+- Recovery order: establish canonical application/runtime ancestry (#1498/#1577), verify worker and device authorization foundations (#1537/#1580), then enable only approved built-in skills (#1592), Knowledge (#1590/#1376 selective port), and classified provider routing (#1594). Keep research assessment (#1593) as an evidence catalog, not an execution dependency.
+- Cross-cutting release gate: exact-head full CI, clean installation, supported Windows/Linux lifecycle, owner isolation, authorization revocation, data backup/restore, and operational security evidence.
