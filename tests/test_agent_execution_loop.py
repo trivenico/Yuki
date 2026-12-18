@@ -134,6 +134,49 @@ class AgentExecutionLoopTests(unittest.TestCase):
         self.assertEqual(result.model_turns, 1)
         self.assertEqual(result.tool_calls, 1)
 
+    def test_repeated_identical_tool_call_stops_before_third_dispatch(self):
+        events = []
+        def model(**kwargs):
+            return {"text": "", "tool_calls": {"tool_calls": [
+                {"id": f"call_{len(self.invocations) + 1}", "name": "echo",
+                 "arguments": {"value": "same"}}
+            ]}}
+        loop = AgentExecutionLoop(
+            model, self.protocol, max_identical_tool_call_repeats=2,
+            on_event=lambda kind, data: events.append((kind, data)),
+        )
+        result = loop.run("Do not repeat forever", tools=self.tools)
+        self.assertEqual(result.status, "loop_detected")
+        self.assertEqual(result.tool_calls, 2)
+        self.assertEqual(self.invocations, [{"value": "same"}, {"value": "same"}])
+        self.assertEqual(events[-1][1]["loop_kind"], "repeated_tool_call")
+
+    def test_alternating_tool_call_oscillation_stops_before_fourth_dispatch(self):
+        events = []
+        sequence = iter(["A", "B", "A", "B", "never"])
+        def model(**kwargs):
+            value = next(sequence)
+            return {"text": "", "tool_calls": {"tool_calls": [
+                {"id": f"call_{value}_{len(self.invocations)}", "name": "echo",
+                 "arguments": {"value": value}}
+            ]}}
+        loop = AgentExecutionLoop(
+            model, self.protocol, on_event=lambda kind, data: events.append((kind, data))
+        )
+        result = loop.run("Avoid oscillating", tools=self.tools)
+        self.assertEqual(result.status, "loop_detected")
+        self.assertEqual(result.tool_calls, 3)
+        self.assertEqual(self.invocations, [{"value": "A"}, {"value": "B"}, {"value": "A"}])
+        self.assertEqual(events[-1][1]["loop_kind"], "tool_call_oscillation")
+
+    def test_invalid_identical_tool_call_repeat_limit_is_rejected(self):
+        for value in (0, True, 11, 1.5):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                AgentExecutionLoop(
+                    lambda **kwargs: {}, self.protocol,
+                    max_identical_tool_call_repeats=value,
+                )
+
     def test_tool_call_budget_prevents_dispatch(self):
         def model(**kwargs):
             return {"text": "", "tool_calls": {"tool_calls": [
