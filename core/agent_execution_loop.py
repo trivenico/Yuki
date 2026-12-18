@@ -268,16 +268,45 @@ class AgentExecutionLoop:
             messages.append({"role": "assistant", "content": text or encoded_envelope})
             try:
                 results = self.tool_protocol.dispatch(encoded_envelope, execution_context=execution_context)
-                formatted = self.tool_protocol.format_results(results)
+                normalized_results = []
                 for tool_result in results:
+                    if not tool_result.citations:
+                        normalized_results.append(tool_result)
+                        continue
+                    payload = json.loads(tool_result.output)
+                    citation_context = payload["citation_context"]
+                    reference_map = {}
+                    normalized_citations = []
                     for citation in tool_result.citations:
-                        if all(existing.get("citation_id") != citation.get("citation_id")
-                               for existing in citation_records):
+                        record = dict(citation)
+                        existing = next(
+                            (item for item in citation_records
+                             if item.get("citation_id") == record.get("citation_id")),
+                            None,
+                        )
+                        if existing is None:
                             if len(citation_records) >= 20:
                                 raise AgentExecutionError("knowledge citation budget exceeded.")
-                            record = dict(citation)
                             record["reference"] = f"[K{len(citation_records) + 1}]"
                             citation_records.append(record)
+                        else:
+                            record["reference"] = existing["reference"]
+                        reference_map[citation["reference"]] = record["reference"]
+                        normalized_citations.append(record)
+                    citation_context["citations"] = normalized_citations
+                    footnotes = citation_context.get("footnotes", "")
+                    for old_reference, new_reference in reference_map.items():
+                        footnotes = footnotes.replace(old_reference, new_reference)
+                    citation_context["footnotes"] = footnotes
+                    normalized_output = json.dumps(
+                        payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+                    )
+                    normalized_results.append(type(tool_result)(
+                        tool_result.call_id, tool_result.name, normalized_output,
+                        tuple(normalized_citations),
+                    ))
+                results = tuple(normalized_results)
+                formatted = self.tool_protocol.format_results(results)
             except Exception as exc:
                 self._event("agent.tool_dispatch_failed", error_type=type(exc).__name__)
                 raise AgentExecutionError("guarded tool dispatch failed.") from exc
