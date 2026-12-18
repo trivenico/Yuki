@@ -1480,3 +1480,12 @@ This review does not change production readiness. Yuki remains not production-re
 - The 100 specialist entries are routing/manifest profiles, not 100 independently trained models or 100 continuously running agents. The ASI roadmap remains research-only; everyday improvement should mean consented memory, retrieval, preference and workflow adaptation plus evaluation-gated model upgrades, not silent model-weight changes.
 - PR #1596 contains both backlog documentation and `tests/test_workload_credential_verifier.py`; it is therefore not strictly documentation-only. Its description should reflect this narrow test addition. No application test execution is claimed here.
 - Production gate remains closed: exact-head CI, clean dependency-chain integration, Windows/OCI acceptance, trusted device/placement authority, cross-store dispatch recovery, sandbox isolation evidence, privacy/erasure adapters, backup/restore drills, deployment hardening and independent security review remain outstanding.
+
+
+### Specialist activation resolution hardening — 2026-12-18
+
+- On the #1585 integration branch, `AgentActivationRegistry.resolve()` now re-reads the active version and digest after validating the approved manifest in the separate catalog store. If deactivation or version replacement completed during catalog validation, resolution returns no binding rather than a stale one.
+- Added a deterministic regression test that deactivates the specialist during the catalog-validation window and asserts resolution fails closed.
+- Commits: `b44bfc4a2e6a256abf568f5db7f4be35144a3989` (implementation) and `80b210f4e6bc93b47f4e5d77e793a39b3b9cbb95` (test).
+- This closes only the stale-read window during resolution. It does **not** pin activation after `resolve()` returns, coordinate catalog revocation with execution, or provide durable dispatch/recovery. A binding retained by a caller can still outlive later deactivation. A cross-process execution-pin/lease protocol and dispatch idempotency/recovery remain required before specialist handoffs can be production-enabled.
+- Exact-head push workflows at `80b210f4e6bc93b47f4e5d77e793a39b3b9cbb95`: 7 queued, no passing result confirmed. No local tests were run.
