@@ -369,6 +369,56 @@ class AccountErasureLedgerTests(unittest.TestCase):
         self.assertEqual(stage["attempts"], 1)
         self.assertTrue(claim["lease_token"])
 
+    def test_reclaim_verifier_exception_leaves_original_lease_untouched(self):
+        self._claim_first()
+        with self.ledger._connect() as db:
+            db.execute(
+                "UPDATE account_erasure_stages SET lease_expires_at=0 WHERE request_id=? AND stage_name=?",
+                (self.request["request_id"], ERASURE_STAGES[0]),
+            )
+        def unavailable(_ref, _claims):
+            raise RuntimeError("trusted_fence_verifier_unavailable")
+        with self.assertRaisesRegex(RuntimeError, "trusted_fence_verifier_unavailable"):
+            self.ledger.reclaim_expired_stage(
+                owner_id=self.owner, request_id=self.request["request_id"],
+                stage_name=ERASURE_STAGES[0], new_worker_id="worker-b",
+                worker_fence=lambda _worker, _token: "supervisor-proof:ref",
+                worker_fence_verifier=unavailable,
+            )
+        stage = self.ledger.get_request(
+            owner_id=self.owner, request_id=self.request["request_id"],
+        )["stages"][0]
+        self.assertEqual(stage["status"], "running")
+        self.assertEqual(stage["attempts"], 1)
+
+    def test_replacement_worker_cannot_be_released_when_verifier_rejects_receipt(self):
+        self._claim_first()
+        with self.ledger._connect() as db:
+            db.execute(
+                "UPDATE account_erasure_stages SET lease_expires_at=0 WHERE request_id=? AND stage_name=?",
+                (self.request["request_id"], ERASURE_STAGES[0]),
+            )
+        replacement = self.ledger.reclaim_expired_stage(
+            owner_id=self.owner, request_id=self.request["request_id"],
+            stage_name=ERASURE_STAGES[0], new_worker_id="worker-b",
+            worker_fence=lambda _worker, _token: "supervisor-proof:original",
+            worker_fence_verifier=self._verify_worker_fence,
+        )
+        with self.assertRaisesRegex(ErasureConflict, "worker_fence_receipt_invalid"):
+            self.ledger.release_reclaimed_stage_for_retry(
+                owner_id=self.owner, request_id=self.request["request_id"],
+                stage_name=ERASURE_STAGES[0], worker_id="worker-b",
+                lease_token=replacement["lease_token"],
+                worker_fence=lambda _worker, _token: "supervisor-proof:replacement",
+                worker_fence_verifier=lambda _ref, _claims: False,
+            )
+        stage = self.ledger.get_request(
+            owner_id=self.owner, request_id=self.request["request_id"],
+        )["stages"][0]
+        self.assertEqual(stage["status"], "running")
+        self.assertEqual(stage["lease_owner"], "worker-b")
+        self.assertEqual(stage["lease_fence_evidence_ref"], "supervisor-proof:original")
+
     def test_expired_worker_cannot_mark_stage_failed(self):
         claim = self.ledger.claim_stage(
             owner_id=self.owner, request_id=self.request["request_id"],
