@@ -1270,3 +1270,11 @@ Do not describe this as fixed or treat the branch as production-ready. Before en
 - Added regression assertions for both non-human principal kinds. Commits: `48d94d2dcc71839243b8f4d086d41fe4447ca557` and `5dab84232c09ad5201136d8b214e278001d29c50`.
 - Exact-head push workflows for `5dab84232c09ad5201136d8b214e278001d29c50` are pending: Yuki quality gates, durable workflow store, execution-evidence staging, dependency audit, authentication regressions, workflow-engine safety and inference encryption. No success result was available at this inspection; no local tests were run.
 - PR #1590 currently reports `mergeable=false` while the new head is being evaluated. Do not merge until GitHub reports a clean merge state, exact-head checks complete, and independent review is recorded.
+
+
+### Follow-up — account-erasure receipt numeric type validation (2026-12-18)
+
+- **PR #1598**: the session-revocation adapter accepted `remaining_unrevoked_sessions == 0` using Python equality. That also accepts `False` and `0.0`, neither of which is an integer count receipt. The coordinator now requires `type(value) is int` and the value to equal zero before completing the stage.
+- Added regression coverage for boolean false and floating-point zero; both receipts must block the stage as unverified. Test fixture uses a distinct idempotency key for its second request.
+- Commits: `748302a1e874d08d5f4ab3228a5e88e7f5388569`, `0f1925025df8705a537f1549d93c3a8e437e8081`, and fixture correction `062fdcf6c46adef39b3cef5ec2a2356bd7309920`.
+- GitHub currently reports PR #1598 non-mergeable after the new commits; no exact-head workflow runs were returned for `062fdcf6c46adef39b3cef5ec2a2356bd7309920`. No local tests were run. Resolve branch mergeability and wait for exact-head CI before integration.
