@@ -206,6 +206,39 @@ class AccountErasureLedgerTests(unittest.TestCase):
                 evidence_ref="audit://stale",
             )
 
+    def test_foreign_owner_cannot_trigger_replacement_worker_fence(self):
+        claim = self.ledger.claim_stage(
+            owner_id=self.owner, request_id=self.request["request_id"],
+            stage_name=ERASURE_STAGES[0], worker_id="worker-a", lease_seconds=10,
+        )
+        with self.ledger._connect() as db:
+            db.execute(
+                "UPDATE account_erasure_stages SET lease_expires_at=0 "
+                "WHERE request_id=? AND stage_name=?",
+                (self.request["request_id"], ERASURE_STAGES[0]),
+            )
+        replacement = self.ledger.reclaim_expired_stage(
+            owner_id=self.owner, request_id=self.request["request_id"],
+            stage_name=ERASURE_STAGES[0], new_worker_id="worker-b",
+            worker_fence=lambda _worker, _token: "supervisor-proof:original-stopped",
+        )
+        called = []
+        with self.assertRaises(ErasureConflict):
+            self.ledger.release_reclaimed_stage_for_retry(
+                owner_id=self.other, request_id=self.request["request_id"],
+                stage_name=ERASURE_STAGES[0], worker_id="worker-b",
+                lease_token=replacement["lease_token"],
+                worker_fence=lambda worker, token: called.append((worker, token))
+                    or "supervisor-proof:should-not-run",
+            )
+        self.assertEqual(called, [])
+        state = self.ledger.get_request(
+            owner_id=self.owner, request_id=self.request["request_id"],
+        )
+        self.assertEqual(state["stages"][0]["status"], "running")
+        self.assertEqual(state["stages"][0]["lease_token"], replacement["lease_token"])
+        self.assertNotEqual(state["stages"][0]["lease_token"], claim["lease_token"])
+
     def test_reclaimed_lease_can_be_released_for_coordinator_retry(self):
         claim = self.ledger.claim_stage(
             owner_id=self.owner, request_id=self.request["request_id"],
