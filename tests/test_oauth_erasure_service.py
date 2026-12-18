@@ -189,7 +189,7 @@ class OAuthErasureServiceTests(unittest.TestCase):
             self.registry, "begin_owner_erasure",
             side_effect=RuntimeError("private tombstone backend detail"),
         ):
-            with self.assertRaisesRegex(OAuthErasureError, "oauth_owner_already_erasing") as raised:
+            with self.assertRaisesRegex(OAuthErasureError, "oauth_erasure_tombstone_persistence_failed") as raised:
                 self._service(self._revoker).erase_owner(self.owner, request_id=self.request_id)
         self.assertIsNone(raised.exception.__cause__)
         self.assertIsNone(raised.exception.__context__)
