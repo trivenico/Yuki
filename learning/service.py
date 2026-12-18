@@ -62,8 +62,11 @@ class OwnerLearningService:
                 model_training=model_training, confirm=confirm,
             )
             if ((previous[0] and not local_learning)
-                    or (previous[1] and not model_training)):
+                    or (previous[1] and not model_training)
+                    or not local_learning):
                 # Revoke first so subsequent writes are denied even if erasure fails.
+                # Retry cleanup on every disabled-consent update: a prior cleanup
+                # may have failed after consent was already persisted as revoked.
                 self._delete_all_unlocked(owner_id)
         return {"local_learning": local, "model_training": training}
 
