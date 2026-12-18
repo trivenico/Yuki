@@ -880,7 +880,7 @@ class TaskRuntime:
             raise WorkflowTransitionError("recipient device is not authorized for this data scope.")
         try:
             worker_allowed = self.handoff_recipient_verifier(
-                actor, item, recipient_device_id, claimant_id,
+                actor, reservation, recipient_device_id, claimant_id,
             )
         except Exception:
             raise WorkflowTransitionError("recipient worker identity verification failed.") from None
