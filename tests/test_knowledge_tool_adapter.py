@@ -269,9 +269,6 @@ class KnowledgeSearchToolHandlerTests(unittest.TestCase):
         self.assertNotIn("notes/note-4.md", payload["citation_context"]["footnotes"])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
     def test_production_adapter_requires_central_human_authorization(self):
         from core.authorization import AuthorizationDecision, Principal
         from core.authorization_gateway import AuthorizationGateway
@@ -341,3 +338,5 @@ if __name__ == "__main__":
         )
         self.assertEqual(self.repository.calls, [])
 
+if __name__ == "__main__":
+    unittest.main()
