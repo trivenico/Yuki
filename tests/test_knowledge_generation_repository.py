@@ -1,4 +1,5 @@
 import hashlib
+import json
 import sqlite3
 import unittest
 from types import SimpleNamespace
@@ -160,6 +161,23 @@ class KnowledgeGenerationRepositoryTests(unittest.TestCase):
         self.assertEqual(results[0]["generation_activated_at"], "2026-12-02T12:01:00+00:00")
         self.assertEqual(results[0]["citation_format"], "yuki-knowledge-citation-v1")
         self.assertRegex(results[0]["citation_id"], r"^[0-9a-f]{64}$")
+        citation_material = {
+            "format": "yuki-knowledge-citation-v1",
+            "source_id": results[0]["source_id"],
+            "generation_id": results[0]["generation_id"],
+            "content_sha256": results[0]["content_sha256"],
+            "chunk_id": results[0]["chunk_id"],
+            "chunk_sha256": results[0]["chunk_sha256"],
+            "byte_start": results[0]["byte_start"],
+            "byte_end": results[0]["byte_end"],
+        }
+        expected_citation_id = hashlib.sha256(
+            json.dumps(
+                citation_material, sort_keys=True, separators=(",", ":"),
+                ensure_ascii=False,
+            ).encode("utf-8")
+        ).hexdigest()
+        self.assertEqual(results[0]["citation_id"], expected_citation_id)
         repeated = self.repo.search_published(
             session_token="live-session", workspace_id="workspace-a", query="alpha beta"
         )
