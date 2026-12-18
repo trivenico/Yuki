@@ -322,6 +322,57 @@ class TaskRuntimeTests(unittest.TestCase):
         self.assertIsNone(row["claimed_by"])
         self.assertIsNone(row["claim_expires_at"])
 
+    def test_terminal_source_cancels_dispatch_claim_at_delivery(self):
+        task = self.create("terminal-source-delivery")
+        owner_hash = self.store.owner_digest("alice")
+        payload = json.dumps({
+            "schema_version": 1,
+            "expires_at": "2099-01-01T00:00:00+00:00",
+            "target_worker": "research-specialist",
+            "objective": "Inspect the approved task.",
+            "data_scope": "local_only",
+        })
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE workflow_runs SET state='succeeded' WHERE run_id=?",
+                (task.task_id,),
+            )
+            db.execute(
+                "INSERT INTO task_handoff_outbox (task_id, handoff_sequence, owner_hash, "
+                "dispatch_key, target_worker, data_scope, handoff_payload_json, "
+                "activation_version, activation_digest, activation_activated_at, "
+                "activation_id, state, created_at, updated_at, claim_token, claimed_by, "
+                "claim_expires_at, claim_attempts, expires_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?, ?, ?, ?, ?, 1, ?)",
+                (task.task_id, 1, owner_hash, "dispatch-terminal-delivery",
+                 "research-specialist", "local_only", payload, "1.0.0", "a" * 64,
+                 "2026-12-18T00:00:00+00:00", "activation-terminal",
+                 "2026-12-18T00:00:00+00:00", "2026-12-18T00:00:00+00:00",
+                 "t" * 48, "dispatcher-a", "2099-01-01T00:00:00+00:00",
+                 "2099-01-01T00:00:00+00:00"),
+            )
+            dispatch_id = db.execute(
+                "SELECT dispatch_id FROM task_handoff_outbox WHERE dispatch_key=?",
+                ("dispatch-terminal-delivery",),
+            ).fetchone()["dispatch_id"]
+
+        with self.assertRaises(WorkflowTransitionError):
+            self.store.deliver_handoff_dispatch(
+                owner_hash=owner_hash, dispatch_id=dispatch_id,
+                claimant_id="dispatcher-a", claim_token="t" * 48,
+                recipient_device_id="windows-primary",
+            )
+        with self.store._connect() as db:
+            row = db.execute(
+                "SELECT state, claim_token, claimed_by, claim_expires_at "
+                "FROM task_handoff_outbox WHERE dispatch_id=?",
+                (dispatch_id,),
+            ).fetchone()
+        self.assertEqual(row["state"], "cancelled")
+        self.assertIsNone(row["claim_token"])
+        self.assertIsNone(row["claimed_by"])
+        self.assertIsNone(row["claim_expires_at"])
+
     def create(self, key="task-1"):
         return self.runtime.enqueue(actor_id="alice", idempotency_key=key,
                                     name="test-task", steps=self.steps)
