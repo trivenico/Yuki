@@ -416,8 +416,14 @@ class AccountErasureLedgerTests(unittest.TestCase):
             owner_id=self.owner, request_id=self.request["request_id"],
         )["stages"][0]
         self.assertEqual(stage["status"], "running")
-        self.assertEqual(stage["lease_owner"], "worker-b")
         self.assertEqual(stage["lease_fence_evidence_ref"], "supervisor-proof:original")
+        with self.ledger._connect() as db:
+            lease = db.execute(
+                "SELECT lease_owner, lease_token FROM account_erasure_stages WHERE request_id=? AND stage_name=?",
+                (self.request["request_id"], ERASURE_STAGES[0]),
+            ).fetchone()
+        self.assertEqual(lease["lease_owner"], "worker-b")
+        self.assertTrue(lease["lease_token"])
 
     def test_expired_worker_cannot_mark_stage_failed(self):
         claim = self.ledger.claim_stage(
