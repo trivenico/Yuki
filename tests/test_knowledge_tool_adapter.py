@@ -102,5 +102,91 @@ class KnowledgeSearchToolHandlerTests(unittest.TestCase):
         )
 
 
+
+    def test_same_request_verified_result_carries_bound_citation_metadata(self):
+        import hashlib
+        identity = {
+            "format": "yuki-knowledge-citation-v1",
+            "source_id": "source-1",
+            "generation_id": "generation-1",
+            "content_sha256": "a" * 64,
+            "chunk_id": "chunk-1",
+            "chunk_sha256": "b" * 64,
+            "byte_start": 0,
+            "byte_end": 18,
+        }
+        citation_id = hashlib.sha256(json.dumps(
+            identity, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+        ).encode("utf-8")).hexdigest()
+        self.repository.search_published = lambda **kwargs: [{
+            "citation_format": "yuki-knowledge-citation-v1",
+            "citation_id": citation_id,
+            "source_id": "source-1",
+            "relative_path": "notes/deployment.md",
+            "generation_id": "generation-1",
+            "content_sha256": "a" * 64,
+            "chunk_id": "chunk-1",
+            "chunk_sha256": "b" * 64,
+            "chunk_ordinal": 0,
+            "byte_start": 0,
+            "byte_end": 18,
+            "parser_id": "markdown",
+            "parser_version": "1",
+            "chunker_id": "paragraph",
+            "chunker_version": "1",
+            "text": "Verified deployment note",
+        }]
+        output = self.handler.invoke_with_context('{"query":"deployment"}', self.context)
+        payload = json.loads(output)
+        self.assertEqual(payload["results"][0]["citation_id"], citation_id)
+        self.assertEqual(payload["citation_context"]["citations"][0]["reference"], "[K1]")
+        self.assertIn("notes/deployment.md", payload["citation_context"]["footnotes"])
+
+    def test_session_revocation_during_retrieval_prevents_output_release(self):
+        class RevokedAfterRead:
+            def __init__(self, principal):
+                self.calls = 0
+                self.principal = principal
+
+            def resolve_session(self, token):
+                self.calls += 1
+                return self.principal if self.calls == 1 else None
+
+        self.auth = RevokedAfterRead(_Principal())
+        self.handler = KnowledgeSearchToolHandler(
+            self.auth,
+            workspace_resolver=lambda principal: "workspace-1",
+            repository_for_workspace=lambda workspace: self.repository,
+        )
+        output = self.handler.invoke_with_context('{"query":"deployment"}', self.context)
+        self.assertEqual(output, "Protected Knowledge access denied.")
+        self.assertEqual(self.auth.calls, 2)
+        self.assertEqual(len(self.repository.calls), 1)
+
+    def test_invalid_citation_digest_fails_closed(self):
+        self.repository.search_published = lambda **kwargs: [{
+            "citation_format": "yuki-knowledge-citation-v1",
+            "citation_id": "0" * 64,
+            "source_id": "source-1",
+            "relative_path": "notes/deployment.md",
+            "generation_id": "generation-1",
+            "content_sha256": "a" * 64,
+            "chunk_id": "chunk-1",
+            "chunk_sha256": "b" * 64,
+            "chunk_ordinal": 0,
+            "byte_start": 0,
+            "byte_end": 18,
+            "parser_id": "markdown",
+            "parser_version": "1",
+            "chunker_id": "paragraph",
+            "chunker_version": "1",
+            "text": "Do not release tampered evidence",
+        }]
+        self.assertEqual(
+            self.handler.invoke_with_context('{"query":"deployment"}', self.context),
+            "Protected Knowledge access denied.",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
