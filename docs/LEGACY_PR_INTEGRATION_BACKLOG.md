@@ -1545,3 +1545,9 @@ This review does not change production readiness. Yuki remains not production-re
 - Exact-head CI status must be checked; no local test pass is claimed.
 
 - Follow-up migration regression in PR #1585 commit `65c6b69c3670ae5df6e8696c3562f53a3390c988` constructs the pre-generation SQLite schema, opens it through the new registry, and verifies legacy active rows receive a valid unique generation token.
+
+## Handoff activation provenance follow-up — 2026-12-18
+
+- PR #1585 now persists the exact specialist activation generation on each accepted handoff: manifest version, digest, activation timestamp, and unique activation ID. The workflow journal rejects accepted events that omit or malformedly encode this generation, while continuing to bind acceptance to the source handoff, expiry, current worker lease, CAS version, and one-time acceptance fence.
+- This is durable provenance for a future dispatcher to revalidate; it is **not** an atomic cross-database revocation lease, a dispatch claim, or proof that the handler ran. A crash after acceptance can still strand the handoff. The dispatcher must revalidate the activation ID immediately before invocation and use explicit uncertain/reconciliation semantics rather than blindly replaying non-idempotent work.
+- Regression coverage asserts that the accepted event contains the exact approved manifest version/digest and a unique activation generation. Exact-head CI has not yet reported results for this change; PR #1585 remains draft.
