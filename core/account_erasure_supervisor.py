@@ -36,6 +36,7 @@ class AccountErasureSupervisor:
         owner_id_provider: Callable[[], str | None],
         *,
         request_limit: int = 20,
+        retry_failed_requests: bool = False,
     ) -> None:
         if not isinstance(ledger, AccountErasureLedger):
             raise TypeError("ledger_must_be_account_erasure_ledger")
@@ -48,7 +49,10 @@ class AccountErasureSupervisor:
         self.ledger = ledger
         self.coordinator_for_owner = coordinator_for_owner
         self.owner_id_provider = owner_id_provider
+        if type(retry_failed_requests) is not bool:
+            raise ValueError("retry_failed_requests_must_be_boolean")
         self.request_limit = request_limit
+        self.retry_failed_requests = retry_failed_requests
         self._cycle_lock = Lock()
         self._closed = False
 
@@ -85,6 +89,9 @@ class AccountErasureSupervisor:
                 request_ids.append(request_id)
                 if status == "completed":
                     completed += 1
+                    continue
+                if status == "failed" and not self.retry_failed_requests:
+                    failed += 1
                     continue
                 if status not in {"accepted", "pending", "in_progress", "partially_blocked", "failed"}:
                     raise RuntimeError("erasure_request_status_invalid")
