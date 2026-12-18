@@ -1929,3 +1929,5 @@ PR #1585 adds atomic, owner-scoped leases for reserved handoff outbox rows. The 
 Commits on #1585: `fc2eca7` (lease schema and atomic claim/release), `b58f8d2` (exclusive-claim, release, reclaim and owner isolation tests).
 
 **Remaining:** verify actual lease-expiry recovery with deterministic clock tests; introduce a typed trusted dispatcher that verifies current device/cloud placement and exact active specialist pin; implement delivery/start state transitions with recipient idempotency and uncertain-outcome recovery. Do not expose these store methods directly to model tools or UI. Exact-head CI pending; no local tests run or pass claimed.
+
+Lease recovery regression follow-up on #1585: the test now advances the persisted claim expiry to a deterministic past timestamp, confirms another dispatcher reclaims the same reservation with an incremented attempt count and new token, and confirms the previous claimant's token cannot release the new claim. Commit `eda72ef`. This is a deterministic store-level expiry regression, not an integration test of a running dispatcher or device placement verifier.
