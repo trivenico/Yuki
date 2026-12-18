@@ -72,6 +72,58 @@ class PreferenceStoreTests(unittest.TestCase):
         with self.assertRaises(PreferenceStoreError):
             self.store.record(**args)
 
+    def test_source_event_replay_is_idempotent_and_conflicts_are_rejected(self):
+        args = {
+            "task_type": "coding",
+            "preferred_strategy": "plan_then_code",
+            "rejected_strategy": "direct_code",
+            "allow_local_learning": True,
+            "criterion": "accuracy",
+            "source_event_id": "task:42:feedback:v1",
+        }
+        self.assertTrue(self.store.record(**args))
+        self.assertTrue(self.store.record(**args))
+        self.assertEqual(self.store.summary()["total_comparisons"], 1)
+        with self.assertRaisesRegex(
+            PreferenceStoreError, "source_event_id_conflicts"
+        ):
+            self.store.record(**{**args, "preferred_strategy": "direct_code",
+                                 "rejected_strategy": "plan_then_code"})
+        self.assertEqual(self.store.summary()["total_comparisons"], 1)
+
+    def test_schema_v1_migrates_to_v2_on_next_write(self):
+        self.path.write_text(json.dumps({
+            "schema_version": 1,
+            "records": [{
+                "task_type": "coding", "preferred_strategy": "a",
+                "rejected_strategy": "b", "criterion": "other",
+                "model_training_eligible": False,
+                "created_at": "2026-12-16T10:00:00+00:00",
+            }],
+        }), encoding="utf-8")
+        self.assertEqual(self.store.summary()["total_comparisons"], 1)
+        self.store.record(
+            task_type="coding", preferred_strategy="c", rejected_strategy="d",
+            allow_local_learning=True,
+        )
+        upgraded = json.loads(self.path.read_text(encoding="utf-8"))
+        self.assertEqual(upgraded["schema_version"], 2)
+        self.assertIsNone(upgraded["records"][0]["source_event_id"])
+        self.assertIsNone(upgraded["records"][1]["source_event_id"])
+
+    def test_rejects_duplicate_persisted_source_event_ids(self):
+        args = {
+            "task_type": "coding", "preferred_strategy": "a",
+            "rejected_strategy": "b", "allow_local_learning": True,
+            "source_event_id": "task:42:feedback:v1",
+        }
+        self.store.record(**args)
+        data = json.loads(self.path.read_text(encoding="utf-8"))
+        data["records"].append(dict(data["records"][0]))
+        self.path.write_text(json.dumps(data), encoding="utf-8")
+        with self.assertRaisesRegex(PreferenceStoreError, "duplicate source event IDs"):
+            self.store.summary()
+
     def test_delete_all_erases_comparisons(self):
         self.store.record(
             task_type="research", preferred_strategy="cite_sources",
