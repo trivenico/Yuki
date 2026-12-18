@@ -1676,3 +1676,21 @@ This review does not change production readiness. Yuki remains not production-re
 - Commits: `37fdf5ccb157071219b3b096a8bf57b64c5624e7`, `606dfb827e48d17cc0b6aeb1502beda672d56606`. Exact-head CI pending.
 
 - Numeric-bound follow-up: the learning threshold validator now checks the [0,1] range before finite-number conversion, so an extremely large integer is rejected cleanly rather than overflowing during `math.isfinite`. Added a 10**1000 regression input. Commits: `7971f616b65b30871c6ada073a2b83f15d48c361`, `ee5376c4db9ea0605f25d85b9de2a234bc8c7c51`.
+
+
+## 2026-12-18 — request-scoped Knowledge tool adapter and citation regressions
+
+- PR #1590 adds knowledge/tool_adapter.py, a context-required, read-only handler that accepts only a bounded query and limit. It derives actor/session from ToolExecutionContext, resolves the workspace from the authenticated human session object, calls the host-provided published-generation repository with the trusted token and resolved workspace, validates same-call citation metadata, and revalidates the session authorization version before releasing bounded retrieval evidence.
+- Model-supplied workspace, actor, session, source and scope selectors are rejected. Duplicate JSON keys, invalid limits, missing context, actor mismatch, malformed citation metadata and unavailable dependencies fail closed. Tool output explicitly labels retrieved content as untrusted evidence.
+- Added regressions proving that a valid same-request result retains its deterministic [K#] citation context, a tampered digest is denied, and session revocation during retrieval prevents output release.
+- Commits on #1590: 7a4555c6812a7fc61050be27f00f609e444537fe, 759ffe755a0a31a50184af7b277fdffdbc8dd09b, 8ba8ca39d1159804318dc4c96628963908abf5bb.
+- The adapter is not yet composed into the launcher. The host must supply a request-safe repository factory and an explicit authorization-gateway capability. The existing strict production composition rejects optional tool injection, so this PR does not expose Knowledge Search in production. Also, tool citation context is not yet persisted as structured assistant-message metadata; model-visible footnotes alone are not a durable citation contract.
+- Exact-head push workflows for 8ba8ca39... are queued; no passing result is confirmed. PR #1590 remains draft and non-mergeable against the updated integration base.
+
+## 2026-12-18 — specialist handoff dispatch recovery model
+
+- A second source trace confirms SpecialistTaskWorker.run_once claims a queued workflow, selects a handler from the original workflow_name, resolves its active manifest binding, executes that handler and completes/fails the original task. It does not inspect task.handoff.accepted or route its target/objective/data-scope/context to a recipient.
+- TaskRuntime.accept_handoff is an authorization record on a task that remains running under the current lease; it does not create a recipient-visible queued unit. The durable workflow event model also enforces a single matching terminal event and rejects arbitrary post-terminal events. Appending a dispatch event after completion is therefore not a safe shortcut.
+- A safe future design needs an atomic, owner-scoped dispatch reservation/outbox linked to the source handoff sequence, source task version and lease generation; an exact target activation pin; a recipient consumer that claims only authorized reservations; explicit data-scope/device placement verification; and a persisted delivery/execution state machine.
+- Crash recovery must distinguish (a) reserved but not delivered, (b) delivered but not started, (c) execution started with known idempotency key, and (d) outcome uncertain after a possible external side effect. Do not promise exactly-once external effects. Retry only operations whose handler contract is idempotent or whose effect can be reconciled; otherwise move to an operator-review/uncertain state. A crash after acceptance must not permanently consume the only handoff token without a recoverable reservation.
+- No dispatch code was added in this batch because the existing event/lease/terminal contracts do not yet provide these semantics. Handoffs remain disabled as a task-transfer mechanism.
