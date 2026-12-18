@@ -1255,3 +1255,10 @@ The account-erasure supervisor received a focused lifecycle hardening update on 
 - Latest PR #1598 head at this update: `1adcde32eec57cd658eefcc8c4337456675fb6e5`. The account-erasure workflow and shared quality/security workflows were queued at exact-head inspection. Queued is not passed; no local test run is claimed.
 - PR #1598 remains open and GitHub reports mergeable=true. Its target branch is still the broad approval-bound sandbox integration branch; do not infer the integration branch is ready for release.
 
+
+### PR #1599 filesystem erasure race — unresolved merge blocker
+
+A source review of `OwnerMemoryService.delete_owner` confirms that it preflights namespace children by path before the durable owner fence, then later rechecks and unlinks those children by path after key destruction. The namespace and child entries can change between those operations if another local process with write access to the same owner namespace races the erasure. The post-fence `lstat` checks reduce risk but do not make the check-and-unlink sequence atomic or bind deletion to the exact directory inode inspected during preflight.
+
+Do not describe this as fixed or treat the branch as production-ready. Before enabling erasure, implement and test descriptor-relative namespace handling on supported POSIX hosts (open the owner root and namespace with no-follow directory flags, retain descriptors across preflight/fence/deletion, validate device/inode identity, inspect and unlink children relative to the held namespace descriptor, and fail closed on unexpected entries). Define an explicit Windows implementation and test its reparse-point behavior; if the platform cannot provide equivalent guarantees, disable this destructive path there until a reviewed platform-specific adapter exists. Account for same-UID concurrent mutation in the threat model: directory permissions alone do not isolate mutually untrusted processes running as the same OS identity. Keep the durable owner-operation fence; filesystem descriptor safety complements rather than replaces it.
+
