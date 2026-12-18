@@ -1558,3 +1558,10 @@ This review does not change production readiness. Yuki remains not production-re
 - PR #1594 commit `66f90dd37782941ac8ab7961083f92837c7659c5` adds a health-probe regression that injects a missing consent relation/column at the schema-validation query and asserts the minimal round-trip query is never attempted afterward.
 - These are test-contract improvements; no local tests or PostgreSQL integration execution are claimed. Exact-head CI remains required.
 - Specialist handoff acceptance remains distinct from sandbox dispatch. The accepted event persists activation provenance but does not claim dispatch or handler invocation. Durable specialist dispatch, crash reconciliation, and atomic activation revocation remain open blockers.
+
+## 2026-12-18 — account-erasure ledger CI regression repair
+
+- PR #1598's Account erasure ledger safety workflow exposed a test-contract error on Ubuntu/Python 3.10, 3.11 and 3.12: get_request() intentionally omits internal lease owner/token fields, but a test attempted to inspect them directly.
+- The production fail_stage transaction clears lease owner, token and expiry when recording a failed stage. The test now verifies the supported behavior instead: after a malformed auth-adapter receipt fails the stage, a new worker successfully claims it through the public claim_stage API.
+- Test-only repair committed to PR #1598 as 80d1da3f3d9cec0838112206586471905024d29f. Exact-head workflows have been queued; no rerun result is yet available.
+- This does not change the erasure adapter, stage semantics, or production deletion guarantees.
