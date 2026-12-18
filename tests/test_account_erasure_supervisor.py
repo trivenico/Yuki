@@ -70,6 +70,7 @@ class AccountErasureSupervisorTests(unittest.TestCase):
         ]
         worker_coordinator = FakeCoordinator(self.ledger)
         worker_coordinator.run_session_revocation_stage = Mock(return_value={
+            "stage_name": ERASURE_STAGES[0],
             "status": "blocked", "dispatched": False,
         })
         self.factory.return_value = worker_coordinator
@@ -91,6 +92,15 @@ class AccountErasureSupervisorTests(unittest.TestCase):
         self.assertEqual(report.blocked_count, 1)
         self.assertEqual(report.waiting_count, 1)
         self.assertEqual(worker_coordinator.run_session_revocation_stage.call_count, 1)
+
+    def test_reports_failed_stage_without_claiming_idle(self):
+        worker_coordinator = FakeCoordinator(self.ledger, {
+            "stage_name": ERASURE_STAGES[0], "status": "failed",
+        })
+        self.factory.return_value = worker_coordinator
+        report = self.supervisor.run_cycle()
+        self.assertEqual(report.failed_count, 2)
+        self.assertFalse(report.idle)
 
     def test_close_prevents_future_cycles(self):
         self.supervisor.close()
