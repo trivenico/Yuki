@@ -117,7 +117,6 @@ class KnowledgeRuntimeDependencyFactoryTests(unittest.TestCase):
             )
             self.assertIsNone(callbacks.workspace_resolver(SimpleNamespace(user_id="user-a")))
             self.assertIsNone(callbacks.workspace_resolver(Principal("user-a", "human")))
-            self.assertIsNone(callbacks.workspace_resolver(Principal("user-a", "human")))
             self.assertIsNone(callbacks.workspace_resolver("user-a"))
             self.assertIsNone(callbacks.workspace_resolver(SimpleNamespace(user_id="")))
 
@@ -143,6 +142,7 @@ class KnowledgeRuntimeDependencyFactoryTests(unittest.TestCase):
             )
             setup.commit()
             self.assertIsNone(callbacks.workspace_resolver(SimpleNamespace(user_id="user-a")))
+            self.assertIsNone(callbacks.workspace_resolver(Principal("user-a", "human")))
 
             setup.execute(
                 "UPDATE knowledge_workspace_memberships SET status='revoked' "
@@ -158,6 +158,7 @@ class KnowledgeRuntimeDependencyFactoryTests(unittest.TestCase):
             )
             setup.commit()
             self.assertIsNone(callbacks.workspace_resolver(SimpleNamespace(user_id="user-a")))
+            self.assertIsNone(callbacks.workspace_resolver(Principal("user-a", "human")))
             setup.close()
 
     def test_sqlite_authorization_callbacks_fail_closed_on_connection_factory_error(self):
