@@ -249,6 +249,47 @@ class TaskRuntimeTests(unittest.TestCase):
             ).fetchone()
         self.assertIsNone(fence)
 
+    def test_store_rejects_acceptance_without_current_worker_lease_binding(self):
+        task = self.create("handoff-acceptance-lease-binding")
+        claimed = self.store.claim_next(worker_id="worker-a")
+        handoff = TaskHandoff(
+            "research-specialist", "Acceptance must be tied to the live worker lease.",
+            "local_only", expires_at="2099-01-01T00:00:00+00:00",
+        )
+        self.runtime.record_handoff(
+            actor_id="alice", task_id=task.task_id, expected_version=claimed.version,
+            expected_lease_generation=claimed.lease_generation,
+            worker_id="worker-a", handoff=handoff,
+        )
+        event = next(
+            item for item in self.runtime.events(actor_id="alice", task_id=task.task_id)
+            if item.kind == "task.handoff"
+        )
+        current_version = self.store.get(task.task_id).version
+        for lease_owner, lease_generation in (
+            (None, claimed.lease_generation),
+            ("worker-a", None),
+        ):
+            with self.assertRaises(WorkflowTransitionError):
+                self.store.append_task_event(
+                    task.task_id, kind="task.handoff.accepted", actor_id="alice",
+                    payload={
+                        "handoff_sequence": event.sequence,
+                        "target_worker": "research-specialist",
+                    },
+                    expected_version=current_version,
+                    expected_lease_owner=lease_owner,
+                    expected_lease_generation=lease_generation,
+                    unique_handoff_sequence=event.sequence,
+                )
+            self.assertEqual(self.store.get(task.task_id).version, current_version)
+        with self.store._connect() as db:
+            fence = db.execute(
+                "SELECT 1 FROM task_handoff_acceptances WHERE task_id=?",
+                (task.task_id,),
+            ).fetchone()
+        self.assertIsNone(fence)
+
     def test_store_rejects_acceptance_payload_not_bound_to_source_handoff(self):
         task = self.create("handoff-acceptance-payload-binding")
         claimed = self.store.claim_next(worker_id="worker-a")
