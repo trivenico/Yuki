@@ -400,13 +400,15 @@ class AccountErasureLedger:
     def reclaim_expired_stage(
         self, *, owner_id: str, request_id: str, stage_name: str,
         new_worker_id: str, worker_fence: Callable[[str, str], str],
+        worker_fence_verifier: Callable[[str, dict], bool],
         lease_seconds: int = 120,
     ) -> dict:
         """Reclaim only after an external supervisor proves the old worker stopped.
 
-        worker_fence(old_worker_id, old_lease_token) must return a non-empty,
-        non-secret evidence reference. The database state is rechecked under
-        BEGIN IMMEDIATE after the external proof to prevent stale-proof races.
+        worker_fence returns an evidence reference. A separate trusted verifier must
+        validate its signed contents against the exact owner, request, stage,
+        worker, lease-token digest and attempt generation supplied as claims.
+        The database state is rechecked under BEGIN IMMEDIATE after verification.
         """
         owner = self._owner(owner_id)
         request_id = _text(request_id, "request_id", 100)
@@ -414,11 +416,13 @@ class AccountErasureLedger:
         new_worker = _text(new_worker_id, "worker_id", MAX_ACTOR_ID)
         if not callable(worker_fence):
             raise ErasureValidationError("worker_fence_required")
+        if not callable(worker_fence_verifier):
+            raise ErasureValidationError("worker_fence_verifier_required")
         if type(lease_seconds) is not int or not 10 <= lease_seconds <= 900:
             raise ErasureValidationError("lease_seconds_invalid")
         with self._connect() as db:
             row = db.execute(
-                """SELECT s.lease_owner, s.lease_token, s.lease_expires_at
+                """SELECT s.lease_owner, s.lease_token, s.lease_expires_at, s.attempts
                    FROM account_erasure_stages s
                    JOIN account_erasure_requests r ON r.request_id=s.request_id
                    WHERE s.request_id=? AND s.stage_name=? AND r.owner_id=?
@@ -427,8 +431,18 @@ class AccountErasureLedger:
             ).fetchone()
         if row is None or row["lease_expires_at"] is None or row["lease_expires_at"] > time.time():
             raise ErasureConflict("stage_not_expired_or_not_running")
-        proof_ref = worker_fence(row["lease_owner"], row["lease_token"])
-        proof_ref = _text(proof_ref, "worker_fence_evidence_ref", MAX_EVIDENCE_REF)
+        proof_ref = _text(worker_fence(row["lease_owner"], row["lease_token"]),
+                          "worker_fence_evidence_ref", MAX_EVIDENCE_REF)
+        fence_claims = {
+            "owner_id": owner, "request_id": request_id, "stage_name": stage_name,
+            "worker_id": row["lease_owner"],
+            "lease_token_sha256": __import__("hashlib").sha256(
+                row["lease_token"].encode("utf-8")
+            ).hexdigest(),
+            "attempt": row["attempts"],
+        }
+        if worker_fence_verifier(proof_ref, fence_claims) is not True:
+            raise ErasureConflict("worker_fence_receipt_invalid")
         now = time.time()
         token = secrets.token_urlsafe(32)
         with self._connect() as db:
@@ -472,6 +486,7 @@ class AccountErasureLedger:
         self, *, owner_id: str, request_id: str, stage_name: str,
         worker_id: str, lease_token: str,
         worker_fence: Callable[[str, str], str],
+        worker_fence_verifier: Callable[[str, dict], bool],
     ) -> dict:
         """Release a reclaimed lease only after fencing its replacement worker.
 
@@ -486,9 +501,11 @@ class AccountErasureLedger:
         token = _text(lease_token, "lease_token", 200)
         if not callable(worker_fence):
             raise ErasureValidationError("worker_fence_required")
+        if not callable(worker_fence_verifier):
+            raise ErasureValidationError("worker_fence_verifier_required")
         with self._connect() as db:
             row = db.execute(
-                """SELECT s.lease_owner, s.lease_token, s.lease_expires_at
+                """SELECT s.lease_owner, s.lease_token, s.lease_expires_at, s.attempts
                    FROM account_erasure_stages s
                    JOIN account_erasure_requests r ON r.request_id=s.request_id
                    WHERE s.request_id=? AND s.stage_name=? AND r.owner_id=?
@@ -499,8 +516,18 @@ class AccountErasureLedger:
                 or row["lease_token"] != token or row["lease_expires_at"] is None
                 or row["lease_expires_at"] <= time.time()):
             raise ErasureConflict("reclaimed_stage_lease_not_owned_or_active")
-        proof_ref = worker_fence(worker, token)
-        proof_ref = _text(proof_ref, "worker_fence_evidence_ref", MAX_EVIDENCE_REF)
+        proof_ref = _text(worker_fence(worker, token),
+                          "worker_fence_evidence_ref", MAX_EVIDENCE_REF)
+        fence_claims = {
+            "owner_id": owner, "request_id": request_id, "stage_name": stage_name,
+            "worker_id": worker,
+            "lease_token_sha256": __import__("hashlib").sha256(
+                token.encode("utf-8")
+            ).hexdigest(),
+            "attempt": row["attempts"],
+        }
+        if worker_fence_verifier(proof_ref, fence_claims) is not True:
+            raise ErasureConflict("worker_fence_receipt_invalid")
         now = time.time()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
