@@ -45,9 +45,11 @@ class YukiCliTests(unittest.TestCase):
             "status", "insights", "recommendations", "enable", "training-enable",
             "training-disable", "disable", "delete",
         })
-        self.assertEqual(learning["recommendations"]._option_string_actions["--task-type"].choices,
-                         sorted({"coding", "research", "writing", "planning",
-                                 "file_management", "question_answering", "workflow", "other"}))
+        self.assertEqual(
+            set(learning["recommendations"]._option_string_actions["--task-type"].choices),
+            {"coding", "research", "writing", "planning", "file_management",
+             "question_answering", "workflow", "other"},
+        )
 
     def test_learning_status_is_read_only_and_does_not_initialize_provider(self):
         with tempfile.TemporaryDirectory() as workspace:
