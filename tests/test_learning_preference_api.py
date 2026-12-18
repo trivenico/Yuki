@@ -97,6 +97,50 @@ class LearningPreferenceAPITests(unittest.TestCase):
         )
         self.assertEqual(status, 400)
 
+    def test_preference_feedback_event_identity_is_replay_safe(self):
+        self.learning.set_consent(
+            self.user, local_learning=True, model_training=False, confirm=True,
+        )
+        payload = {
+            "task_type": "coding", "preferred_strategy": "plan_first",
+            "rejected_strategy": "direct_edit", "criterion": "accuracy",
+            "confirm": True, "source_event_id": "task:42:feedback:v1",
+        }
+        for _ in range(2):
+            status, data = self.request(
+                "POST", "/v1/learning/preferences", payload, self.session.token,
+            )
+            self.assertEqual(status, 201)
+            self.assertEqual(data, {"recorded": True})
+        self.assertEqual(self.learning.preference_summary(self.user)["total_comparisons"], 1)
+
+        conflicting = dict(payload, preferred_strategy="direct_edit",
+                           rejected_strategy="plan_first")
+        status, data = self.request(
+            "POST", "/v1/learning/preferences", conflicting, self.session.token,
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(
+            self.learning.preference_summary(self.user)["total_comparisons"], 1,
+        )
+
+    def test_preference_feedback_rejects_malformed_event_identity(self):
+        self.learning.set_consent(
+            self.user, local_learning=True, model_training=False, confirm=True,
+        )
+        payload = {
+            "task_type": "coding", "preferred_strategy": "plan_first",
+            "rejected_strategy": "direct_edit", "criterion": "accuracy",
+            "confirm": True, "source_event_id": "bad\nid",
+        }
+        status, data = self.request(
+            "POST", "/v1/learning/preferences", payload, self.session.token,
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(
+            self.learning.preference_summary(self.user)["total_comparisons"], 0,
+        )
+
     def test_preference_feedback_is_owner_scoped_and_consent_gated(self):
         payload = {
             "task_type": "coding", "preferred_strategy": "plan_first",
