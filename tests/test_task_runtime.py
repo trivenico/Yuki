@@ -15,11 +15,15 @@ class TaskRuntimeTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.store = WorkflowRunStore(str(Path(self.tmp.name) / "tasks.sqlite3"))
         self.grants = {"task:create", "task:read", "task:progress", "task:artifact",
-                       "task:complete", "task:fail", "task:cancel", "task:retry", "task:list", "task:approve", "task:handoff", "task:handoff:accept", "task:handoff:dispatch", "task:lease:renew"}
+                       "task:complete", "task:fail", "task:cancel", "task:retry", "task:list", "task:approve", "task:handoff", "task:handoff:accept", "task:handoff:dispatch", "task:handoff:deliver", "task:lease:renew"}
         self.runtime = TaskRuntime(
             self.store,
             authorize=lambda actor, action, task: (actor == "alice" and action in self.grants) or (actor == "supervisor" and action == "task:recover"),
             handoff_placement_verifier=lambda owner_id, task_id, payload: True,
+            handoff_delivery_verifier=lambda owner_id, reservation, device_id: (
+                owner_id == "alice" and device_id == "windows-primary"
+                and reservation["data_scope"] == "local_only"
+            ),
         )
         self.steps = [{"name": "review", "action": "emit", "argument": "inspect",
                        "requires_approval": False}]
@@ -102,6 +106,32 @@ class TaskRuntimeTests(unittest.TestCase):
         ))
         self.assertEqual(dispatch["target_worker"], "research-specialist")
         self.assertEqual(dispatch["data_scope"], "local_only")
+        receipt = self.runtime.deliver_handoff_dispatch(
+            actor_id="alice", dispatch_id=dispatch["dispatch_id"],
+            claimant_id="dispatcher-a", claim_token=dispatch["claim_token"],
+            recipient_device_id="windows-primary", activation_registry=registry,
+        )
+        self.assertEqual(receipt["state"], "delivered")
+        self.assertEqual(receipt["target_worker"], "research-specialist")
+        replayed_receipt = self.runtime.deliver_handoff_dispatch(
+            actor_id="alice", dispatch_id=dispatch["dispatch_id"],
+            claimant_id="dispatcher-a", claim_token=dispatch["claim_token"],
+            recipient_device_id="windows-primary", activation_registry=registry,
+        )
+        self.assertEqual(replayed_receipt, receipt)
+        with self.store._connect() as db:
+            inbox = db.execute(
+                "SELECT dispatch_key, recipient_device_id, data_scope FROM task_handoff_inbox "
+                "WHERE dispatch_key=?",
+                (dispatch["dispatch_key"],),
+            ).fetchone()
+            outbox_state = db.execute(
+                "SELECT state FROM task_handoff_outbox WHERE dispatch_id=?",
+                (dispatch["dispatch_id"],),
+            ).fetchone()["state"]
+        self.assertEqual(inbox["recipient_device_id"], "windows-primary")
+        self.assertEqual(inbox["data_scope"], "local_only")
+        self.assertEqual(outbox_state, "delivered")
         self.assertTrue(self.runtime.renew_handoff_dispatch_claim(
             actor_id="alice", dispatch_id=dispatch["dispatch_id"],
             claimant_id="dispatcher-a", claim_token=dispatch["claim_token"],
