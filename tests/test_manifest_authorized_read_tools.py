@@ -77,7 +77,7 @@ class ManifestAuthorizedReadTests(unittest.TestCase):
     def request(self, calls=None):
         return json.dumps({"task": "Review workspace.", "tool_calls": calls or []})
 
-    def test_manifest_grant_allows_read_and_preserves_service_audit_identity(self):
+        def test_manifest_grant_allows_read_and_preserves_service_audit_identity(self):
         self.approve()
         self.assertEqual(
             self.handler(self.request([{
