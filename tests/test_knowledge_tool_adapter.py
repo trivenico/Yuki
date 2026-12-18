@@ -309,6 +309,36 @@ class KnowledgeSearchToolHandlerTests(unittest.TestCase):
         self.assertTrue(request.resource.startswith("knowledge-workspace:sha256:"))
         self.assertEqual(request.expected_policy_revision, "policy-v1")
 
+    def test_production_policy_denial_prevents_repository_access(self):
+        from core.authorization import AuthorizationDecision, Principal
+        from core.authorization_gateway import AuthorizationGateway
+        from core.production_security import ProductionSecurityContext
+
+        class _DenyPolicy:
+            def authorize(self, request):
+                return AuthorizationDecision(False, "decision-deny", "policy-v1", "not_granted")
+
+        security = object.__new__(ProductionSecurityContext)
+        object.__setattr__(security, "authorization_gateway", AuthorizationGateway(
+            _DenyPolicy(), audit=lambda request, decision: None
+        ))
+        object.__setattr__(security, "principal_for_actor", lambda actor: Principal(actor, "human"))
+        object.__setattr__(security, "principal_for_worker", lambda worker: Principal(
+            worker, "workload", tenant_id="owner-1", agent_id="worker-1"
+        ))
+        object.__setattr__(security, "policy_revision", "policy-v1")
+        handler = KnowledgeSearchToolHandler(
+            self.auth,
+            workspace_resolver=lambda principal: "workspace-1",
+            repository_for_workspace=lambda workspace: self.repository,
+            production_security=security,
+        )
+        self.assertEqual(
+            handler.invoke_with_context('{"query":"deployment"}', self.context),
+            "Protected Knowledge access denied.",
+        )
+        self.assertEqual(self.repository.calls, [])
+
     def test_production_adapter_denies_workload_principal_before_repository_access(self):
         from core.authorization import Principal
         from core.authorization_gateway import AuthorizationGateway
