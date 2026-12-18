@@ -101,6 +101,7 @@ class WorkerSupervisorTests(unittest.TestCase):
         report = WorkerSupervisor(self.runtime, self.worker).run_cycle()
         self.assertEqual(report.recovered_task_ids, (task_id,))
         self.assertEqual(report.processed_count, 0)
+        self.assertFalse(report.idle)
         self.assertEqual(self.store.get(task_id).state, "interrupted")
         self.assertEqual(self.runtime.events(actor_id="alice", task_id=task_id)[-1].kind,
                          "task.interrupted")
