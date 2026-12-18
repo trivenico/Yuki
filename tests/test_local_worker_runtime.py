@@ -85,7 +85,7 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
                 actor_id=LOCAL_OPERATOR_ACTOR, task_id=plan.subtasks[0].task_id,
             )
             built.runtime.approve(
-                actor_id=LOCAL_OPERATOR_ACTOR, task_id=task.run_id,
+                actor_id=LOCAL_OPERATOR_ACTOR, task_id=task.task_id,
                 session_id=built.approval_session_id, expected_version=task.version,
             )
             result = built.supervisor.worker.run_once()
@@ -205,7 +205,8 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
                 {"research", "coding", "testing", "reporting"}
                 | {item.agent_id for item in specialist_catalog()},
             )
-            self.assertTrue(all(call[2] is True for call in manager.calls[-4:]))
+            self.assertFalse(manager.calls[0][2])
+            self.assertTrue(manager.calls[-1][2])
 
     def test_local_runtime_rejects_ambiguous_provider_configuration(self):
         with tempfile.TemporaryDirectory() as directory:
