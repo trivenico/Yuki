@@ -163,7 +163,9 @@ class AccountErasureCoordinatorTests(unittest.TestCase):
                 if invalid_count is False:
                     self.request = self.ledger.create_request(
                         owner_id=self.owner.user_id,
-                        requested_by="owner",
+                        idempotency_key="account-delete-numeric-receipt",
+                        actor_id=self.owner.user_id,
+                        policy_version="privacy-v1",
                     )
 
     def test_auth_adapter_error_is_preserved_when_ledger_cleanup_fails(self):
