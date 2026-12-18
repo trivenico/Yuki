@@ -87,6 +87,17 @@ class KnowledgeCitationContextTests(unittest.TestCase):
                 with self.assertRaises(KnowledgeCitationError):
                     build_knowledge_citation_context([self.result(**change)])
 
+    def test_rejects_digest_tampering_and_invalid_duplicate_metadata(self):
+        tampered = self.result()
+        tampered["citation_id"] = "d" * 64
+        with self.assertRaisesRegex(KnowledgeCitationError, "citation_identity_mismatch"):
+            build_knowledge_citation_context([tampered])
+
+        valid = self.result()
+        invalid_duplicate = self.result(relative_path="../escape.md")
+        with self.assertRaisesRegex(KnowledgeCitationError, "invalid_citation_relative_path"):
+            build_knowledge_citation_context([valid, invalid_duplicate])
+
     def test_rejects_non_result_inputs(self):
         for value in ("text", b"bytes", {"not": "a result"}, [None]):
             with self.subTest(value=value):
