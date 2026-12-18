@@ -288,6 +288,35 @@ class AgentActivationRegistry:
             return None
         return dict(row)
 
+    def is_active_pin(
+        self, *, agent_id: str, version: str, digest: str, activated_at: str,
+    ) -> bool:
+        """Check an exact activation generation without re-reading the catalog.
+
+        This is a fast revocation fence for workers at dispatch/result boundaries.
+        It is deliberately a point-in-time check, not a lease and not an atomic
+        transaction with the separate task journal.
+        """
+        if not isinstance(agent_id, str) or not _AGENT_ID.fullmatch(agent_id):
+            raise ValueError("agent_id_invalid")
+        if not isinstance(version, str) or not _VERSION.fullmatch(version):
+            raise ValueError("version_invalid")
+        if not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest):
+            raise ValueError("digest_invalid")
+        if not isinstance(activated_at, str) or not activated_at or len(activated_at) > 64:
+            raise ValueError("activated_at_invalid")
+        with self._db() as db:
+            row = db.execute(
+                "SELECT version, digest, activated_at FROM agent_active_versions "
+                "WHERE agent_id=?", (agent_id,),
+            ).fetchone()
+        return bool(
+            row is not None
+            and row["version"] == version
+            and row["digest"] == digest
+            and row["activated_at"] == activated_at
+        )
+
     def audit(self, *, agent_id: str, limit: int = 100) -> tuple[dict, ...]:
         if not isinstance(agent_id, str) or not _AGENT_ID.fullmatch(agent_id):
             raise ValueError("agent_id_invalid")
