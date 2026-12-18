@@ -86,8 +86,7 @@ def build_specialist_worker_deployment(
 
     worker = SpecialistTaskWorker(
         runtime, worker_id=worker_id, service_actor_id=service_actor_id,
-        handlers=handlers, lease_seconds=lease_seconds,
-        heartbeat_interval_seconds=heartbeat_interval_seconds,
+        handlers=handlers,
         activation_registry=activation_registry,
     )
     supervisor = WorkerSupervisor(
