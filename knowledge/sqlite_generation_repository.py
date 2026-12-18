@@ -555,6 +555,7 @@ class KnowledgeGenerationRepository:
                 f"""SELECT c.chunk_id,c.source_id,c.scope_id,c.generation_id,
                            c.ordinal,c.text,c.text_sha256,c.byte_start,c.byte_end,
                            s.relative_path,s.file_identity,g.content_sha256,
+                           g.parser_id,g.parser_version,g.chunker_id,g.chunker_version,
                            SUM(t.frequency) AS score
                     FROM knowledge_terms AS t
                     JOIN knowledge_chunks AS c ON c.chunk_id=t.chunk_id
@@ -641,12 +642,19 @@ class KnowledgeGenerationRepository:
                     raise KnowledgeGenerationError("published_chunk_integrity_mismatch")
                 results.append({
                     "source_id": source_id,
+                    "scope_id": row["scope_id"],
                     "relative_path": row["relative_path"],
                     "generation_id": generation_id,
                     "content_sha256": row["content_sha256"],
+                    "chunk_id": row["chunk_id"],
+                    "chunk_sha256": row["text_sha256"],
                     "chunk_ordinal": row["ordinal"],
                     "byte_start": row["byte_start"],
                     "byte_end": row["byte_end"],
+                    "parser_id": row["parser_id"],
+                    "parser_version": row["parser_version"],
+                    "chunker_id": row["chunker_id"],
+                    "chunker_version": row["chunker_version"],
                     "text": row["text"],
                     "score": row["score"],
                 })
