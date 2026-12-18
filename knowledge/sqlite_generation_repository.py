@@ -663,6 +663,7 @@ class KnowledgeGenerationRepository:
                     "byte_end": row["byte_end"],
                 }))
                 results.append({
+                    "citation_format": "yuki-knowledge-citation-v1",
                     "citation_id": citation_id,
                     "source_id": source_id,
                     "scope_id": row["scope_id"],
