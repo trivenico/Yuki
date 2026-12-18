@@ -1299,6 +1299,40 @@ class WorkflowRunStore:
                 "recipient_state": "claimed",
             }
 
+    def acknowledge_handoff_inbox_start(
+        self, *, owner_hash: str, inbox_id: int, recipient_device_id: str,
+        claimant_id: str, claim_token: str,
+    ) -> bool:
+        """Durably acknowledge recipient start under the exact live inbox lease."""
+        if (
+            not isinstance(owner_hash, str) or len(owner_hash) != 64
+            or any(char not in "0123456789abcdef" for char in owner_hash)
+        ):
+            raise ValueError("owner_hash must be a lowercase SHA-256 digest.")
+        if type(inbox_id) is not int or inbox_id < 1:
+            raise ValueError("inbox_id must be a positive integer.")
+        for value, name in ((recipient_device_id, "recipient_device_id"), (claimant_id, "claimant_id")):
+            if (
+                not isinstance(value, str) or not value.strip()
+                or len(value) > 200 or "\x00" in value
+            ):
+                raise ValueError(f"{name} must be bounded non-empty text.")
+        if not isinstance(claim_token, str) or not 32 <= len(claim_token) <= 128:
+            raise ValueError("claim_token is invalid.")
+        now = _now()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            updated = db.execute(
+                "UPDATE task_handoff_inbox SET recipient_state='started', "
+                "claim_token=NULL, claimed_by=NULL, claim_expires_at=NULL "
+                "WHERE owner_hash=? AND inbox_id=? AND recipient_device_id=? "
+                "AND recipient_state='claimed' AND claimed_by=? AND claim_token=? "
+                "AND claim_expires_at>?",
+                (owner_hash, inbox_id, recipient_device_id.strip(),
+                 claimant_id.strip(), claim_token, now),
+            )
+            return updated.rowcount == 1
+
     def deliver_handoff_dispatch(
         self, *, owner_hash: str, dispatch_id: int, claimant_id: str,
         claim_token: str, recipient_device_id: str,
