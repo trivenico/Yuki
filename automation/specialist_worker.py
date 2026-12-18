@@ -318,7 +318,11 @@ class SpecialistTaskWorker:
                 # A failed renewal is ambiguous: the store may be temporarily
                 # unavailable. Do not convert infrastructure uncertainty into
                 # a terminal task failure; leave the lease for expiry recovery.
-                raise
+                # Do not propagate the adapter exception: its message may contain
+                # connection details, request data, or other sensitive material.
+                raise RuntimeError(
+                    "specialist task lease renewal failed; task left for recovery."
+                ) from None
             if current is None or current.state != "running" or current.lease_owner != self.worker_id:
                 raise
             return self.runtime.fail(
