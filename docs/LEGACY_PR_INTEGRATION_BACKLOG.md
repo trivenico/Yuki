@@ -1179,3 +1179,6 @@ For `612eab3d7d297c0eda30ecbac1d5dce1e7ce62fb`, the push-triggered workflow list
 - Commits on `main`: `080571bfaf5f0729a474a488bfe0f28e2f449c05`, `1c41011f144f247100d1a7a22907a487c7bbce8e`, `c95c1a7aff48a2083440dd72c050a78c7012e229`, `fd390f5af82e8f00b5f7e3376af8b6874b2729ca`.
 - No workflow runs were returned for the final head at the time of this update. An earlier push produced workflow entries that were all cancelled. No local tests were run; validation remains outstanding.
 - Scope: this renews the task lease while the synchronous handler is active. It does not make a blocked provider call interruptible; cancellation is observed when the handler returns, and external worker-process termination remains a supervisor responsibility.
+
+
+- Final cancellation-race follow-up: if cancellation wins the completion compare-and-swap after the worker's final state read, the exception path now reloads state and returns the cancelled record rather than surfacing an expected race as a worker failure. Commit: `ad5dd567615396c5f6ca880ec19eabc84d40a718`.
