@@ -94,6 +94,25 @@ class AgentActivationRegistryTests(unittest.TestCase):
         )
         self.assertEqual(self.registry.get_active(agent_id="research")["version"], "1.1.0")
 
+    def test_resolve_rechecks_activation_after_catalog_validation(self):
+        approved = self.publish("3.0.0")
+        self.registry.activate(
+            actor_id="admin", agent_id="research", version="3.0.0",
+            expected_digest=approved["digest"], now=self.now,
+        )
+        original = self.registry._approved_binding
+
+        def deactivate_during_catalog_validation(agent_id, version, digest):
+            result = original(agent_id, version, digest)
+            self.registry.deactivate(
+                actor_id="admin", agent_id=agent_id, expected_version=version,
+                expected_digest=digest, now=self.now,
+            )
+            return result
+
+        self.registry._approved_binding = deactivate_during_catalog_validation
+        self.assertIsNone(self.registry.resolve(agent_id="research"))
+
     def test_resolved_binding_is_narrowed_to_manifest_grants(self):
         approved = self.publish(
             "2.0.0", capabilities=["research"], permissions=["web:read"],
