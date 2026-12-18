@@ -92,7 +92,9 @@ class KnowledgeSearchToolHandler:
             raise ValueError("invalid_knowledge_search_limit")
         return query, limit
 
-    def _authorize_workspace(self, context: ToolExecutionContext, workspace_id: str) -> Principal | None:
+    def _authorize_workspace(
+        self, context: ToolExecutionContext, workspace_id: str,
+    ) -> tuple[Principal, str] | None:
         security = self._production_security
         if security is None:
             return None
