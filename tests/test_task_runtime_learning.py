@@ -156,6 +156,63 @@ class TaskRuntimeLearningTests(unittest.TestCase):
         ledger = next((self.root / "learning" / "owners").glob("*/experiences.json"))
         self.assertNotIn("must not be copied", ledger.read_text(encoding="utf-8"))
 
+    def test_reconciler_persists_stable_source_identity_from_terminal_event(self):
+        self.learning.set_consent(
+            "alice", local_learning=True, model_training=False, confirm=True,
+        )
+        task, claimed = self._enqueue_and_claim("learning-source-event-provenance")
+        completed = self.store.transition_with_event(
+            task.task_id, expected_version=claimed.version, to_state="succeeded",
+            result={"private": "never copy"}, event_kind="task.completed",
+            actor_id="worker-a",
+            event_payload={"state_version": claimed.version + 1},
+            expected_lease_owner="worker-a",
+            expected_lease_generation=claimed.lease_generation,
+        )
+        result = self.runtime.reconcile_learning_events(actor_id="alice", limit=100)
+        self.assertEqual(result["recorded"], 1)
+        ledger = next((self.root / "learning" / "owners").glob("*/experiences.json"))
+        import json
+        data = json.loads(ledger.read_text(encoding="utf-8"))
+        self.assertEqual(len(data["records"]), 1)
+        self.assertEqual(
+            data["records"][0]["source_event_id"],
+            f"{task.task_id}:completed:{completed.version}",
+        )
+        self.assertNotIn("never copy", ledger.read_text(encoding="utf-8"))
+
+    def test_reconciler_does_not_advance_cursor_when_learning_write_fails(self):
+        self.learning.set_consent(
+            "alice", local_learning=True, model_training=False, confirm=True,
+        )
+        task, claimed = self._enqueue_and_claim("learning-retry-after-write-failure")
+        self.store.transition_with_event(
+            task.task_id, expected_version=claimed.version, to_state="succeeded",
+            result={"ok": True}, event_kind="task.completed", actor_id="worker-a",
+            event_payload={"state_version": claimed.version + 1},
+            expected_lease_owner="worker-a",
+            expected_lease_generation=claimed.lease_generation,
+        )
+        original = self.learning.record_task_outcome
+        calls = {"count": 0}
+
+        def fail_once(*args, **kwargs):
+            calls["count"] += 1
+            if calls["count"] == 1:
+                raise OSError("temporary learning ledger failure")
+            return original(*args, **kwargs)
+
+        from unittest.mock import patch
+        with patch.object(self.learning, "record_task_outcome", side_effect=fail_once):
+            with self.assertRaises(OSError):
+                self.runtime.reconcile_learning_events(actor_id="alice", limit=100)
+            self.assertEqual(self.store.get_learning_reconciliation_cursor("alice"), 0)
+            retried = self.runtime.reconcile_learning_events(actor_id="alice", limit=100)
+
+        self.assertEqual(retried["recorded"], 1)
+        self.assertGreater(self.store.get_learning_reconciliation_cursor("alice"), 0)
+        self.assertEqual(self.learning.summary("alice")["total"], 1)
+
     def test_reconciler_cursor_is_owner_scoped_and_compare_and_swap(self):
         self.assertEqual(self.store.get_learning_reconciliation_cursor("alice"), 0)
         self.assertEqual(
