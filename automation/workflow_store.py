@@ -151,6 +151,13 @@ class WorkflowRunStore:
                 "ON workflow_runs(state, lease_expires_at)"
             )
             db.execute("""
+                CREATE TABLE IF NOT EXISTS learning_reconciliation_cursors (
+                    owner_hash TEXT PRIMARY KEY,
+                    last_event_id INTEGER NOT NULL DEFAULT 0 CHECK(last_event_id >= 0),
+                    updated_at TEXT NOT NULL
+                )
+            """)
+            db.execute("""
                 CREATE TABLE IF NOT EXISTS task_events (
                     event_id INTEGER PRIMARY KEY AUTOINCREMENT,
                     task_id TEXT NOT NULL,
@@ -896,6 +903,129 @@ class WorkflowRunStore:
             )
             return TaskEvent(cursor.lastrowid, task_id, sequence, kind, actor_id.strip(),
                              json.loads(payload_json), now)
+
+    def append_task_feedback(
+        self, task_id: str, *, owner_id: str, actor_id: str,
+        rating: int, corrected: bool, expected_version: int,
+    ):
+        """Atomically append one owner-authenticated rating to a terminal task."""
+        from automation.task_runtime import TaskEvent
+        if not isinstance(task_id, str) or not task_id.strip() or len(task_id) > 200:
+            raise ValueError("task_id must be non-empty bounded text.")
+        if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 200 or "\x00" in actor_id:
+            raise ValueError("actor_id must be non-empty bounded text.")
+        if type(rating) is not int or not 1 <= rating <= 5:
+            raise ValueError("rating must be an integer from 1 to 5.")
+        if type(corrected) is not bool:
+            raise ValueError("corrected must be a boolean.")
+        if type(expected_version) is not int or expected_version < 0:
+            raise ValueError("expected_version must be a non-negative integer.")
+        if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 200 or "\x00" in owner_id or owner_id != actor_id.strip():
+            raise PermissionError("task feedback actor must match the authenticated owner.")
+        payload_json = _bounded_json({"rating": rating, "corrected": corrected}, 1024, "task feedback")
+        now = _now()
+        owner_hash = self.owner_digest(owner_id)
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT * FROM workflow_runs WHERE run_id=? AND owner_hash=?",
+                (task_id, owner_hash),
+            ).fetchone()
+            if row is None:
+                raise KeyError("task not found.")
+            if row["version"] != expected_version:
+                raise WorkflowConflict("task version changed; reload before submitting feedback.")
+            if row["state"] not in {"succeeded", "failed"}:
+                raise WorkflowTransitionError("feedback is accepted only for completed or failed tasks.")
+            prior = db.execute(
+                "SELECT 1 FROM task_events WHERE task_id=? AND kind='task.feedback' LIMIT 1",
+                (task_id,),
+            ).fetchone()
+            if prior:
+                raise WorkflowConflict("task feedback has already been submitted.")
+            sequence = db.execute(
+                "SELECT COALESCE(MAX(sequence), 0) + 1 FROM task_events WHERE task_id=?",
+                (task_id,),
+            ).fetchone()[0]
+            updated = db.execute(
+                "UPDATE workflow_runs SET updated_at=?, version=version+1 WHERE run_id=? AND version=? AND owner_hash=?",
+                (now, task_id, expected_version, owner_hash),
+            )
+            if updated.rowcount != 1:
+                raise WorkflowConflict("task changed concurrently.")
+            cursor = db.execute(
+                "INSERT INTO task_events(task_id, sequence, kind, actor_id, payload_json, created_at) "
+                "VALUES (?, ?, 'task.feedback', ?, ?, ?)",
+                (task_id, sequence, actor_id.strip(), payload_json, now),
+            )
+            return TaskEvent(cursor.lastrowid, task_id, sequence, "task.feedback",
+                             actor_id.strip(), json.loads(payload_json), now)
+
+    def get_learning_reconciliation_cursor(self, owner_id: str) -> int:
+        owner_hash = self.owner_digest(owner_id)
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT last_event_id FROM learning_reconciliation_cursors WHERE owner_hash=?",
+                (owner_hash,),
+            ).fetchone()
+            return int(row["last_event_id"]) if row else 0
+
+    def advance_learning_reconciliation_cursor(
+        self, owner_id: str, *, expected_event_id: int, next_event_id: int,
+    ) -> int:
+        """CAS-advance a per-owner cursor only after its event page is processed."""
+        if (type(expected_event_id) is not int or expected_event_id < 0
+                or type(next_event_id) is not int or next_event_id < expected_event_id):
+            raise ValueError("reconciliation cursor values are invalid.")
+        owner_hash = self.owner_digest(owner_id)
+        now = _now()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT last_event_id FROM learning_reconciliation_cursors WHERE owner_hash=?",
+                (owner_hash,),
+            ).fetchone()
+            current = int(row["last_event_id"]) if row else 0
+            if current != expected_event_id:
+                raise WorkflowConflict("learning reconciliation cursor changed concurrently.")
+            if row is None:
+                db.execute(
+                    "INSERT INTO learning_reconciliation_cursors(owner_hash,last_event_id,updated_at) "
+                    "VALUES (?,?,?)", (owner_hash, next_event_id, now),
+                )
+            else:
+                db.execute(
+                    "UPDATE learning_reconciliation_cursors SET last_event_id=?,updated_at=? "
+                    "WHERE owner_hash=? AND last_event_id=?",
+                    (next_event_id, now, owner_hash, expected_event_id),
+                )
+            return next_event_id
+
+    def list_owner_task_events(
+        self, owner_id: str, *, after_event_id: int = 0, limit: int = 100,
+    ):
+        """Read a bounded, globally ordered event page for one authenticated owner."""
+        from automation.task_runtime import TaskEvent
+        if type(after_event_id) is not int or after_event_id < 0:
+            raise ValueError("after_event_id must be a non-negative integer.")
+        if type(limit) is not int or not 1 <= limit <= 500:
+            raise ValueError("limit must be an integer from 1 to 500.")
+        owner_hash = self.owner_digest(owner_id)
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT e.* FROM task_events AS e "
+                "JOIN workflow_runs AS r ON r.run_id=e.task_id "
+                "WHERE r.owner_hash=? AND e.event_id>? "
+                "ORDER BY e.event_id LIMIT ?",
+                (owner_hash, after_event_id, limit),
+            ).fetchall()
+            return [
+                TaskEvent(
+                    row["event_id"], row["task_id"], row["sequence"], row["kind"],
+                    row["actor_id"], json.loads(row["payload_json"]), row["created_at"],
+                )
+                for row in rows
+            ]
 
     def list_task_events(self, task_id: str, *, after_sequence: int = 0, limit: int = 100):
         from automation.task_runtime import TaskEvent

@@ -23,6 +23,9 @@ from core.provider_application_runtime import build_provider_application_runtime
 from companion.memory import MemoryConsentStore, OwnerMemoryContextFactory
 from automation.hosted_specialist_runtime import build_hosted_specialist_runtime
 from learning.service import OwnerLearningService
+from automation.learning_reconciliation import LearningReconciliationWorker
+from automation.learning_reconciliation_supervisor import LearningReconciliationSupervisor
+from automation.maintenance_lease import SQLiteMaintenanceLeaseStore
 from core.resource_lifecycle import rollback_resources
 from core.portable_paths import ensure_private_directory
 
@@ -52,7 +55,9 @@ def create_app(*, production_security: ProductionSecurityContext | None = None):
     startup_resources = []
     provider_runtime = None
     try:
-        auth = BuiltInAuthService(str(workspace / "auth.sqlite3"))
+        auth = BuiltInAuthService(
+            str(workspace / "auth.sqlite3"), single_owner_mode=True,
+        )
         bootstrap_username = os.environ.get("YUKI_BOOTSTRAP_ADMIN_USERNAME", "").strip()
         bootstrap_password = os.environ.get("YUKI_BOOTSTRAP_ADMIN_PASSWORD", "")
         if bootstrap_username or bootstrap_password:
@@ -65,10 +70,14 @@ def create_app(*, production_security: ProductionSecurityContext | None = None):
             except PermissionError as exc:
                 if str(exc) != "Initial administrator already exists.":
                     raise
+        # This deployment is a private single-owner instance. Refuse to silently
+        # operate a legacy workspace containing multiple accounts.
+        auth.assert_single_owner()
 
         memory_consent_store = None
         memory_for_owner = None
         learning_service = None
+        learning_supervisor = None
         if not strict_mode:
             memory_consent_store = MemoryConsentStore(workspace / "memory-consent.json")
             memory_for_owner = OwnerMemoryContextFactory(
@@ -112,11 +121,61 @@ def create_app(*, production_security: ProductionSecurityContext | None = None):
             inference_database = workspace / "inference.sqlite3"
             device_pairing = DevicePairingService(inference_database)
             inference_jobs = build_inference_job_service(inference_database, device_pairing)
+            reconciliation_flag = os.environ.get(
+                "YUKI_ENABLE_LOCAL_LEARNING_RECONCILIATION", "false"
+            ).strip().lower()
+            if reconciliation_flag not in {"true", "false"}:
+                raise RuntimeError("YUKI_ENABLE_LOCAL_LEARNING_RECONCILIATION must be true or false")
+            reconciliation_authorizer = None
+            configured_owner_id = None
+            if reconciliation_flag == "true":
+                if learning_service is None:
+                    raise RuntimeError("local_learning_reconciliation_requires_non_production_learning_service")
+                active_owner_ids = auth.list_active_user_ids(limit=2)
+                if len(active_owner_ids) != 1:
+                    raise RuntimeError("local_learning_reconciliation_requires_exactly_one_active_owner")
+                configured_owner_id = active_owner_ids[0]
+
+                def reconciliation_authorizer(owner_id: str) -> bool:
+                    try:
+                        return (
+                            owner_id == configured_owner_id
+                            and auth.assert_single_owner() == 1
+                            and auth.list_active_user_ids(limit=2) == (configured_owner_id,)
+                            and learning_service.consent_for_owner(configured_owner_id)[0] is True
+                        )
+                    except Exception:
+                        return False
+
             specialists = build_hosted_specialist_runtime(
                 workspace, provider_runtime.adapter,
                 provider_manager=provider_runtime.manager,
                 learning_service=learning_service,
+                learning_reconciliation_authorize=reconciliation_authorizer,
             )
+            if reconciliation_flag == "true":
+                def reconciliation_owner_source():
+                    if reconciliation_authorizer(configured_owner_id):
+                        return (configured_owner_id,)
+                    return ()
+
+                worker = LearningReconciliationWorker(
+                    specialists.task_runtime,
+                    owner_authorizer=reconciliation_authorizer,
+                    max_owners_per_run=1,
+                )
+                maintenance_lease_store = SQLiteMaintenanceLeaseStore(
+                    str(workspace / "maintenance-leases.sqlite3")
+                )
+                learning_supervisor = LearningReconciliationSupervisor(
+                    worker,
+                    owner_source=reconciliation_owner_source,
+                    interval_seconds=300,
+                    max_backoff_seconds=3600,
+                    batch_size=100,
+                    lease_store=maintenance_lease_store,
+                    lease_ttl_seconds=900,
+                )
         # Ownership of provider_runtime transfers to build_conversation_runtime
         # at this call. That builder marks exceptions after its rollback attempt;
         # pre-validation failures remain the launcher's responsibility.
@@ -142,7 +201,13 @@ def create_app(*, production_security: ProductionSecurityContext | None = None):
             event_inbox_store=(specialists.event_inbox_store if specialists is not None else None),
             production_security=production_security,
             require_central_authorization=strict_mode,
-            owned_resources=(provider_runtime,),
+            owned_resources=(
+                (provider_runtime, learning_supervisor)
+                if learning_supervisor is not None else (provider_runtime,)
+            ),
+            startup_resources=(
+                (learning_supervisor,) if learning_supervisor is not None else ()
+            ),
         )
     except Exception as startup_error:
         # The API runtime owns and rolls back transferred resources once its

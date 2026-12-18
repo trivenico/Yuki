@@ -14,7 +14,7 @@ from typing import Any
 
 from core.json_file_store import atomic_write_json, file_lock
 
-_SCHEMA_VERSION = 1
+_SCHEMA_VERSION = 2
 _MAX_RECORDS = 10_000
 _TASK_TYPES = frozenset({
     "coding", "research", "writing", "planning", "file_management",
@@ -65,11 +65,62 @@ class ExperienceStore:
             data = json.loads(raw)
         except (json.JSONDecodeError, RecursionError) as exc:
             raise ExperienceStoreError("experience store contains invalid JSON") from exc
-        if (not isinstance(data, dict) or data.get("schema_version") != _SCHEMA_VERSION
+        if (not isinstance(data, dict) or type(data.get("schema_version")) is not int
+                or data.get("schema_version") not in {1, _SCHEMA_VERSION}
                 or not isinstance(data.get("records"), list)
                 or len(data["records"]) > _MAX_RECORDS):
             raise ExperienceStoreError("experience store schema is invalid")
+        version = data["schema_version"]
+        for record in data["records"]:
+            self._validate_record(record, legacy=(version == 1))
+            if version == 1:
+                record["source_event_id"] = None
+        data["schema_version"] = _SCHEMA_VERSION
         return data
+
+    @staticmethod
+    def _validate_record(item: Any, *, legacy: bool = False) -> None:
+        from datetime import datetime
+
+        expected_fields = {
+            "task_type", "outcome", "strategy_id", "user_rating",
+            "model_training_eligible", "created_at",
+        }
+        if not legacy:
+            expected_fields.add("source_event_id")
+        if not isinstance(item, dict) or set(item) != expected_fields:
+            raise ExperienceStoreError("experience record is malformed")
+        if not isinstance(item["task_type"], str) or item["task_type"] not in _TASK_TYPES:
+            raise ExperienceStoreError("experience record task type is malformed")
+        if not isinstance(item["outcome"], str) or item["outcome"] not in _OUTCOMES:
+            raise ExperienceStoreError("experience record outcome is malformed")
+        strategy = item["strategy_id"]
+        if not isinstance(strategy, str) or not _STRATEGIES.fullmatch(strategy):
+            raise ExperienceStoreError("experience record strategy is malformed")
+        if type(item["model_training_eligible"]) is not bool:
+            raise ExperienceStoreError("experience record training consent is malformed")
+        rating = item["user_rating"]
+        if rating is not None and (type(rating) is not int or not 1 <= rating <= 5):
+            raise ExperienceStoreError("experience record rating is malformed")
+        created_at = item["created_at"]
+        if not isinstance(created_at, str) or not created_at or len(created_at) > 64:
+            raise ExperienceStoreError("experience record timestamp is malformed")
+        try:
+            timestamp = datetime.fromisoformat(created_at)
+        except ValueError as exc:
+            raise ExperienceStoreError("experience record timestamp is malformed") from exc
+        if timestamp.tzinfo is None or timestamp.utcoffset() is None:
+            raise ExperienceStoreError("experience record timestamp must include a timezone")
+        source_event_id = item.get("source_event_id")
+        if source_event_id is not None:
+            try:
+                safe_event_id = ExperienceStore._validate_text(
+                    source_event_id, "source_event_id", 256,
+                )
+            except ExperienceStoreError as exc:
+                raise ExperienceStoreError("experience source event ID is malformed") from exc
+            if any(ord(char) < 33 or ord(char) > 126 for char in safe_event_id):
+                raise ExperienceStoreError("experience source event ID is malformed")
 
     @staticmethod
     def _validate_text(value: str, field: str, maximum: int) -> str:
@@ -83,7 +134,7 @@ class ExperienceStore:
     def record(
         self, *, task_type: str, outcome: str, strategy_id: str,
         allow_local_learning: bool, allow_model_training: bool = False,
-        user_rating: int | None = None,
+        user_rating: int | None = None, source_event_id: str | None = None,
     ) -> bool:
         """Persist a minimal signal only under explicit local-learning consent.
 
@@ -107,6 +158,12 @@ class ExperienceStore:
             or not 1 <= user_rating <= 5
         ):
             raise ExperienceStoreError("user_rating must be an integer from 1 to 5")
+        if source_event_id is not None:
+            source_event_id = self._validate_text(
+                source_event_id, "source_event_id", 256,
+            )
+            if any(ord(char) < 33 or ord(char) > 126 for char in source_event_id):
+                raise ExperienceStoreError("source_event_id must be a bounded printable identifier")
         from datetime import datetime, timezone
         record = {
             "task_type": task_type,
@@ -115,10 +172,22 @@ class ExperienceStore:
             "user_rating": user_rating,
             "model_training_eligible": allow_model_training,
             "created_at": datetime.now(timezone.utc).isoformat(),
+            "source_event_id": source_event_id,
         }
         with file_lock(self.path):
             self._validate_store_path()
             data = self._load_unlocked()
+            if source_event_id is not None:
+                existing = next((
+                    item for item in data["records"]
+                    if item.get("source_event_id") == source_event_id
+                ), None)
+                if existing is not None:
+                    comparable = ("task_type", "outcome", "strategy_id", "user_rating",
+                                   "model_training_eligible")
+                    if any(existing.get(key) != record[key] for key in comparable):
+                        raise ExperienceStoreError("source_event_id_conflicts_with_existing_signal")
+                    return True
             if len(data["records"]) >= _MAX_RECORDS:
                 raise ExperienceStoreError("experience record limit reached")
             data["records"].append(record)
@@ -134,25 +203,9 @@ class ExperienceStore:
         training_eligible = 0
         rating_distribution = {str(value): 0 for value in range(1, 6)}
         rating_sum = 0
-        expected_fields = {
-            "task_type", "outcome", "strategy_id", "user_rating",
-            "model_training_eligible", "created_at",
-        }
         for item in records:
-            if (not isinstance(item, dict) or set(item) != expected_fields
-                    or item.get("outcome") not in by_outcome
-                    or item.get("task_type") not in _TASK_TYPES
-                    or not isinstance(item.get("strategy_id"), str)
-                    or not _STRATEGIES.fullmatch(item["strategy_id"])
-                    or type(item.get("model_training_eligible")) is not bool
-                    or not isinstance(item.get("created_at"), str)
-                    or not item["created_at"] or len(item["created_at"]) > 64):
-                raise ExperienceStoreError("experience record is malformed")
+            self._validate_record(item)
             rating = item.get("user_rating")
-            if rating is not None and (
-                type(rating) is not int or not 1 <= rating <= 5
-            ):
-                raise ExperienceStoreError("experience record rating is malformed")
             if rating is not None:
                 rating_distribution[str(rating)] += 1
                 rating_sum += rating
@@ -177,6 +230,42 @@ class ExperienceStore:
             },
             "contains_conversation_content": False,
         }
+
+
+    def strategy_performance(self, task_type: str) -> list[dict[str, Any]]:
+        """Return aggregate strategy outcomes for one bounded task family.
+
+        No raw records or user content leave the ledger. This is evidence for
+        a recommendation only; callers must not treat it as authorization.
+        """
+        if not isinstance(task_type, str) or task_type not in _TASK_TYPES:
+            raise ExperienceStoreError("unsupported task type")
+        with file_lock(self.path):
+            records = self._load_unlocked()["records"]
+        totals: dict[str, dict[str, int]] = {}
+        for item in records:
+            if item["task_type"] != task_type or item["strategy_id"] == "user_feedback_v1":
+                continue
+            strategy = item["strategy_id"]
+            counts = totals.setdefault(strategy, {name: 0 for name in sorted(_OUTCOMES)})
+            counts[item["outcome"]] += 1
+        results = []
+        for strategy, counts in sorted(totals.items()):
+            sample_count = sum(counts.values())
+            score = (counts["success"] + 0.5 * counts["partial"]) / max(1, sample_count)
+            # A conservative uncertainty penalty prevents a small, lucky sample
+            # from dominating a strategy with a stronger evidence base. Partial
+            # outcomes contribute half credit; this is a ranking heuristic, not
+            # a calibrated statistical confidence interval.
+            uncertainty = 1.96 * (score * (1.0 - score) / max(1, sample_count)) ** 0.5
+            results.append({
+                "strategy_id": strategy,
+                "outcomes": counts,
+                "sample_count": sample_count,
+                "score": round(score, 4),
+                "conservative_score": round(max(0.0, score - uncertainty), 4),
+            })
+        return results
 
     def delete_all(self) -> None:
         """Delete the local ledger under the same cross-process lock."""

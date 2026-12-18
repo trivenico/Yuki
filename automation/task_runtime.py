@@ -22,6 +22,8 @@ from core.authorization_gateway import AuthorizationGateway
 
 _EVENT_KINDS = frozenset({"task.created", "task.approved", "task.progress", "task.artifact", "task.completed", "task.failed", "task.cancelled", "task.interrupted"})
 _CODE = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
+_LEARNING_TASK_TYPES = frozenset({"coding", "research", "writing", "planning", "file_management", "question_answering", "workflow", "other"})
+_LEARNING_STRATEGY = re.compile(r"^[a-z][a-z0-9_.-]{0,63}$")
 
 
 @dataclass(frozen=True)
@@ -82,11 +84,14 @@ class TaskRuntime:
         authorization_gateway: AuthorizationGateway | None = None,
         principal_for_actor: Callable[[str], Principal] | None = None,
         policy_revision: str | None = None,
+        learning_reconciliation_authorize: Callable[[str], bool] | None = None,
     ):
         if not isinstance(store, WorkflowRunStore):
             raise TypeError("store must be a WorkflowRunStore.")
         if authorize is not None and not callable(authorize):
             raise TypeError("authorize must be callable.")
+        if learning_reconciliation_authorize is not None and not callable(learning_reconciliation_authorize):
+            raise TypeError("learning_reconciliation_authorize must be callable.")
         if authorization_gateway is not None and not isinstance(authorization_gateway, AuthorizationGateway):
             raise TypeError("authorization_gateway must be an AuthorizationGateway.")
         if (authorization_gateway is None) != (principal_for_actor is None):
@@ -132,6 +137,9 @@ class TaskRuntime:
             raise TypeError("credential_clock must be callable.")
         self.store = store
         self.authorize = authorize
+        # Separate trusted host-maintenance authority; never inferred from an
+        # end-user task permission or a caller-supplied actor string.
+        self.learning_reconciliation_authorize = learning_reconciliation_authorize
         self.authorization_gateway = authorization_gateway
         self.principal_for_actor = principal_for_actor
         self.policy_revision = policy_revision
@@ -187,16 +195,45 @@ class TaskRuntime:
             actor_id=actor, task_id=task_id,
         )
 
-    def _record_experience(self, actor: str, outcome: str) -> None:
-        """Record only a minimal task outcome after the durable transition commits."""
+    def _record_experience(
+        self, actor: str, outcome: str, *, task_type: str | None = None,
+        strategy_id: str | None = None, source_event_id: str | None = None,
+    ) -> None:
+        """Record bounded, content-free signals after the durable transition commits."""
         if self.learning_service is None:
             return
         try:
-            self.learning_service.record_task_outcome(actor, outcome)
+            if task_type is not None and strategy_id is not None:
+                self.learning_service.record_strategy_outcome(
+                    actor, task_type=task_type, strategy_id=strategy_id, outcome=outcome,
+                    source_event_id=source_event_id,
+                )
+            else:
+                self.learning_service.record_task_outcome(
+                    actor, outcome, source_event_id=source_event_id,
+                )
         except Exception:
             # Learning is an optional side effect; it must never reverse or
             # misreport an already committed task state transition.
             return
+
+    def _learning_context(self, run: WorkflowRun) -> tuple[str | None, str | None]:
+        """Read only the trusted strategy labels persisted at task creation."""
+        if self.learning_service is None:
+            return None, None
+        try:
+            events = self.store.list_task_events(run.run_id, limit=1)
+            if not events or events[0].kind != "task.created":
+                return None, None
+            payload = events[0].payload
+            task_type = payload.get("learning_task_type")
+            strategy_id = payload.get("learning_strategy_id")
+            if (isinstance(task_type, str) and task_type in _LEARNING_TASK_TYPES
+                    and isinstance(strategy_id, str) and _LEARNING_STRATEGY.fullmatch(strategy_id)):
+                return task_type, strategy_id
+        except Exception:
+            pass
+        return None, None
 
     @staticmethod
     def _actor(actor_id: str) -> str:
@@ -322,6 +359,151 @@ class TaskRuntime:
 
         return run.lease_generation, delegation_fence
 
+    def submit_feedback(
+        self, *, actor_id: str, task_id: str, rating: int,
+        corrected: bool = False,
+    ) -> dict[str, Any]:
+        """Accept one explicit, content-free owner rating for a terminal task."""
+        actor = self._actor(actor_id)
+        if not self._allowed(actor, "task:feedback", task_id):
+            raise PermissionError("task feedback is not authorized.")
+        run = self.store.get_for_owner(task_id, owner_id=actor)
+        if run is None:
+            raise KeyError("task not found.")
+        event = self.store.append_task_feedback(
+            task_id, owner_id=actor, actor_id=actor, rating=rating,
+            corrected=corrected, expected_version=run.version,
+        )
+        task_type, strategy_id = self._learning_context(run)
+        task_type = task_type or "workflow"
+        outcome = "user_corrected" if corrected else (
+            "success" if rating >= 4 else "partial" if rating == 3 else "failure"
+        )
+        recorded = False
+        if self.learning_service is not None:
+            try:
+                recorded = self.learning_service.record_user_feedback(
+                    actor, task_type=task_type, outcome=outcome, rating=rating,
+                    source_event_id=f"{task_id}:feedback:{event.sequence}",
+                ) is True
+            except Exception:
+                # The immutable task event remains the source of truth. A
+                # separate reconciler can replay it if the learning ledger is
+                # unavailable; never make feedback submission unsafe to retry.
+                recorded = False
+        return {
+            "task_id": task_id, "rating": rating, "corrected": corrected,
+            "learning_recorded": recorded, "event_sequence": event.sequence,
+            "strategy_id": strategy_id,
+        }
+
+    def reconcile_learning_events(
+        self, *, actor_id: str, limit: int = 100,
+    ) -> dict[str, int]:
+        """Replay bounded owner-scoped terminal events into the opt-in learning ledger.
+
+        This never executes a task. The caller supplies the authenticated owner;
+        the store query independently enforces that owner's task boundary.
+        Advance the durable cursor only after every event in this page is handled.
+        """
+        actor = self._actor(actor_id)
+        # Reconciliation is a host maintenance operation, not an interactive
+        # user action. A trusted composition must explicitly authorize this
+        # owner; normal task permissions cannot grant this capability.
+        try:
+            maintenance_allowed = (
+                self.learning_reconciliation_authorize is not None
+                and self.learning_reconciliation_authorize(actor) is True
+            )
+        except Exception:
+            maintenance_allowed = False
+        if not maintenance_allowed:
+            raise PermissionError("learning reconciliation is not authorized.")
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("limit must be an integer from 1 to 100.")
+        if self.learning_service is None:
+            return {"scanned": 0, "recorded": 0, "skipped": 0,
+                    "last_event_id": self.store.get_learning_reconciliation_cursor(actor)}
+        cursor = self.store.get_learning_reconciliation_cursor(actor)
+        events = self.store.list_owner_task_events(
+            actor, after_event_id=cursor, limit=limit,
+        )
+        recorded = skipped = 0
+        last_event_id = cursor
+        for event in events:
+            last_event_id = event.event_id
+            if event.kind not in {"task.completed", "task.failed", "task.feedback"}:
+                skipped += 1
+                continue
+            run = self.store.get_for_owner(event.task_id, owner_id=actor)
+            if run is None:
+                skipped += 1
+                continue
+            task_type, strategy_id = self._learning_context(run)
+            task_type = task_type or "workflow"
+            try:
+                if event.kind == "task.completed":
+                    outcome = "success"
+                    version = event.payload.get("state_version")
+                    if type(version) is not int or version < 1:
+                        skipped += 1
+                        continue
+                    source_id = f"{event.task_id}:completed:{version}"
+                    if strategy_id is not None:
+                        ok = self.learning_service.record_strategy_outcome(
+                            actor, task_type=task_type, strategy_id=strategy_id,
+                            outcome=outcome, source_event_id=source_id,
+                        )
+                    else:
+                        ok = self.learning_service.record_task_outcome(
+                            actor, outcome, source_event_id=source_id,
+                        )
+                elif event.kind == "task.failed":
+                    outcome = "failure"
+                    version = event.payload.get("state_version")
+                    if type(version) is not int or version < 1:
+                        skipped += 1
+                        continue
+                    source_id = f"{event.task_id}:failed:{version}"
+                    if strategy_id is not None:
+                        ok = self.learning_service.record_strategy_outcome(
+                            actor, task_type=task_type, strategy_id=strategy_id,
+                            outcome=outcome, source_event_id=source_id,
+                        )
+                    else:
+                        ok = self.learning_service.record_task_outcome(
+                            actor, outcome, source_event_id=source_id,
+                        )
+                else:
+                    rating = event.payload.get("rating")
+                    corrected = event.payload.get("corrected")
+                    if type(rating) is not int or not 1 <= rating <= 5 or type(corrected) is not bool:
+                        skipped += 1
+                        continue
+                    outcome = "user_corrected" if corrected else (
+                        "success" if rating >= 4 else "partial" if rating == 3 else "failure"
+                    )
+                    ok = self.learning_service.record_user_feedback(
+                        actor, task_type=task_type, outcome=outcome, rating=rating,
+                        source_event_id=f"{event.task_id}:feedback:{event.sequence}",
+                    )
+                if ok is True:
+                    recorded += 1
+                else:
+                    skipped += 1
+            except Exception:
+                # Do not advance the durable cursor past an event that failed;
+                # retrying this page is idempotent.
+                raise
+        if events:
+            self.store.advance_learning_reconciliation_cursor(
+                actor, expected_event_id=cursor, next_event_id=last_event_id,
+            )
+        return {
+            "scanned": len(events), "recorded": recorded, "skipped": skipped,
+            "last_event_id": last_event_id,
+        }
+
     def active_lease(self, task_id: str):
         """Return a bounded active lease snapshot for the trusted credential issuer."""
         from core.workload_credential_issuer import ActiveTaskLease
@@ -360,8 +542,21 @@ class TaskRuntime:
         digest = hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()
         return f"{owner_hash}:{digest}"
 
-    def enqueue(self, *, actor_id: str, idempotency_key: str, name: str, steps: list[dict[str, Any]]) -> TaskRecord:
+    def enqueue(
+        self, *, actor_id: str, idempotency_key: str, name: str,
+        steps: list[dict[str, Any]], learning_task_type: str | None = None,
+        learning_strategy_id: str | None = None,
+    ) -> TaskRecord:
         actor = self._actor(actor_id)
+        if (learning_task_type is None) != (learning_strategy_id is None):
+            raise ValueError("learning_task_type_and_strategy_id_must_be_provided_together")
+        if learning_task_type is not None and (
+            not isinstance(learning_task_type, str)
+            or learning_task_type not in _LEARNING_TASK_TYPES
+            or not isinstance(learning_strategy_id, str)
+            or not _LEARNING_STRATEGY.fullmatch(learning_strategy_id)
+        ):
+            raise ValueError("learning_strategy_metadata_invalid")
         if not self._allowed(actor, "task:create", ""):
             raise PermissionError("task creation is not authorized.")
         run = self.store.create(
@@ -373,9 +568,18 @@ class TaskRuntime:
         )
         existing = self.store.list_task_events(run.run_id, limit=1)
         if not existing:
+            payload = {"name": run.workflow_name, "step_count": len(run.definition)}
+            if learning_task_type is not None:
+                payload.update({"learning_task_type": learning_task_type,
+                                "learning_strategy_id": learning_strategy_id})
             self.store.append_task_event(run.run_id, kind="task.created", actor_id=actor,
-                                         payload={"name": run.workflow_name, "step_count": len(run.definition)},
-                                         expected_version=run.version)
+                                         payload=payload, expected_version=run.version)
+        elif learning_task_type is not None:
+            prior = existing[0].payload
+            if (prior.get("learning_task_type"), prior.get("learning_strategy_id")) != (
+                learning_task_type, learning_strategy_id
+            ):
+                raise WorkflowConflict("idempotent_task_learning_metadata_conflict")
         return self._record(self.store.get(run.run_id))
 
     def list_tasks(
@@ -622,7 +826,11 @@ class TaskRuntime:
             delegation_fence=delegation_fence,
         )
         if learning_owner is not None:
-            self._record_experience(learning_owner, "success")
+            task_type, strategy_id = self._learning_context(run)
+            self._record_experience(
+                learning_owner, "success", task_type=task_type, strategy_id=strategy_id,
+                source_event_id=f"{task_id}:completed:{completed.version}",
+            )
         return self._record(completed)
 
     def fail(
@@ -662,7 +870,11 @@ class TaskRuntime:
             delegation_fence=delegation_fence,
         )
         if learning_owner is not None:
-            self._record_experience(learning_owner, "failure")
+            task_type, strategy_id = self._learning_context(run)
+            self._record_experience(
+                learning_owner, "failure", task_type=task_type, strategy_id=strategy_id,
+                source_event_id=f"{task_id}:failed:{failed.version}",
+            )
         return self._record(failed)
 
 

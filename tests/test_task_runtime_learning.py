@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 from automation.task_runtime import TaskRuntime
-from automation.workflow_store import WorkflowRunStore
+from automation.workflow_store import WorkflowConflict, WorkflowRunStore, WorkflowTransitionError
 from learning.service import OwnerLearningService
 
 
@@ -13,11 +13,12 @@ class TaskRuntimeLearningTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.store = WorkflowRunStore(str(self.root / "tasks.sqlite3"))
         self.learning = OwnerLearningService(self.root / "learning")
-        self.grants = {"task:create", "task:complete", "task:fail"}
+        self.grants = {"task:create", "task:complete", "task:fail", "task:feedback", "learning:reconcile"}
         self.runtime = TaskRuntime(
             self.store,
-            authorize=lambda actor, action, task: actor == "alice" and action in self.grants,
+            authorize=lambda actor, action, task: actor in {"alice", "bob"} and action in self.grants,
             learning_service=self.learning,
+            learning_reconciliation_authorize=lambda owner: owner == "alice",
         )
         self.steps = [{"name": "review", "action": "emit", "argument": "private payload",
                        "requires_approval": False}]
@@ -84,6 +85,114 @@ class TaskRuntimeLearningTests(unittest.TestCase):
         self.assertEqual(failed.state, "failed")
         self.assertEqual(self.learning.summary("alice")["total"], 0)
 
+    def test_completion_learning_replay_uses_durable_event_identity(self):
+        self.learning.set_consent(
+            "alice", local_learning=True, model_training=False, confirm=True,
+        )
+        task, claimed = self._enqueue_and_claim("learning-idempotent-event")
+        completed = self.runtime.complete(
+            actor_id="alice", task_id=task.task_id,
+            expected_version=claimed.version,
+            expected_lease_generation=claimed.lease_generation,
+            worker_id="worker-a", result={"ok": True}, learning_owner_id="alice",
+        )
+        event_id = f"{task.task_id}:completed:{completed.version}"
+        self.learning.record_task_outcome("alice", "success", source_event_id=event_id)
+        self.learning.record_task_outcome("alice", "success", source_event_id=event_id)
+        self.assertEqual(self.learning.summary("alice")["total"], 1)
+
+
+    def test_reconciler_requires_explicit_learning_reconcile_permission(self):
+        denied = TaskRuntime(
+            self.store,
+            authorize=lambda actor, action, task: True,
+            learning_service=self.learning,
+        )
+        with self.assertRaises(PermissionError):
+            denied.reconcile_learning_events(actor_id="alice")
+
+    def test_reconciler_uses_separate_host_maintenance_authority(self):
+        calls = []
+        runtime = TaskRuntime(
+            self.store,
+            authorize=lambda actor, action, task: True,
+            learning_service=self.learning,
+            learning_reconciliation_authorize=lambda owner: calls.append(owner) or owner == "alice",
+        )
+        result = runtime.reconcile_learning_events(actor_id="alice")
+        self.assertEqual(calls, ["alice"])
+        self.assertEqual(result["scanned"], 0)
+        with self.assertRaises(PermissionError):
+            runtime.reconcile_learning_events(actor_id="bob")
+
+    def test_reconciler_maintenance_authorizer_exception_fails_closed(self):
+        def broken(_owner):
+            raise OSError("maintenance identity unavailable")
+        runtime = TaskRuntime(
+            self.store, learning_service=self.learning,
+            learning_reconciliation_authorize=broken,
+        )
+        with self.assertRaises(PermissionError):
+            runtime.reconcile_learning_events(actor_id="alice")
+
+    def test_reconciler_recovers_missing_completion_and_is_idempotent(self):
+        self.learning.set_consent(
+            "alice", local_learning=True, model_training=False, confirm=True,
+        )
+        task, claimed = self._enqueue_and_claim("learning-reconcile")
+        completed = self.store.transition_with_event(
+            task.task_id, expected_version=claimed.version, to_state="succeeded",
+            result={"private": "must not be copied"}, event_kind="task.completed",
+            actor_id="worker-a", event_payload={"state_version": claimed.version + 1},
+            expected_lease_owner="worker-a",
+            expected_lease_generation=claimed.lease_generation,
+        )
+        first = self.runtime.reconcile_learning_events(actor_id="alice", limit=100)
+        second = self.runtime.reconcile_learning_events(actor_id="alice", limit=100)
+        self.assertGreaterEqual(first["recorded"], 1)
+        self.assertEqual(second["scanned"], 0)
+        self.assertEqual(second["recorded"], 0)
+        self.assertEqual(self.learning.summary("alice")["total"], 1)
+        ledger = next((self.root / "learning" / "owners").glob("*/experiences.json"))
+        self.assertNotIn("must not be copied", ledger.read_text(encoding="utf-8"))
+
+    def test_reconciler_cursor_is_owner_scoped_and_compare_and_swap(self):
+        self.assertEqual(self.store.get_learning_reconciliation_cursor("alice"), 0)
+        self.assertEqual(
+            self.store.advance_learning_reconciliation_cursor(
+                "alice", expected_event_id=0, next_event_id=12,
+            ), 12,
+        )
+        self.assertEqual(self.store.get_learning_reconciliation_cursor("alice"), 12)
+        self.assertEqual(self.store.get_learning_reconciliation_cursor("bob"), 0)
+        with self.assertRaises(WorkflowConflict):
+            self.store.advance_learning_reconciliation_cursor(
+                "alice", expected_event_id=0, next_event_id=20,
+            )
+
+    def test_reconciler_is_owner_scoped_and_validates_page_bounds(self):
+        self.learning.set_consent(
+            "alice", local_learning=True, model_training=False, confirm=True,
+        )
+        self.learning.set_consent(
+            "bob", local_learning=True, model_training=False, confirm=True,
+        )
+        task, claimed = self._enqueue_and_claim("learning-owner-reconcile")
+        self.store.transition_with_event(
+            task.task_id, expected_version=claimed.version, to_state="succeeded",
+            result={"ok": True}, event_kind="task.completed", actor_id="worker-a",
+            event_payload={"state_version": claimed.version + 1},
+            expected_lease_owner="worker-a",
+            expected_lease_generation=claimed.lease_generation,
+        )
+        # This private deployment's host maintenance authority is bound to
+        # the configured owner only; another owner cannot invoke reconciliation.
+        with self.assertRaises(PermissionError):
+            self.runtime.reconcile_learning_events(actor_id="bob")
+        self.assertEqual(self.learning.summary("bob")["total"], 0)
+        with self.assertRaises(ValueError):
+            self.runtime.reconcile_learning_events(actor_id="alice", limit=0)
+
     def test_learning_failure_does_not_reverse_committed_task_transition(self):
         class BrokenLearning:
             def record_task_outcome(self, owner_id, outcome):
@@ -105,6 +214,159 @@ class TaskRuntimeLearningTests(unittest.TestCase):
             result={"ok": True}, learning_owner_id="alice",
         )
         self.assertEqual(completed.state, "succeeded")
+
+
+    def test_strategy_metadata_is_attributed_after_completion(self):
+        self.learning.set_consent(
+            "alice", local_learning=True, model_training=False, confirm=True,
+        )
+        task = self.runtime.enqueue(
+            actor_id="alice", idempotency_key="strategy-success",
+            name="coding-workflow", steps=self.steps,
+            learning_task_type="coding", learning_strategy_id="plan_first",
+        )
+        claimed = self.store.claim_next(worker_id="worker-a", owner_id="alice")
+        completed = self.runtime.complete(
+            actor_id="alice", task_id=task.task_id,
+            expected_version=claimed.version,
+            expected_lease_generation=claimed.lease_generation,
+            worker_id="worker-a", result={"ok": True}, learning_owner_id="alice",
+        )
+        self.assertEqual(completed.state, "succeeded")
+        recommendation = self.learning.strategy_recommendation(
+            "alice", task_type="coding", min_samples=2,
+        )
+        self.assertIsNone(recommendation)
+        # A second completed run supplies the minimum independent evidence.
+        task2 = self.runtime.enqueue(
+            actor_id="alice", idempotency_key="strategy-success-2",
+            name="coding-workflow", steps=self.steps,
+            learning_task_type="coding", learning_strategy_id="plan_first",
+        )
+        claimed2 = self.store.claim_next(worker_id="worker-a", owner_id="alice")
+        self.runtime.complete(
+            actor_id="alice", task_id=task2.task_id,
+            expected_version=claimed2.version,
+            expected_lease_generation=claimed2.lease_generation,
+            worker_id="worker-a", result={"ok": True}, learning_owner_id="alice",
+        )
+        recommendation = self.learning.strategy_recommendation(
+            "alice", task_type="coding", min_samples=2,
+        )
+        self.assertEqual(recommendation["strategy_id"], "plan_first")
+        self.assertEqual(recommendation["outcomes"]["success"], 2)
+
+    def test_strategy_metadata_is_validated_and_idempotency_bound(self):
+        with self.assertRaises(ValueError):
+            self.runtime.enqueue(
+                actor_id="alice", idempotency_key="bad-strategy",
+                name="workflow", steps=self.steps,
+                learning_task_type="coding",
+            )
+        with self.assertRaises(ValueError):
+            self.runtime.enqueue(
+                actor_id="alice", idempotency_key="bad-strategy-type",
+                name="workflow", steps=self.steps,
+                learning_task_type=["coding"], learning_strategy_id="plan_first",
+            )
+        task = self.runtime.enqueue(
+            actor_id="alice", idempotency_key="strategy-conflict",
+            name="workflow", steps=self.steps,
+            learning_task_type="coding", learning_strategy_id="plan_first",
+        )
+        from automation.workflow_store import WorkflowConflict
+        with self.assertRaises(WorkflowConflict):
+            self.runtime.enqueue(
+                actor_id="alice", idempotency_key="strategy-conflict",
+                name="workflow", steps=self.steps,
+                learning_task_type="coding", learning_strategy_id="direct_edit",
+            )
+
+    def test_explicit_feedback_is_owner_bound_terminal_and_single_use(self):
+        self.learning.set_consent(
+            "alice", local_learning=True, model_training=False, confirm=True,
+        )
+        task = self.runtime.enqueue(
+            actor_id="alice", idempotency_key="feedback-task",
+            name="coding-workflow", steps=self.steps,
+            learning_task_type="coding", learning_strategy_id="plan_first",
+        )
+        claimed = self.store.claim_next(worker_id="worker-a", owner_id="alice")
+        completed = self.runtime.complete(
+            actor_id="alice", task_id=task.task_id,
+            expected_version=claimed.version,
+            expected_lease_generation=claimed.lease_generation,
+            worker_id="worker-a", result={"ok": True}, learning_owner_id="alice",
+        )
+        feedback = self.runtime.submit_feedback(
+            actor_id="alice", task_id=task.task_id, rating=2, corrected=True,
+        )
+        self.assertTrue(feedback["learning_recorded"])
+        self.assertEqual(feedback["strategy_id"], "plan_first")
+        summary = self.learning.summary("alice")
+        self.assertEqual(summary["by_outcome"]["user_corrected"], 1)
+        events = self.store.list_task_events(task.task_id)
+        feedback_events = [event for event in events if event.kind == "task.feedback"]
+        self.assertEqual(len(feedback_events), 1)
+        self.assertEqual(feedback_events[0].payload, {"rating": 2, "corrected": True})
+        from automation.workflow_store import WorkflowConflict
+        with self.assertRaises(WorkflowConflict):
+            self.runtime.submit_feedback(
+                actor_id="alice", task_id=task.task_id, rating=5,
+            )
+
+    def test_feedback_owner_binding_is_enforced_even_for_authorized_other_actor(self):
+        task, claimed = self._enqueue_and_claim("feedback-owner-binding")
+        self.runtime.complete(
+            actor_id="alice", task_id=task.task_id,
+            expected_version=claimed.version,
+            expected_lease_generation=claimed.lease_generation,
+            worker_id="worker-a", result={"ok": True}, learning_owner_id="alice",
+        )
+        permissive_runtime = TaskRuntime(
+            self.store,
+            authorize=lambda actor, action, resource: actor in {"alice", "bob"} and action == "task:feedback",
+            learning_service=self.learning,
+        )
+        with self.assertRaises(KeyError):
+            permissive_runtime.submit_feedback(
+                actor_id="bob", task_id=task.task_id, rating=5,
+            )
+
+    def test_feedback_requires_owner_and_terminal_task(self):
+        task, claimed = self._enqueue_and_claim("feedback-running")
+        with self.assertRaises(WorkflowTransitionError):
+            self.runtime.submit_feedback(
+                actor_id="alice", task_id=task.task_id, rating=5,
+            )
+        with self.assertRaises((KeyError, PermissionError)):
+            self.runtime.submit_feedback(
+                actor_id="bob", task_id=task.task_id, rating=5,
+            )
+
+    def test_strategy_outcomes_remain_owner_scoped(self):
+        self.learning.set_consent(
+            "alice", local_learning=True, model_training=False, confirm=True,
+        )
+        self.learning.set_consent(
+            "bob", local_learning=True, model_training=False, confirm=True,
+        )
+        task = self.runtime.enqueue(
+            actor_id="alice", idempotency_key="strategy-owner",
+            name="workflow", steps=self.steps,
+            learning_task_type="research", learning_strategy_id="cite_sources",
+        )
+        claimed = self.store.claim_next(worker_id="worker-a", owner_id="alice")
+        self.runtime.complete(
+            actor_id="alice", task_id=task.task_id,
+            expected_version=claimed.version,
+            expected_lease_generation=claimed.lease_generation,
+            worker_id="worker-a", result={"ok": True}, learning_owner_id="alice",
+        )
+        self.assertIsNone(self.learning.strategy_recommendation(
+            "bob", task_type="research", min_samples=2,
+        ))
+
 
 
 if __name__ == "__main__":

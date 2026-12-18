@@ -59,6 +59,22 @@ class HostedSpecialistRuntimeTests(unittest.TestCase):
             adapter.provider = StubProvider("provider-two")
             self.assertEqual(handler("second request"), "provider-two")
 
+    def test_hosted_task_runtime_accepts_only_separate_owner_maintenance_authority(self):
+        with tempfile.TemporaryDirectory() as directory:
+            runtime = build_hosted_specialist_runtime(
+                directory, SimpleNamespace(provider=StubProvider()),
+                learning_reconciliation_authorize=lambda owner: owner == "private-owner",
+            )
+            result = runtime.task_runtime.reconcile_learning_events(actor_id="private-owner")
+            self.assertEqual(result["scanned"], 0)
+            with self.assertRaises(PermissionError):
+                runtime.task_runtime.reconcile_learning_events(actor_id="other-owner")
+            with self.assertRaises(PermissionError):
+                runtime.task_runtime.enqueue(
+                    actor_id="private-owner", idempotency_key="still-denied",
+                    name="not-enabled", steps=[{"name":"x","action":"emit","argument":"x"}],
+                )
+
     def test_hosted_task_runtime_denies_execution_until_separate_service_is_configured(self):
         with tempfile.TemporaryDirectory() as directory:
             runtime = build_hosted_specialist_runtime(directory, SimpleNamespace(provider=StubProvider()))

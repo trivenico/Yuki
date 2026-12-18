@@ -317,6 +317,88 @@ class ConversationRuntimeTests(unittest.TestCase):
                     oauth_provider_catalog=lambda: [],
                 )
 
+    def test_startup_resources_must_be_uniquely_owned(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            class Service:
+                def start(self):
+                    pass
+                def close(self):
+                    pass
+            service = Service()
+            with self.assertRaisesRegex(ValueError, "must also be owned"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(),
+                    startup_resources=(service,), owned_resources=(),
+                )
+            with self.assertRaisesRegex(ValueError, "must not contain duplicates"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(),
+                    startup_resources=(service, service), owned_resources=(service,),
+                )
+
+    def test_asgi_lifespan_starts_opt_in_services_and_stops_them_on_shutdown(self):
+        class Service:
+            def __init__(self):
+                self.events = []
+            def start(self):
+                self.events.append("start")
+            def close(self):
+                self.events.append("close")
+
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            service = Service()
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                owned_resources=(service,), startup_resources=(service,),
+            )
+            events = [{"type": "lifespan.startup"}, {"type": "lifespan.shutdown"}]
+            sent = []
+            async def receive():
+                return events.pop(0)
+            async def send(message):
+                sent.append(message)
+            import asyncio
+            asyncio.run(runtime({"type": "lifespan"}, receive, send))
+            self.assertEqual(service.events, ["start", "close"])
+            self.assertEqual(sent, [
+                {"type": "lifespan.startup.complete"},
+                {"type": "lifespan.shutdown.complete"},
+            ])
+
+    def test_asgi_lifespan_reports_startup_failure_and_closes_resources(self):
+        class BrokenService:
+            def __init__(self):
+                self.closed = False
+            def start(self):
+                raise OSError("secret details must not escape")
+            def close(self):
+                self.closed = True
+
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            service = BrokenService()
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                owned_resources=(service,), startup_resources=(service,),
+            )
+            events = [{"type": "lifespan.startup"}]
+            sent = []
+            async def receive():
+                return events.pop(0)
+            async def send(message):
+                sent.append(message)
+            import asyncio
+            asyncio.run(runtime({"type": "lifespan"}, receive, send))
+            self.assertTrue(service.closed)
+            self.assertEqual(sent[0]["type"], "lifespan.startup.failed")
+            self.assertNotIn("secret details", sent[0]["message"])
+
     def test_asgi_lifespan_closes_storage_on_shutdown(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

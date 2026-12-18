@@ -990,3 +990,16 @@ Remaining limitations: issuer identity authentication, signing-key custody/rotat
 ### Guarded evolution lifecycle recovery — PR #1381 — 2026-12-15
 
 Restored automation/evolution_manager.py, tests/test_evolution_manager.py and docs/AUTONOMOUS_EVOLUTION_ARCHITECTURE.md from the historical draft after reviewing the implementation. This is an immutable-value state machine requiring test and evaluation digests, a human approver, distinct staged and rollback references, and explicit activation/rollback operator identities. It cannot execute generated code, install skills, modify model weights, run training, merge code or deploy. It is a governance primitive only; durable candidate storage, isolated validation/training jobs, evaluation orchestration, model/skill/code artifact registries and dashboard integration remain separate work.
+
+
+## Consent-gated preference learning recovery — 2026-12-16
+
+- Selectively ported the bounded pairwise preference ledger and owner learning integration from stale draft PR #1589 onto the current integration base as clean-base PR #1595.
+- Preference records accept only task-family, strategy identifiers, a fixed comparison criterion, consent metadata, and a timestamp. They do not accept prompts, responses, files, conversation text, or credentials.
+- Local-learning consent and model-training eligibility remain separate. Training eligibility is metadata only; no model training or weight update occurs.
+- Revoking either previously granted learning consent erases the owner's experience and preference ledgers after consent state is revoked. Aggregate summaries are hidden when local-learning consent is absent.
+- Added authenticated `GET/POST /v1/learning/preferences` endpoints. Owner identity comes from the authenticated session, exact request schemas and explicit confirmation are required, and raw preference records are never returned.
+- Wired the same service into local worker TaskRuntime and exposed it through YukiApplicationRuntime. Added canonical CLI commands: `learning status`, `learning insights`, `learning enable`, `learning training-enable`, `learning training-disable`, `learning disable`, and `learning delete`.
+- Added regression tests for owner isolation, consent gating/revocation, API authentication/confirmation, local runtime composition, and CLI behavior.
+- `delete_owner` is a learning-store primitive only. It is not account-wide deletion and does not yet coordinate memory, conversations, credentials, keys, backups, exports, or remote OAuth grant revocation.
+- PR #1595 is draft; exact-head CI and independent review are required. No local test execution has been performed in this environment.

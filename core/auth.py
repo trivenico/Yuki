@@ -66,7 +66,7 @@ class BuiltInAuthService:
 
     def __init__(self, database_path, *, password_iterations=_DEFAULT_ITERATIONS,
                  session_ttl_seconds=12 * 60 * 60, max_failed_logins=5,
-                 lockout_seconds=300):
+                 lockout_seconds=300, single_owner_mode=False):
         if not isinstance(database_path, str) or not database_path.strip():
             raise ValueError("database_path must be a non-empty path.")
         if isinstance(password_iterations, bool) or not isinstance(password_iterations, int) or not _MIN_ITERATIONS <= password_iterations <= 2_000_000:
@@ -77,6 +77,9 @@ class BuiltInAuthService:
             raise ValueError("max_failed_logins must be between 3 and 20.")
         if isinstance(lockout_seconds, bool) or not isinstance(lockout_seconds, int) or not 30 <= lockout_seconds <= 86400:
             raise ValueError("lockout_seconds must be between 30 seconds and 24 hours.")
+        if type(single_owner_mode) is not bool:
+            raise ValueError("single_owner_mode must be a boolean.")
+        self.single_owner_mode = single_owner_mode
         self.database_path = prepare_private_sqlite_path(database_path)
         self.password_iterations = password_iterations
         self.session_ttl_seconds = session_ttl_seconds
@@ -169,6 +172,11 @@ class BuiltInAuthService:
         digest = self._password_digest(password, salt)
         user_id, now = secrets.token_urlsafe(18), _timestamp(_utcnow())
         with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if self.single_owner_mode:
+                raise PermissionError(
+                    "Single-owner mode permits initial administrator bootstrap only; account signup is disabled."
+                )
             db.execute(
                 "INSERT INTO auth_users(user_id,username,password_salt,password_hash,password_iterations,role,created_at) VALUES(?,?,?,?,?,?,?)",
                 (user_id, username, salt, digest, self.password_iterations, "user", now),
@@ -192,6 +200,14 @@ class BuiltInAuthService:
             )
         return AuthenticatedUser(user_id, username, "admin", _ROLE_PERMISSIONS["admin"], 1)
 
+
+    def assert_single_owner(self):
+        """Fail closed if a private single-owner workspace contains multiple accounts."""
+        with self._connect() as db:
+            count = db.execute("SELECT COUNT(*) AS n FROM auth_users").fetchone()["n"]
+        if count > 1:
+            raise RuntimeError("single_owner_workspace_contains_multiple_accounts")
+        return count
 
     def consume_login_rate_limit(self, username, client_ip, *, limit=10, window_seconds=60):
         """Atomically enforce username and peer-IP budgets across app processes."""
@@ -354,6 +370,32 @@ class BuiltInAuthService:
             return [self._user(row) for row in db.execute(
                 "SELECT user_id,username,role,authorization_version FROM auth_users ORDER BY username COLLATE NOCASE"
             ).fetchall()]
+
+    def list_active_user_ids(self, *, after_user_id: str | None = None, limit: int = 100):
+        """Return a bounded page of enabled owner IDs for trusted host maintenance.
+
+        This deliberately returns identifiers only (no usernames or roles).
+        Callers must still apply their own per-owner authorization before work.
+        """
+        if type(limit) is not int or not 1 <= limit <= 1000:
+            raise ValueError("limit_must_be_between_1_and_1000")
+        if after_user_id is not None and (
+            not isinstance(after_user_id, str) or not after_user_id
+            or len(after_user_id) > 256 or "\x00" in after_user_id
+        ):
+            raise ValueError("after_user_id_invalid")
+        with self._connect() as db:
+            if after_user_id is None:
+                rows = db.execute(
+                    "SELECT user_id FROM auth_users WHERE disabled=0 ORDER BY user_id LIMIT ?",
+                    (limit,),
+                ).fetchall()
+            else:
+                rows = db.execute(
+                    "SELECT user_id FROM auth_users WHERE disabled=0 AND user_id>? ORDER BY user_id LIMIT ?",
+                    (after_user_id, limit),
+                ).fetchall()
+        return tuple(row["user_id"] for row in rows)
 
 
 class _Connection:

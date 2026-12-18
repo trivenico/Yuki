@@ -26,6 +26,49 @@ class BuiltInAuthServiceTests(unittest.TestCase):
             lockout_seconds=30,
         )
 
+    def test_active_owner_enumeration_is_bounded_and_excludes_disabled_accounts(self):
+        admin = self.auth.bootstrap_admin("root.user", "Correct horse battery staple 9!")
+        alice = self.auth.create_account("alice.user", "A sufficiently long password 3!")
+        bob = self.auth.create_account("bob.user", "A sufficiently long password 4!")
+        self.assertTrue(self.auth.disable_user(bob.user_id))
+        self.assertEqual(
+            self.auth.list_active_user_ids(limit=1),
+            tuple(sorted((admin.user_id, alice.user_id))[:1]),
+        )
+        first = self.auth.list_active_user_ids(limit=1)
+        second = self.auth.list_active_user_ids(after_user_id=first[-1], limit=10)
+        self.assertEqual(set(first + second), {admin.user_id, alice.user_id})
+        self.assertNotIn(bob.user_id, first + second)
+        with self.assertRaises(ValueError):
+            self.auth.list_active_user_ids(limit=0)
+        with self.assertRaises(ValueError):
+            self.auth.list_active_user_ids(after_user_id="bad\x00cursor")
+
+    def test_single_owner_mode_blocks_every_additional_account_atomically(self):
+        single = BuiltInAuthService(
+            str(Path(self.tmp.name) / "single-owner.sqlite3"),
+            password_iterations=100_000, single_owner_mode=True,
+        )
+        with self.assertRaisesRegex(PermissionError, "administrator bootstrap only"):
+            single.create_account("premature.user", "A private secure password 8!")
+        owner = single.bootstrap_admin("private.owner", "A private secure password 9!")
+        self.assertEqual(single.assert_single_owner(), 1)
+        with self.assertRaisesRegex(PermissionError, "Single-owner mode"):
+            single.create_account("second.user", "Another secure password 9!")
+        self.assertEqual(single.list_active_user_ids(), (owner.user_id,))
+        self.assertEqual(single.assert_single_owner(), 1)
+
+    def test_single_owner_mode_rejects_legacy_multi_account_workspace(self):
+        path = str(Path(self.tmp.name) / "legacy.sqlite3")
+        legacy = BuiltInAuthService(path, password_iterations=100_000)
+        legacy.bootstrap_admin("private.owner", "A private secure password 9!")
+        legacy.create_account("legacy.user", "Another secure password 9!")
+        private = BuiltInAuthService(path, password_iterations=100_000, single_owner_mode=True)
+        with self.assertRaisesRegex(RuntimeError, "single_owner_workspace_contains_multiple_accounts"):
+            private.assert_single_owner()
+        with self.assertRaisesRegex(PermissionError, "Single-owner mode"):
+            private.create_account("third.user", "Third secure password 9!")
+
     def test_first_admin_bootstrap_is_one_time_and_signup_is_least_privilege(self):
         admin = self.auth.bootstrap_admin("root.user", "Correct horse battery staple 9!")
         self.assertIn("users:manage", admin.permissions)

@@ -125,6 +125,45 @@ class LearningConsentAPITests(unittest.TestCase):
             self.assertEqual(status, 400)
         self.assertEqual(self.learning.summary(owner_id)["total"], 0)
 
+    def test_preference_recommendation_api_is_consent_gated_and_advisory(self):
+        owner_id = self.auth.resolve_session(self.alice.token).user_id
+        status, body = self.request(
+            "GET", "/v1/learning/recommendations/writing", self.alice.token,
+        )
+        self.assertEqual((status, body), (200, {"recommendation": None}))
+
+        self.learning.set_consent(
+            owner_id, local_learning=True, model_training=False, confirm=True,
+        )
+        for _ in range(5):
+            self.assertTrue(self.learning.record_preference(
+                owner_id,
+                task_type="writing",
+                preferred_strategy="concise",
+                rejected_strategy="verbose",
+                criterion="clarity",
+            ))
+
+        status, body = self.request(
+            "GET", "/v1/learning/recommendations/writing", self.alice.token,
+        )
+        self.assertEqual(status, 200)
+        recommendation = body["recommendation"]
+        self.assertEqual(recommendation["strategy_id"], "concise")
+        self.assertTrue(recommendation["recommendation_only"])
+        self.assertFalse(recommendation["auto_applied"])
+        self.assertFalse(recommendation["model_weights_changed"])
+
+        status, body = self.request(
+            "GET", "/v1/learning/recommendations/not-a-task!", self.alice.token,
+        )
+        self.assertEqual((status, body), (400, {"error": "invalid_task_type"}))
+
+        status, body = self.request(
+            "GET", "/v1/learning/recommendations/writing", self.bob.token,
+        )
+        self.assertEqual((status, body), (200, {"recommendation": None}))
+
     def test_summary_and_delete_are_owner_scoped_and_explicit(self):
         owner_id = self.auth.resolve_session(self.alice.token).user_id
         self.learning.set_consent(
