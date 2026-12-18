@@ -511,5 +511,44 @@ class ConversationServiceTests(unittest.TestCase):
                 lease_renew_interval_seconds=30,
             )
 
+
+    def test_completed_answer_persists_and_returns_structured_citations(self):
+        from core.agent_execution_loop import AgentExecutionResult
+
+        citation = {
+            "reference": "[K1]",
+            "citation_id": "d" * 64,
+            "source_id": "source-1",
+            "source": "docs/architecture.md",
+            "generation_id": "generation-1",
+            "content_sha256": "e" * 64,
+            "chunk_id": "chunk-1",
+            "chunk_sha256": "f" * 64,
+            "chunk_ordinal": 0,
+            "byte_start": 0,
+            "byte_end": 12,
+            "parser_id": "markdown",
+            "parser_version": "1",
+            "chunker_id": "paragraph",
+            "chunker_version": "1",
+        }
+        self.loop.run = lambda *args, **kwargs: AgentExecutionResult(
+            "completed", "Architecture is documented in [K1].", 2, 1, 0.1, (citation,)
+        )
+        result = self.service.reply(
+            owner_id="owner-a",
+            conversation_id=self.conversation["conversation_id"],
+            user_text="Find architecture docs",
+            request_id="citation-roundtrip",
+            expected_version=0,
+            tools=[],
+        )
+        self.assertEqual(result["citations"], [citation])
+        history = self.service.history(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"]
+        )
+        self.assertEqual(history[-1]["citations"], [citation])
+
+
 if __name__ == "__main__":
     unittest.main()
