@@ -159,6 +159,7 @@ class AccountErasureCoordinator:
         verified = (
             outcome.get("disabled") is True
             and outcome.get("verified") is True
+            and type(outcome.get("remaining_unrevoked_sessions")) is int
             and outcome.get("remaining_unrevoked_sessions") == 0
             and isinstance(evidence_ref, str)
             and evidence_ref.startswith(_SESSION_EVIDENCE_PREFIX)
