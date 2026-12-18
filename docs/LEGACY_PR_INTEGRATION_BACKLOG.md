@@ -2211,3 +2211,20 @@ Latest queried branch-head status (not a merge approval):
 | #1585 | `fec64432`, open draft, mergeable metadata true | Five focused checks succeeded; learning, inference encryption and quality gate queued | Specialist handoff recipient completion/reconciliation is not implemented |
 
 GitHub's mergeable field is advisory and does not establish semantic compatibility, branch ancestry correctness, successful full-suite CI, or production readiness. "Not re-polled" is intentionally not represented as a pass. Exact-head CI should be polled again after queued jobs finish, and cancelled/interrupted full suites require clean reruns before acceptance.
+
+
+### 2026-12-18 — recipient inbox lease renewal and current validation boundary
+
+PR #1585 advanced the recipient-side inbox lifecycle with a renewable pre-start claim lease. The store renewal is transactional and fenced by owner hash, inbox ID, recipient device, claimant, opaque claim token and an unexpired lease. Within the same transaction it checks the source task is still non-terminal and the persisted handoff expiry is valid; renewal is capped at that source expiry. The TaskRuntime wrapper rechecks the owner authorization grant, device-placement verifier, recipient worker-identity verifier and exact active specialist activation pin before it delegates to the store.
+
+Commits on #1585:
+- `0d31577eb35811cea34667984223d614ceeb00d2` — durable recipient inbox claim renewal.
+- `1fd6968eae999669b841a221728ec949f6845fed` — owner/placement/worker/activation authorization wrapper.
+- `80df3ad7f098c8007bd37936b02c307e0cdb395f` — renewal and stale-token regression coverage.
+- `5cfdef3aea093458a88dae5495bce3e44fc8c29b` — NUL validation correction.
+- `7668d109f84f3a58e935a4ad10825439b2f4f8ab` — cap renewed lease at source handoff expiry.
+- `21e395f203e1649ebd0ff7599258a8341fc6c653` — regression asserts renewal cannot outlive handoff expiry.
+
+This remains a **pre-start lease renewal only**. It does not mint an execution credential, authorize handler execution, acknowledge completion/failure, or reconcile an uncertain external side effect. The recipient start acknowledgement still clears the pre-start claim token and transitions the inbox row to `started`; the next protocol increment must create a separate durable execution identity with explicit expiry, replay fencing and authenticated completion/reconciliation semantics. Do not reuse the pre-start claim token for execution receipts and do not promise exactly-once external effects.
+
+Exact-head CI for #1585 commit `21e395f203e1649ebd0ff7599258a8341fc6c653` has been triggered; no result is claimed yet. The durable workflow-store check from the preceding #1308 run succeeded, while its quality-gate matrix was still in progress at the last poll. Keep both PRs open and draft until exact-head validation completes.
