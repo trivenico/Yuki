@@ -15,8 +15,6 @@ on:
       - "core/account_erasure_supervisor.py"
       - "tests/test_account_erasure_supervisor.py"
       - "tests/test_account_erasure_worker.py"
-      - "core/account_erasure_supervisor.py"
-      - "tests/test_account_erasure_supervisor.py"
       - "core/device_pairing.py"
       - "core/erasure_artifact_registry.py"
       - "core/auth.py"
@@ -58,6 +56,8 @@ on:
       - ".github/workflows/account-erasure-ledger.yml"
   pull_request:
     paths:
+      - "core/account_erasure_supervisor.py"
+      - "tests/test_account_erasure_supervisor.py"
       - "core/account_backup_service.py"
       - "requirements-memory-security.txt"
       - "api/account_erasure.py"
