@@ -861,10 +861,8 @@ class TaskRuntime:
         if type(dispatch_id) is not int or dispatch_id < 1:
             raise ValueError("dispatch_id must be a positive integer.")
         owner_hash = self.store.owner_digest(actor)
-        reservation = next(
-            (item for item in self.store.list_reserved_handoff_dispatches(owner_hash=owner_hash, limit=100)
-             if item["dispatch_id"] == dispatch_id),
-            None,
+        reservation = self.store.get_handoff_dispatch(
+            owner_hash=owner_hash, dispatch_id=dispatch_id,
         )
         if reservation is None:
             raise KeyError("handoff reservation not found.")
