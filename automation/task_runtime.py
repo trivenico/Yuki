@@ -20,7 +20,7 @@ from core.delegation_authority import DelegationAuthority
 from core.authorization import AuthorizationRequest, Principal
 from core.authorization_gateway import AuthorizationGateway
 
-_EVENT_KINDS = frozenset({"task.created", "task.approved", "task.progress", "task.handoff", "task.artifact", "task.completed", "task.failed", "task.cancelled", "task.interrupted"})
+_EVENT_KINDS = frozenset({"task.created", "task.approved", "task.progress", "task.handoff", "task.handoff.accepted", "task.artifact", "task.completed", "task.failed", "task.cancelled", "task.interrupted"})
 _CODE = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
 
 
@@ -573,6 +573,56 @@ class TaskRuntime:
             delegation_fence=delegation_fence,
         )
         return self._record(self.store.get_for_owner(task_id, owner_id=actor))
+
+    def accept_handoff(
+        self, *, actor_id: str, task_id: str, handoff_sequence: int,
+        expected_version: int, expected_lease_generation: str,
+        worker_id: str, activation_registry: Any,
+        workload_credential: str | None = None,
+    ) -> tuple[TaskRecord, Any]:
+        """Accept a handoff once, only for its currently approved active specialist."""
+        from automation.agent_activation import AgentActivationRegistry
+        actor = self._actor(actor_id)
+        if not self._allowed(actor, "task:handoff:accept", task_id):
+            raise PermissionError("task handoff acceptance is not authorized.")
+        if not isinstance(activation_registry, AgentActivationRegistry):
+            raise TypeError("activation_registry must be an AgentActivationRegistry.")
+        if type(handoff_sequence) is not int or handoff_sequence < 1:
+            raise ValueError("handoff_sequence must be a positive integer.")
+        run = self.store.get_for_owner(task_id, owner_id=actor)
+        if run is None:
+            raise KeyError("task not found.")
+        if run.state != "running":
+            raise WorkflowTransitionError("handoff can only be accepted for a running task.")
+        if not expected_lease_generation or run.lease_generation != expected_lease_generation:
+            raise WorkflowConflict("worker lease generation changed; reload the claimed lease.")
+        events = self.store.list_task_events(task_id, after_sequence=handoff_sequence - 1, limit=1)
+        if not events or events[0].sequence != handoff_sequence or events[0].kind != "task.handoff":
+            raise KeyError("handoff event not found.")
+        payload = events[0].payload
+        if payload.get("schema_version") != 1:
+            raise WorkflowTransitionError("handoff schema version is unsupported.")
+        expiry = datetime.fromisoformat(payload["expires_at"])
+        if expiry <= datetime.now(timezone.utc):
+            raise WorkflowTransitionError("handoff has expired.")
+        target = payload.get("target_worker")
+        if not isinstance(target, str) or not target:
+            raise WorkflowTransitionError("handoff target is invalid.")
+        binding = activation_registry.resolve(agent_id=target)
+        if binding is None:
+            raise WorkflowTransitionError("handoff target is not currently approved and active.")
+        _, delegation_fence = self._verify_worker_credential(
+            run, worker_id, workload_credential, "task:handoff:accept"
+        )
+        self.store.append_task_event(
+            task_id, kind="task.handoff.accepted", actor_id=actor,
+            payload={"handoff_sequence": handoff_sequence, "target_worker": target},
+            expected_version=expected_version, expected_lease_owner=worker_id,
+            expected_lease_generation=expected_lease_generation,
+            delegation_fence=delegation_fence,
+            unique_handoff_sequence=handoff_sequence,
+        )
+        return self._record(self.store.get_for_owner(task_id, owner_id=actor)), binding
 
     def record_progress(self, *, actor_id: str, task_id: str, expected_version: int, expected_lease_generation: str | None = None,
                         worker_id: str, message: str, percent: int | None = None,
