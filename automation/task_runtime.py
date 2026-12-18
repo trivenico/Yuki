@@ -49,11 +49,11 @@ class TaskHandoff:
     def to_payload(self) -> dict[str, Any]:
         if type(self.schema_version) is not int or self.schema_version != 1:
             raise ValueError("unsupported task handoff schema version.")
-        if not isinstance(self.target_worker, str) or not self.target_worker.strip() or len(self.target_worker) > 100 or "\\x00" in self.target_worker:
+        if not isinstance(self.target_worker, str) or not self.target_worker.strip() or len(self.target_worker) > 100 or "\x00" in self.target_worker:
             raise ValueError("target_worker must be bounded non-empty text.")
-        if not isinstance(self.objective, str) or not self.objective.strip() or len(self.objective) > 2000 or "\\x00" in self.objective:
+        if not isinstance(self.objective, str) or not self.objective.strip() or len(self.objective) > 2000 or "\x00" in self.objective:
             raise ValueError("objective must be bounded non-empty text.")
-        if self.data_scope not in {"local_only", "cloud_only", "this_device_only", "any_approved"}:
+        if not isinstance(self.data_scope, str) or self.data_scope not in {"local_only", "cloud_only", "this_device_only", "any_approved"}:
             raise ValueError("data_scope is invalid.")
         for values, name, maximum, item_maximum in (
             (self.context_refs, "context_refs", 20, 300),
@@ -61,7 +61,7 @@ class TaskHandoff:
         ):
             if not isinstance(values, tuple) or len(values) > maximum:
                 raise ValueError(f"{name} must be a bounded tuple.")
-            if any(not isinstance(value, str) or not value.strip() or len(value) > item_maximum or "\\x00" in value for value in values):
+            if any(not isinstance(value, str) or not value.strip() or len(value) > item_maximum or "\x00" in value for value in values):
                 raise ValueError(f"{name} contains an invalid item.")
             if len(set(values)) != len(values):
                 raise ValueError(f"{name} must not contain duplicates.")
