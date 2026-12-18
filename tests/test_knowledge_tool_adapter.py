@@ -368,5 +368,43 @@ class KnowledgeSearchToolHandlerTests(unittest.TestCase):
         )
         self.assertEqual(self.repository.calls, [])
 
+    def test_policy_revision_change_during_search_discards_results(self):
+        from core.authorization import AuthorizationDecision, Principal
+        from core.authorization_gateway import AuthorizationGateway
+        from core.production_security import ProductionSecurityContext
+
+        class _AllowPolicy:
+            def authorize(self, request):
+                return AuthorizationDecision(True, "decision-1", "policy-v1", "allowed")
+
+        security = object.__new__(ProductionSecurityContext)
+        object.__setattr__(security, "authorization_gateway", AuthorizationGateway(
+            _AllowPolicy(), audit=lambda request, decision: None
+        ))
+        object.__setattr__(security, "principal_for_actor", lambda actor: Principal(actor, "human"))
+        object.__setattr__(security, "principal_for_worker", lambda worker: Principal(
+            worker, "workload", tenant_id="owner-1", agent_id="worker-1"
+        ))
+        object.__setattr__(security, "policy_revision", "policy-v1")
+
+        handler = KnowledgeSearchToolHandler(
+            self.auth,
+            workspace_resolver=lambda principal: "workspace-1",
+            repository_for_workspace=lambda workspace: self.repository,
+            production_security=security,
+        )
+
+        def change_policy_during_search(**kwargs):
+            self.repository.calls.append(kwargs)
+            object.__setattr__(security, "policy_revision", "policy-v2")
+            return [{"text": "must not be returned"}]
+
+        self.repository.search_published = change_policy_during_search
+        self.assertEqual(
+            handler.invoke_with_context('{"query":"deployment"}', self.context),
+            "Protected Knowledge access denied.",
+        )
+        self.assertEqual(len(self.repository.calls), 1)
+
 if __name__ == "__main__":
     unittest.main()
