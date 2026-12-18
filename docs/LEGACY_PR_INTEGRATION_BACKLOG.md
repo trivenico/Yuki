@@ -1862,3 +1862,12 @@ Metadata refresh of selected foundational PRs (not a code-level audit of every f
 - This is request-summary validation only. It does not prove account-wide deletion, remote provider revocation, process-fence recovery, or signed completion evidence.
 - Historical PR metadata refresh: #1376 Knowledge Core, #1498 shared application runtime, #1537 device worker deployment, #1577 canonical launcher/compute reference, #1580 desktop shared worker, #1588 stale Knowledge workspace branch, #1592 trusted built-in skills, #1593 intelligence assessment, and #1594 classified cloud routing remain open drafts. Mergeability metadata does not establish CI or integration acceptance. Prefer current clean-base recovery PRs and do not merge stale stacked branches wholesale.
 - Exact-head CI observed at this refresh: #1590 had five focused workflows successful while quality/encryption were queued; #1595 all eight workflows queued; #1598 one dependency audit success with the remaining seven pending/queued; #1599 five focused workflows successful with quality/encryption queued; #1600 six focused workflows successful but its full quality gate was cancelled. These results predate the latest #1598 commits and must not be attributed to them. No local tests or production readiness are claimed.
+
+
+## 2026-12-18 — preference event replay protection
+
+- PR #1595 adds optional source-event identity to pairwise preference records. Identical replays are idempotent; conflicting reuse is rejected; schema v1 records are migrated in memory and persisted as schema v2 on the next write.
+- Implementation commits: 1e7260afbaf8801f67934a7d1dedfcba1808f998 (store/schema), f31a7e154415cebf67cf7c1001b3a9ca9003b374 (owner service propagation), 2179d401d181871fdc048ea1f6374eeea63aba87 and 21a70693c369bd2268af097f01dab48ca998cf14 (regressions), facd8066ffdb4dacaf37ac9e6c9097924cb0faf1 (lifecycle documentation).
+- Protection is opt-in at the caller boundary: callers omitting source_event_id still append comparisons. Hosted task/feedback composition must pass a stable event identity before claiming end-to-end retry safety.
+- PR #1598 additionally rejects non-string/unhashable request statuses before any erasure dispatch; latest commits 4790da11ba06d729bf83792534e44144a7fc1f43 and baa4353857531b5f006a5c8631218f61ff5527dc.
+- Verification: these commits have been pushed but no local tests were run. Exact-head CI is required; previously observed queued runs are not evidence for these new heads.
