@@ -271,3 +271,73 @@ class KnowledgeSearchToolHandlerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_production_adapter_requires_central_human_authorization(self):
+        from core.authorization import AuthorizationDecision, Principal
+        from core.authorization_gateway import AuthorizationGateway
+        from core.production_security import ProductionSecurityContext
+
+        class _Policy:
+            def __init__(self):
+                self.requests = []
+
+            def authorize(self, request):
+                self.requests.append(request)
+                return AuthorizationDecision(True, "decision-1", "policy-v1", "allowed")
+
+        policy = _Policy()
+        gateway = AuthorizationGateway(policy, audit=lambda request, decision: None)
+        # Construct the frozen context without its durable-audit bootstrap: this
+        # unit test isolates the adapter's identity/action/revision contract.
+        security = object.__new__(ProductionSecurityContext)
+        object.__setattr__(security, "authorization_gateway", gateway)
+        object.__setattr__(security, "principal_for_actor", lambda actor: Principal(actor, "human"))
+        object.__setattr__(security, "principal_for_worker", lambda worker: Principal(
+            worker, "workload", tenant_id="owner-1", agent_id="worker-1"
+        ))
+        object.__setattr__(security, "policy_revision", "policy-v1")
+
+        handler = KnowledgeSearchToolHandler(
+            self.auth,
+            workspace_resolver=lambda principal: "workspace-1",
+            repository_for_workspace=lambda workspace: self.repository,
+            production_security=security,
+        )
+        output = handler.invoke_with_context('{"query":"deployment"}', self.context)
+        self.assertEqual(json.loads(output)["results"], [])
+        self.assertEqual(len(policy.requests), 1)
+        request = policy.requests[0]
+        self.assertEqual(request.principal, Principal("owner-1", "human"))
+        self.assertEqual(request.action, "knowledge:search")
+        self.assertTrue(request.resource.startswith("knowledge-workspace:sha256:"))
+        self.assertEqual(request.expected_policy_revision, "policy-v1")
+
+    def test_production_adapter_denies_workload_principal_before_repository_access(self):
+        from core.authorization import Principal
+        from core.authorization_gateway import AuthorizationGateway
+        from core.production_security import ProductionSecurityContext
+
+        security = object.__new__(ProductionSecurityContext)
+        object.__setattr__(security, "authorization_gateway", AuthorizationGateway(
+            type("Policy", (), {"authorize": lambda self, request: None})(),
+            audit=lambda request, decision: None,
+        ))
+        object.__setattr__(security, "principal_for_actor", lambda actor: Principal(
+            actor, "workload", tenant_id="owner-1", agent_id="worker-1"
+        ))
+        object.__setattr__(security, "principal_for_worker", lambda worker: Principal(
+            worker, "workload", tenant_id="owner-1", agent_id="worker-1"
+        ))
+        object.__setattr__(security, "policy_revision", "policy-v1")
+        handler = KnowledgeSearchToolHandler(
+            self.auth,
+            workspace_resolver=lambda principal: "workspace-1",
+            repository_for_workspace=lambda workspace: self.repository,
+            production_security=security,
+        )
+        self.assertEqual(
+            handler.invoke_with_context('{"query":"deployment"}', self.context),
+            "Protected Knowledge access denied.",
+        )
+        self.assertEqual(self.repository.calls, [])
+
