@@ -45,6 +45,7 @@ class AgentExecutionLoop:
         stream_model: Callable[..., Iterable[Mapping[str, Any]]] | None = None,
         max_model_turns: int = 8,
         max_tool_calls: int = 20,
+        max_identical_tool_call_repeats: int = 2,
         max_duration_seconds: float = 120,
         max_transcript_chars: int = 80_000,
         cancellation_requested: Callable[[], bool] | None = None,
@@ -62,6 +63,8 @@ class AgentExecutionLoop:
         ):
             if type(value) is not int or not 1 <= value <= maximum:
                 raise ValueError(f"{name} must be an integer between 1 and {maximum}.")
+        if type(max_identical_tool_call_repeats) is not int or not 1 <= max_identical_tool_call_repeats <= 10:
+            raise ValueError("max_identical_tool_call_repeats must be an integer between 1 and 10.")
         if (isinstance(max_duration_seconds, bool)
                 or not isinstance(max_duration_seconds, (int, float))
                 or not 0.1 <= max_duration_seconds <= 3600):
@@ -79,6 +82,7 @@ class AgentExecutionLoop:
         self.tool_protocol = tool_protocol
         self.max_model_turns = max_model_turns
         self.max_tool_calls = max_tool_calls
+        self.max_identical_tool_call_repeats = max_identical_tool_call_repeats
         self.max_duration_seconds = float(max_duration_seconds)
         self.max_transcript_chars = max_transcript_chars
         self.cancellation_requested = cancellation_requested or (lambda: False)
@@ -152,6 +156,8 @@ class AgentExecutionLoop:
         ]
         turns = 0
         calls_total = 0
+        tool_call_history: list[str] = []
+        tool_call_counts: dict[str, int] = {}
         self._event("agent.started", user_chars=len(user_text), tool_count=len(tools))
 
         while turns < self.max_model_turns:
@@ -256,6 +262,35 @@ class AgentExecutionLoop:
                             model_turns=turns, tool_calls=calls_total)
                 return AgentExecutionResult("limit_reached", "", turns, calls_total,
                                             max(0.0, self.clock() - started))
+            signatures = [
+                json.dumps(
+                    {"name": call.name, "arguments": dict(call.arguments)},
+                    ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+                )
+                for call in parsed
+            ]
+            next_history = [*tool_call_history, *signatures]
+            repeated_signature = next(
+                (signature for signature in signatures
+                 if tool_call_counts.get(signature, 0) >= self.max_identical_tool_call_repeats),
+                None,
+            )
+            oscillating = (
+                len(next_history) >= 4
+                and next_history[-4] == next_history[-2]
+                and next_history[-3] == next_history[-1]
+                and next_history[-4] != next_history[-3]
+            )
+            if repeated_signature is not None or oscillating:
+                self._event(
+                    "agent.stopped", reason="loop_detected",
+                    loop_kind="repeated_tool_call" if repeated_signature is not None else "tool_call_oscillation",
+                    model_turns=turns, tool_calls=calls_total,
+                )
+                return AgentExecutionResult(
+                    "loop_detected", "", turns, calls_total,
+                    max(0.0, self.clock() - started),
+                )
             reason = self._stop_reason(started, cancel_check)
             if reason:
                 self._event("agent.stopped", reason=reason, model_turns=turns, tool_calls=calls_total)
@@ -270,6 +305,10 @@ class AgentExecutionLoop:
                 self._event("agent.tool_dispatch_failed", error_type=type(exc).__name__)
                 raise AgentExecutionError("guarded tool dispatch failed.") from exc
             calls_total += len(parsed)
+            for signature in signatures:
+                tool_call_history.append(signature)
+                tool_call_counts[signature] = tool_call_counts.get(signature, 0) + 1
+            tool_call_history = tool_call_history[-8:]
             self._event("agent.tools_dispatched", count=len(parsed), total=calls_total)
             messages.append({
                 "role": "user",
