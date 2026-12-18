@@ -106,32 +106,6 @@ class TaskRuntimeTests(unittest.TestCase):
         ))
         self.assertEqual(dispatch["target_worker"], "research-specialist")
         self.assertEqual(dispatch["data_scope"], "local_only")
-        receipt = self.runtime.deliver_handoff_dispatch(
-            actor_id="alice", dispatch_id=dispatch["dispatch_id"],
-            claimant_id="dispatcher-a", claim_token=dispatch["claim_token"],
-            recipient_device_id="windows-primary", activation_registry=registry,
-        )
-        self.assertEqual(receipt["state"], "delivered")
-        self.assertEqual(receipt["target_worker"], "research-specialist")
-        replayed_receipt = self.runtime.deliver_handoff_dispatch(
-            actor_id="alice", dispatch_id=dispatch["dispatch_id"],
-            claimant_id="dispatcher-a", claim_token=dispatch["claim_token"],
-            recipient_device_id="windows-primary", activation_registry=registry,
-        )
-        self.assertEqual(replayed_receipt, receipt)
-        with self.store._connect() as db:
-            inbox = db.execute(
-                "SELECT dispatch_key, recipient_device_id, data_scope FROM task_handoff_inbox "
-                "WHERE dispatch_key=?",
-                (dispatch["dispatch_key"],),
-            ).fetchone()
-            outbox_state = db.execute(
-                "SELECT state FROM task_handoff_outbox WHERE dispatch_id=?",
-                (dispatch["dispatch_id"],),
-            ).fetchone()["state"]
-        self.assertEqual(inbox["recipient_device_id"], "windows-primary")
-        self.assertEqual(inbox["data_scope"], "local_only")
-        self.assertEqual(outbox_state, "delivered")
         self.assertTrue(self.runtime.renew_handoff_dispatch_claim(
             actor_id="alice", dispatch_id=dispatch["dispatch_id"],
             claimant_id="dispatcher-a", claim_token=dispatch["claim_token"],
@@ -148,6 +122,32 @@ class TaskRuntimeTests(unittest.TestCase):
             actor_id="alice", claimant_id="dispatcher-b",
         )
         self.assertEqual(reclaimed[0]["dispatch_id"], dispatch["dispatch_id"])
+        receipt = self.runtime.deliver_handoff_dispatch(
+            actor_id="alice", dispatch_id=reclaimed[0]["dispatch_id"],
+            claimant_id="dispatcher-b", claim_token=reclaimed[0]["claim_token"],
+            recipient_device_id="windows-primary", activation_registry=registry,
+        )
+        self.assertEqual(receipt["state"], "delivered")
+        self.assertEqual(receipt["target_worker"], "research-specialist")
+        replayed_receipt = self.runtime.deliver_handoff_dispatch(
+            actor_id="alice", dispatch_id=reclaimed[0]["dispatch_id"],
+            claimant_id="dispatcher-b", claim_token=reclaimed[0]["claim_token"],
+            recipient_device_id="windows-primary", activation_registry=registry,
+        )
+        self.assertEqual(replayed_receipt, receipt)
+        with self.store._connect() as db:
+            inbox = db.execute(
+                "SELECT dispatch_key, recipient_device_id, data_scope FROM task_handoff_inbox "
+                "WHERE dispatch_key=?",
+                (reclaimed[0]["dispatch_key"],),
+            ).fetchone()
+            outbox_state = db.execute(
+                "SELECT state FROM task_handoff_outbox WHERE dispatch_id=?",
+                (reclaimed[0]["dispatch_id"],),
+            ).fetchone()["state"]
+        self.assertEqual(inbox["recipient_device_id"], "windows-primary")
+        self.assertEqual(inbox["data_scope"], "local_only")
+        self.assertEqual(outbox_state, "delivered")
 
     def create(self, key="task-1"):
         return self.runtime.enqueue(actor_id="alice", idempotency_key=key,
