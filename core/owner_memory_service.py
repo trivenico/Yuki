@@ -440,118 +440,157 @@ class OwnerMemoryService:
 
 
     def delete_owner(self, owner_id: str) -> dict[str, int | bool]:
-        """Erase memory after preflight and a durable owner-wide work fence.
+        """Erase owner memory using a pinned POSIX directory descriptor.
 
-        The coordinator closes admission, drains prior-generation operations,
-        and persists an erased tombstone. A one-time callback cannot prove this
-        invariant because new work could race immediately after its return.
-        This primitive disables model-context consent, removes the
-        per-owner OS keyring key (making surviving ciphertext undecryptable),
-        then unlinks only the two known owner-namespace files. It deliberately
-        does not touch the shared legacy file, other owners, backups, exports,
-        logs, or other subsystems.
+        The durable coordinator closes admission and drains prior-generation
+        work before local key/file deletion. On POSIX, directory descriptors
+        keep cleanup anchored to the opened owner namespace even if its path is
+        renamed or replaced. This prevents path traversal outside that
+        namespace; it is not protection against a hostile same-UID process
+        mutating entries inside the pinned directory.
         """
         owner = self._validate_owner_id(owner_id)
         key = hashlib.sha256(owner.encode("utf-8")).hexdigest()
         namespace = self.root / key
-        if namespace.is_symlink():
-            raise RuntimeError("owner_memory_namespace_unsafe")
-
-        # Preflight the entire namespace before destroying its key. Unknown or
-        # unsafe files require operator review rather than partial deletion.
-        children = []
-        if namespace.exists():
-            if not namespace.is_dir():
-                raise RuntimeError("owner_memory_namespace_unsafe")
-            info = namespace.stat()
-            if os.name == "posix" and (
-                info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077
-            ):
-                raise RuntimeError("owner_memory_namespace_permissions_unsafe")
-            try:
-                children = list(namespace.iterdir())
-            except OSError as exc:
-                raise RuntimeError("owner_memory_namespace_unreadable") from exc
-            allowed = {"memory.enc.json", "memory.json"}
-            if any(child.name not in allowed for child in children):
-                raise RuntimeError("owner_memory_namespace_contains_unmanaged_files")
-            for child in children:
-                try:
-                    child_info = child.lstat()
-                except FileNotFoundError:
-                    continue
-                if not stat.S_ISREG(child_info.st_mode) or child_info.st_nlink != 1:
-                    raise RuntimeError("owner_memory_file_unsafe")
-
-        # A one-time Boolean verifier is not a durable fence: another process
-        # could acquire owner work immediately after it returns. Use the shared
-        # coordinator to close admission, drain every prior-generation lease,
-        # and persist the erased tombstone before touching local memory bytes.
-        coordinator = self.operation_coordinator
-        required = ("begin_fence", "wait_for_drain", "mark_erased")
-        if coordinator is None or not all(
-            callable(getattr(coordinator, name, None)) for name in required
-        ):
-            raise PermissionError("owner_memory_erasure_durable_coordinator_unavailable")
-        try:
-            fence = coordinator.begin_fence(owner)
-            if getattr(fence, "status", None) == "fencing":
-                coordinator.wait_for_drain(fence, timeout_seconds=30.0)
-                fence = coordinator.mark_erased(fence)
-            if getattr(fence, "status", None) != "erased":
-                raise PermissionError("owner_memory_erasure_fence_not_committed")
-        except Exception as exc:
-            if isinstance(exc, PermissionError):
-                raise
-            raise PermissionError("owner_memory_erasure_fence_failed") from exc
-
-        # Invalidate cached handles owned by this process before key destruction.
-        # The durable coordinator has already closed cross-process admission
-        # and drained prior-generation leases; this WeakSet only closes local
-        # cached handles before the OS key is destroyed.
-        for open_store in tuple(self._open_stores.get(owner, ())):
-            open_store.invalidate()
-        self._open_stores.pop(owner, None)
-
-        # Do not mutate consent until the namespace has passed its complete
-        # preflight. An unmanaged or unsafe file must cause a no-op rather than
-        # leaving the owner's consent state changed after an aborted erasure.
-        delete_consent = getattr(self.consent, "delete_owner", None)
-        if callable(delete_consent):
-            delete_consent(owner)
+        if os.name != "posix":
+            # Do not fall back to pathname lstat/unlink on platforms where this
+            # implementation has not established equivalent reparse-point
+            # semantics. An absent namespace needs no filesystem cleanup.
+            if namespace.exists() or namespace.is_symlink():
+                raise RuntimeError("owner_memory_erasure_safe_directory_adapter_unavailable")
+            root_fd = None
+            namespace_fd = None
+            children: list[str] = []
         else:
-            # Compatibility for injected consent stores without an erasure API.
-            self.consent.set_enabled(owner, False)
-
-        keyring = self._keyring()
-        account = "owner-" + key
-        try:
-            if keyring.get_password(_MEMORY_KEYRING_SERVICE, account) is not None:
-                keyring.delete_password(_MEMORY_KEYRING_SERVICE, account)
-                if keyring.get_password(_MEMORY_KEYRING_SERVICE, account) is not None:
-                    raise RuntimeError("owner_memory_key_deletion_unverified")
-        except Exception as exc:
-            raise RuntimeError("owner_memory_key_deletion_failed") from exc
-
-        deleted_files = 0
-        for child in children:
+            flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
             try:
-                child_info = child.lstat()
-            except FileNotFoundError:
-                continue
-            if not stat.S_ISREG(child_info.st_mode) or child_info.st_nlink != 1:
-                raise RuntimeError("owner_memory_file_unsafe")
-            child.unlink()
-            deleted_files += 1
-        if namespace.exists():
-            try:
-                namespace.rmdir()
+                root_fd = os.open(self.root, flags)
             except OSError as exc:
-                raise RuntimeError("owner_memory_namespace_not_empty") from exc
+                raise RuntimeError("owner_memory_root_open_failed") from exc
+            namespace_fd = None
+            children = []
+            try:
+                root_info = os.fstat(root_fd)
+                if (not stat.S_ISDIR(root_info.st_mode)
+                        or root_info.st_uid != os.getuid()
+                        or stat.S_IMODE(root_info.st_mode) & 0o077):
+                    raise RuntimeError("owner_memory_root_permissions_unsafe")
+                try:
+                    namespace_fd = os.open(key, flags, dir_fd=root_fd)
+                except FileNotFoundError:
+                    namespace_fd = None
+                except OSError as exc:
+                    raise RuntimeError("owner_memory_namespace_open_failed") from exc
+                if namespace_fd is not None:
+                    namespace_info = os.fstat(namespace_fd)
+                    if (not stat.S_ISDIR(namespace_info.st_mode)
+                            or namespace_info.st_uid != os.getuid()
+                            or stat.S_IMODE(namespace_info.st_mode) & 0o077):
+                        raise RuntimeError("owner_memory_namespace_permissions_unsafe")
+                    try:
+                        children = os.listdir(namespace_fd)
+                    except OSError as exc:
+                        raise RuntimeError("owner_memory_namespace_unreadable") from exc
+                    allowed = {"memory.enc.json", "memory.json"}
+                    if any(name not in allowed for name in children):
+                        raise RuntimeError("owner_memory_namespace_contains_unmanaged_files")
+                    for name in children:
+                        try:
+                            child_info = os.stat(name, dir_fd=namespace_fd, follow_symlinks=False)
+                        except FileNotFoundError:
+                            continue
+                        if not stat.S_ISREG(child_info.st_mode) or child_info.st_nlink != 1:
+                            raise RuntimeError("owner_memory_file_unsafe")
+            except Exception:
+                if namespace_fd is not None:
+                    os.close(namespace_fd)
+                os.close(root_fd)
+                raise
 
-        return {
-            "consent_disabled": True,
-            "key_deleted_or_absent": True,
-            "files_unlinked": deleted_files,
-            "namespace_removed": not namespace.exists(),
-        }
+        try:
+            # A one-time Boolean verifier is not a durable fence. The shared
+            # coordinator closes admission, drains leases, and persists the
+            # erased tombstone before touching local memory bytes.
+            coordinator = self.operation_coordinator
+            required = ("begin_fence", "wait_for_drain", "mark_erased")
+            if coordinator is None or not all(
+                callable(getattr(coordinator, name, None)) for name in required
+            ):
+                raise PermissionError("owner_memory_erasure_durable_coordinator_unavailable")
+            try:
+                fence = coordinator.begin_fence(owner)
+                if getattr(fence, "status", None) == "fencing":
+                    coordinator.wait_for_drain(fence, timeout_seconds=30.0)
+                    fence = coordinator.mark_erased(fence)
+                if getattr(fence, "status", None) != "erased":
+                    raise PermissionError("owner_memory_erasure_fence_not_committed")
+            except Exception as exc:
+                if isinstance(exc, PermissionError):
+                    raise
+                raise PermissionError("owner_memory_erasure_fence_failed") from exc
+
+            # Invalidate cached handles before destroying the OS-held key.
+            for open_store in tuple(self._open_stores.get(owner, ())):
+                open_store.invalidate()
+            self._open_stores.pop(owner, None)
+
+            delete_consent = getattr(self.consent, "delete_owner", None)
+            if callable(delete_consent):
+                delete_consent(owner)
+            else:
+                self.consent.set_enabled(owner, False)
+
+            keyring = self._keyring()
+            account = "owner-" + key
+            try:
+                if keyring.get_password(_MEMORY_KEYRING_SERVICE, account) is not None:
+                    keyring.delete_password(_MEMORY_KEYRING_SERVICE, account)
+                    if keyring.get_password(_MEMORY_KEYRING_SERVICE, account) is not None:
+                        raise RuntimeError("owner_memory_key_deletion_unverified")
+            except Exception as exc:
+                raise RuntimeError("owner_memory_key_deletion_failed") from exc
+
+            deleted_files = 0
+            if namespace_fd is not None:
+                for name in children:
+                    try:
+                        child_info = os.stat(name, dir_fd=namespace_fd, follow_symlinks=False)
+                    except FileNotFoundError:
+                        continue
+                    if not stat.S_ISREG(child_info.st_mode) or child_info.st_nlink != 1:
+                        raise RuntimeError("owner_memory_file_unsafe")
+                    # unlinkat semantics: never follows a replacement symlink
+                    # and can only remove this name inside the pinned directory.
+                    os.unlink(name, dir_fd=namespace_fd)
+                    deleted_files += 1
+
+            namespace_removed = namespace_fd is None
+            if namespace_fd is not None:
+                # Remove the namespace only if the root entry still identifies
+                # the directory we pinned. rmdir is constrained to root_fd.
+                pinned = os.fstat(namespace_fd)
+                try:
+                    current = os.stat(key, dir_fd=root_fd, follow_symlinks=False)
+                except FileNotFoundError:
+                    namespace_removed = True
+                else:
+                    if (stat.S_ISDIR(current.st_mode)
+                            and current.st_dev == pinned.st_dev
+                            and current.st_ino == pinned.st_ino):
+                        try:
+                            os.rmdir(key, dir_fd=root_fd)
+                            namespace_removed = True
+                        except OSError as exc:
+                            raise RuntimeError("owner_memory_namespace_not_empty") from exc
+
+            return {
+                "consent_disabled": True,
+                "key_deleted_or_absent": True,
+                "files_unlinked": deleted_files,
+                "namespace_removed": namespace_removed,
+            }
+        finally:
+            if namespace_fd is not None:
+                os.close(namespace_fd)
+            if root_fd is not None:
+                os.close(root_fd)
