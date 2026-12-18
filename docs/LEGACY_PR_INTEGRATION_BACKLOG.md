@@ -1294,3 +1294,11 @@ Do not describe this as fixed or treat the branch as production-ready. Before en
 - Repeated failures across PR #1593's durable workflow store, unified task runtime, agent coordinator, built-in authentication and supervised-worker workflows all trace to the same expired-lease fixture calling `.execute()` on the context-manager returned by `WorkflowRunStore._connect()`. The merge-ref snapshot in those logs still contains the older `closing(self.store._connect())` expression.
 - To make the fixture independent of that private connection context-manager contract, PR #1593 now opens a dedicated `sqlite3.connect(self.store.database_path)`, performs the expiry update inside the connection transaction context, and closes it in `finally`.
 - Fix commit: `92cf5ee5a17913202460ae06d17cd6bb2f469bc1`. This is a new change and has not yet been validated by CI. Wait for exact-head checks before treating the regression as resolved.
+
+
+### Follow-up — classified cloud-consent syntax regression and CI repair (2026-12-18)
+
+- **PR #1594**: the quality-gates run `50216902230` failed during `python -m compileall -q .` on Windows, macOS and Ubuntu. The compiler identified an unmatched `)` at `core/cloud_consent_store.py:507`; the unit-test steps were skipped after compilation failed. The failure was not a PostgreSQL integration failure.
+- Source inspection found a malformed duplicated tail after `CloudConsentGrantService.revoke`, including a stray `),`, a partial duplicated PostgreSQL DDL fragment, and duplicate store/policy/service definitions. Removed only that malformed tail, preserving the earlier complete `PostgresCloudConsentStore` implementation and the single policy/grant-service definitions.
+- Fix commit: `8bf36ee92955587faee9e7921f502d4289e91856`. Post-edit inspection confirms the malformed fragment is absent and each of the two service classes appears once. This is source inspection, not a local compile/test claim.
+- Fresh exact-head pull-request workflows were created for the fix, including run `50237537550` (Yuki quality gates) and a broad set of integration/security checks; at the latest refresh they were queued. No post-fix CI pass is yet confirmed. PR #1594 currently reports `mergeable=false` and remains draft; do not merge until conflict state, exact-head checks, PostgreSQL integration evidence and review are resolved.
