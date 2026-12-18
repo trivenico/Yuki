@@ -134,6 +134,44 @@ class AgentExecutionLoopTests(unittest.TestCase):
         self.assertEqual(result.model_turns, 1)
         self.assertEqual(result.tool_calls, 1)
 
+    def test_non_streaming_model_overrun_cannot_complete_after_duration_budget(self):
+        now = [0.0]
+        events = []
+
+        def model(**kwargs):
+            now[0] = 2.0
+            return {"text": "Too late", "tool_calls": {"tool_calls": []}}
+
+        result = AgentExecutionLoop(
+            model, self.protocol, max_duration_seconds=1.0,
+            clock=lambda: now[0],
+            on_event=lambda kind, data: events.append((kind, data)),
+        ).run("Answer within budget", tools=[])
+        self.assertEqual(result.status, "limit_reached")
+        self.assertEqual(result.text, "")
+        self.assertEqual(result.model_turns, 0)
+        self.assertEqual(events[-1][1]["reason"], "limit_reached")
+
+    def test_non_streaming_model_overrun_cannot_dispatch_proposed_tools(self):
+        now = [0.0]
+        events = []
+
+        def model(**kwargs):
+            now[0] = 2.0
+            return {"text": "", "tool_calls": {"tool_calls": [
+                {"id": "late_call", "name": "echo", "arguments": {"value": "must-not-run"}}
+            ]}}
+
+        result = AgentExecutionLoop(
+            model, self.protocol, max_duration_seconds=1.0,
+            clock=lambda: now[0],
+            on_event=lambda kind, data: events.append((kind, data)),
+        ).run("Do not dispatch after deadline", tools=self.tools)
+        self.assertEqual(result.status, "limit_reached")
+        self.assertEqual(result.tool_calls, 0)
+        self.assertEqual(self.invocations, [])
+        self.assertEqual(events[-1][1]["reason"], "limit_reached")
+
     def test_repeated_identical_tool_call_stops_before_third_dispatch(self):
         events = []
         def model(**kwargs):
