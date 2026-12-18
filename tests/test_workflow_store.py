@@ -1,3 +1,4 @@
+from contextlib import closing
 import tempfile
 import threading
 import unittest
