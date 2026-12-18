@@ -10,6 +10,9 @@ from core.account_erasure_coordinator import AccountErasureCoordinator
 from core.account_erasure_ledger import ERASURE_STAGES
 
 
+MAX_STAGE_ATTEMPTS = 3
+
+
 _STAGE_METHODS = {
     "session_revocation": "run_session_revocation_stage",
     "active_work_fence": "run_active_work_fence_stage",
@@ -81,6 +84,16 @@ class AccountErasureWorker:
                 }
             if status not in {"pending", "failed"}:
                 raise RuntimeError("erasure_stage_status_invalid")
+
+            attempts = stage.get("attempts", 0)
+            if type(attempts) is not int or attempts < 0:
+                raise RuntimeError("erasure_stage_attempt_count_invalid")
+            if status == "failed" and attempts >= MAX_STAGE_ATTEMPTS:
+                return {
+                    "request_id": request_id, "stage_name": stage_name,
+                    "status": "failed", "reason_code": "retry_budget_exhausted",
+                    "attempts": attempts, "dispatched": False,
+                }
 
             method_name = _STAGE_METHODS.get(stage_name)
             if method_name is None:
