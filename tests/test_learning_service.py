@@ -88,6 +88,29 @@ class OwnerLearningServiceTests(unittest.TestCase):
         with self.assertRaises(LearningConsentError):
             store.get("alice")
 
+    def test_repeated_consent_revocation_retries_failed_signal_erasure(self):
+        from unittest.mock import patch
+        from learning.experience_store import ExperienceStore
+
+        self.service.set_consent(
+            "alice", local_learning=True, model_training=False, confirm=True,
+        )
+        self.service.record_task_outcome("alice", "success")
+        with patch.object(ExperienceStore, "delete_all", side_effect=OSError("disk unavailable")):
+            with self.assertRaises(OSError):
+                self.service.set_consent(
+                    "alice", local_learning=False, model_training=False, confirm=True,
+                )
+
+        self.assertEqual(self.service.get_consent("alice"), {
+            "local_learning": False, "model_training": False,
+        })
+        # The retry must still erase data even though consent is already off.
+        self.service.set_consent(
+            "alice", local_learning=False, model_training=False, confirm=True,
+        )
+        self.assertEqual(self.service.experience_store_for_owner("alice").summary()["total"], 0)
+
     def test_delete_owner_revokes_consent_before_ledger_erasure(self):
         from unittest.mock import patch
         from learning.experience_store import ExperienceStore
