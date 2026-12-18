@@ -45,8 +45,8 @@ def analyze_experience_summary(
     if type(min_samples) is not int or not 1 <= min_samples <= 10_000:
         raise LearningInsightError("min_samples must be an integer from 1 to 10000")
     if (isinstance(failure_threshold, bool) or not isinstance(failure_threshold, (int, float))
-            or not math.isfinite(failure_threshold)
-            or not 0.0 <= failure_threshold <= 1.0):
+            or not 0.0 <= failure_threshold <= 1.0
+            or not math.isfinite(failure_threshold)):
         raise LearningInsightError("failure_threshold must be between 0 and 1")
     grouped = summary.get("by_task_type")
     by_outcome = summary.get("by_outcome")
