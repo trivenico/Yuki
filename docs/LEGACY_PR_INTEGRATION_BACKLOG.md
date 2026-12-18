@@ -1804,3 +1804,13 @@ Metadata refresh of selected foundational PRs (not a code-level audit of every f
   - Regression cases include duplicate `after_sequence`, invalid percent-encoded UTF-8 and oversized raw query.
 - Latest #1590 exact head: `9c9db79f5be6af53b2d207bd1964e2e0cb51d636`; exact-head CI workflows are queued/pending. No test result is inferred from the previous head.
 - Scope remains limited to authenticated conversation history. This does not change the strict production Knowledge tool-composition boundary or authorize any new tool.
+
+
+## 2026-12-18 — conversation message request-boundary validation
+
+- PR #1590 adds matching validation to streaming and non-streaming message endpoints:
+  - request IDs must be non-empty after trimming, at most 160 characters and contain no NUL;
+  - expected conversation version must be an exact non-negative integer (booleans are rejected).
+  - API regressions cover empty/whitespace IDs, overlong IDs, embedded NUL, negative versions and boolean values.
+- Commits: `13d215699609f0094234c1f2f256c0ea445c3079`, `fdc48a42c08a2b0ec8543a0dbf165f309b756835`, `8ad35b7c1cad055344cde26d0637276035f4a12f`, `c98d712a35272ce65a5196efcb2d63bea6eb19e1`.
+- Latest #1590 head: `c98d712a35272ce65a5196efcb2d63bea6eb19e1`. CI workflow discovery had not yet surfaced runs for this head at the time of recording; do not infer success.
