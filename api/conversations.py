@@ -17,6 +17,7 @@ from typing import Any, Callable
 from core.auth import AuthenticationError, BuiltInAuthService
 from core.conversation_service import ConversationService
 from core.tool_execution_context import ToolExecutionContext
+from learning.experience_store import ExperienceStoreError
 from core.conversation_store import (
     ConversationConflict,
     ConversationNotFound,
@@ -283,8 +284,18 @@ class YukiConversationAPI:
                         outcome=expected_outcome, rating=payload["rating"],
                         source_event_id=event_id,
                     )
+                except ExperienceStoreError as exc:
+                    if "source_event_id_conflicts_with_existing_signal" in str(exc):
+                        return await self._respond(send, 409, {
+                            "error": "feedback_event_conflict"
+                        })
+                    return await self._respond(send, 400, {
+                        "error": "invalid_structured_feedback"
+                    })
                 except Exception:
-                    return await self._respond(send, 400, {"error": "invalid_structured_feedback"})
+                    return await self._respond(send, 503, {
+                        "error": "learning_unavailable"
+                    })
                 if not recorded:
                     return await self._respond(send, 409, {"error": "learning_consent_required"})
                 return await self._respond(send, 201, {"recorded": True})
