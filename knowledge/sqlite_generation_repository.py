@@ -554,9 +554,9 @@ class KnowledgeGenerationRepository:
             candidates = self._db.execute(
                 f"""SELECT c.chunk_id,c.source_id,c.scope_id,c.generation_id,
                            c.ordinal,c.text,c.text_sha256,c.byte_start,c.byte_end,
-                           s.relative_path,s.file_identity,g.content_sha256,
-                           g.parser_id,g.parser_version,g.chunker_id,g.chunker_version,
-                           SUM(t.frequency) AS score
+                           s.relative_path,s.file_identity,g.content_sha256,g.created_at,
+                           a.activated_at,g.parser_id,g.parser_version,
+                           g.chunker_id,g.chunker_version,SUM(t.frequency) AS score
                     FROM knowledge_terms AS t
                     JOIN knowledge_chunks AS c ON c.chunk_id=t.chunk_id
                     JOIN knowledge_source_activation AS a
@@ -645,6 +645,8 @@ class KnowledgeGenerationRepository:
                     "scope_id": row["scope_id"],
                     "relative_path": row["relative_path"],
                     "generation_id": generation_id,
+                    "generation_created_at": row["created_at"],
+                    "generation_activated_at": row["activated_at"],
                     "content_sha256": row["content_sha256"],
                     "chunk_id": row["chunk_id"],
                     "chunk_sha256": row["text_sha256"],
