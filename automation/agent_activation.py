@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import re
+import secrets
 import sqlite3
 from typing import Callable, Mapping
 
@@ -75,6 +76,24 @@ class AgentActivationRegistry:
                     activated_at TEXT NOT NULL
                 )
             """)
+            columns = {
+                row["name"] for row in db.execute(
+                    "PRAGMA table_info(agent_active_versions)"
+                ).fetchall()
+            }
+            if "activation_id" not in columns:
+                db.execute("ALTER TABLE agent_active_versions ADD COLUMN activation_id TEXT")
+            # Backfill legacy active rows with unique generations. Timestamp
+            # equality is not a safe generation identifier when tests or
+            # callers supply a fixed clock.
+            legacy = db.execute(
+                "SELECT agent_id FROM agent_active_versions WHERE activation_id IS NULL OR activation_id=''"
+            ).fetchall()
+            for row in legacy:
+                db.execute(
+                    "UPDATE agent_active_versions SET activation_id=? WHERE agent_id=?",
+                    (secrets.token_hex(16), row["agent_id"]),
+                )
             db.execute("""
                 CREATE TABLE IF NOT EXISTS agent_activation_audit (
                     audit_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -163,13 +182,17 @@ class AgentActivationRegistry:
                 "SELECT version FROM agent_active_versions WHERE agent_id=?", (agent_id,)
             ).fetchone()
             previous_version = previous["version"] if previous else None
+            activation_id = secrets.token_hex(16)
             db.execute("""
-                INSERT INTO agent_active_versions(agent_id, version, digest, activated_by, activated_at)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT INTO agent_active_versions(
+                    agent_id, version, digest, activated_by, activated_at, activation_id
+                )
+                VALUES (?, ?, ?, ?, ?, ?)
                 ON CONFLICT(agent_id) DO UPDATE SET
                     version=excluded.version, digest=excluded.digest,
-                    activated_by=excluded.activated_by, activated_at=excluded.activated_at
-            """, (agent_id, version, expected_digest, actor_id, timestamp))
+                    activated_by=excluded.activated_by, activated_at=excluded.activated_at,
+                    activation_id=excluded.activation_id
+            """, (agent_id, version, expected_digest, actor_id, timestamp, activation_id))
             db.execute("""
                 INSERT INTO agent_activation_audit
                 (actor_id, action, agent_id, version, digest, previous_version, occurred_at)
@@ -177,7 +200,7 @@ class AgentActivationRegistry:
             """, (actor_id, agent_id, version, expected_digest, previous_version, timestamp))
         return {
             "agent_id": agent_id, "version": version, "digest": record["digest"],
-            "state": "active", "previous_version": previous_version, "activated_at": timestamp,
+            "state": "active", "previous_version": previous_version, "activated_at": timestamp,\n            "activation_id": activation_id,
         }
 
     def rollback(
@@ -197,11 +220,12 @@ class AgentActivationRegistry:
             ).fetchone()
             if current is None or current["version"] != expected_active_version:
                 raise AgentActivationConflict("active_version_changed")
+            activation_id = secrets.token_hex(16)
             db.execute("""
                 UPDATE agent_active_versions
-                SET version=?, digest=?, activated_by=?, activated_at=?
+                SET version=?, digest=?, activated_by=?, activated_at=?, activation_id=?
                 WHERE agent_id=? AND version=?
-            """, (target_version, expected_digest, actor_id, timestamp, agent_id, expected_active_version))
+            """, (target_version, expected_digest, actor_id, timestamp, activation_id, agent_id, expected_active_version))
             if db.total_changes != 1:
                 raise AgentActivationConflict("active_version_changed")
             db.execute("""
@@ -211,7 +235,7 @@ class AgentActivationRegistry:
             """, (actor_id, agent_id, target_version, expected_digest, expected_active_version, timestamp))
         return {
             "agent_id": agent_id, "version": target_version, "digest": record["digest"],
-            "state": "active", "previous_version": expected_active_version, "activated_at": timestamp,
+            "state": "active", "previous_version": expected_active_version, "activated_at": timestamp,\n            "activation_id": activation_id,
         }
 
     def deactivate(
@@ -290,6 +314,7 @@ class AgentActivationRegistry:
 
     def is_active_pin(
         self, *, agent_id: str, version: str, digest: str, activated_at: str,
+        activation_id: str,
     ) -> bool:
         """Check an exact activation generation without re-reading the catalog.
 
@@ -305,9 +330,11 @@ class AgentActivationRegistry:
             raise ValueError("digest_invalid")
         if not isinstance(activated_at, str) or not activated_at or len(activated_at) > 64:
             raise ValueError("activated_at_invalid")
+        if not isinstance(activation_id, str) or not re.fullmatch(r"[a-f0-9]{32}", activation_id):
+            raise ValueError("activation_id_invalid")
         with self._db() as db:
             row = db.execute(
-                "SELECT version, digest, activated_at FROM agent_active_versions "
+                "SELECT version, digest, activated_at, activation_id FROM agent_active_versions "
                 "WHERE agent_id=?", (agent_id,),
             ).fetchone()
         return bool(
@@ -315,6 +342,7 @@ class AgentActivationRegistry:
             and row["version"] == version
             and row["digest"] == digest
             and row["activated_at"] == activated_at
+            and row["activation_id"] == activation_id
         )
 
     def audit(self, *, agent_id: str, limit: int = 100) -> tuple[dict, ...]:
