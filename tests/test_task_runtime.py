@@ -15,7 +15,7 @@ class TaskRuntimeTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.store = WorkflowRunStore(str(Path(self.tmp.name) / "tasks.sqlite3"))
         self.grants = {"task:create", "task:read", "task:progress", "task:artifact",
-                       "task:complete", "task:fail", "task:cancel", "task:retry", "task:list", "task:approve", "task:handoff", "task:handoff:accept", "task:lease:renew"}
+                       "task:complete", "task:fail", "task:cancel", "task:retry", "task:list", "task:approve", "task:handoff", "task:handoff:accept", "task:handoff:dispatch", "task:lease:renew"}
         self.runtime = TaskRuntime(
             self.store,
             authorize=lambda actor, action, task: (actor == "alice" and action in self.grants) or (actor == "supervisor" and action == "task:recover"),
@@ -23,6 +23,79 @@ class TaskRuntimeTests(unittest.TestCase):
         )
         self.steps = [{"name": "review", "action": "emit", "argument": "inspect",
                        "requires_approval": False}]
+
+    def test_dispatch_claims_require_owner_authorization_and_are_owner_scoped(self):
+        task = self.create("dispatch-owner-scope")
+        claimed = self.store.claim_next(worker_id="worker-a")
+        handoff = TaskHandoff(
+            target_worker="research-specialist",
+            objective="Dispatch only through the trusted owner boundary.",
+            data_scope="local_only",
+            expires_at="2099-01-01T00:00:00+00:00",
+        )
+        self.runtime.record_handoff(
+            actor_id="alice", task_id=task.task_id,
+            expected_version=claimed.version,
+            expected_lease_generation=claimed.lease_generation,
+            worker_id="worker-a", handoff=handoff,
+        )
+        source = next(
+            event for event in self.runtime.events(actor_id="alice", task_id=task.task_id)
+            if event.kind == "task.handoff"
+        )
+        from automation.agent_activation import AgentActivationRegistry, TrustedHandlerBinding
+        from automation.agent_catalog import AgentManifestStore
+        from datetime import datetime, timezone
+        catalog = AgentManifestStore(str(Path(self.tmp.name) / "dispatch-catalog.sqlite3"))
+        now = datetime(2026, 12, 18, tzinfo=timezone.utc)
+        manifest = {
+            "agent_id": "research-specialist", "name": "Research", "version": "1.0.0",
+            "capabilities": ["research"], "action": "emit", "permissions": [],
+        }
+        submitted = catalog.submit(owner_id="alice", manifest=manifest, now=now)
+        approved = catalog.review(
+            reviewer_id="reviewer", agent_id="research-specialist", version="1.0.0",
+            expected_digest=submitted["digest"], approve=True, now=now,
+        )
+        registry = AgentActivationRegistry(
+            catalog, owner_id="alice",
+            handler_bindings={"research-specialist": TrustedHandlerBinding(
+                agent_id="research-specialist", version="1.0.0",
+                digest=approved["digest"], handler=lambda query: "ok",
+            )},
+        )
+        registry.activate("research-specialist", "1.0.0", expected_digest=approved["digest"], now=now)
+        self.runtime.accept_handoff(
+            actor_id="alice", task_id=task.task_id, handoff_sequence=source.sequence,
+            expected_version=self.store.get(task.task_id).version,
+            expected_lease_generation=claimed.lease_generation, worker_id="worker-a",
+            activation_registry=registry,
+        )
+        with self.assertRaises(PermissionError):
+            self.runtime.claim_handoff_dispatches(actor_id="supervisor", claimant_id="dispatcher-a")
+        dispatches = self.runtime.claim_handoff_dispatches(
+            actor_id="alice", claimant_id="dispatcher-a",
+        )
+        self.assertEqual(len(dispatches), 1)
+        dispatch = dispatches[0]
+        self.assertEqual(dispatch["target_worker"], "research-specialist")
+        self.assertEqual(dispatch["data_scope"], "local_only")
+        self.assertTrue(self.runtime.renew_handoff_dispatch_claim(
+            actor_id="alice", dispatch_id=dispatch["dispatch_id"],
+            claimant_id="dispatcher-a", claim_token=dispatch["claim_token"],
+        ))
+        self.assertFalse(self.runtime.release_handoff_dispatch_claim(
+            actor_id="alice", dispatch_id=dispatch["dispatch_id"],
+            claimant_id="dispatcher-b", claim_token=dispatch["claim_token"],
+        ))
+        self.assertTrue(self.runtime.release_handoff_dispatch_claim(
+            actor_id="alice", dispatch_id=dispatch["dispatch_id"],
+            claimant_id="dispatcher-a", claim_token=dispatch["claim_token"],
+        ))
+        reclaimed = self.runtime.claim_handoff_dispatches(
+            actor_id="alice", claimant_id="dispatcher-b",
+        )
+        self.assertEqual(reclaimed[0]["dispatch_id"], dispatch["dispatch_id"])
 
     def create(self, key="task-1"):
         return self.runtime.enqueue(actor_id="alice", idempotency_key=key,
