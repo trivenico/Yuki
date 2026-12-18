@@ -332,6 +332,23 @@ class PostgresCloudConsentStoreContractTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "database unavailable"):
             store.check_health()
 
+    def test_health_check_stops_when_consent_schema_is_missing(self):
+        from core.cloud_consent_store import PostgresCloudConsentStore
+
+        store = object.__new__(PostgresCloudConsentStore)
+        store._pool = MagicMock()
+        connection = store._pool.connection.return_value.__enter__.return_value
+
+        def execute(query):
+            if "FROM yuki_cloud_consent_grants" in query:
+                raise RuntimeError("consent relation or column missing")
+            raise AssertionError("round-trip query must not run after schema failure")
+
+        connection.execute.side_effect = execute
+        with self.assertRaisesRegex(RuntimeError, "consent relation or column missing"):
+            store.check_health()
+        connection.execute.assert_called_once()
+
     def test_context_manager_closes_connection_pool(self):
         from core.cloud_consent_store import PostgresCloudConsentStore
 
