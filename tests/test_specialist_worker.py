@@ -169,6 +169,43 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(active.state, "succeeded")
         self.assertEqual(active.result["output"], "host-approved-handler")
 
+    def test_activation_change_during_handler_discards_generated_result(self):
+        task_id = self.create_task()
+        catalog = AgentManifestStore(str(Path(self.tmp.name) / "revocation-catalog.sqlite"))
+        submitted = catalog.submit(owner_id="owner", manifest={
+            "agent_id": "code-review", "name": "Code review", "version": "1.0.0",
+            "capabilities": ["coding"], "action": "emit", "permissions": [],
+        })
+        approved = catalog.review(
+            reviewer_id="admin", agent_id="code-review", version="1.0.0",
+            expected_digest=submitted["digest"], approve=True,
+        )
+        activations = AgentActivationRegistry(
+            str(Path(self.tmp.name) / "revocation-activations.sqlite"), catalog,
+            {"code-review": TrustedHandlerBinding(
+                lambda _: (
+                    activations.deactivate(
+                        actor_id="admin", agent_id="code-review",
+                        expected_version="1.0.0", expected_digest=approved["digest"],
+                    ),
+                    "must-be-discarded",
+                )[1],
+                frozenset({"coding"}), frozenset(),
+            )},
+        )
+        activations.activate(
+            actor_id="admin", agent_id="code-review", version="1.0.0",
+            expected_digest=approved["digest"],
+        )
+        result = self.worker(
+            {"code-review": lambda _: "untrusted-worker-override"},
+            activation_registry=activations,
+        ).run_once()
+        self.assertEqual(result.task_id, task_id)
+        self.assertEqual(result.state, "failed")
+        self.assertEqual(result.error_code, "specialist_handler_failed")
+        self.assertIsNone(result.result)
+
     def test_unapproved_task_is_not_claimed(self):
         task_id = self.create_task(approval=True)
         self.assertIsNone(self.worker({"code-review": lambda _: "should not run"}).run_once())
