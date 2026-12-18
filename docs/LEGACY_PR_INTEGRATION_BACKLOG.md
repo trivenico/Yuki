@@ -1905,3 +1905,11 @@ Metadata refresh of selected foundational PRs (not a code-level audit of every f
 - #1595 head `b2679af1b253a6f5119fd59d5b5387c502b3d0da`: new task feedback recovery test is committed; workflow/learning checks are pending and remaining workflows queued. No pass claimed for the new head.
 - #1598 head `baa4353857531b5f006a5c8631218f61ff5527dc`: four focused workflows completed successfully; authentication, inference encryption, account-erasure ledger and full quality gates remain queued.
 - These are exact-head workflow observations, not release certification. No PR is declared production-ready; no merge performed.
+
+### Knowledge Core central-authorization adapter increment — 2026-12-18
+
+PR #1590 added an opt-in KnowledgeSearchToolHandler production path that accepts the host-owned ProductionSecurityContext. It resolves the canonical actor principal through that context, requires a human principal matching the authenticated request actor, authorizes knowledge:search against a SHA-256 fingerprint of the trusted workspace using the context's exact central gateway and policy revision, and rechecks the principal after retrieval before releasing excerpts and citations. Regression coverage exercises an allowed decision, a policy denial before repository access, and rejection of a workload principal.
+
+Commits on #1590: 0515fdf, b50789d, ccf23fa, 5e01b48, b1a24c1.
+
+**Still not production-enabled:** strict API composition rejects generic optional tool injection. The host must bind this exact adapter inside the owner-scoped authorized agent loop, using the same ProductionSecurityContext/gateway and trusted workspace/repository resolvers. The ordinary API session authorization-version recheck remains separate from central policy authorization. Do not relax strict composition or mark Knowledge search enabled until a typed host-owned composition and end-to-end authenticated API tests prove identity, policy revision, workspace ownership, revocation, citations, restart/history, and audit behavior. Exact-head CI has not yet reported a run for the newest #1590 commit; no test pass is claimed.
