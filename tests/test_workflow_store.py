@@ -1,4 +1,4 @@
-from contextlib import closing
+import sqlite3
 import tempfile
 import threading
 import unittest
@@ -123,11 +123,15 @@ class WorkflowRunStoreTests(unittest.TestCase):
         queued = self.store.approve(queued.run_id, actor_id="reviewer-1", session_id="session-1", expected_version=queued.version)
         claimed = self.store.claim_next(worker_id="worker-a", lease_seconds=1)
         self.assertEqual(claimed.run_id, queued.run_id)
-        with closing(self.store._connect()) as db, db:
-            db.execute(
-                "UPDATE workflow_runs SET lease_expires_at=? WHERE run_id=?",
-                ((datetime.now(timezone.utc) - timedelta(seconds=2)).isoformat(), claimed.run_id),
-            )
+        db = sqlite3.connect(self.store.database_path)
+        try:
+            with db:
+                db.execute(
+                    "UPDATE workflow_runs SET lease_expires_at=? WHERE run_id=?",
+                    ((datetime.now(timezone.utc) - timedelta(seconds=2)).isoformat(), claimed.run_id),
+                )
+        finally:
+            db.close()
         with self.assertRaises(WorkflowConflict):
             self.store.renew_lease(
                 claimed.run_id, worker_id="worker-a", expected_version=claimed.version
