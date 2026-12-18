@@ -108,6 +108,28 @@ class KnowledgeCitationContextTests(unittest.TestCase):
         with self.assertRaisesRegex(KnowledgeCitationError, "invalid_citation_relative_path"):
             build_knowledge_citation_context([valid, invalid_duplicate])
 
+    def test_rejects_invalid_provenance_on_duplicate(self):
+        valid = self.result()
+        invalid_duplicate = self.result(parser_version="")
+        with self.assertRaisesRegex(KnowledgeCitationError, "invalid_citation_parser_version"):
+            build_knowledge_citation_context([valid, invalid_duplicate])
+
+    def test_bounds_work_when_results_are_all_duplicates(self):
+        class CountingResults:
+            def __init__(self):
+                self.count = 0
+            def __iter__(self):
+                while True:
+                    self.count += 1
+                    yield self.result_value
+            result_value = None
+
+        values = CountingResults()
+        values.result_value = self.result()
+        context = build_knowledge_citation_context(values)
+        self.assertEqual(len(context["citations"]), 1)
+        self.assertEqual(values.count, 201)
+
     def test_rejects_non_result_inputs(self):
         for value in ("text", b"bytes", {"not": "a result"}, [None]):
             with self.subTest(value=value):
