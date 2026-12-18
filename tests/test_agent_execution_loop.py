@@ -134,6 +134,26 @@ class AgentExecutionLoopTests(unittest.TestCase):
         self.assertEqual(result.model_turns, 1)
         self.assertEqual(result.tool_calls, 1)
 
+    def test_model_failure_after_duration_budget_returns_limit_reached(self):
+        now = [0.0]
+        events = []
+
+        def model(**kwargs):
+            now[0] = 2.0
+            raise TimeoutError("provider detail must not escape")
+
+        result = AgentExecutionLoop(
+            model, self.protocol, max_duration_seconds=1.0,
+            clock=lambda: now[0],
+            on_event=lambda kind, data: events.append((kind, data)),
+        ).run("Wait within budget", tools=[])
+        self.assertEqual(result.status, "limit_reached")
+        self.assertEqual(result.text, "")
+        self.assertEqual(result.model_turns, 0)
+        self.assertEqual(events[-1][0], "agent.stopped")
+        self.assertEqual(events[-1][1]["reason"], "limit_reached")
+        self.assertFalse(any(kind == "agent.model_failed" for kind, _ in events))
+
     def test_non_streaming_model_overrun_cannot_complete_after_duration_budget(self):
         now = [0.0]
         events = []
