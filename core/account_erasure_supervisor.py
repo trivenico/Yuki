@@ -20,6 +20,7 @@ class AccountErasureCycleReport:
     request_ids: tuple[str, ...]
     dispatched_count: int
     completed_count: int
+    failed_count: int
     blocked_count: int
     waiting_count: int
     idle: bool
@@ -72,7 +73,7 @@ class AccountErasureSupervisor:
                 raise RuntimeError("erasure_request_batch_invalid")
 
             request_ids: list[str] = []
-            dispatched = completed = blocked = waiting = 0
+            dispatched = completed = failed = blocked = waiting = 0
             for request in requests:
                 if not isinstance(request, dict):
                     raise RuntimeError("erasure_request_summary_invalid")
@@ -105,6 +106,8 @@ class AccountErasureSupervisor:
                     # is counted only when the ledger summary says completed
                     # on a subsequent cycle.
                     pass
+                elif stage_status == "failed":
+                    failed += 1
                 elif stage_status == "blocked":
                     blocked += 1
                 elif stage_status in {
@@ -117,8 +120,8 @@ class AccountErasureSupervisor:
                     # cycle report. The caller's scheduler should surface failure.
                     raise RuntimeError("erasure_worker_status_unrecognized")
             return AccountErasureCycleReport(
-                tuple(request_ids), dispatched, completed, blocked, waiting,
-                not request_ids,
+                tuple(request_ids), dispatched, completed, failed, blocked, waiting,
+                not (dispatched or failed or blocked or waiting),
             )
         finally:
             self._cycle_lock.release()
