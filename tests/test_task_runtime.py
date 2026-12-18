@@ -314,6 +314,30 @@ class TaskRuntimeTests(unittest.TestCase):
                 (task.task_id + ":" + str(handoff_event.sequence)).encode("utf-8")
             ).hexdigest(),
         )
+        self.assertEqual(reservation["expires_at"], "2099-01-01T00:00:00+00:00")
+        self.assertTrue(self.store.release_handoff_dispatch_claim(
+            dispatch_id=expired_reclaim[0]["dispatch_id"],
+            claimant_id="dispatcher-c",
+            claim_token=expired_reclaim[0]["claim_token"],
+        ))
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE task_handoff_outbox SET expires_at=? WHERE dispatch_id=?",
+                ("2000-01-01T00:00:00+00:00", reservation["dispatch_id"]),
+            )
+        self.assertEqual(
+            self.store.claim_reserved_handoff_dispatches(
+                owner_hash=owner_row["owner_hash"], claimant_id="dispatcher-d"
+            ),
+            [],
+        )
+        with self.store._connect() as db:
+            expiry_row = db.execute(
+                "SELECT state, claim_token FROM task_handoff_outbox WHERE dispatch_id=?",
+                (reservation["dispatch_id"],),
+            ).fetchone()
+        self.assertEqual(expiry_row["state"], "cancelled")
+        self.assertIsNone(expiry_row["claim_token"])
         with self.assertRaises(ValueError):
             self.store.list_reserved_handoff_dispatches(owner_hash="invalid")
         with self.assertRaises(WorkflowConflict):
@@ -817,13 +841,14 @@ class TaskRuntimeTests(unittest.TestCase):
                 "INSERT INTO task_handoff_outbox "
                 "(task_id, handoff_sequence, owner_hash, dispatch_key, target_worker, "
                 "data_scope, handoff_payload_json, activation_version, activation_digest, "
-                "activation_activated_at, activation_id, state, created_at, updated_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?, ?)",
+                "activation_activated_at, activation_id, state, created_at, updated_at, expires_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?, ?, ?)",
                 (
                     task.task_id, 2, task.owner_hash, "d" * 64, "research-specialist",
-                    "local_only", '{"schema_version":1,"target_worker":"research-specialist"}',
+                    "local_only", '{"schema_version":1,"target_worker":"research-specialist","expires_at":"2099-01-01T00:00:00+00:00"}',
                     "1.0.0", "a" * 64, "2026-12-18T00:00:00+00:00", "b" * 32,
                     "2026-12-18T00:00:00+00:00", "2026-12-18T00:00:00+00:00",
+                    "2099-01-01T00:00:00+00:00",
                 ),
             )
         claim = self.store.claim_reserved_handoff_dispatches(
