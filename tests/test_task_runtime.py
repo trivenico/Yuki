@@ -357,6 +357,50 @@ class TaskRuntimeTests(unittest.TestCase):
         self.assertEqual(cancelled["recipient_state"], "cancelled")
         self.assertIsNone(cancelled["claim_token"])
 
+    def test_expired_handoff_cancels_recipient_claim_during_renewal(self):
+        task = self.create("expired-handoff-renewal")
+        owner_hash = self.store.owner_digest("alice")
+        payload = json.dumps({
+            "schema_version": 1,
+            "expires_at": "2000-01-01T00:00:00+00:00",
+            "target_worker": "research-specialist",
+            "data_scope": "local_only",
+        })
+        with self.store._connect() as db:
+            cursor = db.execute(
+                "INSERT INTO task_handoff_inbox (dispatch_key, owner_hash, task_id, "
+                "handoff_sequence, target_worker, recipient_device_id, data_scope, "
+                "handoff_payload_json, activation_version, activation_digest, "
+                "activation_activated_at, activation_id, delivered_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                ("dispatch-expired-renewal", owner_hash, task.task_id, 1,
+                 "research-specialist", "windows-primary", "local_only", payload,
+                 "1.0.0", "a" * 64, "2026-12-18T00:00:00+00:00", "activation-expired",
+                 "2026-12-18T00:00:00+00:00"),
+            )
+            inbox_id = cursor.lastrowid
+            db.execute(
+                "UPDATE task_handoff_inbox SET recipient_state='claimed', claimed_by=?, "
+                "claim_token=?, claim_expires_at=? WHERE inbox_id=?",
+                ("specialist-worker-1", "e" * 48, "2099-01-01T00:00:00+00:00", inbox_id),
+            )
+
+        self.assertIsNone(self.store.renew_handoff_inbox_claim(
+            owner_hash=owner_hash, inbox_id=inbox_id,
+            recipient_device_id="windows-primary", claimant_id="specialist-worker-1",
+            claim_token="e" * 48,
+        ))
+        with self.store._connect() as db:
+            row = db.execute(
+                "SELECT recipient_state, claim_token, claimed_by, claim_expires_at "
+                "FROM task_handoff_inbox WHERE inbox_id=?",
+                (inbox_id,),
+            ).fetchone()
+        self.assertEqual(row["recipient_state"], "cancelled")
+        self.assertIsNone(row["claim_token"])
+        self.assertIsNone(row["claimed_by"])
+        self.assertIsNone(row["claim_expires_at"])
+
     def test_terminal_source_cancels_claimed_recipient_inbox(self):
         task = self.create("terminal-source-inbox")
         owner_hash = self.store.owner_digest("alice")
