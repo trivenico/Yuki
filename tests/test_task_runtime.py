@@ -58,13 +58,15 @@ class TaskRuntimeTests(unittest.TestCase):
             expected_digest=submitted["digest"], approve=True, now=now,
         )
         registry = AgentActivationRegistry(
-            catalog, owner_id="alice",
-            handler_bindings={"research-specialist": TrustedHandlerBinding(
-                agent_id="research-specialist", version="1.0.0",
-                digest=approved["digest"], handler=lambda query: "ok",
+            str(Path(self.tmp.name) / "dispatch-activation.sqlite3"), catalog,
+            {"research-specialist": TrustedHandlerBinding(
+                lambda request: "ok", frozenset({"research"}), frozenset(),
             )},
         )
-        registry.activate("research-specialist", "1.0.0", expected_digest=approved["digest"], now=now)
+        registry.activate(
+            actor_id="reviewer", agent_id="research-specialist", version="1.0.0",
+            expected_digest=approved["digest"], now=now,
+        )
         self.runtime.accept_handoff(
             actor_id="alice", task_id=task.task_id, handoff_sequence=source.sequence,
             expected_version=self.store.get(task.task_id).version,
