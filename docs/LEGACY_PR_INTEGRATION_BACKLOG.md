@@ -2173,3 +2173,18 @@ A fresh changed-file inventory confirms these are substantive, dependency-linked
 **Closed, unmerged launcher PR #1522:** its exact head is `1b1b9c2f66863b2a45e68dbb8641417260766db2`; its `main.py` is a 610-character stdlib-first dispatcher to `yuki_cli.run_cli` or `integrated_terminal.main`. Current default-branch `main.py` is a 30 KB integrated runtime with extensive optional feature imports. The old launcher must not replace current `main.py` until the interactive terminal, CLI, startup, optional dependency and backward-compatibility contracts are reconciled. The architectural direction remains a stdlib-only lazy launcher with business logic in dedicated modules, but recovery must preserve every currently supported command and startup behavior. The old PR is closed and unmerged; it is not currently an open integration target.
 
 No legacy PR in this inventory is considered production-integrated merely because its branch exists or GitHub reports mergeable metadata. Resolve shared-file overlap and dependency bases, run exact-head CI, and retain deployment/credential acceptance gates before merge.
+
+
+### 2026-12-18 — repair legacy worker PR tests against current fail-closed authorization
+
+Inspected the failed CI logs for the #1308/#1309 stacked Linux service branches. Two specialist-worker regression tests expected a denied central authorization or unavailable audit sink to mutate a queued task to `failed`. The current worker correctly authorizes before claiming work and raises a redacted `PermissionError`; it does not consume or mutate the queued task when authorization/audit is unavailable. Updated those tests to assert the denial, no handler invocation, and unchanged queued task state.
+
+A second failure in `tests/test_production_worker_runtime.py` was fixture drift: the production factory now requires a verifier implementing `verify()`, but the missing-worker-identity test supplied a bare `object()`. Added a minimal verifier fixture so the test reaches the intended invalid-worker-identity assertion instead of failing earlier on missing verifier configuration.
+
+Commits on #1308 branch:
+- `993026f5387c692a59949f0a77e02f53b1b359a9` — central-denial and audit-outage tests now assert pre-claim fail-closed behavior.
+- `e054662ec6a953af19e1442804a4b2afe8a8eefc` — production worker fixture supplies the required verifier interface.
+
+The exact-head push checks for #1308 are queued; no pass is claimed yet. The #1309 dependent branch remains non-mergeable against its current base and must be refreshed only after the #1308 worker branch and dependency chain are validated.
+
+The #1585 integration branch now has five completed successful focused checks (workflow safety, execution evidence, durable workflow store, dependency audit and authentication); learning, inference encryption and quality gates are still queued. This is not a full-suite pass.
