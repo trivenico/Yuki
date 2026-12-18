@@ -171,6 +171,10 @@ class AgentExecutionLoop:
                 return AgentExecutionResult("limit_reached", "", turns, calls_total,
                                             max(0.0, self.clock() - started))
 
+            # Count the model turn when its adapter is invoked, including a
+            # request that is later cancelled, times out, or fails. This makes
+            # stop/failure telemetry reflect attempted provider work.
+            turns += 1
             try:
                 if self.stream_model is not None and on_text_delta is not None:
                     response = None
@@ -259,7 +263,6 @@ class AgentExecutionLoop:
                     max(0.0, self.clock() - started),
                 )
 
-            turns += 1
             if not isinstance(response, Mapping) or set(response) - {"text", "tool_calls", "finish_reason"}:
                 raise AgentExecutionError("model response must contain only text, tool_calls, and optional finish_reason.")
             text = response.get("text", "")
