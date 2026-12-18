@@ -248,7 +248,19 @@ class YukiConversationAPI:
                 if self.learning_service is None:
                     return await self._respond(send, 503, {"error": "learning_unavailable"})
                 payload = await self._body(receive)
-                if (set(payload) != {"task_type", "outcome", "rating"}
+                allowed = {"task_type", "outcome", "rating", "source_event_id"}
+                event_id = payload.get("source_event_id")
+                event_id_valid = (
+                    "source_event_id" not in payload
+                    or (
+                        isinstance(event_id, str) and bool(event_id.strip())
+                        and len(event_id) <= 256
+                        and all(33 <= ord(char) <= 126 for char in event_id)
+                    )
+                )
+                if (not {"task_type", "outcome", "rating"}.issubset(payload)
+                        or set(payload) - allowed
+                        or not event_id_valid
                         or not isinstance(payload.get("task_type"), str)
                         or type(payload.get("rating")) is not int
                         or not 1 <= payload["rating"] <= 5):
@@ -269,6 +281,7 @@ class YukiConversationAPI:
                         self.learning_service.record_user_feedback, user,
                         task_type=payload["task_type"],
                         outcome=expected_outcome, rating=payload["rating"],
+                        source_event_id=event_id,
                     )
                 except Exception:
                     return await self._respond(send, 400, {"error": "invalid_structured_feedback"})
