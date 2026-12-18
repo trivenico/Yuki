@@ -854,7 +854,7 @@ class TaskRuntime:
         )
 
     def renew_handoff_dispatch_claim(
-        self, *, actor_id: str, dispatch_id: str, claimant_id: str,
+        self, *, actor_id: str, dispatch_id: int, claimant_id: str,
         claim_token: str, lease_seconds: int = 60,
     ) -> str | None:
         """Renew an owner's active dispatch claim; expired claims cannot revive."""
@@ -864,19 +864,20 @@ class TaskRuntime:
         return self.store.renew_handoff_dispatch_claim(
             dispatch_id=dispatch_id, claimant_id=claimant_id,
             claim_token=claim_token, lease_seconds=lease_seconds,
+            owner_hash=self.store.owner_digest(actor),
         )
 
     def release_handoff_dispatch_claim(
-        self, *, actor_id: str, dispatch_id: str, claimant_id: str,
+        self, *, actor_id: str, dispatch_id: int, claimant_id: str,
         claim_token: str,
     ) -> bool:
         """Release an owner's claim using its exact claimant/token fence."""
         actor = self._actor(actor_id)
-        if not self._allowed(actor, "task:handoff:dispatch", ""):
+        if not self._allowed(actor, "task:handoff:dispatch", str(dispatch_id)):
             raise PermissionError("handoff dispatch is not authorized.")
         return self.store.release_handoff_dispatch_claim(
             dispatch_id=dispatch_id, claimant_id=claimant_id,
-            claim_token=claim_token,
+            claim_token=claim_token, owner_hash=self.store.owner_digest(actor),
         )
 
     def retry_failed(self, *, actor_id: str, task_id: str, expected_version: int) -> TaskRecord:
