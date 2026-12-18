@@ -1400,3 +1400,13 @@ This review does not change production readiness. Yuki remains not production-re
 - Commits: `31ee14a6cd3b3bd57aeffccf9695964d8937e1bf` (runtime), `7064418b2e2550b57eff230ac32e08f43e7b775a` (tests), `9aa378bde83c5f9d4cb0471825a15568f4e3d42e` (validation correction).
 - Exact-head workflow lookup at `9aa378bde83c5f9d4cb0471825a15568f4e3d42e` returned no pull-request runs. No local tests were run; behavior remains unverified by CI.
 - Remaining integration work: a trusted dispatcher must resolve the target worker against approved manifests and device/capability policy, enforce scope and expiry at consumption time, and prevent duplicate handoff consumption. This event schema alone does not constitute worker-to-worker execution or device routing.
+
+
+### Implementation follow-up — approved one-time handoff acceptance (2026-12-18)
+
+- Extended PR #1585 task runtime with `TaskRuntime.accept_handoff`. Acceptance requires separate `task:handoff:accept` authorization, an owner-scoped running task, current worker lease generation, the exact persisted handoff event, an unexpired schema-v1 payload, and a currently active approved specialist binding from `AgentActivationRegistry`.
+- Added `task.handoff.accepted` event and a durable `task_handoff_acceptances` uniqueness fence keyed by task and handoff sequence. The acceptance record is committed in the same SQLite transaction as the event/version update, so concurrent attempts cannot both win.
+- Added tests for active approved target acceptance, replay rejection, and fail-closed behavior for missing/inactive targets.
+- Commits: `1725f71944dc0df5ea1978ded3edc469bb34e82c` (runtime), `832f13b029641a46bfd60ae600941452d9a15111` (store), `33d98a1e0d59ff0d57a5953610d9e5dcc8a990e9` (tests).
+- Exact-head push workflows at `33d98a1e0d59ff0d57a5953610d9e5dcc8a990e9` are pending/queued; no pass is confirmed and no local tests were run.
+- Important boundary: acceptance resolves the active manifest before writing the task-journal fence, but the activation registry and workflow journal are separate SQLite stores. A concurrent manifest deactivation can race that resolution; this is not a cross-store atomic authorization transaction. The returned handler binding is a trusted host callback, not an automatic invocation. Scope/device enforcement, cross-store revocation fencing, and crash/recovery semantics remain required before enabling autonomous dispatch.
