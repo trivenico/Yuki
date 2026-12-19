@@ -448,9 +448,10 @@ class ConversationRuntimeTests(unittest.TestCase):
             )
             with self.assertRaisesRegex(RuntimeError, "API shutdown resource"):
                 runtime.close()
-            self.assertEqual(events, ["second", "first"])
+            # The application borrows these resources; retain them until it closes.
+            self.assertEqual(events, ["second"])
             runtime.close()
-            self.assertEqual(events, ["second", "first", "second"])
+            self.assertEqual(events, ["second", "second", "first"])
             self.assertTrue(runtime._closed)
             runtime.close()
             self.assertEqual(events, ["second", "first", "second"])
