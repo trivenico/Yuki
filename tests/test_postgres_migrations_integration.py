@@ -23,8 +23,19 @@ class PostgreSQLMigrationIntegrationTests(unittest.TestCase):
         with self.admin_connection.cursor() as cursor:
             cursor.execute("DROP SCHEMA public CASCADE")
             cursor.execute("CREATE SCHEMA public")
-            cursor.execute("DROP ROLE IF EXISTS yuki_migration_executor")
-            cursor.execute("DROP ROLE IF EXISTS yuki_schema_owner")
+            for role_name in ("yuki_migration_executor", "yuki_schema_owner"):
+                cursor.execute(
+                    "SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = %s",
+                    (role_name,),
+                )
+                if cursor.fetchone() is not None:
+                    from psycopg import sql
+                    cursor.execute(
+                        sql.SQL("DROP OWNED BY {}").format(sql.Identifier(role_name))
+                    )
+                    cursor.execute(
+                        sql.SQL("DROP ROLE {}").format(sql.Identifier(role_name))
+                    )
             cursor.execute(
                 "CREATE ROLE yuki_schema_owner NOLOGIN NOSUPERUSER NOCREATEDB "
                 "NOCREATEROLE NOREPLICATION NOBYPASSRLS"
@@ -69,7 +80,7 @@ class PostgreSQLMigrationIntegrationTests(unittest.TestCase):
             rows = cursor.fetchall()
         self.assertEqual([row[0] for row in rows], list(range(1, 25)))
         self.assertEqual([row[1] for row in rows], list(expected))
-        with self.connection.cursor() as cursor:
+        with self.admin_connection.cursor() as cursor:
             cursor.execute(
                 "SELECT r.rolname FROM pg_catalog.pg_class c "
                 "JOIN pg_catalog.pg_roles r ON r.oid = c.relowner "
@@ -82,7 +93,7 @@ class PostgreSQLMigrationIntegrationTests(unittest.TestCase):
                 "AND column_name='dependency_ready'"
             )
             self.assertIsNotNone(cursor.fetchone())
-        with self.connection.cursor() as cursor:
+        with self.admin_connection.cursor() as cursor:
             cursor.execute(
                 "SELECT tgname FROM pg_catalog.pg_trigger "
                 "WHERE NOT tgisinternal AND tgname IN "
@@ -93,13 +104,15 @@ class PostgreSQLMigrationIntegrationTests(unittest.TestCase):
             trigger_names,
             {"workflow_goal_ownership_immutable", "workflow_goal_events_append_only"},
         )
-        with self.connection.cursor() as cursor:
+        with self.admin_connection.cursor() as cursor:
             for table in ("conversations", "conversation_messages", "conversation_generation_leases", "conversation_generation_runs", "workflow_goals", "workflow_goal_tasks", "workflow_goal_dependencies", "workflow_goal_events"):
                 cursor.execute("SELECT to_regclass(%s)", (f"public.{table}",))
                 self.assertIsNotNone(cursor.fetchone()[0], table)
 
     def test_checksum_drift_fails_closed_without_applying_pending_work(self) -> None:
-        postgres_migrations.migrate(self.connection, apply=True)
+        postgres_migrations.migrate(
+            self.connection, apply=True, owner_role="yuki_schema_owner"
+        )
         with self.connection.cursor() as cursor:
             cursor.execute(
                 f"UPDATE {postgres_migrations.LEDGER_TABLE} SET checksum = %s WHERE version = 1",
