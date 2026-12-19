@@ -89,9 +89,17 @@ class PostgreSQLMigrationIntegrationTests(unittest.TestCase):
             rows = cursor.fetchall()
         self.assertEqual([row[0] for row in rows], list(range(1, 25)))
         self.assertEqual([row[1] for row in rows], list(expected))
-        # The executor has only ledger SELECT after RESET ROLE. It must not
-        # inherit schema-owner DDL or ledger mutation privileges.
+        # The executor receives only schema USAGE and ledger SELECT after
+        # RESET ROLE. It must not inherit schema-owner DDL or ledger mutation.
         with self.connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT has_schema_privilege('yuki_migration_executor', 'public', 'USAGE'), "
+                "has_schema_privilege('yuki_migration_executor', 'public', 'CREATE'), "
+                "has_table_privilege('yuki_migration_executor', %s, 'SELECT'), "
+                "has_table_privilege('yuki_migration_executor', %s, 'UPDATE')",
+                (postgres_migrations.LEDGER_TABLE, postgres_migrations.LEDGER_TABLE),
+            )
+            self.assertEqual(cursor.fetchone(), (True, False, True, False))
             with self.assertRaises(psycopg.errors.InsufficientPrivilege):
                 cursor.execute(
                     "CREATE TABLE public.executor_must_not_create (id INTEGER)"
