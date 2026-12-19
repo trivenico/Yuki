@@ -305,9 +305,11 @@ class TaskRuntimeTests(unittest.TestCase):
             lease_seconds=90,
         )
         self.assertIsNotNone(renewed_expiry)
-        self.assertGreater(
+        # The source handoff expires before the requested 90-second renewal;
+        # the immutable source deadline must cap, not extend, the execution lease.
+        self.assertEqual(
             datetime.fromisoformat(renewed_expiry),
-            datetime.fromisoformat(execution["lease_expires_at"]),
+            handoff_deadline,
         )
         self.assertLessEqual(datetime.fromisoformat(renewed_expiry), handoff_deadline)
         renewed_again = self.runtime.renew_handoff_execution_lease(
