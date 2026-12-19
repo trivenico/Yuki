@@ -33,6 +33,97 @@ class ConversationStoreTests(unittest.TestCase):
             expected_version=version,
         )
 
+    def test_owner_erasure_fence_blocks_all_conversation_mutations_and_erases_after_drain(self):
+        conversation_id = self.conversation["conversation_id"]
+        lease = self.store.acquire_generation_lease(
+            owner_id=self.owner, conversation_id=conversation_id,
+            lease_token="pre-erasure-lease",
+        )
+        fence = self.store.fence_owner_work(
+            owner_id=self.owner, request_id="erasure-request-2",
+        )
+        self.assertEqual(fence["active_generation_leases"], 1)
+        self.assertTrue(self.store.is_owner_work_fenced(
+            owner_id=self.owner, request_id="erasure-request-2",
+        ))
+        with self.assertRaises(ConversationConflict):
+            self.store.create_conversation(owner_id=self.owner)
+        with self.assertRaises(ConversationConflict):
+            self.append("user", "must be blocked", "fenced-write", 0)
+        with self.assertRaises(ConversationConflict):
+            self.store.acquire_generation_lease(
+                owner_id=self.owner, conversation_id=conversation_id,
+                lease_token="new-lease",
+            )
+        self.assertIsNone(self.store.renew_generation_lease(
+            owner_id=self.owner, conversation_id=conversation_id,
+            lease_token="pre-erasure-lease",
+        ))
+        with self.assertRaises(ConversationConflict):
+            self.store.archive_conversation(
+                owner_id=self.owner, conversation_id=conversation_id,
+            )
+        with self.assertRaises(ConversationConflict):
+            self.store.delete_conversation(
+                owner_id=self.owner, conversation_id=conversation_id,
+            )
+        with self.assertRaises(PermissionError):
+            with self.store.owner_work_write_guard(owner_id=self.owner):
+                self.fail("fenced owner write guard must not yield")
+        self.assertTrue(self.store.release_generation_lease(
+            owner_id=self.owner, conversation_id=conversation_id,
+            lease_token="pre-erasure-lease",
+        ))
+        outcome = self.store.delete_all_owner_conversations(
+            owner_id=self.owner, request_id="erasure-request-2",
+        )
+        self.assertEqual(outcome["conversations_deleted"], 1)
+        self.assertEqual(outcome["remaining_conversations"], 0)
+        self.assertTrue(self.store.is_owner_work_fenced(owner_id=self.owner))
+
+    def test_owner_erasure_fence_blocks_checkpoint_and_cancels_running_generation(self):
+        conversation_id = self.conversation["conversation_id"]
+        message = self.append("user", "start generation", "generation-start", 0)
+        now = self.store._now()
+        with self.store._connect() as db:
+            db.execute(
+                """INSERT INTO conversation_generation_runs
+                   (generation_id, conversation_id, owner_id, request_id, user_message_id,
+                    status, checkpoint, started_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, 'running', '{}', ?, ?)""",
+                ("generation-1", conversation_id, self.owner, "request-1",
+                 message["message"]["message_id"], now, now),
+            )
+        self.store.fence_owner_work(owner_id=self.owner, request_id="erasure-checkpoint")
+        self.assertFalse(self.store.update_generation_checkpoint(
+            owner_id=self.owner, conversation_id=conversation_id,
+            request_id="request-1", checkpoint={"phase": "should-not-persist"},
+        ))
+        self.assertTrue(self.store.finish_generation(
+            owner_id=self.owner, conversation_id=conversation_id,
+            request_id="request-1", status="completed",
+        ))
+        with self.store._connect() as db:
+            row = db.execute(
+                "SELECT status, checkpoint FROM conversation_generation_runs WHERE generation_id=?",
+                ("generation-1",),
+            ).fetchone()
+        self.assertEqual(row["status"], "cancelled")
+        self.assertEqual(row["checkpoint"], "{}")
+
+    def test_owner_erasure_fence_is_idempotent_but_request_bound(self):
+        first = self.store.fence_owner_work(
+            owner_id=self.owner, request_id="erasure-request-3",
+        )
+        second = self.store.fence_owner_work(
+            owner_id=self.owner, request_id="erasure-request-3",
+        )
+        self.assertEqual(first["request_id"], second["request_id"])
+        with self.assertRaises(ConversationConflict):
+            self.store.fence_owner_work(
+                owner_id=self.owner, request_id="different-erasure-request",
+            )
+
     def test_create_append_and_list_preserve_sequence_and_version(self):
         user = self.append("user", "Hello Yuki", "user-1", 0)
         assistant = self.append("assistant", "Hello. How can I help?", "assistant-1", 1)
