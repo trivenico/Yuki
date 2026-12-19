@@ -444,6 +444,36 @@ class ConversationStoreTests(unittest.TestCase):
         self.assertEqual(outcome["remaining_conversations"], 0)
         self.assertTrue(self.store.is_owner_work_fenced(owner_id=self.owner))
 
+    def test_owner_erasure_fence_blocks_checkpoint_and_cancels_running_generation(self):
+        conversation_id = self.conversation["conversation_id"]
+        message = self.append("user", "start generation", "generation-start", 0)
+        now = self.store._now()
+        with self.store._connect() as db:
+            db.execute(
+                """INSERT INTO conversation_generation_runs
+                   (generation_id, conversation_id, owner_id, request_id, user_message_id,
+                    status, checkpoint, started_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, 'running', '{}', ?, ?)""",
+                ("generation-1", conversation_id, self.owner, "request-1",
+                 message["message"]["message_id"], now, now),
+            )
+        self.store.fence_owner_work(owner_id=self.owner, request_id="erasure-checkpoint")
+        self.assertFalse(self.store.update_generation_checkpoint(
+            owner_id=self.owner, conversation_id=conversation_id,
+            request_id="request-1", checkpoint={"phase": "should-not-persist"},
+        ))
+        self.assertTrue(self.store.finish_generation(
+            owner_id=self.owner, conversation_id=conversation_id,
+            request_id="request-1", status="completed",
+        ))
+        with self.store._connect() as db:
+            row = db.execute(
+                "SELECT status, checkpoint FROM conversation_generation_runs WHERE generation_id=?",
+                ("generation-1",),
+            ).fetchone()
+        self.assertEqual(row["status"], "cancelled")
+        self.assertEqual(row["checkpoint"], "{}")
+
     def test_owner_erasure_fence_is_idempotent_but_request_bound(self):
         first = self.store.fence_owner_work(
             owner_id=self.owner, request_id="erasure-request-3",
