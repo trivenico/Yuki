@@ -383,6 +383,19 @@ class ConversationStoreTests(unittest.TestCase):
             owner_id=self.owner, conversation_id=conversation_id,
         ))
 
+    def test_delete_conversation_respects_account_erasure_owner_fence(self):
+        conversation_id = self.conversation["conversation_id"]
+        with self.store._connect() as db:
+            db.execute(
+                "INSERT INTO owner_work_fences(owner_id, request_id, fenced_at) VALUES (?, ?, ?)",
+                (self.owner, "erasure-request-1", "2026-12-19T00:00:00+00:00"),
+            )
+        with self.assertRaisesRegex(ConversationConflict, "account_erasure_in_progress"):
+            self.store.delete_conversation(owner_id=self.owner, conversation_id=conversation_id)
+        self.assertIsNotNone(self.store.get_conversation(
+            owner_id=self.owner, conversation_id=conversation_id,
+        ))
+
     def test_delete_conversation_rejects_blank_identifier(self):
         with self.assertRaises(ValueError):
             self.store.delete_conversation(owner_id=self.owner, conversation_id="  ")
