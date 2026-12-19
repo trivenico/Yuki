@@ -74,7 +74,7 @@ def _extract_knowledge_citations(name: str, output: str) -> tuple[dict[str, Any]
                 or citation_id in seen_ids
                 or not isinstance(source, str)
                 or not source or len(source) > 1_024
-                or source.startswith("/") or "\\\\" in source
+                or source.startswith("/") or "\\" in source
                 or any(part in {"", ".", ".."} for part in source.split("/"))):
             raise ToolProtocolError("knowledge search returned malformed citation metadata.")
         seen_ids.add(citation_id)
