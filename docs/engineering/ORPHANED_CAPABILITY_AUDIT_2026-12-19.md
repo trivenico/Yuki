@@ -584,3 +584,25 @@ maintenance, (2) #1578 hosted specialist supervisor/deployment composition,
 evaluation/evolution candidates. Each port needs canonical runtime wiring,
 owner isolation, explicit approvals, bounded resource use, restart behavior,
 and CI evidence—not just copied source files.
+
+## 2026-12-19 follow-up: selective memory conflict primitives
+
+Historical PR #1599's pure structured-memory conflict utilities have now been
+selectively ported to the integration branch:
+
+- `core/memory_conflicts.py` and `tests/test_memory_conflicts.py`: bounded,
+  deterministic, Unicode-normalized contradiction detection. It never selects
+  a winning claim or mutates source claims.
+- `core/memory_conflict_resolution.py` and
+  `tests/test_memory_conflict_resolution.py`: builds a resolution record only
+  after explicit owner confirmation and exact reviewed claim-pair validation.
+
+These are **not yet a production memory feature**. They are not wired to
+`OwnerMemoryService`, authenticated memory APIs, durable append-only
+resolution storage, or the shared owner-operation fence. Do not expose
+resolution writes or claim the conflict workflow is complete until those
+integrations and cross-process erasure/consent race tests are implemented.
+
+The authorization-audit maintenance hardening was also selectively ported:
+unchanged heads are not republished, same-position hash mismatches fail closed,
+and post-publish verification requires the exact persisted event ID/hash.
