@@ -45,11 +45,18 @@ mapping but is not itself proof of task completion.
 
 ## Strategy adaptation
 
-The service can store task-family, strategy-ID and outcome signals. It can
-compute an advisory recommendation after a minimum evidence threshold.
+The service can store task-family, strategy-ID and outcome signals. Task
+creation may attach validated task-family and strategy labels to the immutable
+`task.created` event; conflicting labels on an idempotent task submission are
+rejected. Completion/failure and reconciliation use those persisted labels to
+record strategy-specific outcomes. The service can compute an advisory
+recommendation after a minimum evidence threshold.
 Pairwise comparisons add a win to the preferred strategy and a loss to the
-rejected strategy. These are deterministic aggregate heuristics, not causal
-estimates or calibrated guarantees. Recommendations never dispatch handlers,
+rejected strategy. Outcome-based strategy performance uses success/partial/
+failure counts with a conservative uncertainty penalty. Both are deterministic
+aggregate heuristics, not causal estimates or calibrated guarantees. The
+authenticated API exposes separate pairwise and outcome-based recommendation
+reads; neither applies the suggestion automatically. Recommendations never dispatch handlers,
 bypass approvals, alter permissions or change model weights.
 
 ## Durable reconciliation
