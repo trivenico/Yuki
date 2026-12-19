@@ -1075,6 +1075,51 @@ class TaskRuntime:
             lease_seconds=lease_seconds,
         )
 
+    def record_handoff_execution_receipt(
+        self, *, actor_id: str, inbox_id: int, recipient_device_id: str,
+        claimant_id: str, execution_token: str, outcome: str,
+        result_sha256: str, activation_registry: Any,
+    ) -> bool:
+        """Record a bounded recipient outcome after rechecking execution trust."""
+        if outcome not in {"succeeded", "failed"}:
+            raise ValueError("outcome must be succeeded or failed.")
+        actor = self._actor(actor_id)
+        action = "task:handoff:complete" if outcome == "succeeded" else "task:handoff:fail"
+        if not self._allowed(actor, action, str(inbox_id)):
+            raise PermissionError("specialist execution receipt is not authorized.")
+        if self.handoff_delivery_verifier is None or self.handoff_recipient_verifier is None:
+            raise WorkflowTransitionError("recipient device and worker identity verification are not configured.")
+        from automation.agent_activation import AgentActivationRegistry
+        if not isinstance(activation_registry, AgentActivationRegistry):
+            raise TypeError("activation_registry must be an AgentActivationRegistry.")
+        owner_hash = self.store.owner_digest(actor)
+        item = self.store.get_handoff_inbox_item(
+            owner_hash=owner_hash, inbox_id=inbox_id,
+            recipient_device_id=recipient_device_id,
+        )
+        if item is None or item.get("recipient_state") != "started":
+            return False
+        try:
+            placement_allowed = self.handoff_delivery_verifier(actor, item, recipient_device_id)
+            worker_allowed = self.handoff_recipient_verifier(actor, item, recipient_device_id, claimant_id)
+        except Exception:
+            raise WorkflowTransitionError("recipient execution identity verification failed.") from None
+        if placement_allowed is not True or worker_allowed is not True:
+            raise WorkflowTransitionError("recipient identity is not authorized for execution receipt.")
+        if item.get("started_by") != claimant_id:
+            raise WorkflowTransitionError("execution receipt claimant differs from the acknowledged starter.")
+        if not activation_registry.is_active_pin(
+            agent_id=item["target_worker"], version=item["activation_version"],
+            digest=item["activation_digest"], activated_at=item["activation_activated_at"],
+            activation_id=item["activation_id"],
+        ):
+            raise WorkflowTransitionError("recipient specialist activation changed; receipt denied.")
+        return self.store.record_handoff_execution_receipt(
+            owner_hash=owner_hash, inbox_id=inbox_id,
+            recipient_device_id=recipient_device_id, claimant_id=claimant_id,
+            execution_token=execution_token, outcome=outcome,
+            result_sha256=result_sha256,
+        )
     def claim_handoff_dispatches(
         self, *, actor_id: str, claimant_id: str, limit: int = 10,
         lease_seconds: int = 60,
