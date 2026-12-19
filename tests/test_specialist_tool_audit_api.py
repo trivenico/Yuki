@@ -73,15 +73,15 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
     def test_reliability_metrics_and_trends_are_authenticated_read_only_routes(self):
         status, result = self.request("GET", "/v1/specialist-tool-audit/metrics")
         self.assertEqual(status, 200)
-        self.assertEqual(result["metrics"]["event_count"], 1)
+        self.assertEqual(result["metrics"]["event_count"], 2)
         status, result = self.request("GET", "/v1/specialist-tool-audit/trends")
         self.assertEqual(status, 200)
         self.assertEqual(result["trends"]["days"], 7)
         self.assertEqual(self.request(
-            "GET", "/v1/specialist-tool-audit/metrics?window_seconds=59",
+            "GET", "/v1/specialist-tool-audit/metrics", query=b"window_seconds=59",
         )[0], 400)
         self.assertEqual(self.request(
-            "GET", "/v1/specialist-tool-audit/trends?days=31",
+            "GET", "/v1/specialist-tool-audit/trends", query=b"days=31",
         )[0], 400)
 
     def test_authentication_permissions_and_read_only_methods(self):

@@ -162,6 +162,7 @@ class SpecialistToolAuditStore:
                 ) VALUES(?,?,?,?,?,?,?,?,?)
             """, (sequence,event_id,correlation_id,event_type,outcome,timestamp,
                   payload_json,previous_hash,entry_hash))
+            db.commit()
         return {"sequence":sequence,"event_id":event_id,"correlation_id":correlation_id,
                 "event_type":event_type,"outcome":outcome,"occurred_at":timestamp,
                 "previous_hash":previous_hash,"entry_hash":entry_hash}

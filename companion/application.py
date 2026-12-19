@@ -16,6 +16,7 @@ from automation.agent_coordinator import AgentPlan, SpecialistAgentCoordinator, 
 from automation.task_runtime import TaskRecord, TaskRuntime, TaskSummary
 from automation.workflow_store import WorkflowConflict
 from companion.task_updates import CompanionTaskUpdate, CompanionTaskUpdates
+from automation.specialist_catalog import resolve_specialist_capabilities
 
 
 class CompanionApplicationService:
@@ -103,7 +104,9 @@ class CompanionApplicationService:
                 subtasks.append(SubtaskSpec(
                     subtask_id=item.get("task_id"),
                     description=item.get("description"),
-                    required_capabilities=tuple(capabilities),
+                    required_capabilities=resolve_specialist_capabilities(
+                        tuple(capabilities), item.get("description"),
+                    ),
                     depends_on=tuple(dependencies),
                     requires_approval=True,
                 ))

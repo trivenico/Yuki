@@ -77,7 +77,7 @@ class ManifestAuthorizedReadTests(unittest.TestCase):
     def request(self, calls=None):
         return json.dumps({"task": "Review workspace.", "tool_calls": calls or []})
 
-        def test_manifest_grant_allows_read_and_preserves_service_audit_identity(self):
+    def test_manifest_grant_allows_read_and_preserves_service_audit_identity(self):
         self.approve()
         self.assertEqual(
             self.handler(self.request([{
@@ -100,7 +100,9 @@ class ManifestAuthorizedReadTests(unittest.TestCase):
                 "name": "workspace.read", "arguments": {"path": "README.md"},
             }]))
         self.assertEqual(self.provider.prompts, [])
-        self.assertEqual(self.audit[-1]["outcome"], "denied")
+        # Manifest-level denial happens before AuthorizedReadOnlyTools.execute,
+        # so no workspace-operation audit callback should be emitted.
+        self.assertEqual(self.audit, [])
         decisions = [
             event for event in self.tool_audit.list_events(limit=20)
             if event["event_type"] == "tool_authorization"

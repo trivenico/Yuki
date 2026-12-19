@@ -177,6 +177,7 @@ def _build_services():
     from ui.desktop.memory import create_desktop_memory
     from ui.desktop.storage import prepare_private_desktop_root
     from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator
+    from automation.specialist_catalog import build_specialist_agents
     from automation.task_runtime import TaskRuntime
     from automation.workflow_store import WorkflowRunStore
     from ui.desktop.auth import DesktopSessionManager, load_os_keyring
@@ -236,6 +237,7 @@ def _build_services():
             SpecialistAgent("coding", "Software engineering specialist", frozenset({"coding"}), "emit"),
             SpecialistAgent("testing", "Quality assurance specialist", frozenset({"testing"}), "emit"),
             SpecialistAgent("reporting", "Technical reporting specialist", frozenset({"reporting"}), "emit"),
+            *build_specialist_agents(),
         )
         coordinator = SpecialistAgentCoordinator(
             runtime, task_db, built_in_agents, authorize=permission_check,

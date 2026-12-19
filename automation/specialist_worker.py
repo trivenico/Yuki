@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from time import monotonic
 from concurrent.futures import ThreadPoolExecutor
-from threading import BoundedSemaphore, Lock
+from threading import BoundedSemaphore, Event, Lock, Thread
 from typing import Callable, Mapping
 from uuid import uuid4
 
@@ -83,6 +83,11 @@ def observe_provider_handler(
     health_store,
     provider_id: str,
     agent_id: str,
+    probe: Callable[[], bool] | None = None,
+    provider_id_resolver: Callable[[], str] | None = None,
+    outcome_provider_id_resolver: Callable[[], str | None] | None = None,
+    probe_provider_id_resolver: Callable[[], str | None] | None = None,
+    reset_provider_context: Callable[[], None] | None = None,
 ) -> Callable[[str], str]:
     """Gate specialist calls on fresh provider health and record bounded outcomes.
 
@@ -102,16 +107,72 @@ def observe_provider_handler(
         raise TypeError("health_store_invalid")
     validate_provider(provider_id)
     validate_agent(agent_id)
+    if probe is not None and not callable(probe):
+        raise TypeError("provider_probe_invalid")
+    if provider_id_resolver is not None and not callable(provider_id_resolver):
+        raise TypeError("provider_id_resolver_invalid")
+    if outcome_provider_id_resolver is not None and not callable(outcome_provider_id_resolver):
+        raise TypeError("outcome_provider_id_resolver_invalid")
+    if probe_provider_id_resolver is not None and not callable(probe_provider_id_resolver):
+        raise TypeError("probe_provider_id_resolver_invalid")
+    if reset_provider_context is not None and not callable(reset_provider_context):
+        raise TypeError("provider_context_reset_invalid")
 
     def observed(request: str) -> str:
         if (not isinstance(request, str) or not request.strip()
                 or len(request) > _MAX_INPUT_CHARS or "\x00" in request):
             raise ValueError("specialist input must be bounded non-empty text.")
-        if health_store.provider_available(provider_id) is not True:
+        if reset_provider_context is not None:
+            reset_provider_context()
+        active_provider_id = provider_id
+        if provider_id_resolver is not None:
+            try:
+                active_provider_id = provider_id_resolver()
+                validate_provider(active_provider_id)
+            except Exception as exc:
+                raise RuntimeError("specialist provider identity unavailable.") from exc
+        if probe is not None:
+            probe_started = monotonic()
+            try:
+                probe_available = probe() is True
+            except Exception:
+                probe_available = False
+            if probe_provider_id_resolver is not None:
+                try:
+                    probed_provider_id = probe_provider_id_resolver()
+                    if probed_provider_id is not None:
+                        validate_provider(probed_provider_id)
+                        active_provider_id = probed_provider_id
+                except Exception as exc:
+                    raise RuntimeError("specialist probe provider identity unavailable.") from exc
+            health_store.record_probe(
+                provider_id=active_provider_id, available=probe_available,
+            )
+            if not probe_available:
+                # A failed live probe is a failed provider attempt too. Account
+                # for it against the exact provider captured by the probe.
+                probe_latency_ms = min(
+                    3_600_000.0,
+                    max(0.0, (monotonic() - probe_started) * 1000),
+                )
+                try:
+                    health_store.record_outcome(
+                        provider_id=active_provider_id, agent_id=agent_id,
+                        succeeded=False, latency_ms=probe_latency_ms,
+                        error_code="provider_unavailable",
+                    )
+                except Exception as telemetry_error:
+                    raise RuntimeError(
+                        "provider health telemetry could not be persisted."
+                    ) from telemetry_error
+                raise RuntimeError("specialist provider live probe failed.")
+        if health_store.provider_available(active_provider_id) is not True:
             raise RuntimeError("specialist provider health gate is closed.")
         started = monotonic()
         succeeded = False
         error_code = None
+        if reset_provider_context is not None:
+            reset_provider_context()
         try:
             result = handler(request)
             succeeded = True
@@ -126,8 +187,17 @@ def observe_provider_handler(
         finally:
             elapsed_ms = min(3_600_000.0, max(0.0, (monotonic() - started) * 1000))
             try:
+                outcome_provider_id = active_provider_id
+                if outcome_provider_id_resolver is not None:
+                    try:
+                        captured_id = outcome_provider_id_resolver()
+                        if captured_id is not None:
+                            validate_provider(captured_id)
+                            outcome_provider_id = captured_id
+                    except Exception as identity_error:
+                        raise RuntimeError("provider generation identity unavailable.") from identity_error
                 health_store.record_outcome(
-                    provider_id=provider_id, agent_id=agent_id,
+                    provider_id=outcome_provider_id, agent_id=agent_id,
                     succeeded=succeeded, latency_ms=elapsed_ms,
                     error_code=error_code,
                 )
@@ -205,16 +275,10 @@ def build_handlers_from_provider_manager(
                     required=("text",), preference=preferences, allow_cloud=allow_cloud,
                 )
             else:
-                current_factory = getattr(provider_manager, "current", None)
-                current_info = current_factory() if callable(current_factory) else None
-                selected_name = getattr(current_info, "name", None)
-                if callable(routed_factory) and isinstance(selected_name, str) and selected_name:
-                    cache[cache_key] = routed_factory(
-                        required=("text",), preference=(selected_name,),
-                        allow_cloud=allow_cloud,
-                    )
-                else:
-                    cache[cache_key] = selected_factory()
+                # No explicit per-agent preference means follow the manager's
+                # live selection. Pinning the provider name observed at startup
+                # would silently defeat administrator-driven provider switches.
+                cache[cache_key] = selected_factory()
             if cache[cache_key] is None:
                 raise RuntimeError("no provider is available for a specialist agent.")
         role_handlers = build_provider_specialist_handlers(cache[cache_key])
@@ -223,6 +287,11 @@ def build_handlers_from_provider_manager(
             handler = observe_provider_handler(
                 handler, health_store=provider_health_store,
                 provider_id=provider_ids[agent_id], agent_id=agent_id,
+                probe=getattr(cache[cache_key], "probe", None),
+                provider_id_resolver=getattr(cache[cache_key], "provider_id", None),
+                outcome_provider_id_resolver=getattr(cache[cache_key], "generation_provider_id", None),
+                probe_provider_id_resolver=getattr(cache[cache_key], "probed_provider_id", None),
+                reset_provider_context=getattr(cache[cache_key], "begin_generation_observation", None),
             )
         handlers[agent_id] = handler
     return handlers
@@ -239,6 +308,8 @@ class SpecialistTaskWorker:
         service_actor_id: str,
         handlers: Mapping[str, Callable[[str], str]],
         activation_registry: AgentActivationRegistry | None = None,
+        lease_seconds: int = 60,
+        heartbeat_interval_seconds: float | None = None,
     ):
         if not isinstance(runtime, TaskRuntime):
             raise TypeError("runtime must be a TaskRuntime.")
@@ -250,6 +321,15 @@ class SpecialistTaskWorker:
             raise ValueError("at least one explicit specialist handler is required.")
         if activation_registry is not None and not isinstance(activation_registry, AgentActivationRegistry):
             raise TypeError("activation_registry must be an AgentActivationRegistry")
+        if type(lease_seconds) is not int or not 1 <= lease_seconds <= 3600:
+            raise ValueError("lease_seconds must be an integer from 1 to 3600.")
+        if heartbeat_interval_seconds is None:
+            heartbeat_interval_seconds = lease_seconds / 3
+        if (isinstance(heartbeat_interval_seconds, bool)
+                or not isinstance(heartbeat_interval_seconds, (int, float))
+                or heartbeat_interval_seconds <= 0
+                or heartbeat_interval_seconds >= lease_seconds):
+            raise ValueError("heartbeat_interval_seconds must be positive and shorter than the lease.")
         validated = {}
         for agent_id, handler in handlers.items():
             if not isinstance(agent_id, str) or not _AGENT_ID.fullmatch(agent_id):
@@ -262,6 +342,8 @@ class SpecialistTaskWorker:
         self.service_actor_id = service_actor_id.strip()
         self.handlers = validated
         self.activation_registry = activation_registry
+        self.lease_seconds = lease_seconds
+        self.heartbeat_interval_seconds = float(heartbeat_interval_seconds)
 
     def run_concurrently(
         self, *, max_workers: int = 4, max_tasks: int = 20,
@@ -291,6 +373,8 @@ class SpecialistTaskWorker:
                 self.runtime, worker_id=worker_id,
                 service_actor_id=self.service_actor_id, handlers=self.handlers,
                 activation_registry=self.activation_registry,
+                lease_seconds=self.lease_seconds,
+                heartbeat_interval_seconds=self.heartbeat_interval_seconds,
             )
             while permits.acquire(blocking=False):
                 result = worker.run_once()
@@ -308,7 +392,9 @@ class SpecialistTaskWorker:
 
     def run_once(self) -> TaskRecord | None:
         """Claim and execute at most one task; returns None if no approved task is ready."""
-        claimed = self.runtime.store.claim_next(worker_id=self.worker_id)
+        claimed = self.runtime.store.claim_next(
+            worker_id=self.worker_id, lease_seconds=self.lease_seconds,
+        )
         if claimed is None:
             return None
 
@@ -328,7 +414,38 @@ class SpecialistTaskWorker:
             if len(claimed.definition) != 1 or claimed.definition[0].get("action") != "emit":
                 raise ValueError("unsupported specialist task definition.")
             argument = claimed.definition[0].get("argument", "")
-            output = handler(argument)
+            lease_state = {"version": claimed.version, "error": None}
+            lease_lock = Lock()
+            heartbeat_stop = Event()
+
+            def renew_lease_while_running() -> None:
+                while not heartbeat_stop.wait(self.heartbeat_interval_seconds):
+                    with lease_lock:
+                        expected_version = lease_state["version"]
+                    try:
+                        renewed = self.runtime.store.renew_lease(
+                            claimed.run_id, worker_id=self.worker_id,
+                            expected_version=expected_version,
+                            lease_seconds=self.lease_seconds,
+                        )
+                    except Exception as exc:
+                        with lease_lock:
+                            lease_state["error"] = exc
+                        return
+                    with lease_lock:
+                        lease_state["version"] = renewed.version
+
+            heartbeat = Thread(
+                target=renew_lease_while_running,
+                name="yuki-task-lease-heartbeat",
+                daemon=True,
+            )
+            heartbeat.start()
+            try:
+                output = handler(argument)
+            finally:
+                heartbeat_stop.set()
+                heartbeat.join()
             # A running handler may not be interruptible (for example, an in-flight
             # provider request). If an operator cancels while it runs, do not try to
             # complete the now-terminal task or turn cancellation into a pool error.
@@ -339,13 +456,17 @@ class SpecialistTaskWorker:
                 return self.runtime._record(current)
             if current.state != "running" or current.lease_owner != self.worker_id:
                 raise RuntimeError("task is no longer owned by this worker.")
+            with lease_lock:
+                heartbeat_error = lease_state["error"]
+            if heartbeat_error is not None:
+                raise RuntimeError("specialist task lease could not be renewed.") from heartbeat_error
             if not isinstance(output, str) or not output.strip():
                 raise ValueError("specialist returned an empty result.")
             output = output[:_MAX_OUTPUT_CHARS]
             envelope = SpecialistResult(specialist=agent_id, output=output).to_payload()
             return self.runtime.complete(
                 actor_id=self.service_actor_id, task_id=claimed.run_id,
-                expected_version=claimed.version, worker_id=self.worker_id,
+                expected_version=current.version, worker_id=self.worker_id,
                 result=envelope,
             )
         except Exception:

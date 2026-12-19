@@ -29,6 +29,7 @@ class LocalBrainApplicationRuntimeTests(unittest.TestCase):
         provider = Mock()
         provider_runtime = Mock()
         provider_runtime.adapter.provider = provider
+        provider_runtime.manager = Mock()
         provider_runtime.closed = False
         workers = self._workers()
         planner = Mock()
@@ -53,7 +54,9 @@ class LocalBrainApplicationRuntimeTests(unittest.TestCase):
         build_provider.assert_called_once()
         self.assertEqual(build_provider.call_args.kwargs["state_path"].name,
                          "provider-selection.json")
-        build_workers.assert_called_once_with(Path(directory), provider=provider)
+        build_workers.assert_called_once_with(
+            Path(directory), provider_manager=provider_runtime.manager
+        )
 
     def test_brain_planner_is_wrapped_with_specialist_capability_routing(self):
         from core.planner import Planner

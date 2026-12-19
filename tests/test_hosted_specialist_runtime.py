@@ -43,7 +43,9 @@ class HostedSpecialistRuntimeTests(unittest.TestCase):
 
     def test_hosted_task_runtime_denies_execution_until_separate_service_is_configured(self):
         with tempfile.TemporaryDirectory() as directory:
-            runtime = build_hosted_specialist_runtime(directory, StubProvider())
+            runtime = build_hosted_specialist_runtime(
+                directory, SimpleNamespace(provider=StubProvider()),
+            )
             with self.assertRaises(PermissionError):
                 runtime.task_runtime.enqueue(
                     actor_id="admin-user",

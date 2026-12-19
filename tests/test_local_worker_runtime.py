@@ -33,6 +33,7 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
                 | {item.agent_id for item in specialist_catalog()},
             )
             self.assertTrue((Path(directory) / "yuki_tasks.sqlite3").exists())
+            self.assertIsNone(built.provider_health_store)
 
     def test_local_runtime_accepts_per_specialist_provider_preferences(self):
         class RoutedManager:
@@ -65,6 +66,8 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
                 (("text",), ("ollama",), True),
                 (("text",), ("openai",), True),
             ])
+            self.assertIsNotNone(built.provider_health_store)
+            self.assertTrue((Path(directory) / "provider-health.sqlite3").is_file())
 
     def test_local_runtime_requires_cloud_opt_in_for_selected_cloud_provider(self):
         class CloudManager:

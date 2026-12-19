@@ -6,7 +6,12 @@ from pathlib import Path
 
 from automation.workflow_approval import WorkflowApprovalService
 from automation.workflow_store import WorkflowRunStore
-from core.auth import AuthenticationError, BuiltInAuthService, workflow_principal_resolver
+from core.auth import (
+    AuthenticationError,
+    BuiltInAuthService,
+    task_permission_authorizer,
+    workflow_principal_resolver,
+)
 
 
 class BuiltInAuthServiceTests(unittest.TestCase):
@@ -92,6 +97,32 @@ class BuiltInAuthServiceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             BuiltInAuthService(str(Path(self.tmp.name) / "bad.sqlite3"), password_iterations=1)
 
+    def test_task_permission_authorizer_binds_actor_permissions_and_live_session(self):
+        admin = self.auth.bootstrap_admin("root.user", "Correct horse battery staple 9!")
+        session = self.auth.authenticate("root.user", "Correct horse battery staple 9!")
+        authorize = task_permission_authorizer(
+            self.auth, session_token_provider=lambda: session.token,
+        )
+        self.assertTrue(authorize(admin.user_id, "task:create", ""))
+        self.assertTrue(authorize(admin.user_id, "task:approve", "task-1"))
+        self.assertTrue(authorize(admin.user_id, "agent:plan", ""))
+        self.assertTrue(authorize(admin.user_id, "agent:dispatch", "plan-1"))
+        self.assertTrue(authorize(admin.user_id, "agent:manage", "agent-1"))
+        self.assertFalse(authorize("forged-actor", "task:create", ""))
+        self.assertFalse(authorize(admin.user_id, "task:complete", "task-1"))
+        self.auth.revoke_session(session.token)
+        self.assertFalse(authorize(admin.user_id, "task:create", ""))
+
+    def test_task_permission_authorizer_keeps_basic_users_read_only(self):
+        user = self.auth.create_account("basic.user", "A sufficiently long password 3!")
+        session = self.auth.authenticate("basic.user", "A sufficiently long password 3!")
+        authorize = task_permission_authorizer(
+            self.auth, session_token_provider=lambda: session.token,
+        )
+        self.assertTrue(authorize(user.user_id, "task:list", ""))
+        self.assertFalse(authorize(user.user_id, "task:approve", "task-1"))
+        self.assertFalse(authorize(user.user_id, "agent:read", ""))
+        self.assertFalse(authorize(user.user_id, "agent:dispatch", "plan-1"))
     def test_workflow_approval_uses_authenticated_identity_not_request_claims(self):
         admin = self.auth.bootstrap_admin("root.user", "Correct horse battery staple 9!")
         session = self.auth.authenticate("root.user", "Correct horse battery staple 9!")
@@ -100,6 +131,7 @@ class BuiltInAuthServiceTests(unittest.TestCase):
             idempotency_key="auth-bound-approval",
             workflow_name="release",
             definition=[{"name": "publish", "action": "emit", "argument": "release", "requires_approval": True}],
+            owner_hash=store.owner_digest(admin.user_id),
         )
         service = WorkflowApprovalService(store, principal_resolver=workflow_principal_resolver(self.auth))
         approved = service.approve(run.run_id, request_context=session.token, expected_version=run.version)

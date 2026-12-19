@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from time import sleep
 from threading import Barrier, Event, Lock, Thread
 from pathlib import Path
 
@@ -24,6 +25,9 @@ class FakeProvider:
         self.prompts = []
 
     def is_available(self):
+        return self.available
+
+    def probe(self):
         return self.available
 
     def generate(self, prompt):
@@ -383,17 +387,17 @@ class SpecialistWorkerTests(unittest.TestCase):
 
         class Manager:
             def create_selected_adapter(self):
-                return FakeProvider(output="must not run")
+                return FakeProvider(output="must not run", available=False)
 
         handlers = build_handlers_from_provider_manager(
             Manager(), {"research-agent": "research"},
             provider_health_store=health,
             provider_ids={"research-agent": "provider-a"},
         )
-        with self.assertRaisesRegex(RuntimeError, "health gate is closed"):
+        with self.assertRaisesRegex(RuntimeError, "live probe failed"):
             handlers["research-agent"]("Research this")
         self.assertEqual(called, [])
-        self.assertEqual(health.agent_metrics("research-agent")["outcome_count"], 0)
+        self.assertEqual(health.agent_metrics("research-agent")["outcome_count"], 1)
 
     def test_provider_health_gate_records_failure_and_opens_circuit(self):
         health = ProviderHealthStore(
@@ -418,6 +422,143 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(metrics["outcome_count"], 1)
         self.assertEqual(metrics["success_rate"], 0.0)
 
+    def test_default_specialist_handler_follows_live_selection_not_startup_name(self):
+        first = FakeProvider(output="initial")
+        selected = FakeProvider(output="after-switch")
+        class SwitchingManager:
+            def __init__(self):
+                self.current_name = "openai"
+                self.adapter = selected
+                self.selected_calls = 0
+                self.routed_calls = 0
+            def current(self):
+                return type("Selection", (), {"name": self.current_name})()
+            def create_selected_adapter(self):
+                self.selected_calls += 1
+                return self.adapter
+            def create_routed_adapter(self, **_kwargs):
+                self.routed_calls += 1
+                raise AssertionError("default route must not pin startup provider")
+        manager = SwitchingManager()
+        handlers = build_handlers_from_provider_manager(
+            manager, {"research-agent": "research"},
+        )
+        manager.current_name = "ollama"
+        manager.adapter = selected
+        self.assertEqual(handlers["research-agent"]("new selection"), "after-switch")
+        self.assertEqual(manager.selected_calls, 1)
+        self.assertEqual(manager.routed_calls, 0)
+
+    def test_observed_handler_records_resolved_provider_identity(self):
+        health = ProviderHealthStore(str(Path(self.tmp.name) / "dynamic-health.sqlite3"))
+        health.record_probe(provider_id="ollama", available=True)
+        observed = observe_provider_handler(
+            lambda request: "handled:" + request,
+            health_store=health, provider_id="selected-provider",
+            provider_id_resolver=lambda: "ollama", agent_id="research-agent",
+        )
+        self.assertEqual(observed("ordinary request"), "handled:ordinary request")
+        snapshot = health.snapshot()
+        self.assertEqual(len(snapshot), 1)
+        self.assertEqual(snapshot[0]["provider_id"], "ollama")
+        self.assertEqual(snapshot[0]["outcome_count"], 1)
+
+    def test_observed_handler_attributes_outcome_to_provider_used_for_generation(self):
+        health = ProviderHealthStore(str(Path(self.tmp.name) / "generation-identity-health.sqlite3"))
+        health.record_probe(provider_id="openai", available=True)
+        active = {"id": "openai"}
+        observed = observe_provider_handler(
+            lambda request: (active.__setitem__("id", "ollama") or "generated"),
+            health_store=health,
+            provider_id="selected-provider",
+            provider_id_resolver=lambda: "openai",
+            probe=lambda: True,
+            probe_provider_id_resolver=lambda: "ollama",
+            outcome_provider_id_resolver=lambda: active["id"],
+            reset_provider_context=lambda: active.__setitem__("id", "openai"),
+            agent_id="research-agent",
+        )
+        self.assertEqual(observed("request"), "generated")
+        by_provider = {item["provider_id"]: item for item in health.snapshot()}
+        self.assertEqual(by_provider["ollama"]["outcome_count"], 1)
+        self.assertEqual(by_provider["openai"]["outcome_count"], 0)
+
+    def test_observed_handler_fails_closed_when_provider_identity_is_invalid(self):
+        health = ProviderHealthStore(str(Path(self.tmp.name) / "invalid-provider-id.sqlite3"))
+        calls = []
+        probes = []
+        observed = observe_provider_handler(
+            lambda request: calls.append(request) or "must not run",
+            health_store=health,
+            provider_id="provider-a",
+            provider_id_resolver=lambda: "invalid provider id",
+            probe=lambda: probes.append(True) or True,
+            agent_id="research-agent",
+        )
+        with self.assertRaisesRegex(RuntimeError, "provider identity unavailable"):
+            observed("ordinary request")
+        self.assertEqual(calls, [])
+        self.assertEqual(probes, [])
+        self.assertEqual(health.snapshot(), ())
+
+    def test_observed_handler_tracks_provider_identity_across_selection_changes(self):
+        health = ProviderHealthStore(str(Path(self.tmp.name) / "provider-switch-health.sqlite3"))
+        active = {"id": "openai"}
+        health.record_probe(provider_id="openai", available=True)
+        health.record_probe(provider_id="ollama", available=True)
+        observed = observe_provider_handler(
+            lambda request: "handled:" + request,
+            health_store=health,
+            provider_id="selected-provider",
+            provider_id_resolver=lambda: active["id"],
+            agent_id="research-agent",
+        )
+        self.assertEqual(observed("first"), "handled:first")
+        active["id"] = "ollama"
+        self.assertEqual(observed("second"), "handled:second")
+        by_provider = {item["provider_id"]: item for item in health.snapshot()}
+        self.assertEqual(set(by_provider), {"openai", "ollama"})
+        self.assertEqual(by_provider["openai"]["outcome_count"], 1)
+        self.assertEqual(by_provider["ollama"]["outcome_count"], 1)
+
+    def test_manager_handlers_refresh_health_before_each_provider_call(self):
+        health = ProviderHealthStore(str(Path(self.tmp.name) / "fresh-probe.sqlite3"))
+        provider = FakeProvider(output="fresh result", available=True)
+
+        class Manager:
+            def create_selected_adapter(self):
+                return provider
+
+        handlers = build_handlers_from_provider_manager(
+            Manager(), {"research-agent": "research"},
+            provider_health_store=health,
+            provider_ids={"research-agent": "selected-provider"},
+        )
+        self.assertEqual(handlers["research-agent"]("fresh request"), "fresh result")
+        self.assertTrue(health.provider_available("selected-provider"))
+        self.assertEqual(health.agent_metrics("research-agent")["outcome_count"], 1)
+
+    def test_manager_handlers_refresh_and_reject_provider_that_went_down(self):
+        health = ProviderHealthStore(str(Path(self.tmp.name) / "probe-down.sqlite3"))
+        health.record_probe(provider_id="selected-provider", available=True)
+        provider = FakeProvider(output="must not execute", available=False)
+
+        class Manager:
+            def create_selected_adapter(self):
+                return provider
+
+        handlers = build_handlers_from_provider_manager(
+            Manager(), {"research-agent": "research"},
+            provider_health_store=health,
+            provider_ids={"research-agent": "selected-provider"},
+        )
+        with self.assertRaisesRegex(RuntimeError, "live probe failed"):
+            handlers["research-agent"]("request")
+        self.assertFalse(health.provider_available("selected-provider"))
+        metrics = health.agent_metrics("research-agent")
+        self.assertEqual(metrics["outcome_count"], 1)
+        self.assertEqual(metrics["success_rate"], 0.0)
+
     def test_provider_health_configuration_must_be_complete(self):
         health = ProviderHealthStore(str(Path(self.tmp.name) / "provider-config.sqlite3"))
 
@@ -437,6 +578,20 @@ class SpecialistWorkerTests(unittest.TestCase):
                 provider_ids={"other-agent": "provider-a"},
             )
 
+
+    def test_long_running_handler_renews_its_task_lease(self):
+        task_id = self.create_task()
+        def slow_handler(_request):
+            sleep(0.25)
+            return "finished after heartbeat"
+        result = self.worker(
+            {"code-review": slow_handler},
+            lease_seconds=1,
+            heartbeat_interval_seconds=0.05,
+        ).run_once()
+        self.assertEqual(result.task_id, task_id)
+        self.assertEqual(result.state, "succeeded")
+        self.assertEqual(result.result["output"], "finished after heartbeat")
 
 if __name__ == "__main__":
     unittest.main()

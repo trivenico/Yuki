@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 import math
 import re
 import sqlite3
+from contextlib import contextmanager
 
 from core.sqlite_file_security import prepare_private_sqlite_path
 
@@ -61,12 +62,18 @@ class ProviderHealthStore:
             db.execute("CREATE INDEX IF NOT EXISTS idx_provider_outcomes_recent ON provider_task_outcomes(provider_id, outcome_id DESC)")
             db.execute("CREATE INDEX IF NOT EXISTS idx_agent_outcomes_recent ON provider_task_outcomes(agent_id, outcome_id DESC)")
 
+    @contextmanager
     def _connect(self):
+        """Yield a configured connection and always release its file handle."""
         db = sqlite3.connect(self.database_path, timeout=5.0)
-        db.row_factory = sqlite3.Row
-        db.execute("PRAGMA busy_timeout=5000")
-        db.execute("PRAGMA synchronous=FULL")
-        return db
+        try:
+            db.row_factory = sqlite3.Row
+            db.execute("PRAGMA busy_timeout=5000")
+            db.execute("PRAGMA synchronous=FULL")
+            with db:
+                yield db
+        finally:
+            db.close()
 
     @staticmethod
     def _validate_provider(provider_id: str) -> None:

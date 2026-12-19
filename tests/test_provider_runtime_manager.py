@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+from threading import Event, Thread
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -128,6 +129,51 @@ class ProviderRuntimeManagerTests(unittest.TestCase):
             manager.close()
             self.assertEqual([item.close_count for item in providers], [1, 2])
 
+    def test_provider_switch_waits_for_inflight_probe_and_generation(self):
+        entered = Event()
+        release = Event()
+        switched = Event()
+        class BlockingProvider:
+            def probe(self):
+                entered.set()
+                return True
+            def generate(self, prompt):
+                if not release.wait(timeout=5):
+                    raise TimeoutError("test generation timed out")
+                return "completed:" + prompt
+        class NextProvider:
+            def probe(self):
+                return True
+            def generate(self, prompt):
+                return "next:" + prompt
+
+        with tempfile.TemporaryDirectory() as directory:
+            manager = ProviderRuntimeManager(
+                {"provider": "openai"}, SimpleNamespace(provider=BlockingProvider()),
+                Path(directory) / "selection.json",
+                environ={"YUKI_OLLAMA_MODEL": "qwen3"},
+                provider_factory=lambda cfg, environ: NextProvider(),
+                catalog_factory=_catalog,
+            )
+            selected = manager.create_selected_adapter()
+            generation_result = {}
+            generation = Thread(
+                target=lambda: generation_result.setdefault("value", selected.generate("work"))
+            )
+            generation.start()
+            self.assertTrue(entered.wait(timeout=5))
+            switch = Thread(target=lambda: (manager.select("ollama"), switched.set()))
+            switch.start()
+            self.assertFalse(switched.wait(timeout=0.05))
+            release.set()
+            generation.join(timeout=5)
+            switch.join(timeout=5)
+            self.assertFalse(generation.is_alive())
+            self.assertFalse(switch.is_alive())
+            self.assertEqual(generation_result["value"], "completed:work")
+            self.assertTrue(switched.is_set())
+            self.assertEqual(selected.generate("work"), "next:work")
+
     def test_close_releases_active_provider_once_and_blocks_selection(self):
         class Provider:
             def __init__(self, name):
@@ -156,6 +202,50 @@ class ProviderRuntimeManagerTests(unittest.TestCase):
                 manager.select("openai")
             with self.assertRaisesRegex(RuntimeError, "provider_runtime_closed"):
                 manager.catalog()
+
+
+    def test_selected_text_adapter_tracks_provider_switches_and_closes(self):
+        class Provider:
+            def __init__(self, name):
+                self.name = name
+            def is_available(self):
+                return True
+            def probe(self):
+                return True
+            def generate(self, prompt):
+                return f"{self.name}:{prompt}"
+
+        with tempfile.TemporaryDirectory() as directory:
+            config = {"provider": "openai"}
+            adapter = SimpleNamespace(provider=Provider("initial"))
+            manager = ProviderRuntimeManager(
+                config, adapter, Path(directory) / "selection.json",
+                environ={"YUKI_OLLAMA_MODEL": "qwen3"},
+                provider_factory=lambda cfg, environ: Provider(cfg["provider"]),
+                catalog_factory=_catalog,
+            )
+            selected = manager.create_selected_adapter()
+            self.assertEqual(selected.provider_id, "openai")
+            selected.begin_generation_observation()
+            self.assertTrue(selected.probe())
+            self.assertEqual(selected.generation_provider_id(), "openai")
+            selected.begin_generation_observation()
+            self.assertTrue(selected.is_available())
+            self.assertEqual(selected.generate("hello"), "initial:hello")
+            self.assertEqual(selected.generation_provider_id(), "openai")
+            manager.select("ollama")
+            # The completed generation retains its exact provider attribution
+            # even though the administrator has already switched selection.
+            self.assertEqual(selected.generation_provider_id(), "openai")
+            self.assertEqual(selected.provider_id, "ollama")
+            self.assertEqual(selected.generate("hello"), "ollama:hello")
+            self.assertEqual(selected.generation_provider_id(), "ollama")
+            selected.begin_generation_observation()
+            self.assertIsNone(selected.generation_provider_id())
+            manager.close()
+            self.assertFalse(selected.is_available())
+            with self.assertRaisesRegex(RuntimeError, "provider_runtime_closed"):
+                selected.generate("hello")
 
 
 if __name__ == "__main__":

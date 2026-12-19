@@ -104,6 +104,26 @@ class ProviderHealthStoreTests(unittest.TestCase):
             self.store.record_outcome(provider_id="local", agent_id="research",
                                       succeeded=True, latency_ms=10, error_code="bad")
 
+    def test_store_releases_database_handles_after_each_operation(self):
+        self.store.record_probe(provider_id="local", available=True)
+        self.store.provider_available("local")
+        self.store.agent_metrics("research")
+        database = Path(self.store.database_path)
+        renamed = database.with_name("provider-renamed.sqlite3")
+        # Windows refuses to rename a file while SQLite still holds an open
+        # connection. This also guards deterministic cleanup on POSIX.
+        database.rename(renamed)
+        self.assertTrue(renamed.is_file())
+
+    def test_store_closes_connection_when_database_operation_fails(self):
+        with self.assertRaises(sqlite3.OperationalError):
+            with self.store._connect() as db:
+                db.execute("SELECT * FROM table_that_does_not_exist")
+        database = Path(self.store.database_path)
+        renamed = database.with_name("provider-after-error.sqlite3")
+        database.rename(renamed)
+        self.assertTrue(renamed.is_file())
+
     def test_private_database_permissions_on_posix(self):
         import os
         if os.name == "posix":
