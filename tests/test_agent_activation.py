@@ -99,7 +99,8 @@ class AgentActivationRegistryTests(unittest.TestCase):
     def test_legacy_active_pin_schema_is_backfilled_with_generation(self):
         approved = self.publish("1.0.0")
         legacy_path = Path(self.tmp.name) / "legacy-activation.sqlite3"
-        with sqlite3.connect(legacy_path) as db:
+        db = sqlite3.connect(legacy_path)
+        try:
             db.execute("""
                 CREATE TABLE agent_active_versions (
                     agent_id TEXT PRIMARY KEY,
@@ -113,6 +114,9 @@ class AgentActivationRegistryTests(unittest.TestCase):
                 "INSERT INTO agent_active_versions VALUES (?, ?, ?, ?, ?)",
                 ("research", "1.0.0", approved["digest"], "admin", self.now.isoformat()),
             )
+            db.commit()
+        finally:
+            db.close()
         migrated = AgentActivationRegistry(
             str(legacy_path), self.catalog,
             {"research": TrustedHandlerBinding(
