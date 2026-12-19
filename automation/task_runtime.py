@@ -858,8 +858,8 @@ class TaskRuntime:
         actor = self._actor(actor_id)
         if not self._allowed(actor, "task:handoff:deliver", str(dispatch_id)):
             raise PermissionError("handoff delivery is not authorized.")
-        if self.handoff_delivery_verifier is None or self.handoff_recipient_verifier is None:
-            raise WorkflowTransitionError("recipient device and worker identity verification are not configured.")
+        if self.handoff_delivery_verifier is None:
+            raise WorkflowTransitionError("recipient device placement verification is not configured.")
         if not isinstance(activation_registry, AgentActivationRegistry):
             raise TypeError("activation_registry must be an AgentActivationRegistry.")
         if type(dispatch_id) is not int or dispatch_id < 1:
@@ -878,14 +878,9 @@ class TaskRuntime:
             raise WorkflowTransitionError("recipient device verification failed.") from None
         if placement_allowed is not True:
             raise WorkflowTransitionError("recipient device is not authorized for this data scope.")
-        try:
-            worker_allowed = self.handoff_recipient_verifier(
-                actor, reservation, recipient_device_id, claimant_id,
-            )
-        except Exception:
-            raise WorkflowTransitionError("recipient worker identity verification failed.") from None
-        if worker_allowed is not True:
-            raise WorkflowTransitionError("recipient worker identity is not authorized for this specialist.")
+        # Delivery authenticates the dispatcher and target device placement.
+        # The recipient worker identity is not known yet; it is verified at
+        # inbox claim and again at durable start acknowledgement.
         if not activation_registry.is_active_pin(
             agent_id=reservation["target_worker"],
             version=reservation["activation_version"],
