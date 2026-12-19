@@ -113,7 +113,7 @@ class PostgreSQLMigrationIntegrationTests(unittest.TestCase):
         postgres_migrations.migrate(
             self.connection, apply=True, owner_role="yuki_schema_owner"
         )
-        with self.connection.cursor() as cursor:
+        with self.admin_connection.cursor() as cursor:
             cursor.execute(
                 f"UPDATE {postgres_migrations.LEDGER_TABLE} SET checksum = %s WHERE version = 1",
                 ("0" * 64,),
