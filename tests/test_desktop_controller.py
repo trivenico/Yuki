@@ -17,6 +17,7 @@ from core.account_erasure_ledger import AccountErasureLedger
 from ui.desktop.auth import DesktopSessionManager
 from ui.desktop.bootstrap import AuthenticatedDesktopIdentity
 from ui.desktop.controller import DesktopCompanionController
+from ui.desktop.launch import _build_account_backup_service
 
 
 class FakeKeyring:
@@ -72,6 +73,25 @@ class ControllerTests(unittest.TestCase):
         return DesktopCompanionController(
             self.app, self.identity, self.sessions,
             account_backup_service=service,
+        )
+
+    def test_desktop_launch_composes_persistent_account_backup_service(self):
+        profile_root = Path(self.temp.name) / "desktop-profile"
+        profile_root.mkdir()
+        service = _build_account_backup_service(profile_root)
+        self.assertEqual(
+            Path(service.ledger.database_path),
+            profile_root / "account-erasure.sqlite3",
+        )
+        request = service.ledger.create_request(
+            owner_id=self.identity.actor_id,
+            idempotency_key="desktop-launch-erasure",
+            actor_id=self.identity.actor_id,
+            policy_version="privacy-v1",
+        )
+        self.assertEqual(
+            service.ledger.list_owner_requests(owner_id=self.identity.actor_id)[0]["request_id"],
+            request["request_id"],
         )
 
     def test_account_backup_operations_fail_closed_without_erasure_service(self):
