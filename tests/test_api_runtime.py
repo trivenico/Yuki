@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 
 from api.runtime import build_conversation_runtime
+from companion.memory import MemoryConsentStore
 from api.account_erasure import AuthenticatedAccountErasureAPI
 from api.sandbox_execution import AuthenticatedSandboxExecutionAPI
 from automation.sandbox_execution_runtime import build_sandbox_execution_runtime
@@ -558,6 +559,40 @@ class ConversationRuntimeTests(unittest.TestCase):
             self.assertIsInstance(runtime.app, AuthenticatedAgentRegistryAPI)
             self.assertIs(runtime.app.agent_deployment_supervisor, deployment)
             runtime.close()
+
+    def test_runtime_binds_memory_and_learning_to_same_owner_work_fence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            memory_consent = MemoryConsentStore(root / "memory-consent.json")
+            learning = OwnerLearningService(root / "learning")
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                memory_consent_store=memory_consent,
+                learning_service=learning,
+            )
+            api = runtime.app.app
+            self.assertIsInstance(api.memory_service, OwnerMemoryService)
+            self.assertIs(api.memory_service.work_fence_store, runtime.store)
+            self.assertIs(learning.work_fence_store, runtime.store)
+            runtime.close()
+
+    def test_runtime_rejects_learning_service_bound_to_different_owner_fence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            foreign_store = ConversationStore(str(root / "foreign.sqlite"))
+            learning = OwnerLearningService(
+                root / "learning", work_fence_store=foreign_store,
+            )
+            with self.assertRaisesRegex(ValueError, "share_conversation_owner_work_fence"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(),
+                    learning_service=learning,
+                )
+            foreign_store.close()
 
     def test_runtime_mounts_authenticated_account_erasure_intake(self):
         with tempfile.TemporaryDirectory() as directory:
