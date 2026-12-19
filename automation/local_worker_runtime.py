@@ -29,7 +29,10 @@ from learning.service import OwnerLearningService
 LOCAL_OPERATOR_ACTOR = "local-operator"
 WORKER_SERVICE_ACTOR = "yuki-worker-service"
 
-_OPERATOR_ACTIONS = frozenset({"task:create", "task:list", "task:read", "task:approve", "task:cancel"})
+_OPERATOR_ACTIONS = frozenset({
+    "task:create", "task:list", "task:read", "task:approve",
+    "task:cancel", "task:feedback",
+})
 _WORKER_ACTIONS = frozenset({"task:complete", "task:fail", "task:recover"})
 
 
