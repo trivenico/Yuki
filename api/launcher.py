@@ -25,6 +25,7 @@ from automation.hosted_specialist_runtime import build_hosted_specialist_runtime
 from learning.service import OwnerLearningService
 from core.resource_lifecycle import rollback_resources
 from core.portable_paths import ensure_private_directory
+from core.account_erasure_scheduler import AccountErasureScheduler
 
 
 def _strict_security_required() -> bool:
@@ -37,7 +38,8 @@ def _strict_security_required() -> bool:
 
 
 def create_app(*, production_security: ProductionSecurityContext | None = None,
-               knowledge_tool_runtime_for_owner=None):
+               knowledge_tool_runtime_for_owner=None,
+               account_erasure_scheduler: AccountErasureScheduler | None = None):
     """Build the ASGI application; public/production mode requires trusted host security.
 
     Strict mode currently exposes owner-scoped chat and provider selection only.
@@ -45,6 +47,10 @@ def create_app(*, production_security: ProductionSecurityContext | None = None,
     resource-owning boundaries are composed with the same security context.
     """
     strict_mode = _strict_security_required() or production_security is not None
+    if account_erasure_scheduler is not None and not isinstance(
+        account_erasure_scheduler, AccountErasureScheduler
+    ):
+        raise TypeError("account_erasure_scheduler_must_be_trusted_scheduler")
     if knowledge_tool_runtime_for_owner is not None and not callable(knowledge_tool_runtime_for_owner):
         raise TypeError("knowledge_tool_runtime_for_owner must be callable")
     if knowledge_tool_runtime_for_owner is not None and not strict_mode:
@@ -166,6 +172,7 @@ def create_app(*, production_security: ProductionSecurityContext | None = None,
             require_central_authorization=strict_mode,
             knowledge_search_enabled=knowledge_tool_runtime_for_owner is not None,
             owned_resources=(provider_runtime,),
+            account_erasure_scheduler=account_erasure_scheduler,
         )
     except Exception as startup_error:
         # The API runtime owns and rolls back transferred resources once its
