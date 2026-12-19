@@ -11,7 +11,7 @@ from core.conversation_store import ConversationStore
 from core.owner_memory_service import OwnerMemoryService
 from learning.service import OwnerLearningService
 from api.runtime import ConversationRuntime
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 from types import SimpleNamespace
 
 
@@ -129,7 +129,7 @@ class AccountErasureRuntimeCompositionTests(unittest.TestCase):
             )
             application = SimpleNamespace(store=conversations, close=Mock())
             runtime = ConversationRuntime(
-                Mock(),
+                AsyncMock(),
                 application,
                 rate_limit_database_path=auth.database_path,
                 rate_limit_bucket_hasher=auth.rate_limit_bucket_hash,
@@ -159,7 +159,7 @@ class AccountErasureRuntimeCompositionTests(unittest.TestCase):
             ledger = AccountErasureLedger(root / "erasure.sqlite3")
             conversations = ConversationStore(root / "conversations.sqlite3")
             runtime = ConversationRuntime(
-                Mock(),
+                AsyncMock(),
                 SimpleNamespace(store=conversations, close=Mock()),
                 rate_limit_database_path=auth.database_path,
                 rate_limit_bucket_hasher=auth.rate_limit_bucket_hash,
