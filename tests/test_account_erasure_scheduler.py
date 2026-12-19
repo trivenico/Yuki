@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import unittest
+import threading
 from unittest.mock import Mock
 
 from core.account_erasure_scheduler import AccountErasureScheduler
@@ -57,25 +58,24 @@ class AccountErasureSchedulerTests(unittest.IsolatedAsyncioTestCase):
         await scheduler.close()
 
     async def test_close_waits_for_in_flight_cycle(self):
-        entered = threading_event = asyncio.Event()
-        release = asyncio.Event()
+        entered = threading.Event()
+        release = threading.Event()
         supervisor = self._supervisor()
 
         def blocking_cycle():
-            entered_loop = asyncio.run_coroutine_threadsafe(entered.set(), loop)
-            entered_loop.result(timeout=2)
-            asyncio.run_coroutine_threadsafe(release.wait(), loop).result(timeout=2)
+            entered.set()
+            if not release.wait(timeout=5):
+                raise TimeoutError("test cycle release timed out")
 
-        loop = asyncio.get_running_loop()
         supervisor.run_service_cycle.side_effect = blocking_cycle
         scheduler = AccountErasureScheduler(supervisor, interval_seconds=3600)
         await scheduler.start()
-        await asyncio.wait_for(entered.wait(), timeout=2)
+        self.assertTrue(await asyncio.wait_for(asyncio.to_thread(entered.wait, 2), timeout=3))
         closing = asyncio.create_task(scheduler.close())
         await asyncio.sleep(0)
         self.assertFalse(closing.done())
         release.set()
-        await asyncio.wait_for(closing, timeout=2)
+        await asyncio.wait_for(closing, timeout=3)
         supervisor.close.assert_called_once_with()
 
 
