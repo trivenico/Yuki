@@ -225,6 +225,41 @@ class ExperienceStore:
             "contains_conversation_content": False,
         }
 
+    def strategy_performance(self, task_type: str) -> list[dict[str, Any]]:
+        """Return aggregate strategy outcomes for one bounded task family."""
+        if not isinstance(task_type, str) or task_type not in _TASK_TYPES:
+            raise ExperienceStoreError("unsupported task type")
+        with file_lock(self.path):
+            records = self._load_unlocked()["records"]
+        totals: dict[str, dict[str, int]] = {}
+        for item in records:
+            if item["task_type"] != task_type or item["strategy_id"] == "user_feedback_v1":
+                continue
+            strategy = item["strategy_id"]
+            counts = totals.setdefault(
+                strategy, {name: 0 for name in sorted(_OUTCOMES)},
+            )
+            counts[item["outcome"]] += 1
+        results = []
+        for strategy, counts in sorted(totals.items()):
+            sample_count = sum(counts.values())
+            score = (
+                counts["success"] + 0.5 * counts["partial"]
+            ) / max(1, sample_count)
+            # Conservative uncertainty penalty is a ranking heuristic, not a
+            # calibrated confidence interval or guarantee of future success.
+            uncertainty = 1.96 * (
+                score * (1.0 - score) / max(1, sample_count)
+            ) ** 0.5
+            results.append({
+                "strategy_id": strategy,
+                "outcomes": counts,
+                "sample_count": sample_count,
+                "score": round(score, 4),
+                "conservative_score": round(max(0.0, score - uncertainty), 4),
+            })
+        return results
+
     def delete_all(self) -> None:
         """Delete the local ledger under the same cross-process lock."""
         with file_lock(self.path):
