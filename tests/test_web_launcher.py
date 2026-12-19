@@ -1,11 +1,9 @@
-import tempfile
+import os
 import unittest
-from pathlib import Path
 from unittest.mock import patch
 
-from core.provider_application_runtime import DenyAllTools
-from scripts import run_web
 from api import launcher
+from scripts import run_web
 
 
 class _Provider:
@@ -17,14 +15,20 @@ class _Provider:
 
 
 class WebLauncherTests(unittest.TestCase):
-    def test_create_app_delegates_to_canonical_launcher(self):
-        sentinel = object()
-        with patch.object(launcher, "create_app", return_value=sentinel) as build:
-            self.assertIs(run_web.create_app(), sentinel)
+    def test_legacy_launcher_delegates_to_canonical_app_builder(self):
+        expected = object()
+        with patch.object(launcher, "create_app", return_value=expected) as build:
+            self.assertIs(run_web.create_app(), expected)
         build.assert_called_once_with()
 
-    def test_default_tool_policy_denies_all_tools(self):
-        self.assertFalse(DenyAllTools.authorize_tool("anything"))
+    def test_public_binding_requires_trusted_production_security(self):
+        with patch.dict(os.environ, {
+            "YUKI_WEB_HOST": "0.0.0.0",
+            "YUKI_WEB_ALLOW_PUBLIC_BIND": "true",
+            "YUKI_ENVIRONMENT": "production",
+        }):
+            with self.assertRaisesRegex(RuntimeError, "trusted_central_security_bootstrap"):
+                run_web.create_app()
 
 
 if __name__ == "__main__":
