@@ -1075,6 +1075,45 @@ class TaskRuntime:
             lease_seconds=lease_seconds,
         )
 
+    def renew_handoff_execution_lease(
+        self, *, actor_id: str, inbox_id: int, recipient_device_id: str,
+        claimant_id: str, execution_token: str, activation_registry: Any,
+        lease_seconds: int = 60,
+    ) -> str | None:
+        """Renew a live recipient execution lease after trust revalidation."""
+        actor = self._actor(actor_id)
+        if not self._allowed(actor, "task:handoff:execute:renew", str(inbox_id)):
+            raise PermissionError("specialist execution lease renewal is not authorized.")
+        if self.handoff_delivery_verifier is None or self.handoff_recipient_verifier is None:
+            raise WorkflowTransitionError("recipient device and worker identity verification are not configured.")
+        from automation.agent_activation import AgentActivationRegistry
+        if not isinstance(activation_registry, AgentActivationRegistry):
+            raise TypeError("activation_registry must be an AgentActivationRegistry.")
+        owner_hash = self.store.owner_digest(actor)
+        item = self.store.get_handoff_inbox_item(
+            owner_hash=owner_hash, inbox_id=inbox_id, recipient_device_id=recipient_device_id,
+        )
+        if item is None or item.get("recipient_state") != "started":
+            return None
+        try:
+            placement_allowed = self.handoff_delivery_verifier(actor, item, recipient_device_id)
+            worker_allowed = self.handoff_recipient_verifier(actor, item, recipient_device_id, claimant_id)
+        except Exception:
+            raise WorkflowTransitionError("recipient execution identity verification failed.") from None
+        if placement_allowed is not True or worker_allowed is not True:
+            raise WorkflowTransitionError("recipient identity is not authorized for lease renewal.")
+        if item.get("started_by") != claimant_id.strip():
+            raise WorkflowTransitionError("execution lease claimant differs from the acknowledged starter.")
+        if not activation_registry.is_active_pin(
+            agent_id=item["target_worker"], version=item["activation_version"],
+            digest=item["activation_digest"], activated_at=item["activation_activated_at"],
+            activation_id=item["activation_id"],
+        ):
+            raise WorkflowTransitionError("recipient specialist activation changed; lease renewal denied.")
+        return self.store.renew_handoff_execution_lease(
+            owner_hash=owner_hash, inbox_id=inbox_id, recipient_device_id=recipient_device_id,
+            claimant_id=claimant_id, execution_token=execution_token, lease_seconds=lease_seconds,
+        )
     def record_handoff_execution_receipt(
         self, *, actor_id: str, inbox_id: int, recipient_device_id: str,
         claimant_id: str, execution_token: str, outcome: str,
