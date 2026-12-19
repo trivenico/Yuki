@@ -25,6 +25,7 @@ class AgentExecutionResult:
     model_turns: int
     tool_calls: int
     elapsed_seconds: float
+    citations: tuple[dict[str, Any], ...] = ()
 
 
 class AgentExecutionLoop:
@@ -158,6 +159,7 @@ class AgentExecutionLoop:
         calls_total = 0
         tool_call_history: list[str] = []
         tool_call_counts: dict[str, int] = {}
+        citation_records: list[dict[str, Any]] = []
         self._event("agent.started", user_chars=len(user_text), tool_count=len(tools))
 
         while turns < self.max_model_turns:
@@ -283,7 +285,8 @@ class AgentExecutionLoop:
                     raise AgentExecutionError("model returned neither a final answer nor tool calls.")
                 self._event("agent.completed", model_turns=turns, tool_calls=calls_total)
                 return AgentExecutionResult("completed", text.strip(), turns, calls_total,
-                                            max(0.0, self.clock() - started))
+                                            max(0.0, self.clock() - started),
+                                            tuple(citation_records))
 
             if calls_total + len(parsed) > self.max_tool_calls:
                 self._event("agent.stopped", reason="limit_reached", limit="tool_calls",
@@ -333,6 +336,44 @@ class AgentExecutionLoop:
             messages.append({"role": "assistant", "content": text or encoded_envelope})
             try:
                 results = self.tool_protocol.dispatch(encoded_envelope, execution_context=execution_context)
+                normalized_results = []
+                for tool_result in results:
+                    if not tool_result.citations:
+                        normalized_results.append(tool_result)
+                        continue
+                    payload = json.loads(tool_result.output)
+                    citation_context = payload["citation_context"]
+                    reference_map = {}
+                    normalized_citations = []
+                    for citation in tool_result.citations:
+                        record = dict(citation)
+                        existing = next(
+                            (item for item in citation_records
+                             if item.get("citation_id") == record.get("citation_id")),
+                            None,
+                        )
+                        if existing is None:
+                            if len(citation_records) >= 20:
+                                raise AgentExecutionError("knowledge citation budget exceeded.")
+                            record["reference"] = f"[K{len(citation_records) + 1}]"
+                            citation_records.append(record)
+                        else:
+                            record["reference"] = existing["reference"]
+                        reference_map[citation["reference"]] = record["reference"]
+                        normalized_citations.append(record)
+                    citation_context["citations"] = normalized_citations
+                    footnotes = citation_context.get("footnotes", "")
+                    for old_reference, new_reference in reference_map.items():
+                        footnotes = footnotes.replace(old_reference, new_reference)
+                    citation_context["footnotes"] = footnotes
+                    normalized_output = json.dumps(
+                        payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+                    )
+                    normalized_results.append(type(tool_result)(
+                        tool_result.call_id, tool_result.name, normalized_output,
+                        tuple(normalized_citations),
+                    ))
+                results = tuple(normalized_results)
                 formatted = self.tool_protocol.format_results(results)
             except Exception as exc:
                 self._event("agent.tool_dispatch_failed", error_type=type(exc).__name__)

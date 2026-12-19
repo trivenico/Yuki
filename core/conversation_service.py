@@ -344,6 +344,7 @@ class ConversationService:
                 role="assistant", content=answer,
                 idempotency_key=f"assistant:{request_id}",
                 expected_version=user_result["version"], lease_token=lease_token,
+                citations=result.citations if status == "completed" else (),
             )
             self.store.finish_generation(
                 owner_id=owner_id, conversation_id=conversation_id,
@@ -354,6 +355,7 @@ class ConversationService:
                 "conversation_id": conversation_id,
                 "status": status,
                 "answer": assistant_result["message"]["content"],
+                "citations": assistant_result["message"]["citations"],
                 "version": assistant_result["version"],
                 "model_turns": model_turns,
                 "tool_calls": tool_calls,
@@ -370,6 +372,7 @@ class ConversationService:
                 "conversation_id": conversation_id,
                 "status": "replayed",
                 "answer": following[0]["content"],
+                "citations": following[0].get("citations", []),
                 "version": self.store.get_conversation(
                     owner_id=owner_id, conversation_id=conversation_id
                 )["version"],

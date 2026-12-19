@@ -70,7 +70,7 @@ class ProviderTests(unittest.TestCase):
 
 
 class ProviderManagerTests(unittest.TestCase):
-    def test_real_provider_is_default_and_unimplemented_provider_is_rejected(self):
+    def test_explicit_provider_selection_and_unimplemented_provider_rejection(self):
         manager = ProviderManager({"provider": "openai"}, environ={})
         self.assertEqual(manager.current().name, "openai")
         self.assertEqual(manager.select("openai"), "Selected provider: openai")
@@ -80,7 +80,7 @@ class ProviderManagerTests(unittest.TestCase):
 
     def test_selected_adapter_is_created(self):
         from providers.openai_compatible import OpenAICompatibleProvider
-        manager = ProviderManager(environ={})
+        manager = ProviderManager({"provider": "openai"}, environ={})
         adapter = manager.create_selected_adapter()
         self.assertIsInstance(adapter, OpenAICompatibleProvider)
         self.assertFalse(adapter.is_available())
@@ -110,7 +110,7 @@ class ProviderManagerTests(unittest.TestCase):
         self.assertIs(manager.create_selected_adapter(), created[0])
 
     def test_terminal_provider_selection_does_not_claim_unimplemented_provider(self):
-        manager = ProviderManager()
+        manager = ProviderManager({"provider": "openai"})
         agent = YukiAgent(provider=manager.create_selected_adapter())
         result = handle_command("/provider select anthropic", [], [], agent, manager,
                                 SecurityPolicy(allowed_tools=TOOLS.keys()))
@@ -119,7 +119,7 @@ class ProviderManagerTests(unittest.TestCase):
         self.assertIsInstance(agent.provider, OpenAICompatibleProvider)
 
     def test_dashboard_reports_core_status(self):
-        manager = ProviderManager()
+        manager = ProviderManager({"provider": "openai"})
         agent = YukiAgent(provider=manager.create_selected_adapter())
         result = handle_command("/dashboard", [], [], agent, manager,
                                 SecurityPolicy(allowed_tools=TOOLS.keys()))
@@ -212,7 +212,7 @@ class LearningTests(unittest.TestCase):
 
 
     def test_dashboard_uses_real_line_breaks(self):
-        manager = ProviderManager()
+        manager = ProviderManager({"provider": "openai"})
         agent = YukiAgent(provider=manager.create_selected_adapter())
         result = handle_command("/dashboard", [], [], agent, manager,
                                 SecurityPolicy(allowed_tools=TOOLS.keys()))
@@ -220,7 +220,7 @@ class LearningTests(unittest.TestCase):
         self.assertNotIn("\\nProvider: openai", result)
 
     def test_skill_list_uses_real_line_breaks(self):
-        manager = ProviderManager()
+        manager = ProviderManager({"provider": "openai"})
         agent = YukiAgent(provider=manager.create_selected_adapter())
         with patch("yuki.SkillRegistry.defaults") as defaults:
             registry = defaults.return_value
