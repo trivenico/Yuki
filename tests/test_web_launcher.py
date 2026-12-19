@@ -3,8 +3,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from api.runtime import ConversationRuntime
+from core.provider_application_runtime import DenyAllTools
 from scripts import run_web
+from api import launcher
 
 
 class _Provider:
@@ -16,21 +17,14 @@ class _Provider:
 
 
 class WebLauncherTests(unittest.TestCase):
-    def test_create_app_composes_provider_auth_and_local_storage(self):
-        with tempfile.TemporaryDirectory() as directory:
-            with patch.object(run_web, "load_config", return_value={
-                "workspace": directory, "storage_backend": "sqlite",
-                "provider": "openai",
-            }), patch.object(run_web, "create_provider", return_value=_Provider()):
-                app = run_web.create_app()
-            self.assertIsInstance(app, ConversationRuntime)
-            self.assertTrue((Path(directory) / "auth.sqlite3").exists())
-            self.assertTrue(callable(app.app.provider_selector))
-            self.assertTrue(callable(app.app.provider_catalog))
-            app.close()
+    def test_create_app_delegates_to_canonical_launcher(self):
+        sentinel = object()
+        with patch.object(launcher, "create_app", return_value=sentinel) as build:
+            self.assertIs(run_web.create_app(), sentinel)
+        build.assert_called_once_with()
 
     def test_default_tool_policy_denies_all_tools(self):
-        self.assertFalse(run_web.DenyAllTools.authorize_tool("anything"))
+        self.assertFalse(DenyAllTools.authorize_tool("anything"))
 
 
 if __name__ == "__main__":
