@@ -15,6 +15,8 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Callable, Iterable
 
+from knowledge.erasure import assert_owner_not_erased
+
 
 class KnowledgeGenerationError(RuntimeError):
     """A generation could not be staged, verified, activated, or reclaimed."""
@@ -171,6 +173,8 @@ class KnowledgeGenerationRepository:
         if context is None:
             raise KnowledgeGenerationError("fresh_authorization_denied")
         actor = self._text(getattr(context, "actor_id", None), "authenticated_actor")
+        # A stale importer or restored scope must never revive an erased owner.
+        assert_owner_not_erased(self._db, actor)
         if (getattr(context, "workspace_id", None) != workspace
                 or getattr(context, "resource_id", None) != source
                 or getattr(context, "action", None) != action):
