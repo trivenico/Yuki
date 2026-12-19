@@ -57,7 +57,8 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         db.close()
 
     def test_failed_v1_to_v4_migration_rolls_back_and_can_retry(self):
-        db = sqlite3.connect(":memory:")
+        # Avoid reusing statements prepared while a temporary authorizer is installed.
+        db = sqlite3.connect(":memory:", cached_statements=0)
         db.execute("PRAGMA foreign_keys=ON")
         db.executescript(schema_module._SCHEMA_V1)
         db.execute("PRAGMA user_version=1")
@@ -70,7 +71,7 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         db.set_authorizer(deny_v2_index)
         with self.assertRaisesRegex(KnowledgeSchemaError, "v4_migration_failed"):
             initialize_knowledge_schema(db)
-        db.set_authorizer(None)
+        db.set_authorizer(lambda *args: sqlite3.SQLITE_OK)
         self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 1)
         self.assertIsNone(db.execute(
             "SELECT 1 FROM sqlite_master WHERE name='knowledge_workspace_memberships'"
@@ -79,7 +80,8 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         db.close()
 
     def test_failed_v2_to_v4_migration_rolls_back_and_can_retry(self):
-        db = sqlite3.connect(":memory:")
+        # Avoid reusing statements prepared while a temporary authorizer is installed.
+        db = sqlite3.connect(":memory:", cached_statements=0)
         db.execute("PRAGMA foreign_keys=ON")
         db.executescript(schema_module._SCHEMA_V1 + schema_module._SCHEMA_V2)
         db.execute("PRAGMA user_version=2")
@@ -92,7 +94,7 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         db.set_authorizer(deny_v3_trigger)
         with self.assertRaisesRegex(KnowledgeSchemaError, "v4_migration_failed"):
             initialize_knowledge_schema(db)
-        db.set_authorizer(None)
+        db.set_authorizer(lambda *args: sqlite3.SQLITE_OK)
         self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 2)
         self.assertIsNone(db.execute(
             "SELECT 1 FROM sqlite_master WHERE name='knowledge_source_active_requires_activation_insert'"
@@ -117,7 +119,8 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         db.close()
 
     def test_failed_v3_to_v4_migration_rolls_back_and_can_retry(self):
-        db = sqlite3.connect(":memory:")
+        # Avoid reusing statements prepared while a temporary authorizer is installed.
+        db = sqlite3.connect(":memory:", cached_statements=0)
         db.execute("PRAGMA foreign_keys=ON")
         db.executescript(schema_module._SCHEMA_V1 + schema_module._SCHEMA_V2 + schema_module._SCHEMA_V3)
         db.execute("PRAGMA user_version=3")
@@ -130,7 +133,7 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         db.set_authorizer(deny_v4_table)
         with self.assertRaisesRegex(KnowledgeSchemaError, "v4_migration_failed"):
             initialize_knowledge_schema(db)
-        db.set_authorizer(None)
+        db.set_authorizer(lambda *args: sqlite3.SQLITE_OK)
         self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 3)
         self.assertIsNone(db.execute(
             "SELECT 1 FROM sqlite_master WHERE name='knowledge_generation_inputs'"
@@ -196,7 +199,8 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         db.close()
 
     def test_failed_migration_rolls_back_all_schema_objects(self):
-        db = sqlite3.connect(":memory:")
+        # Avoid reusing statements prepared while a temporary authorizer is installed.
+        db = sqlite3.connect(":memory:", cached_statements=0)
 
         def deny_index(action, arg1, arg2, database, trigger):
             if action == sqlite3.SQLITE_CREATE_INDEX and arg1 == "knowledge_chunks_scope_generation":
@@ -206,7 +210,7 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         db.set_authorizer(deny_index)
         with self.assertRaises(KnowledgeSchemaError):
             initialize_knowledge_schema(db)
-        db.set_authorizer(None)
+        db.set_authorizer(lambda *args: sqlite3.SQLITE_OK)
         self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 0)
         self.assertEqual(db.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'knowledge_%'"
@@ -292,28 +296,22 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
                    ("source-a","scope-a","owner-a","workspace-a","docs/a.md",
                     "identity-a","active","now","now"))
         # Simulate a legacy v2 database with an invalid active generation.
-        # The v1 guard correctly prevents creating this state through normal DML.
+        # Preserve the exact trigger DDL so the schema-definition check remains valid.
+        guard_sql = db.execute(
+            "SELECT sql FROM sqlite_master WHERE type='trigger' "
+            "AND name='knowledge_generation_insert_cannot_be_active'"
+        ).fetchone()[0]
         db.execute("DROP TRIGGER knowledge_generation_insert_cannot_be_active")
         db.execute("""INSERT INTO knowledge_generations
             (generation_id,source_id,scope_id,content_sha256,manifest_sha256,
              parser_id,parser_version,chunker_id,chunker_version,state,chunk_count,created_at)
             VALUES ('g1','source-a','scope-a',?,?,'plain','1','fixed','1','active',0,'now')""",
             ("a"*64,"b"*64))
-        expected_schema = sqlite3.connect(":memory:")
-        try:
-            expected_schema.execute("PRAGMA foreign_keys=ON")
-            expected_schema.executescript(schema_module._SCHEMA_V1 + schema_module._SCHEMA_V2)
-            trigger_sql = expected_schema.execute(
-                "SELECT sql FROM sqlite_master WHERE type='trigger' "
-                "AND name='knowledge_generation_insert_cannot_be_active'"
-            ).fetchone()[0]
-        finally:
-            expected_schema.close()
-        # Restore the exact canonical trigger SQL so schema validation passes
-        # and the migration reaches the deliberately corrupted activation state.
-        db.execute(trigger_sql)
+        db.execute(guard_sql)
         db.execute("PRAGMA user_version=2")
-        db.commit()  # Migration requires an idle caller-owned connection.
+        # The migration API deliberately rejects caller-owned open transactions.
+        # Commit the legacy fixture before asking it to inspect/migrate the schema.
+        db.commit()
         with self.assertRaisesRegex(KnowledgeSchemaError, "activation_state_inconsistent"):
             initialize_knowledge_schema(db)
         self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 2)

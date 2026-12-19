@@ -19,7 +19,7 @@ import tarfile
 import tempfile
 from io import BytesIO
 from pathlib import Path, PurePosixPath
-from typing import Mapping
+from typing import Callable, Mapping
 
 MAGIC = b"YUKIBK1\0"
 SALT_BYTES = 16
@@ -208,8 +208,15 @@ def create_encrypted_backup(
     additional_files: Mapping[str, Path] | None = None,
     additional_roots: Mapping[str, Path] | None = None,
     memory_key_export: bytes | None = None,
+    owner_id: str | None = None,
 ) -> dict:
     AESGCM, Scrypt = _crypto()
+    if owner_id is not None and (
+        not isinstance(owner_id, str) or not owner_id.strip()
+        or len(owner_id) > 256 or any(ord(char) < 32 for char in owner_id)
+    ):
+        raise BackupError("Account owner identity is invalid.")
+    owner_id = owner_id.strip() if owner_id is not None else None
     src = source.expanduser()
     dst = destination.expanduser()
     if src.is_symlink() or dst.is_symlink():
@@ -352,7 +359,7 @@ def create_encrypted_backup(
                 if archive_file.tell() > MAX_BACKUP_BYTES:
                     raise BackupError("Backup archive exceeds the 512 MiB limit.")
             metadata = json.dumps(
-                {"schema_version": 2, "product": "Yuki Desktop", "layout": "yuki-home", "files": manifest_files},
+                {"schema_version": 3 if owner_id is not None else 2, "product": "Yuki Desktop", "layout": "yuki-home", **({"owner_id": owner_id} if owner_id is not None else {}), "files": manifest_files},
                 sort_keys=True, separators=(",", ":"),
             ).encode("utf-8")
             info = tarfile.TarInfo(name="YUKI_BACKUP_MANIFEST.json")
@@ -432,6 +439,7 @@ def _read_backup_bounded(path: Path) -> bytes:
 def restore_encrypted_backup(
     backup: Path, destination: Path, passphrase: str, *,
     keyring_module=None, import_memory_key: bool = False,
+    owner_erasure_check: Callable[[str], bool] | None = None,
 ) -> dict:
     AESGCM, Scrypt = _crypto()
     backup_path = backup.expanduser()
@@ -509,11 +517,26 @@ def restore_encrypted_backup(
                     source_stream = archive.extractfile(member)
                     with out.open("xb") as destination_stream:
                         shutil.copyfileobj(source_stream, destination_stream, length=1024 * 1024)
-            if not isinstance(manifest, dict) or manifest.get("schema_version") not in {1, 2}:
+            if not isinstance(manifest, dict) or manifest.get("schema_version") not in {1, 2, 3}:
                 raise BackupError("Backup manifest is missing or unsupported.")
             schema_version = manifest["schema_version"]
-            if schema_version == 2 and manifest.get("layout") != "yuki-home":
+            if schema_version in {2, 3} and manifest.get("layout") != "yuki-home":
                 raise BackupError("Backup profile layout is unsupported.")
+            if schema_version == 3:
+                owner_id = manifest.get("owner_id")
+                if (
+                    not isinstance(owner_id, str) or not owner_id.strip()
+                    or len(owner_id) > 256 or any(ord(char) < 32 for char in owner_id)
+                ):
+                    raise BackupError("Account backup owner identity is invalid.")
+                if not callable(owner_erasure_check):
+                    raise BackupError("Account backup restore requires the trusted account-erasure tombstone service.")
+                try:
+                    tombstoned = owner_erasure_check(owner_id)
+                except Exception as exc:
+                    raise BackupError("Account-erasure status could not be verified; restore is blocked.") from exc
+                if tombstoned is not False:
+                    raise BackupError("Restore is blocked because the account is erased or its erasure status is unverified.")
             entries = manifest.get("files")
             if not isinstance(entries, list) or len(entries) > MAX_FILES:
                 raise BackupError("Backup manifest file inventory is invalid.")
@@ -540,7 +563,7 @@ def restore_encrypted_backup(
                     rel = _safe_archive_path(rel).as_posix()
                 except BackupError as exc:
                     raise BackupError("Backup manifest contains an unsafe path.") from exc
-                if schema_version == 2 and not rel.startswith((".yuki/", "workspace/")):
+                if schema_version in {2, 3} and not rel.startswith((".yuki/", "workspace/")):
                     raise BackupError("Backup manifest contains a path outside the Yuki profile package.")
                 expected_path = rel
                 if schema_version == 1 and not rel.startswith(("workspace/", ".yuki/")):
@@ -558,7 +581,7 @@ def restore_encrypted_backup(
                     if child.name in {"workspace", ".yuki"}:
                         continue
                     child.rename(desktop_root / child.name)
-            if schema_version == 2:
+            if schema_version in {2, 3}:
                 (stage / ".yuki").mkdir(mode=0o700, exist_ok=True)
             actual = {p.relative_to(stage).as_posix(): p for p in stage.rglob("*") if p.is_file()}
             secret_entry = expected.pop(".yuki/memory_key_export.json", None)

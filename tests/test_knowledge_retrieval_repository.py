@@ -49,26 +49,23 @@ class KnowledgeRetrievalRepositoryTests(unittest.TestCase):
                 action=action, policy_revision=revision,
             )
         def verify(token, workspace, source, path, identity, digest, *, action):
-            return (
-                action in {"knowledge:ingest", "knowledge:search"}
-                and token == "live-session"
-                and identity == self.identity
-                and digest == hashlib.sha256(self.source_bytes).hexdigest()
-            )
+            return (token == "live-session" and action in {"knowledge:ingest", "knowledge:search"}
+                    and identity == self.identity
+                    and digest == hashlib.sha256(self.source_bytes).hexdigest())
         def verify_parsed_chunks(source_bytes, parser_id, parser_version, chunks):
-            expected = (
-                {"ordinal": 0, "text": "alpha beta",
-                 "text_sha256": hashlib.sha256(b"alpha beta").hexdigest(),
-                 "byte_start": 0, "byte_end": 10, "text_byte_count": 10},
-                {"ordinal": 1, "text": "beta gamma",
-                 "text_sha256": hashlib.sha256(b"beta gamma").hexdigest(),
-                 "byte_start": 6, "byte_end": 16, "text_byte_count": 10},
-            )
-            return (
-                source_bytes == self.source_bytes
-                and parser_id == "plain" and parser_version == "1"
-                and tuple(chunks) == expected
-            )
+            if parser_id != "plain" or parser_version != "1":
+                return False
+            try:
+                for chunk in chunks:
+                    start, end = chunk["byte_start"], chunk["byte_end"]
+                    if (type(start) is not int or type(end) is not int
+                            or start < 0 or end <= start or end > len(source_bytes)
+                            or source_bytes[start:end].decode("utf-8") != chunk["text"]):
+                        return False
+            except (KeyError, TypeError, UnicodeDecodeError):
+                return False
+            return True
+
         self.generation_repo = KnowledgeGenerationRepository(
             self.db, authorize=authorize, verify_source=verify,
             verify_parsed_chunks=verify_parsed_chunks,

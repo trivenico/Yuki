@@ -7,14 +7,15 @@ is deliberately no plaintext fallback.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import stat
 from pathlib import Path
 from typing import Any
 
 from companion.memory import MemoryContextAdapter, MemoryStore
-from companion.secure_memory import EncryptedMemoryStore
-from core.json_file_store import file_lock
+from companion.secure_memory import EncryptedMemoryStore, _SERVICE as _MEMORY_KEYRING_SERVICE
+from core.json_file_store import atomic_write_json, file_lock
 from core.portable_paths import ensure_private_directory
 
 
@@ -26,21 +27,51 @@ class OwnerMemoryStoreAdapter:
         self._owner_id = service._validate_owner_id(owner_id)
 
     def add(self, text: str, *, category: str = "note") -> dict:
-        return self._service._store(self._owner_id).add(text, category=category)
+        with self._service._owner_lock(self._owner_id):
+            self._service._assert_not_erased(self._owner_id)
+            return self._service._store(self._owner_id).add(text, category=category)
 
     def list(self, limit: int = 50) -> list[dict]:
-        return self._service._store(self._owner_id).list(limit=limit)
+        with self._service._owner_lock(self._owner_id):
+            self._service._assert_not_erased(self._owner_id)
+            return self._service._store(self._owner_id).list(limit=limit)
 
     def delete(self, memory_id: str) -> bool:
-        return self._service._store(self._owner_id).delete(memory_id)
+        with self._service._owner_lock(self._owner_id):
+            self._service._assert_not_erased(self._owner_id)
+            return self._service._store(self._owner_id).delete(memory_id)
 
     def clear(self) -> int:
-        return self._service._store(self._owner_id).clear()
+        with self._service._owner_lock(self._owner_id):
+            self._service._assert_not_erased(self._owner_id)
+            return self._service._store(self._owner_id).clear()
 
     def context_entries(self, *, query: str, limit: int = 10) -> list[dict]:
-        if not self._service.consent.is_enabled(self._owner_id):
-            return []
-        return self._service._store(self._owner_id).context_entries(query=query, limit=limit)
+        with self._service._owner_lock(self._owner_id):
+            self._service._assert_not_erased(self._owner_id)
+            if not self._service.consent.is_enabled(self._owner_id):
+                return []
+            return self._service._store(self._owner_id).context_entries(query=query, limit=limit)
+
+
+class OwnerMemoryContextAdapter:
+    """Re-check consent and erasure tombstones for every model-context read."""
+
+    def __init__(self, service: "OwnerMemoryService", owner_id: str):
+        self._service = service
+        self._owner_id = service._validate_owner_id(owner_id)
+        self.context_enabled = (
+            not service._is_erased(self._owner_id)
+            and bool(service.consent.is_enabled(self._owner_id))
+        )
+
+    def context_entries(self, *, query: str, limit: int = 10) -> list[dict]:
+        with self._service._owner_lock(self._owner_id):
+            if self._service._is_erased(self._owner_id):
+                return []
+            if not self._service.consent.is_enabled(self._owner_id):
+                return []
+            return self._service._store(self._owner_id).context_entries(query=query, limit=limit)
 
 
 class OwnerMemoryService:
@@ -50,6 +81,7 @@ class OwnerMemoryService:
         self, root: str | Path, consent_store: Any, *,
         keyring_module: Any | None = None, aesgcm_class: Any | None = None,
         legacy_path: str | Path | None = None,
+        work_fence_store: Any | None = None,
     ):
         if not all(callable(getattr(consent_store, name, None))
                    for name in ("is_enabled", "set_enabled")):
@@ -69,6 +101,43 @@ class OwnerMemoryService:
         self.legacy_path = Path(legacy_path).expanduser() if legacy_path is not None else None
         self._keyring_module = keyring_module
         self._aesgcm_class = aesgcm_class
+        if work_fence_store is not None and not callable(
+            getattr(work_fence_store, "is_owner_work_fenced", None)
+        ):
+            raise TypeError("work_fence_store must verify durable owner work fences.")
+        self.work_fence_store = work_fence_store
+
+    def _owner_key(self, owner_id: str) -> str:
+        owner = self._validate_owner_id(owner_id)
+        return hashlib.sha256(owner.encode("utf-8")).hexdigest()
+
+    def _tombstone_path(self, owner_id: str) -> Path:
+        return self.root / (self._owner_key(owner_id) + ".erased.json")
+
+    def _owner_lock(self, owner_id: str):
+        # Keep the lock outside the removable namespace so it survives deletion.
+        return file_lock(self.root / (self._owner_key(owner_id) + ".owner"))
+
+    def _is_erased(self, owner_id: str) -> bool:
+        path = self._tombstone_path(owner_id)
+        if path.is_symlink():
+            raise RuntimeError("owner_memory_erasure_tombstone_unsafe")
+        if not path.exists():
+            return False
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise RuntimeError("owner_memory_erasure_tombstone_unreadable") from exc
+        if not isinstance(raw, dict) or raw.get("owner_key") != self._owner_key(owner_id):
+            raise RuntimeError("owner_memory_erasure_tombstone_invalid")
+        request_id = raw.get("request_id")
+        if not isinstance(request_id, str) or not request_id:
+            raise RuntimeError("owner_memory_erasure_tombstone_invalid")
+        return True
+
+    def _assert_not_erased(self, owner_id: str) -> None:
+        if self._is_erased(owner_id):
+            raise PermissionError("owner_memory_erased")
 
     @staticmethod
     def _validate_owner_id(owner_id: Any) -> str:
@@ -195,38 +264,140 @@ class OwnerMemoryService:
         return OwnerMemoryStoreAdapter(self, owner)
 
     def status(self, user: Any) -> dict[str, bool]:
-        return {"enabled": bool(self.consent.is_enabled(self._owner_id(user)))}
+        owner = self._owner_id(user)
+        with self._owner_lock(owner):
+            return {"enabled": False if self._is_erased(owner) else bool(self.consent.is_enabled(owner))}
 
     def set_enabled(self, user: Any, enabled: bool) -> dict[str, bool]:
         if type(enabled) is not bool:
             raise ValueError("memory_consent_must_be_boolean")
-        self.consent.set_enabled(self._owner_id(user), enabled)
+        owner = self._owner_id(user)
+        with self._owner_lock(owner):
+            self._assert_not_erased(owner)
+            self.consent.set_enabled(owner, enabled)
         return {"enabled": enabled}
 
     def remember(self, user: Any, text: str, *, category: str = "note") -> dict:
         # The caller must be an authenticated owner and the API requires an
         # explicit confirmation field. Saving a note does not enable model context.
-        return self._store(self._owner_id(user)).add(text, category=category)
+        return self.store_for_owner(self._owner_id(user)).add(text, category=category)
 
     def list(self, user: Any, *, limit: int = 50) -> list[dict]:
         owner_id = self._owner_id(user)
         if type(limit) is not int or not 1 <= limit <= 50:
             raise ValueError("memory_list_limit_invalid")
         # Listing is an explicit owner action, independent of model-context consent.
-        return self._store(owner_id).list(limit=limit)
+        return self.store_for_owner(owner_id).list(limit=limit)
 
     def forget(self, user: Any, memory_id: str) -> bool:
         # Deletion remains available after consent withdrawal.
-        return self._store(self._owner_id(user)).delete(memory_id)
+        return self.store_for_owner(self._owner_id(user)).delete(memory_id)
 
-    def context_for_owner(self, owner_id: str) -> MemoryContextAdapter:
-        owner_id = self._validate_owner_id(owner_id)
-        enabled = bool(self.consent.is_enabled(owner_id))
-        if enabled:
-            store = self._store(owner_id)
-        else:
-            # Do not require keyring availability merely to serve a conversation
-            # when memory is disabled; this adapter cannot read its backing file.
-            key = hashlib.sha256(owner_id.encode("utf-8")).hexdigest()
-            store = MemoryStore(self.root / key / "memory.enc.json")
-        return MemoryContextAdapter(store, enabled=enabled)
+    def context_for_owner(self, owner_id: str) -> OwnerMemoryContextAdapter:
+        return OwnerMemoryContextAdapter(self, self._validate_owner_id(owner_id))
+
+
+    def delete_owner(self, owner_id: str, *, request_id: str) -> dict[str, int | bool | str]:
+        """Erase local owner memory only after verifying the configured durable work fence.
+
+        A caller-supplied Boolean is deliberately not accepted as proof. The
+        verifier must be injected by trusted composition and match this request.
+        A durable tombstone prevents stale processes from recreating memory.
+        """
+        owner = self._validate_owner_id(owner_id)
+        if (not isinstance(request_id, str) or not request_id.strip()
+                or len(request_id.strip()) > 100):
+            raise ValueError("memory_erasure_request_id_invalid")
+        request = request_id.strip()
+        verifier = self.work_fence_store
+        if verifier is None:
+            raise PermissionError("owner_memory_erasure_work_fence_verifier_unavailable")
+        with self._owner_lock(owner):
+            try:
+                fenced = verifier.is_owner_work_fenced(owner_id=owner, request_id=request)
+            except TypeError:
+                raise PermissionError("owner_memory_erasure_matching_work_fence_required")
+            if fenced is not True:
+                raise PermissionError("owner_memory_erasure_matching_work_fence_required")
+
+            key = self._owner_key(owner)
+            namespace = self.root / key
+            tombstone = self._tombstone_path(owner)
+            if tombstone.is_symlink():
+                raise RuntimeError("owner_memory_erasure_tombstone_unsafe")
+
+            # Re-preflight on every retry. Never let an existing tombstone
+            # turn a later, unknown file into an implicitly deletable artifact.
+            children = []
+            if namespace.is_symlink():
+                raise RuntimeError("owner_memory_namespace_unsafe")
+            if namespace.exists():
+                if not namespace.is_dir():
+                    raise RuntimeError("owner_memory_namespace_unsafe")
+                info = namespace.stat()
+                if os.name == "posix" and (
+                    info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077
+                ):
+                    raise RuntimeError("owner_memory_namespace_permissions_unsafe")
+                try:
+                    children = list(namespace.iterdir())
+                except OSError as exc:
+                    raise RuntimeError("owner_memory_namespace_unreadable") from exc
+                allowed = {"memory.enc.json", "memory.json", "memory.enc.json.lock", "memory.json.lock"}
+                if any(child.name not in allowed for child in children):
+                    raise RuntimeError("owner_memory_namespace_contains_unmanaged_files")
+                for child in children:
+                    child_info = child.lstat()
+                    if not stat.S_ISREG(child_info.st_mode) or child_info.st_nlink != 1:
+                        raise RuntimeError("owner_memory_file_unsafe")
+
+            if tombstone.exists():
+                try:
+                    existing = json.loads(tombstone.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError) as exc:
+                    raise RuntimeError("owner_memory_erasure_tombstone_unreadable") from exc
+                if not isinstance(existing, dict) or existing.get("request_id") != request:
+                    raise RuntimeError("owner_memory_erasure_request_conflict")
+            else:
+                atomic_write_json(tombstone, {
+                    "owner_key": key, "request_id": request,
+                    "status": "erasure_in_progress",
+                })
+            # The tombstone is now durable: no service-mediated writer/context
+            # read can recreate or consume memory, including after a crash.
+            delete_consent = getattr(self.consent, "delete_owner", None)
+            if callable(delete_consent):
+                delete_consent(owner)
+            else:
+                self.consent.set_enabled(owner, False)
+
+            keyring = self._keyring()
+            account = "owner-" + key
+            try:
+                if keyring.get_password(_MEMORY_KEYRING_SERVICE, account) is not None:
+                    keyring.delete_password(_MEMORY_KEYRING_SERVICE, account)
+                    if keyring.get_password(_MEMORY_KEYRING_SERVICE, account) is not None:
+                        raise RuntimeError("owner_memory_key_deletion_unverified")
+            except Exception as exc:
+                raise RuntimeError("owner_memory_key_deletion_failed") from exc
+
+            deleted_files = 0
+            if namespace.exists():
+                for child in list(namespace.iterdir()):
+                    child_info = child.lstat()
+                    if not stat.S_ISREG(child_info.st_mode) or child_info.st_nlink != 1:
+                        raise RuntimeError("owner_memory_file_unsafe")
+                    child.unlink()
+                    deleted_files += 1
+                namespace.rmdir()
+            atomic_write_json(tombstone, {
+                "owner_key": key, "request_id": request, "status": "erased",
+            })
+            return {
+                "consent_disabled": True,
+                "key_deleted_or_absent": True,
+                "files_unlinked": deleted_files,
+                "namespace_removed": not namespace.exists(),
+                "tombstone_persisted": self._is_erased(owner),
+                "evidence_ref": "owner-memory-erasure:" + request,
+            }

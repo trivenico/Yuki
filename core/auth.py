@@ -66,7 +66,7 @@ class BuiltInAuthService:
 
     def __init__(self, database_path, *, password_iterations=_DEFAULT_ITERATIONS,
                  session_ttl_seconds=12 * 60 * 60, max_failed_logins=5,
-                 lockout_seconds=300):
+                 lockout_seconds=300, single_owner_mode=False):
         if not isinstance(database_path, str) or not database_path.strip():
             raise ValueError("database_path must be a non-empty path.")
         if isinstance(password_iterations, bool) or not isinstance(password_iterations, int) or not _MIN_ITERATIONS <= password_iterations <= 2_000_000:
@@ -77,6 +77,9 @@ class BuiltInAuthService:
             raise ValueError("max_failed_logins must be between 3 and 20.")
         if isinstance(lockout_seconds, bool) or not isinstance(lockout_seconds, int) or not 30 <= lockout_seconds <= 86400:
             raise ValueError("lockout_seconds must be between 30 seconds and 24 hours.")
+        if type(single_owner_mode) is not bool:
+            raise ValueError("single_owner_mode must be a boolean.")
+        self.single_owner_mode = single_owner_mode
         self.database_path = prepare_private_sqlite_path(database_path)
         self.password_iterations = password_iterations
         self.session_ttl_seconds = session_ttl_seconds
@@ -125,6 +128,16 @@ class BuiltInAuthService:
 
             db.execute("CREATE INDEX IF NOT EXISTS idx_auth_sessions_expiry ON auth_sessions(expires_at)")
             db.execute("""
+                CREATE TABLE IF NOT EXISTS auth_session_revocation_audit (
+                    audit_id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    request_id TEXT NOT NULL,
+                    revoked_count INTEGER NOT NULL DEFAULT 0 CHECK(revoked_count >= 0),
+                    verified_at TEXT NOT NULL,
+                    UNIQUE(user_id, request_id)
+                )
+            """)
+            db.execute("""
                 CREATE TABLE IF NOT EXISTS auth_rate_limit_secret (
                     singleton INTEGER PRIMARY KEY CHECK(singleton=1), secret BLOB NOT NULL
                 )
@@ -162,18 +175,31 @@ class BuiltInAuthService:
         return hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, self.password_iterations)
 
     def create_account(self, username, password):
-        """Create a least-privileged account; public signup policy belongs to the app."""
+        """Create a least-privileged account; disabled in private single-owner mode."""
         username = self._validate_username(username)
         password = self._validate_password(password)
         salt = secrets.token_bytes(16)
         digest = self._password_digest(password, salt)
         user_id, now = secrets.token_urlsafe(18), _timestamp(_utcnow())
         with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if self.single_owner_mode:
+                raise PermissionError(
+                    "Single-owner mode permits initial administrator bootstrap only; account signup is disabled."
+                )
             db.execute(
                 "INSERT INTO auth_users(user_id,username,password_salt,password_hash,password_iterations,role,created_at) VALUES(?,?,?,?,?,?,?)",
                 (user_id, username, salt, digest, self.password_iterations, "user", now),
             )
         return AuthenticatedUser(user_id, username, "user", _ROLE_PERMISSIONS["user"], 1)
+
+    def assert_single_owner(self):
+        """Fail closed if a private workspace contains more than one account."""
+        with self._connect() as db:
+            count = db.execute("SELECT COUNT(*) AS count FROM auth_users").fetchone()["count"]
+        if count > 1:
+            raise RuntimeError("single_owner_workspace_contains_multiple_accounts")
+        return count
 
     def bootstrap_admin(self, username, password):
         """Create the initial admin exactly once, including under concurrent bootstrap attempts."""
@@ -329,6 +355,80 @@ class BuiltInAuthService:
         if expected_user_id is not None and row["user_id"] != expected_user_id:
             return False
         return hmac.compare_digest(row["token_hash"], token_hash)
+
+    def disable_and_revoke_sessions_for_erasure(self, user_id, request_id):
+        """Disable local sign-in and revoke every local session for an erasure request.
+
+        The disable and session revocation share one immediate transaction so a
+        new local session cannot be issued between those operations. The audit
+        reference contains no bearer token or user content. External identity
+        providers and paired-device credentials are separate adapters.
+        """
+        if not isinstance(user_id, str) or not user_id.strip() or len(user_id) > 200:
+            raise ValueError("user_id must be non-empty text of at most 200 characters.")
+        if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 100:
+            raise ValueError("request_id must be non-empty text of at most 100 characters.")
+        owner = user_id.strip()
+        request = request_id.strip()
+        now = _timestamp(_utcnow())
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            user = db.execute(
+                "SELECT disabled FROM auth_users WHERE user_id=?", (owner,)
+            ).fetchone()
+            if user is None:
+                return {
+                    "owner_found": False,
+                    "disabled": False,
+                    "revoked_sessions": 0,
+                    "remaining_unrevoked_sessions": None,
+                    "verified": False,
+                    "evidence_ref": None,
+                }
+            db.execute("UPDATE auth_users SET disabled=1 WHERE user_id=?", (owner,))
+            updated = db.execute(
+                """UPDATE auth_sessions SET revoked_at=?
+                   WHERE user_id=? AND revoked_at IS NULL""",
+                (now, owner),
+            )
+            remaining = db.execute(
+                """SELECT COUNT(*) AS count FROM auth_sessions
+                   WHERE user_id=? AND revoked_at IS NULL""",
+                (owner,),
+            ).fetchone()["count"]
+            verified = remaining == 0
+            evidence_ref = None
+            if verified:
+                audit = db.execute(
+                    """SELECT audit_id FROM auth_session_revocation_audit
+                       WHERE user_id=? AND request_id=?""",
+                    (owner, request),
+                ).fetchone()
+                if audit is None:
+                    audit_id = secrets.token_urlsafe(18)
+                    db.execute(
+                        """INSERT INTO auth_session_revocation_audit
+                           (audit_id, user_id, request_id, revoked_count, verified_at)
+                           VALUES (?, ?, ?, ?, ?)""",
+                        (audit_id, owner, request, updated.rowcount, now),
+                    )
+                else:
+                    audit_id = audit["audit_id"]
+                    db.execute(
+                        """UPDATE auth_session_revocation_audit
+                           SET revoked_count=revoked_count+?, verified_at=?
+                           WHERE audit_id=?""",
+                        (updated.rowcount, now, audit_id),
+                    )
+                evidence_ref = "auth-session-revocation:" + audit_id
+            return {
+                "owner_found": True,
+                "disabled": True,
+                "revoked_sessions": updated.rowcount,
+                "remaining_unrevoked_sessions": remaining,
+                "verified": verified,
+                "evidence_ref": evidence_ref,
+            }
 
     def revoke_session(self, token):
         if not isinstance(token, str) or not 20 <= len(token) <= 256:
