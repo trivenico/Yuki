@@ -295,7 +295,10 @@ class TaskRuntimeTests(unittest.TestCase):
                 (receipt["inbox_id"],),
             ).fetchone()
         self.assertEqual(execution_row["execution_state"], "active")
-        self.assertNotEqual(execution_row["execution_token_hash"], execution["execution_token"])
+        self.assertEqual(
+            execution_row["execution_token_hash"],
+            hashlib.sha256(execution["execution_token"].encode("utf-8")).hexdigest(),
+        )
         self.assertEqual(execution_row["execution_claimant"], "specialist-worker-1")
         self.assertEqual(execution_row["execution_lease_expires_at"], execution["lease_expires_at"])
         self.assertIsNone(self.runtime.renew_handoff_execution_lease(
