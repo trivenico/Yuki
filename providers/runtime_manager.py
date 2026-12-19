@@ -48,16 +48,44 @@ class ProviderRuntimeManager:
         self._closed_provider_ids: set[int] = set()
         self._load_persisted_selection()
 
-    def create_selected_adapter(self):
+    def create_selected_adapter(self, *, allow_cloud: bool = False):
         """Return a non-owning text adapter that follows provider switches.
 
         Specialist handlers retain this adapter, not a snapshot of the currently
         selected provider, so subsequent administrator selections take effect
         without rebuilding the worker runtime.
         """
+        if type(allow_cloud) is not bool:
+            raise ValueError("allow_cloud must be a boolean.")
         manager = self
         from threading import local
         generation_context = local()
+
+        def require_route_permission() -> None:
+            name = manager.config.get("provider")
+            if not isinstance(name, str) or not name.strip():
+                raise LookupError("selected_provider_unavailable")
+            try:
+                entries = manager.catalog_factory(
+                    config=manager.config, environ=manager.environ,
+                )
+                selected = next(
+                    (item for item in entries if item.get("name") == name.strip().lower()),
+                    None,
+                )
+            except Exception:
+                raise LookupError("selected_provider_privacy_classification_unavailable") from None
+            if selected is None or selected.get("implemented") is not True:
+                raise LookupError("selected_provider_unavailable")
+            privacy = selected.get("privacy")
+            if privacy == "local_runtime":
+                return
+            if allow_cloud and privacy in {
+                "cloud_provider", "third_party_gateway",
+                "local_or_configured_endpoint", "task_policy",
+            }:
+                return
+            raise LookupError("cloud provider requires explicit opt-in")
 
         class SelectedProviderTextAdapter:
             def begin_generation_observation(self) -> None:
@@ -79,6 +107,7 @@ class ProviderRuntimeManager:
                 with manager._lock:
                     if manager._closed:
                         raise RuntimeError("provider_runtime_closed")
+                    require_route_permission()
                     provider = getattr(manager.adapter, "provider", None)
                     if provider is None:
                         raise RuntimeError("selected_provider_unavailable")
@@ -90,6 +119,7 @@ class ProviderRuntimeManager:
                 with manager._lock:
                     if manager._closed:
                         raise RuntimeError("provider_runtime_closed")
+                    require_route_permission()
                     name = manager.config.get("provider")
                     if not isinstance(name, str) or not name.strip():
                         raise RuntimeError("selected_provider_unavailable")
@@ -101,6 +131,7 @@ class ProviderRuntimeManager:
                     with manager._lock:
                         if manager._closed:
                             return False
+                        require_route_permission()
                         provider = getattr(manager.adapter, "provider", None)
                         name = manager.config.get("provider")
                         if provider is None or not isinstance(name, str) or not name.strip():
