@@ -80,6 +80,13 @@ class ProviderRuntimeManager:
             privacy = selected.get("privacy")
             if privacy == "local_runtime":
                 return
+            if privacy == "task_policy" and not allow_cloud:
+                # Hybrid routing is safe without the cloud grant only when its
+                # own immutable route table contains no cloud tasks.
+                provider = getattr(manager.adapter, "provider", None)
+                cloud_tasks = getattr(provider, "cloud_tasks", None)
+                if isinstance(cloud_tasks, (set, frozenset)) and not cloud_tasks:
+                    return
             if allow_cloud and privacy in {
                 "cloud_provider", "third_party_gateway",
                 "local_or_configured_endpoint", "task_policy",
