@@ -109,15 +109,24 @@ class SkillRouter:
             if isinstance(available_skills, (str, bytes)):
                 raise ValueError("available_skill_names_invalid")
             try:
-                names = tuple(available_skills)
+                iterator = iter(available_skills)
             except TypeError as exc:
                 raise ValueError("available_skill_names_invalid") from exc
-            if any(
-                not isinstance(name, str)
-                or not re.fullmatch(r"[a-z][a-z0-9_-]{1,63}", name)
-                for name in names
-            ):
-                raise ValueError("available_skill_names_invalid")
+            names = []
+            try:
+                for name in iterator:
+                    if len(names) >= 256:
+                        raise ValueError("available_skill_names_too_large")
+                    if (
+                        not isinstance(name, str)
+                        or not re.fullmatch(r"[a-z][a-z0-9_-]{1,63}", name)
+                    ):
+                        raise ValueError("available_skill_names_invalid")
+                    names.append(name)
+            except ValueError:
+                raise
+            except Exception as exc:
+                raise ValueError("available_skill_names_invalid") from exc
             available = frozenset(names)
         normalized = _normalize(task)
         matches = []
