@@ -179,5 +179,27 @@ class LearningPreferenceAPITests(unittest.TestCase):
         self.assertNotIn("records", summary)
 
 
-if __name__ == "__main__":
+    def test_strategy_recommendation_endpoint_is_owner_scoped_and_advisory(self):
+        self.learning.set_consent(
+            self.user, local_learning=True, model_training=False, confirm=True,
+        )
+        for index, outcome in enumerate(("success", "success", "partial", "failure", "success")):
+            self.learning.record_strategy_outcome(
+                self.user, task_type="coding", strategy_id="plan_then_test",
+                outcome=outcome, source_event_id=f"strategy-api:{index}",
+            )
+        status, data = self.request(
+            "GET", "/v1/learning/strategy-recommendations/coding",
+            token=self.session.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(data["recommendation"]["strategy_id"], "plan_then_test")
+        self.assertTrue(data["recommendation"]["recommendation_only"])
+        self.assertFalse(data["recommendation"]["auto_applied"])
+        self.assertFalse(data["recommendation"]["model_weights_changed"])
+        status, data = self.request(
+            "GET", "/v1/learning/strategy-recommendations/coding/extra",
+            token=self.session.token,
+        )
+        self.assertEqual(status, 400)
     unittest.main()
