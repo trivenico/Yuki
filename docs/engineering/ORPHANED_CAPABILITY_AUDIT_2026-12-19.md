@@ -118,3 +118,49 @@ launcher construction.
 ### Audit correction — learning worker files are already ported
 
 The historical-capability table above now reflects the current tree: the learning reconciliation worker, supervisor and maintenance lease modules are present, not absent. Their isolated implementation and regression tests have been ported. The remaining gap is trusted host composition and lifecycle ownership; do not re-port these modules or start them from generic launcher construction.
+
+## Follow-up engineering review — 19 December 2026
+
+### Exact-head integration snapshot
+
+The following open draft PR heads were rechecked against GitHub Actions. These are independent commits and their workflow results must not be combined into a single release-green claim.
+
+| PR | Head | Observed state at review |
+|---|---|---|
+| #1606 | `f30ad538f42a9034bd31d121bc1e9fbd26d7bc7b` | New workflow matrix queued; no terminal full-matrix result established |
+| #1608 | `3899f18947b2b2ae3db086df75f6a53d1ec1270b` | Most observed jobs succeeded; quality gates queued, unified task runtime queued, learning regressions in progress |
+| #1609 | `67cb308158c6b11dad07613c28dbe214573e78ad` | Several jobs succeeded; quality and learning regression workflows queued, other jobs still running |
+| #1610 | `77af48dda753355d86f23ae5e031ed495b815a37` | Most jobs queued; a small subset had completed successfully |
+
+All four remain open draft PRs. #1608, #1609 and #1610 are based on the previous #1606 base SHA (`e83a9836884b8741116210f100b0d4520dcfe399`), while #1606 has since advanced to `f30ad53`. Reconcile each branch deliberately and rerun its full workflow matrix on the resulting exact head before considering integration.
+
+### Classified cloud-consent composition finding
+
+PR #1610 contains the durable consent-grant store, one-shot authorization policy, grant issue/revoke service and HybridProvider authorization checks. Review of the canonical launcher and runtime composition on that branch found no injection of a host-owned `CloudConsentGrantService`, consent store, authenticated approval verifier or audit writer into the application composition root. The grant service therefore is not yet demonstrated as an owner-facing end-to-end capability.
+
+Required follow-up:
+- Construct and own the consent store through trusted deployment configuration; include schema readiness and close behavior in the application lifecycle.
+- Bind grant issuance to authenticated session evidence and the exact owner, task, classification, prompt digest and destination/provider identity.
+- Expose only narrow authenticated approval and revocation routes; never accept a caller-supplied boolean as approval evidence.
+- Ensure the exact same authenticated principal, authorization gateway, policy revision and durable audit writer guard each cloud dispatch.
+- Prove one-shot consumption, replay denial, owner isolation, expiry, audit outage, process restart and provider identity stability through the canonical launcher/API.
+- Revalidate or snapshot provider/model/endpoint identity at the actual dispatch boundary to prevent a mutable provider configuration from changing after authorization.
+
+This finding was posted to PR #1610. Keep the PR draft until the trusted composition and end-to-end evidence exist.
+
+### Historical capability recovery priorities
+
+- #1498 is a broad 301-file shared-runtime lineage. Do not cherry-pick it wholesale. Inventory its Brain, desktop, persistent chat, provider health, skill and specialist subsystems against the current canonical composition, then port only independently testable capabilities with their dependency and security boundaries.
+- #1578 is a smaller provider-health/desktop-specialist integration on a separate hosted-control-plane lineage. Compare it with #1555 and current #1606 runtime ownership before porting.
+- #1594 is only partially reconciled by #1610; the durable grant service is not production-integrated until the composition requirements above are met.
+- #1595's historical learning worker, supervisor and lease files are already present. The remaining work is trusted host enumeration, maintenance authorization, shared erasure-fence identity and supervised lifecycle—not copying those files again.
+- #1600's local OAuth credential erasure and #1608's remote provider revocation are distinct responsibilities. Both require evidence receipts and host-owned lifecycle composition.
+- #1603/#1605 Knowledge foundations are present in the integration lineage; continue to prioritize canonical runtime injection, owner isolation, migration/recovery and erasure rather than duplicate historical implementations.
+
+### Next engineering batch
+
+1. Reconcile the three stacked PRs to the latest #1606 head without dropping their unique commits.
+2. Complete and test cloud-consent host composition before enabling cloud routing in production.
+3. Complete shared-fence account erasure across memory, learning, Knowledge, OAuth, devices and artifacts.
+4. Reconcile #1498 and #1578 subsystem-by-subsystem for the usable desktop/Brain experience.
+5. Establish a clean-install path and first-run acceptance suite before claiming Yuki is ready for everyday use.
