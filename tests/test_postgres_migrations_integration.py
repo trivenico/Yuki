@@ -80,6 +80,18 @@ class PostgreSQLMigrationIntegrationTests(unittest.TestCase):
             rows = cursor.fetchall()
         self.assertEqual([row[0] for row in rows], list(range(1, 25)))
         self.assertEqual([row[1] for row in rows], list(expected))
+        # The executor has only ledger SELECT after RESET ROLE. It must not
+        # inherit schema-owner DDL or ledger mutation privileges.
+        with self.connection.cursor() as cursor:
+            with self.assertRaises(psycopg.errors.InsufficientPrivilege):
+                cursor.execute(
+                    "CREATE TABLE public.executor_must_not_create (id INTEGER)"
+                )
+            with self.assertRaises(psycopg.errors.InsufficientPrivilege):
+                cursor.execute(
+                    f"UPDATE {postgres_migrations.LEDGER_TABLE} SET checksum = %s WHERE version = 1",
+                    ("0" * 64,),
+                )
         with self.admin_connection.cursor() as cursor:
             cursor.execute(
                 "SELECT r.rolname FROM pg_catalog.pg_class c "
