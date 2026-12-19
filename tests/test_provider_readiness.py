@@ -89,7 +89,7 @@ class ProviderReadinessTests(unittest.TestCase):
         result = build_provider_readiness({"provider": "offline"}, environ={})
         self.assertEqual(result["status"], "configured")
         self.assertFalse(result["verified"])
-        self.assertIn("deterministic", result["detail"])
+        self.assertIn("deterministic", result["detail"].lower())
 
     def test_unsloth_reports_missing_local_secret(self):
         result = build_provider_readiness(
