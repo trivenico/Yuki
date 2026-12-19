@@ -919,3 +919,18 @@ Historical issue #558 was checked against the current integration source rather 
 A missing negative-path regression was added in `tests/test_specialist_worker.py`: renewal is forced to fail while the handler is still executing; the handler's late output must not be recorded as a successful result, and the task must terminate as failed. This test was pushed on the existing #1606 integration branch in commit `c76ce9ed07047876097b6845641ef259c3fdd6b4`. Exact-head push workflow runs were queued at audit time; no test pass is claimed.
 
 Issue #558 remains open pending exact-head CI and broader shutdown/expiry/recovery race evidence. Do not confuse this specialist-task heartbeat with the separate local-inference job issues #560, #561, and #562. Those concern a different claim protocol and require per-claim fencing, no automatic replay after expiry, and a monotonic wall-clock deadline; the specialist worker implementation is not evidence that the inference job path is fixed.
+
+
+## Distributed inference worker PR lineage reconciliation — 2026-12-19
+
+The historical inference stack was checked by dependency and API contract, not by PR title alone:
+
+- #535 (persistent device job protocol) is merged into the historical `feature/distributed-model-placement` branch.
+- #582 (bounded local Ollama worker with claim fencing), #581 (per-claim generation/token fencing), #583 (authenticated owner/device job API), #600 (local-worker claim credential forwarding), and #602 (fenced local-worker lease renewal) are also merged into that historical placement branch.
+- #584 (remote transport fencing) is closed but unmerged. Its focused contract work must be checked before any remote worker is enabled.
+- #538 remains open/draft and is not safe to merge wholesale. Its current branch contains an older `core/inference_jobs.py`/remote-client contract that does not consistently match the later fenced claim generation/token and renewal API. Earlier review comments already document the mismatch. Its 29-file scope also combines remote transport, GPU inventory, specialist memory, and evaluation capabilities; reconcile those independently.
+- #560 (no automatic replay after lease expiry) and #561 (stale claim fencing) are addressed in the #581 historical implementation contract: expired claims are terminal/non-replayable, and renew/complete require the exact current claim credentials. This is not proof that the entire placement branch is integrated into the current conversation/application release line.
+- #562 remains a separate acceptance gap: the local inference worker's provider/socket timeout is not by itself a strict monotonic end-to-end wall-clock deadline. The specialist-task heartbeat in #558 and the local-inference lease renewal in #602 are distinct mechanisms. Add an independently enforced execution deadline and deterministic deadline/renewal/cancellation tests before calling inference production-safe.
+- #576 still requires a durable reservation-to-job saga/fence across placement, job claim, renewal, completion, cancellation and recovery. The historical resource reservation PR #574 is closed unmerged and explicitly not integrated with the inference lifecycle.
+
+No historical inference branch was merged into this conversation integration branch during this audit. The correct next step is to reconcile the smallest compatible inference protocol slice onto the active release line, then layer local worker and API transport against the same exact fenced contract. Do not revive #538 wholesale or assume its historical merged ancestors are present in the current release branch.
