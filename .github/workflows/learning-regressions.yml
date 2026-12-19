@@ -30,6 +30,8 @@ on:
       - "tests/test_http_rate_limit.py"
       - ".github/workflows/learning-regressions.yml"
       - "docs/engineering/ORPHANED_CAPABILITY_AUDIT_2026-12-19.md"
+      - "docs/HUMAN_FEEDBACK_AND_OFFLINE_TRAINING.md"
+      - "docs/LEARNING_LIFECYCLE.md"
   push:
     paths:
       - "learning/**"
@@ -59,6 +61,8 @@ on:
       - "tests/test_http_rate_limit.py"
       - ".github/workflows/learning-regressions.yml"
       - "docs/engineering/ORPHANED_CAPABILITY_AUDIT_2026-12-19.md"
+      - "docs/HUMAN_FEEDBACK_AND_OFFLINE_TRAINING.md"
+      - "docs/LEARNING_LIFECYCLE.md"
   workflow_dispatch:
 
 permissions:
