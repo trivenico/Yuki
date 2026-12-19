@@ -70,7 +70,7 @@ class ProviderTests(unittest.TestCase):
 
 
 class ProviderManagerTests(unittest.TestCase):
-    def test_real_provider_is_default_and_unimplemented_provider_is_rejected(self):
+    def test_explicit_provider_selection_and_unimplemented_provider_rejection(self):
         manager = ProviderManager({"provider": "openai"}, environ={})
         self.assertEqual(manager.current().name, "openai")
         self.assertEqual(manager.select("openai"), "Selected provider: openai")
