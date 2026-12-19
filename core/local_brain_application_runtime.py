@@ -11,9 +11,12 @@ from pathlib import Path
 from typing import Any
 
 from automation.local_worker_runtime import LocalWorkerRuntime, build_local_worker_runtime
+from automation.hosted_specialist_runtime import build_hosted_specialist_runtime
+from automation.specialist_catalog import SpecialistIntentPlanner
 from core.brain_runtime import BrainRuntime
 from core.config import load_config
 from core.planner import Planner
+from core.resource_lifecycle import ResourceLifecycle
 from core.provider_application_runtime import (
     ProviderApplicationRuntime,
     build_provider_application_runtime,
@@ -35,9 +38,13 @@ class LocalBrainApplicationRuntime:
             raise TypeError("workers must be a LocalWorkerRuntime")
         if not isinstance(brain, BrainRuntime):
             raise TypeError("brain must be a BrainRuntime")
+        if not callable(getattr(workers.supervisor, "close", None)):
+            raise TypeError("worker supervisor must expose close()")
         self.provider_runtime = provider_runtime
         self.workers = workers
         self.brain = brain
+        # Drain active worker cycles before releasing their borrowed provider.
+        self._lifecycle = ResourceLifecycle((provider_runtime,))
 
     @property
     def provider(self) -> Any:
@@ -51,8 +58,8 @@ class LocalBrainApplicationRuntime:
         return self.provider_runtime.closed
 
     def close(self) -> None:
-        """Close the provider runtime after all borrowed worker use has stopped."""
-        self.provider_runtime.close()
+        """Drain worker execution before releasing the shared provider."""
+        self._lifecycle.close(before_close=self.workers.supervisor.close)
 
 
 def build_local_brain_application_runtime(
@@ -68,8 +75,8 @@ def build_local_brain_application_runtime(
     if not isinstance(configured_workspace, (str, Path)) or not str(configured_workspace).strip():
         raise ValueError("workspace must be a non-empty path")
     max_steps = resolved_config.get("max_agent_steps")
-    if type(max_steps) is not int or not 1 <= max_steps <= 100:
-        raise ValueError("max_agent_steps must be an integer from 1 to 100")
+    if type(max_steps) is not int or not 1 <= max_steps <= 10:
+        raise ValueError("max_agent_steps must be an integer from 1 to 10")
     root = Path(configured_workspace).expanduser()
     root.mkdir(parents=True, exist_ok=True)
 
@@ -78,8 +85,16 @@ def build_local_brain_application_runtime(
         state_path=root / "provider-selection.json",
     )
     try:
-        workers = build_local_worker_runtime(root, provider=provider_runtime.adapter.provider)
-        brain = BrainRuntime(Planner(max_steps=max_steps), workers)
+        hosted_specialists = build_hosted_specialist_runtime(root, provider_runtime)
+        workers = build_local_worker_runtime(
+            root,
+            provider_manager=provider_runtime.manager,
+            health_store=provider_runtime.health_store,
+            activation_registry=hosted_specialists.activation_registry,
+            agent_health_store=hosted_specialists.health_store,
+        )
+        planner = SpecialistIntentPlanner(Planner(max_steps=max_steps))
+        brain = BrainRuntime(planner, workers)
         return LocalBrainApplicationRuntime(provider_runtime, workers, brain)
     except Exception:
         try:

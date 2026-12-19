@@ -8,13 +8,26 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+import os
+import stat
+import weakref
 from pathlib import Path
 import re
 from typing import Any, Callable, Mapping
 
+from core.agent_results import validate_agent_result
+
+
 _MAX_ARGUMENT_BYTES = 16 * 1024
 _MAX_FILE_BYTES = 256 * 1024
 _MAX_LIST_RESULTS = 200
+_MAX_LIST_ENTRIES = 1_000
+SECURE_DESCRIPTOR_ACCESS = (
+    hasattr(os, "O_NOFOLLOW") and os.open in os.supports_dir_fd
+    and os.scandir in os.supports_fd
+    and os.stat in os.supports_dir_fd
+    and os.stat in os.supports_follow_symlinks
+)
 _MAX_SEARCH_FILES = 500
 _MAX_SEARCH_RESULTS = 50
 _MAX_SEARCH_BYTES = 2 * 1024 * 1024
@@ -71,6 +84,17 @@ class AuthorizedReadOnlyTools:
         if not callable(audit) or not callable(principal_is_trusted):
             raise TypeError("audit and principal_is_trusted callbacks are required.")
         self._root = root
+        self._root_fd = None
+        if SECURE_DESCRIPTOR_ACCESS:
+            try:
+                self._root_fd = os.open(
+                    root, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | os.O_NOFOLLOW
+                )
+            except OSError as exc:
+                raise ValueError("workspace root cannot be pinned safely.") from exc
+        self._root_finalizer = (
+            weakref.finalize(self, os.close, self._root_fd) if self._root_fd is not None else None
+        )
         self._audit = audit
         self._principal_is_trusted = principal_is_trusted
         self._tools: dict[str, _Tool] = {
@@ -82,6 +106,11 @@ class AuthorizedReadOnlyTools:
     @property
     def tool_names(self) -> tuple[str, ...]:
         return tuple(sorted(self._tools))
+
+    def close(self) -> None:
+        """Release the pinned workspace directory descriptor."""
+        if self._root_finalizer is not None and self._root_finalizer.alive:
+            self._root_finalizer()
 
     def execute(
         self,
@@ -102,7 +131,7 @@ class AuthorizedReadOnlyTools:
         if not trusted:
             self._record_audit(principal, str(tool_name), "denied", "untrusted_principal")
             raise ToolAuthorizationError("trusted authenticated principal required.")
-        if not isinstance(principal.actor_id, str) or not principal.actor_id.strip() or len(principal.actor_id) > 200:
+        if not isinstance(principal.actor_id, str) or not principal.actor_id.strip() or len(principal.actor_id) > 200 or "\x00" in principal.actor_id:
             raise ToolAuthorizationError("authenticated principal is invalid.")
         if not isinstance(principal.permissions, frozenset):
             raise ToolAuthorizationError("principal permissions are invalid.")
@@ -113,14 +142,12 @@ class AuthorizedReadOnlyTools:
         if tool.permission not in principal.permissions:
             self._record_audit(principal, tool_name, "denied", "missing_permission")
             raise ToolAuthorizationError("tool permission is required.")
-        if not isinstance(arguments, Mapping):
-            raise ToolInputError("arguments must be an object.")
+        if type(arguments) is not dict:
+            raise ToolInputError("arguments must be an exact JSON object.")
         try:
-            encoded = json.dumps(dict(arguments), ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-        except (TypeError, ValueError) as exc:
-            raise ToolInputError("arguments must be JSON-compatible.") from exc
-        if len(encoded) > _MAX_ARGUMENT_BYTES:
-            raise ToolInputError("arguments exceed the size limit.")
+            arguments = validate_agent_result(arguments, max_bytes=_MAX_ARGUMENT_BYTES)
+        except (TypeError, ValueError, RecursionError) as exc:
+            raise ToolInputError("arguments must be strict bounded JSON.") from exc
 
         # The audit preflight must succeed before the handler is invoked.
         self._record_audit(principal, tool_name, "started", "authorized")
@@ -169,54 +196,132 @@ class AuthorizedReadOnlyTools:
     def _relative(root: Path, path: Path) -> str:
         return path.relative_to(root).as_posix()
 
+    def _open_directory_secure(self, value: Any) -> tuple[Path, int]:
+        directory = self._root if value == "." else self._safe_path(value, allow_root=True)
+        parts = Path(value).parts if value != "." else ()
+        if self._root_fd is None or not hasattr(os, "O_NOFOLLOW"):
+            raise ToolInputError("secure descriptor-relative directory access is unavailable.")
+        flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | os.O_NOFOLLOW
+        current_fd = os.dup(self._root_fd)
+        try:
+            for part in parts:
+                if part in ("", "."):
+                    continue
+                next_fd = os.open(part, flags, dir_fd=current_fd)
+                os.close(current_fd)
+                current_fd = next_fd
+            if not stat.S_ISDIR(os.fstat(current_fd).st_mode):
+                raise ToolInputError("path must identify a directory.")
+            return directory, current_fd
+        except Exception:
+            os.close(current_fd)
+            raise
+
     def _list_files(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
         path_arg = arguments.get("path", ".")
-        if path_arg == ".":
-            directory = self._root
-        else:
-            directory = self._safe_path(path_arg, allow_root=True)
-        if not directory.is_dir():
-            raise ToolInputError("path must identify a directory.")
+        directory, directory_fd = self._open_directory_secure(path_arg)
         files: list[str] = []
+        truncated = False
         try:
-            children = sorted(directory.iterdir(), key=lambda item: item.name.lower())
-            truncated = False
-            for child in children:
-                if child.name in _BLOCKED_PARTS or _SECRET_NAME.search(child.name) or child.is_symlink():
-                    continue
-                try:
-                    resolved = child.resolve(strict=True)
-                    relative = resolved.relative_to(self._root)
-                except (OSError, ValueError):
-                    continue
-                if any(part in _BLOCKED_PARTS or _SECRET_NAME.search(part) for part in relative.parts):
-                    continue
-                if resolved.is_file() or resolved.is_dir():
-                    if len(files) >= _MAX_LIST_RESULTS:
+            names = []
+            with os.scandir(directory_fd) as entries:
+                for entry in entries:
+                    if len(names) >= _MAX_LIST_ENTRIES:
                         truncated = True
                         break
-                    files.append(self._relative(self._root, resolved) + ("/" if resolved.is_dir() else ""))
-        except OSError as exc:
-            raise RuntimeError("workspace listing failed safely.") from exc
-        return {"path": self._relative(self._root, directory) if directory != self._root else ".",
-                "entries": files, "truncated": truncated}
+                    names.append(entry.name)
+            names.sort(key=lambda item: item.lower())
+            for name in names:
+                if name in _BLOCKED_PARTS or _SECRET_NAME.search(name):
+                    continue
+                try:
+                    metadata = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+                except OSError:
+                    continue
+                if stat.S_ISLNK(metadata.st_mode) or not (
+                    stat.S_ISREG(metadata.st_mode) or stat.S_ISDIR(metadata.st_mode)
+                ):
+                    continue
+                if len(files) >= _MAX_LIST_RESULTS:
+                    truncated = True
+                    break
+                relative = self._relative(self._root, directory / name)
+                files.append(relative + ("/" if stat.S_ISDIR(metadata.st_mode) else ""))
+        finally:
+            os.close(directory_fd)
+        return {
+            "path": self._relative(self._root, directory) if directory != self._root else ".",
+            "entries": files,
+            "truncated": truncated,
+        }
+
+    def _read_bytes_secure(self, value: Any, *, limit: int = _MAX_FILE_BYTES) -> tuple[Path, bytes]:
+        """Open beneath the workspace with no-follow descriptor-relative traversal."""
+        path = self._safe_path(value)
+        parts = Path(value).parts
+        if not parts or not hasattr(os, "O_NOFOLLOW") or os.open not in os.supports_dir_fd:
+            raise ToolInputError("secure descriptor-relative file access is unavailable.")
+        directory_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | os.O_NOFOLLOW
+        opened: list[int] = []
+        try:
+            if self._root_fd is None:
+                raise ToolInputError("secure descriptor-relative file access is unavailable.")
+            current_fd = os.dup(self._root_fd)
+            opened.append(current_fd)
+            for part in parts[:-1]:
+                if part in ("", "."):
+                    continue
+                next_fd = os.open(part, directory_flags, dir_fd=current_fd)
+                opened.append(next_fd)
+                current_fd = next_fd
+            file_fd = os.open(
+                parts[-1], os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0),
+                dir_fd=current_fd,
+            )
+            opened.append(file_fd)
+            metadata = os.fstat(file_fd)
+            if not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1:
+                raise ToolInputError("path must identify a regular, single-link file.")
+            if metadata.st_size > limit:
+                raise ToolInputError("file exceeds the read size limit.")
+            chunks = []
+            remaining = limit + 1
+            while remaining:
+                chunk = os.read(file_fd, min(65536, remaining))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                remaining -= len(chunk)
+            data = b"".join(chunks)
+            if len(data) > limit:
+                raise ToolInputError("file exceeds the read size limit.")
+            return path, data
+        except (OSError, RuntimeError) as exc:
+            raise ToolInputError("path changed or could not be opened safely.") from exc
+        finally:
+            for descriptor in reversed(opened):
+                try:
+                    os.close(descriptor)
+                except OSError:
+                    pass
 
     def _read_file(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
-        path = self._safe_path(arguments.get("path"))
-        if not path.is_file():
-            raise ToolInputError("path must identify a regular file.")
-        if path.stat().st_size > _MAX_FILE_BYTES:
-            raise ToolInputError("file exceeds the read size limit.")
+        path, raw = self._read_bytes_secure(arguments.get("path"))
         try:
-            content = path.read_text(encoding="utf-8")
+            content = raw.decode("utf-8")
         except UnicodeDecodeError as exc:
             raise ToolInputError("only UTF-8 text files can be read.") from exc
-        if len(content.encode("utf-8")) > _MAX_FILE_BYTES:
-            raise ToolInputError("file exceeds the read size limit.")
-        return {"path": self._relative(self._root, path), "content": content, "bytes": len(content.encode("utf-8")),
+        return {"path": self._relative(self._root, path), "content": content, "bytes": len(raw),
                 "read_only": True, "untrusted_content": True}
 
     def _search_text(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        if (
+            self._root_fd is None
+            or not hasattr(os, "O_NOFOLLOW")
+            or os.open not in os.supports_dir_fd
+            or os.scandir not in os.supports_fd
+        ):
+            raise ToolInputError("secure descriptor-relative search access is unavailable.")
         query = arguments.get("query")
         if not isinstance(query, str) or not query.strip() or len(query) > _MAX_QUERY_CHARS or "\x00" in query:
             raise ToolInputError("query must be bounded non-empty text.")
@@ -224,42 +329,106 @@ class AuthorizedReadOnlyTools:
         if type(case_sensitive) is not bool:
             raise ToolInputError("case_sensitive must be a boolean.")
         base_arg = arguments.get("path", ".")
-        base = self._root if base_arg == "." else self._safe_path(base_arg, allow_root=True)
-        if not base.is_dir():
-            raise ToolInputError("search path must identify a directory.")
+        base, base_fd = self._open_directory_secure(base_arg)
         needle = query if case_sensitive else query.casefold()
         matches: list[dict[str, Any]] = []
-        scanned_files = scanned_bytes = 0
+        scanned_files = scanned_bytes = scanned_directories = scanned_entries = 0
         truncated = False
-        for path in sorted(base.rglob("*")):
-            if path.is_symlink() or any(part in _BLOCKED_PARTS or _SECRET_NAME.search(part) for part in path.relative_to(self._root).parts):
-                continue
+
+        def visit(directory_fd: int, relative_directory: Path) -> None:
+            nonlocal scanned_files, scanned_bytes, scanned_directories, scanned_entries, truncated
+            if truncated:
+                return
+            scanned_directories += 1
+            if scanned_directories > _MAX_SEARCH_FILES:
+                truncated = True
+                return
+            directory_overflow = False
             try:
-                resolved = path.resolve(strict=True)
-                resolved.relative_to(self._root)
-                if not resolved.is_file() or resolved.is_symlink():
+                # Never materialize an attacker-controlled directory listing in
+                # full. Sort only the bounded prefix retained for this scan.
+                names = []
+                with os.scandir(directory_fd) as entries:
+                    for entry in entries:
+                        if scanned_entries >= _MAX_SEARCH_FILES:
+                            directory_overflow = True
+                            break
+                        names.append(entry.name)
+                        scanned_entries += 1
+                names = sorted(names, key=lambda item: item.lower())
+            except OSError:
+                return
+            for name in names:
+                if name in _BLOCKED_PARTS or _SECRET_NAME.search(name):
                     continue
-                size = resolved.stat().st_size
-                if size > _MAX_FILE_BYTES:
+                try:
+                    metadata = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+                except OSError:
                     continue
-                if scanned_files >= _MAX_SEARCH_FILES or scanned_bytes + size > _MAX_SEARCH_BYTES:
+                if stat.S_ISDIR(metadata.st_mode):
+                    try:
+                        child_fd = os.open(
+                            name,
+                            os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | os.O_NOFOLLOW,
+                            dir_fd=directory_fd,
+                        )
+                    except OSError:
+                        continue
+                    try:
+                        opened = os.fstat(child_fd)
+                        if not stat.S_ISDIR(opened.st_mode):
+                            continue
+                        visit(child_fd, relative_directory / name)
+                    finally:
+                        os.close(child_fd)
+                    if truncated:
+                        return
+                    continue
+                if not stat.S_ISREG(metadata.st_mode):
+                    continue
+                if scanned_files >= _MAX_SEARCH_FILES:
                     truncated = True
-                    break
-                raw = resolved.read_text(encoding="utf-8")
-            except (OSError, UnicodeDecodeError, ValueError):
-                continue
-            scanned_files += 1
-            scanned_bytes += size
-            lines = raw.splitlines()
-            for line_number, line in enumerate(lines, 1):
-                haystack = line if case_sensitive else line.casefold()
-                if needle in haystack:
-                    matches.append({"path": self._relative(self._root, resolved), "line": line_number,
-                                    "snippet": line[:500]})
-                    if len(matches) >= _MAX_SEARCH_RESULTS:
-                        truncated = True
-                        break
-            if len(matches) >= _MAX_SEARCH_RESULTS:
-                break
-        return {"query": query, "matches": matches, "scanned_files": scanned_files,
-                "scanned_bytes": scanned_bytes, "truncated": truncated, "untrusted_content": True}
+                    return
+                relative_path = (relative_directory / name).as_posix()
+                try:
+                    _opened_path, raw_bytes = self._read_bytes_secure(relative_path)
+                except (OSError, ValueError, ToolInputError):
+                    continue
+                # The directory-entry size is only a pre-open observation. A
+                # concurrent writer can grow the inode before the descriptor
+                # read, so enforce the aggregate budget against bytes actually
+                # returned by the bounded secure read. Count undecodable files
+                # too, otherwise a workspace full of binary files can bypass
+                # both scan limits.
+                if scanned_bytes + len(raw_bytes) > _MAX_SEARCH_BYTES:
+                    truncated = True
+                    return
+                scanned_files += 1
+                scanned_bytes += len(raw_bytes)
+                try:
+                    raw = raw_bytes.decode("utf-8")
+                except UnicodeDecodeError:
+                    continue
+                for line_number, line in enumerate(raw.splitlines(), 1):
+                    haystack = line if case_sensitive else line.casefold()
+                    if needle in haystack:
+                        matches.append({"path": relative_path, "line": line_number, "snippet": line[:500]})
+                        if len(matches) >= _MAX_SEARCH_RESULTS:
+                            truncated = True
+                            return
+            if directory_overflow:
+                truncated = True
+
+        try:
+            relative_base = Path(".") if base == self._root else Path(self._relative(self._root, base))
+            visit(base_fd, relative_base)
+        finally:
+            os.close(base_fd)
+        return {
+            "query": query,
+            "matches": matches,
+            "scanned_files": scanned_files,
+            "scanned_bytes": scanned_bytes,
+            "truncated": truncated,
+            "untrusted_content": True,
+        }

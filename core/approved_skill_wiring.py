@@ -11,6 +11,8 @@ from pathlib import Path
 import sqlite3
 from typing import Any, Iterator
 
+from core.sqlite_file_security import prepare_private_sqlite_path
+
 from skills.metadata_discovery import (
     SkillCandidate, discover_skill_manifests, register_approved_skill,
 )
@@ -24,7 +26,7 @@ class SkillApprovalStore:
     """Small SQLite store for explicit manifest-digest approvals."""
 
     def __init__(self, database: str | Path):
-        self.database = str(database)
+        self.database = prepare_private_sqlite_path(database)
         with self._connect() as connection:
             connection.execute("""
                 CREATE TABLE IF NOT EXISTS skill_approvals (
@@ -84,6 +86,26 @@ class SkillApprovalStore:
                 (candidate.name, candidate.content_sha256),
             ).fetchone()
         return row is not None
+
+    def list_approvals(self, *, include_revoked: bool = True) -> tuple[dict[str, Any], ...]:
+        """Return bounded approval metadata; never expose skill code or secrets."""
+        query = (
+            "SELECT name, manifest_sha256, approved_by, approved_at, revoked "
+            "FROM skill_approvals"
+        )
+        parameters: tuple[Any, ...] = ()
+        if not include_revoked:
+            query += " WHERE revoked=0"
+        query += " ORDER BY name, manifest_sha256"
+        with self._connect() as connection:
+            rows = connection.execute(query, parameters).fetchall()
+        return tuple({
+            "name": row[0],
+            "manifest_sha256": row[1],
+            "approved_by": row[2],
+            "approved_at": row[3],
+            "revoked": bool(row[4]),
+        } for row in rows)
 
 
 class ApprovedSkillWiringService:

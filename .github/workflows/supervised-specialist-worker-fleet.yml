@@ -1,0 +1,64 @@
+name: Supervised specialist worker fleet
+on:
+  pull_request:
+    paths:
+      - 'automation/agent_health.py'
+      - 'automation/worker_supervisor.py'
+      - 'automation/worker_process_manager.py'
+      - 'automation/specialist_worker_deployment.py'
+      - 'automation/posix_multiprocessing_worker_adapter.py'
+      - 'automation/worker_host_bootstrap.py'
+      - 'automation/specialist_worker.py'
+      - 'automation/agent_activation.py'
+      - 'tests/test_agent_health.py'
+      - 'tests/test_worker_supervisor.py'
+      - 'tests/test_worker_process_manager.py'
+      - 'tests/test_posix_multiprocessing_worker_adapter.py'
+      - 'tests/test_specialist_worker_deployment.py'
+      - '.github/workflows/supervised-specialist-worker-fleet.yml'
+  push:
+    branches: [main, architecture/shared-yuki-application-runtime, integration/posix-ready-worker-fleet]
+    paths:
+      - 'automation/agent_health.py'
+      - 'automation/worker_supervisor.py'
+      - 'automation/worker_process_manager.py'
+      - 'automation/specialist_worker_deployment.py'
+      - 'automation/posix_multiprocessing_worker_adapter.py'
+      - 'automation/worker_host_bootstrap.py'
+      - 'automation/specialist_worker.py'
+      - 'automation/agent_activation.py'
+      - 'tests/test_agent_health.py'
+      - 'tests/test_worker_supervisor.py'
+      - 'tests/test_worker_process_manager.py'
+      - 'tests/test_posix_multiprocessing_worker_adapter.py'
+      - 'tests/test_specialist_worker_deployment.py'
+      - '.github/workflows/supervised-specialist-worker-fleet.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: supervised-specialist-worker-fleet-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install dependencies
+        run: python -m pip install --requirement requirements.txt
+      - name: Compile worker lifecycle
+        run: python -m compileall -q automation/agent_health.py automation/worker_supervisor.py automation/worker_process_manager.py automation/specialist_worker_deployment.py automation/posix_multiprocessing_worker_adapter.py automation/worker_host_bootstrap.py
+      - name: Test agent heartbeat storage
+        run: python -m unittest discover -s tests -p 'test_agent_health.py' -v
+      - name: Test finite worker supervision
+        run: python -m unittest discover -s tests -p 'test_worker_supervisor.py' -v
+      - name: Test process manager readiness and shutdown
+        run: python -m unittest discover -s tests -p 'test_worker_process_manager.py' -v
+      - name: Test POSIX process adapter
+        run: python -m unittest discover -s tests -p 'test_posix_multiprocessing_worker_adapter.py' -v
+      - name: Test explicit deployment and fleet rollback
+        run: python -m unittest discover -s tests -p 'test_specialist_worker_deployment.py' -v

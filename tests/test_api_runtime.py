@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 
 from api.runtime import build_conversation_runtime
+from automation.agent_catalog import AgentManifestStore
 from api.oauth_authorization import AuthenticatedOAuthAuthorizationAPI
 from api.oauth_connections import AuthenticatedOAuthConnectionAPI
 from core.agent_execution_loop import AgentExecutionLoop
@@ -70,19 +71,47 @@ class ConversationRuntimeTests(unittest.TestCase):
     def test_runtime_wires_memory_consent_store_to_authenticated_api(self):
         with tempfile.TemporaryDirectory() as directory:
             auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
-            class Consent:
-                def is_enabled(self, owner_id):
-                    return False
-                def set_enabled(self, owner_id, enabled):
-                    return None
-            consent = Consent()
+            from companion.memory import MemoryConsentStore
+            consent = MemoryConsentStore(Path(directory) / "consent.json")
             runtime = build_conversation_runtime(
                 {"storage_backend": "sqlite", "workspace": directory},
                 auth_service=auth, agent_loop=_loop(),
                 memory_consent_store=consent,
             )
             self.assertIs(runtime.app.memory_consent_store, consent)
+            from core.owner_memory_service import OwnerMemoryService
+            self.assertIsInstance(runtime.app.memory_service, OwnerMemoryService)
+            self.assertIs(
+                runtime.app.conversations.memory_for_owner.__self__,
+                runtime.app.memory_service,
+            )
             runtime.close()
+
+    def test_runtime_wires_request_scoped_tool_capability(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            capability = lambda user: SimpleNamespace(
+                protocol=_loop().tool_protocol,
+                tools_for_user=lambda _user: [],
+            )
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                tool_capability_for_user=capability,
+            )
+            self.assertIs(runtime.app.tool_capability_for_user, capability)
+            runtime.close()
+
+    def test_runtime_rejects_two_tool_binding_modes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            with self.assertRaisesRegex(ValueError, "mutually exclusive"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(),
+                    tools_for_user=lambda _user: [],
+                    tool_capability_for_user=lambda _user: None,
+                )
 
     def test_runtime_rejects_invalid_memory_factory(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -273,6 +302,272 @@ class ConversationRuntimeTests(unittest.TestCase):
             self.assertTrue(runtime._closed)
             runtime.close()
             self.assertEqual(events, ["second", "first", "second"])
+
+
+
+    def test_runtime_composes_authenticated_agent_manifest_api(self):
+        from api.agents import AuthenticatedAgentRegistryAPI
+        from automation.agent_catalog import AgentManifestStore
+        from automation.agent_coordinator import SpecialistAgentCoordinator
+        from automation.task_runtime import TaskRuntime
+        from automation.workflow_store import WorkflowRunStore
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            tasks = TaskRuntime(
+                WorkflowRunStore(str(root / "tasks.sqlite")),
+                authorize=lambda *_args: True,
+            )
+            coordinator = SpecialistAgentCoordinator(
+                tasks, str(root / "agents.sqlite"), (),
+                authorize=lambda *_args: True,
+            )
+            catalog = AgentManifestStore(str(root / "catalog.sqlite"))
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                agent_coordinator=coordinator, agent_manifest_store=catalog,
+            )
+            self.assertIsInstance(runtime.app, AuthenticatedAgentRegistryAPI)
+            self.assertIs(runtime.app.agent_manifest_store, catalog)
+            self.assertIs(runtime.app.coordinator, coordinator)
+            runtime.close()
+
+
+    def test_runtime_composes_activation_registry_with_same_manifest_catalog(self):
+        from api.agents import AuthenticatedAgentRegistryAPI
+        from automation.agent_activation import AgentActivationRegistry, TrustedHandlerBinding
+        from automation.agent_catalog import AgentManifestStore
+        from automation.agent_coordinator import SpecialistAgentCoordinator
+        from automation.task_runtime import TaskRuntime
+        from automation.workflow_store import WorkflowRunStore
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            task_runtime = TaskRuntime(
+                WorkflowRunStore(str(root / "tasks.sqlite")),
+                authorize=lambda *_args: True,
+            )
+            coordinator = SpecialistAgentCoordinator(
+                task_runtime, str(root / "agents.sqlite"), (),
+                authorize=lambda *_args: True,
+            )
+            catalog = AgentManifestStore(str(root / "catalog.sqlite"))
+            activations = AgentActivationRegistry(
+                str(root / "activation.sqlite"), catalog,
+                {"research": TrustedHandlerBinding(
+                    lambda value: value, frozenset({"research"}), frozenset(),
+                )},
+            )
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                agent_coordinator=coordinator, agent_manifest_store=catalog,
+                agent_activation_registry=activations,
+            )
+            self.assertIsInstance(runtime.app, AuthenticatedAgentRegistryAPI)
+            self.assertIs(runtime.app.agent_activation_registry, activations)
+            self.assertIs(runtime.app.agent_manifest_store, catalog)
+            runtime.close()
+
+    def test_runtime_rejects_activation_registry_for_different_catalog(self):
+        from automation.agent_activation import AgentActivationRegistry, TrustedHandlerBinding
+        from automation.agent_catalog import AgentManifestStore
+        from automation.agent_coordinator import SpecialistAgentCoordinator
+        from automation.task_runtime import TaskRuntime
+        from automation.workflow_store import WorkflowRunStore
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            first = AgentManifestStore(str(root / "first.sqlite"))
+            second = AgentManifestStore(str(root / "second.sqlite"))
+            activations = AgentActivationRegistry(
+                str(root / "activation.sqlite"), first,
+                {"research": TrustedHandlerBinding(
+                    lambda value: value, frozenset({"research"}), frozenset(),
+                )},
+            )
+            coordinator = SpecialistAgentCoordinator(
+                TaskRuntime(
+                    WorkflowRunStore(str(root / "tasks.sqlite")),
+                    authorize=lambda *_args: True,
+                ),
+                str(root / "agents.sqlite"), (),
+                authorize=lambda *_args: True,
+            )
+            with self.assertRaisesRegex(ValueError, "same|configured"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(),
+                    agent_coordinator=coordinator,
+                    agent_manifest_store=second,
+                    agent_activation_registry=activations,
+                )
+
+    def test_runtime_composes_worker_fleet_api_only_with_audit_store(self):
+        from api.worker_fleet import AuthenticatedWorkerFleetAPI
+        from automation.specialist_worker_deployment import SpecialistWorkerDeployment, SpecialistWorkerFleet
+        from automation.worker_fleet_audit import WorkerFleetAuditStore
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            manager = type("Manager", (), {
+                "snapshot": lambda self, *, worker_id: {
+                    "worker_id": worker_id, "status": "not_managed",
+                },
+                "request_stop": lambda self, *, worker_id: {
+                    "worker_id": worker_id, "status": "not_managed", "graceful": True,
+                },
+            })()
+            deployment = SpecialistWorkerDeployment(
+                worker=type("Worker", (), {"worker_id": "worker-a"})(),
+                supervisor=object(), process_manager=manager,
+            )
+            fleet = SpecialistWorkerFleet((deployment,))
+            audit = WorkerFleetAuditStore(str(root / "fleet-audit.sqlite"))
+            with self.assertRaisesRegex(ValueError, "configured together"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(), worker_fleet=fleet,
+                )
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                worker_fleet=fleet, worker_fleet_audit_store=audit,
+            )
+            self.assertIsInstance(runtime.app, AuthenticatedWorkerFleetAPI)
+            self.assertIs(runtime.app.fleet, fleet)
+            self.assertIs(runtime.app.audit_store, audit)
+            runtime.close()
+
+    def test_runtime_composes_authenticated_specialist_tool_audit_api(self):
+        from api.specialist_tool_audit import AuthenticatedSpecialistToolAuditAPI
+        from automation.specialist_tool_audit import SpecialistToolAuditStore
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            audit = SpecialistToolAuditStore(str(root / "specialist-audit.sqlite"))
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                specialist_tool_audit_store=audit,
+            )
+            self.assertIsInstance(runtime.app, AuthenticatedSpecialistToolAuditAPI)
+            self.assertIs(runtime.app.audit_store, audit)
+            runtime.close()
+
+    def test_runtime_composes_desired_state_deployment_supervisor(self):
+        from automation.agent_activation import AgentActivationRegistry, TrustedHandlerBinding
+        from automation.agent_catalog import AgentManifestStore
+        from automation.agent_coordinator import SpecialistAgentCoordinator
+        from automation.agent_deployment import AgentDeploymentSupervisor
+        from automation.agent_health import AgentHealthStore
+        from automation.task_runtime import TaskRuntime
+        from automation.workflow_store import WorkflowRunStore
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            catalog = AgentManifestStore(str(root / "catalog.sqlite"))
+            activations = AgentActivationRegistry(
+                str(root / "activation.sqlite"), catalog,
+                {"research": TrustedHandlerBinding(
+                    lambda value: value, frozenset({"research"}), frozenset(),
+                )},
+            )
+            health = AgentHealthStore(str(root / "health.sqlite"))
+            deployment = AgentDeploymentSupervisor(
+                str(root / "deployments.sqlite"), activations, health,
+            )
+            coordinator = SpecialistAgentCoordinator(
+                TaskRuntime(
+                    WorkflowRunStore(str(root / "tasks.sqlite")),
+                    authorize=lambda *_args: True,
+                ),
+                str(root / "agents.sqlite"), (),
+                authorize=lambda *_args: True,
+            )
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                agent_coordinator=coordinator, agent_manifest_store=catalog,
+                agent_activation_registry=activations, agent_health_store=health,
+                agent_deployment_supervisor=deployment,
+            )
+            self.assertIs(runtime.app.agent_deployment_supervisor, deployment)
+            runtime.close()
+    def test_runtime_rejects_manifest_catalog_without_coordinator(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            catalog = AgentManifestStore(str(root / "agents.sqlite"))
+            with self.assertRaisesRegex(ValueError, "requires the specialist agent coordinator"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(), agent_manifest_store=catalog,
+                )
+
+
+    def test_runtime_mounts_authenticated_event_inbox_only_when_store_is_injected(self):
+        from api.events import AuthenticatedEventInboxAPI
+        from automation.event_inbox import EventInboxStore
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            store = EventInboxStore(str(root / "events.sqlite"))
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(), event_inbox_store=store,
+            )
+            self.assertIsInstance(runtime.app, AuthenticatedEventInboxAPI)
+            self.assertIs(runtime.app.store, store)
+            runtime.close()
+
+    def test_runtime_rejects_invalid_event_inbox_store(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            with self.assertRaisesRegex(TypeError, "event_inbox_store"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(), event_inbox_store=object(),
+                )
+
+    def test_runtime_requires_concrete_paired_device_services(self):
+        from core.device_pairing import DevicePairingService
+        from core.inference_jobs import InferenceJobService
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            with self.assertRaisesRegex(TypeError, "device_pairing"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(),
+                    device_pairing=object(), inference_jobs=object(),
+                )
+
+            pairing = DevicePairingService(root / "inference.sqlite")
+            with self.assertRaisesRegex(TypeError, "inference_jobs"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(),
+                    device_pairing=pairing, inference_jobs=object(),
+                )
+
+            other_pairing = DevicePairingService(root / "inference.sqlite")
+            jobs = InferenceJobService(root / "inference.sqlite", other_pairing)
+            with self.assertRaisesRegex(ValueError, "must use the configured device_pairing"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(),
+                    device_pairing=pairing, inference_jobs=jobs,
+                )
 
 
 if __name__ == "__main__":

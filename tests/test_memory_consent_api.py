@@ -1,16 +1,20 @@
 import asyncio
+import hashlib
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
 
 from api.conversations import YukiConversationAPI
-from companion.memory import MemoryConsentStore, OwnerMemoryContextFactory
+from companion.memory import MemoryConsentStore
 from core.agent_execution_loop import AgentExecutionLoop
 from core.auth import BuiltInAuthService
 from core.conversation_service import ConversationService
 from core.conversation_store import ConversationStore
 from core.guarded_tool_runtime import GuardedToolRuntime
+from core.owner_memory_service import OwnerMemoryService
+from core.memory_context import build_memory_context_system_text
 from core.structured_tool_protocol import StructuredToolProtocol
 
 
@@ -26,6 +30,17 @@ def _loop():
 
 
 class MemoryConsentApiTests(unittest.TestCase):
+    def test_owner_memory_service_rejects_non_persistent_consent_adapters(self):
+        with tempfile.TemporaryDirectory() as directory:
+            class EphemeralConsent:
+                def is_enabled(self, owner_id):
+                    return False
+                def set_enabled(self, owner_id, enabled):
+                    return None
+
+            with self.assertRaisesRegex(TypeError, "MemoryConsentStore"):
+                OwnerMemoryService(Path(directory) / "memory", EphemeralConsent())
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
@@ -41,15 +56,14 @@ class MemoryConsentApiTests(unittest.TestCase):
             "other-user", "long-enough-test-password",
         ).token
         self.consent = MemoryConsentStore(self.root / "consent.json")
-        memory_factory = OwnerMemoryContextFactory(
-            self.root / "owner-memory", consent_for_owner=self.consent.is_enabled,
-        )
+        self.memory_service = OwnerMemoryService(self.root / "owner-memory", self.consent)
         self.store = ConversationStore(str(self.root / "conversations.sqlite"))
         self.service = ConversationService(
-            self.store, _loop(), memory_for_owner=memory_factory,
+            self.store, _loop(), memory_for_owner=self.memory_service.context_for_owner,
         )
         self.app = YukiConversationAPI(
             self.auth, self.service, memory_consent_store=self.consent,
+            memory_service=self.memory_service,
         )
 
     def tearDown(self):
@@ -105,6 +119,76 @@ class MemoryConsentApiTests(unittest.TestCase):
                 self.assertEqual(status, 400)
                 self.assertEqual(response["error"], "explicit_confirmation_required")
         self.assertFalse(self.consent.is_enabled(self.user.user_id))
+
+    def test_owner_memory_store_rejects_symlink_and_hardlink_files(self):
+        self.consent.set_enabled(self.user.user_id, True)
+        namespace = self.root / "owner-memory" / hashlib.sha256(
+            self.user.user_id.encode("utf-8")
+        ).hexdigest()
+        namespace.mkdir(parents=True, exist_ok=True)
+        target = self.root / "outside-memory.json"
+        target.write_text("[]", encoding="utf-8")
+        memory_file = namespace / "memory.json"
+        try:
+            memory_file.symlink_to(target)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks unavailable")
+        with self.assertRaisesRegex(RuntimeError, "owner_memory_file_unsafe"):
+            self.memory_service.remember(self.user, "must not follow symlink")
+        memory_file.unlink()
+        try:
+            os.link(target, memory_file)
+        except (OSError, NotImplementedError):
+            self.skipTest("hard links unavailable")
+        with self.assertRaisesRegex(RuntimeError, "owner_memory_file_unsafe"):
+            self.memory_service.remember(self.user, "must not follow hard link")
+        self.assertEqual(target.read_text(encoding="utf-8"), "[]")
+
+    def test_owner_memory_store_rejects_symlinked_owner_namespace(self):
+        self.consent.set_enabled(self.user.user_id, True)
+        root = self.root / "owner-memory"
+        root.mkdir(parents=True, exist_ok=True)
+        namespace = root / hashlib.sha256(self.user.user_id.encode("utf-8")).hexdigest()
+        outside = self.root / "outside-owner"
+        outside.mkdir()
+        try:
+            namespace.symlink_to(outside, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks unavailable")
+        with self.assertRaisesRegex(RuntimeError, "owner_memory_namespace_unsafe"):
+            self.memory_service.remember(self.user, "must not cross owner namespace")
+
+    def test_memory_crud_requires_consent_and_is_owner_scoped(self):
+        status, payload = self.request("GET", "/v1/memory", self.token)
+        self.assertEqual((status, payload), (200, {"memories": []}))
+        status, payload = self.request("POST", "/v1/memory", self.token, {"text": "private preference"})
+        self.assertEqual((status, payload), (403, {"error": "memory_consent_required"}))
+        status, payload = self.request("POST", "/v1/memory", self.token, {"text": "x", "owner_id": "other-user"})
+        self.assertEqual((status, payload), (400, {"error": "invalid_request"}))
+
+        self.request("PUT", "/v1/memory/consent", self.token, {"enabled": True, "confirm": True})
+        status, created = self.request("POST", "/v1/memory", self.token,
+                                       {"text": "Prefer local inference", "category": "preference"})
+        self.assertEqual(status, 201)
+        memory_id = created["memory"]["id"]
+        context = build_memory_context_system_text(
+            self.memory_service.context_for_owner(self.user.user_id), "local inference"
+        )
+        self.assertIn("Prefer local inference", context)
+        status, owner_list = self.request("GET", "/v1/memory", self.token)
+        self.assertEqual(status, 200)
+        self.assertEqual(len(owner_list["memories"]), 1)
+
+        status, other_list = self.request("GET", "/v1/memory", self.other_token)
+        self.assertEqual((status, other_list), (200, {"memories": []}))
+        status, other_delete = self.request("DELETE", "/v1/memory/" + memory_id, self.other_token)
+        self.assertEqual((status, other_delete), (200, {"deleted": False}))
+
+        self.request("PUT", "/v1/memory/consent", self.token, {"enabled": False, "confirm": True})
+        status, disabled_list = self.request("GET", "/v1/memory", self.token)
+        self.assertEqual((status, disabled_list), (200, {"memories": []}))
+        status, deleted = self.request("DELETE", "/v1/memory/" + memory_id, self.token)
+        self.assertEqual((status, deleted), (200, {"deleted": True}))
 
     def test_missing_consent_store_fails_closed(self):
         app = YukiConversationAPI(self.auth, self.service)

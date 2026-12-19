@@ -17,6 +17,16 @@ from providers.catalog import build_provider_catalog
 from providers.factory import create_provider
 
 
+class _SelectedProviderAdapter:
+    """Resolve the manager's currently selected provider for each task invocation."""
+
+    def __init__(self, manager):
+        self._manager = manager
+
+    def resolve_provider(self):
+        return self._manager.current_provider()
+
+
 class ProviderRuntimeManager:
     """Safely switch the shared provider adapter and persist the selected ID."""
 
@@ -47,6 +57,34 @@ class ProviderRuntimeManager:
         self._owned_providers: list[Any] = []
         self._closed_provider_ids: set[int] = set()
         self._load_persisted_selection()
+
+    def current_provider(self):
+        """Return the current provider under the manager lock."""
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("provider_runtime_closed")
+            provider = getattr(self.adapter, "provider", None)
+            if provider is None:
+                raise RuntimeError("selected_provider_unavailable")
+            return provider
+
+    def create_selected_adapter(self):
+        """Return a lazy adapter that follows explicit administrator selection."""
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("provider_runtime_closed")
+        return _SelectedProviderAdapter(self)
+
+    def current_selection(self) -> tuple[str, Any]:
+        """Atomically return the selected provider ID and its live provider."""
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("provider_runtime_closed")
+            provider_id = self.config.get("provider")
+            provider = getattr(self.adapter, "provider", None)
+            if not isinstance(provider_id, str) or not provider_id.strip() or provider is None:
+                raise RuntimeError("selected_provider_unavailable")
+            return provider_id.strip().lower(), provider
 
     def catalog(self) -> list[dict[str, Any]]:
         with self._lock:

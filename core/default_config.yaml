@@ -34,6 +34,9 @@ web_allowed_hosts: []
 plugin_discovery_enabled: false
 trusted_plugin_modules: []
 
+# Explicit local specialist handler allow-list. Empty means no agents may be registered.
+agent_allowlist: []
+
 # Additional local project roots eligible for the explicitly approved GitHub push skill.
 # Alternatively set YUKI_GITHUB_ALLOWED_ROOTS using the OS path-list separator.
 github_allowed_roots: []

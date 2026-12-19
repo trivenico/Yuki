@@ -40,7 +40,7 @@ class ConversationAPITests(unittest.TestCase):
 
     def request(self, method, path, payload=None, token=None, query=b""):
         async def run():
-            body = json.dumps(payload).encode() if payload is not None else b""
+            body = payload if isinstance(payload, bytes) else (json.dumps(payload).encode() if payload is not None else b"")
             sent = False
             messages = []
             async def receive():
@@ -197,6 +197,152 @@ class ConversationAPITests(unittest.TestCase):
         status, _, _ = self.request("GET", "/v1/conversations", token=token)
         self.assertEqual(status, 401)
 
+    def test_tool_schema_configuration_fails_closed_before_generation(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        duplicate = {
+            "type": "function",
+            "function": {"name": "duplicate.tool", "parameters": {"type": "object"}},
+        }
+        self.app.tools_for_user = lambda user: [duplicate, duplicate]
+        status, data, _ = self.request(
+            "POST", f"/v1/conversations/{conversation['conversation_id']}/messages",
+            {"content": "hello", "request_id": "bad-tools-1", "expected_version": 0},
+            self.issued.token,
+        )
+        self.assertEqual(status, 500)
+        self.assertEqual(data, {"error": "tool_configuration_error"})
+
+    def test_tool_schema_is_snapshotted_before_request_dispatch(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        shared = [{
+            "type": "function",
+            "function": {"name": "snapshot.tool", "parameters": {"type": "object"}},
+        }]
+        observed = []
+        original_reply = self.app.conversations.reply
+        def capture_reply(**kwargs):
+            observed.append(kwargs["tools"])
+            shared[0]["function"]["name"] = "mutated.after.snapshot"
+            return original_reply(**kwargs)
+        self.app.conversations.reply = capture_reply
+        self.app.tools_for_user = lambda user: shared
+        status, _, _ = self.request(
+            "POST", f"/v1/conversations/{conversation['conversation_id']}/messages",
+            {"content": "hello", "request_id": "snapshot-1", "expected_version": 0},
+            self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(observed[0][0]["function"]["name"], "snapshot.tool")
+        self.assertEqual(shared[0]["function"]["name"], "mutated.after.snapshot")
+
+    def test_authenticated_capability_binds_advertised_schema_to_request_protocol(self):
+        invoked = []
+        class Allow:
+            def authorize_tool(self, name):
+                return name == "request.echo"
+
+        capability_protocol = StructuredToolProtocol(GuardedToolRuntime(
+            {"request.echo": lambda raw: invoked.append(raw) or "request-handler"},
+            Allow(),
+        ))
+        class Capability:
+            protocol = capability_protocol
+            def tools_for_user(self, user):
+                return [{
+                    "type": "function",
+                    "function": {"name": "request.echo", "description": "request-bound",
+                                 "parameters": {"type": "object", "properties": {
+                                     "value": {"type": "string"}}, "required": ["value"]}},
+                }]
+
+        turns = []
+        def model(**kwargs):
+            turns.append(True)
+            if len(turns) == 1:
+                return {"text": "", "tool_calls": {"tool_calls": [
+                    {"id": "request-call", "name": "request.echo",
+                     "arguments": {"value": "bound-to-user"}},
+                ]}}
+            self.assertIn("request-handler", kwargs["messages"][-1]["content"])
+            return {"text": "capability completed", "tool_calls": {"tool_calls": []}}
+
+        self.app.conversations.agent_loop = AgentExecutionLoop(
+            model, StructuredToolProtocol(GuardedToolRuntime({}, _NoApprovals()))
+        )
+        self.app.tool_capability_for_user = lambda user: Capability()
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        status, result, _ = self.request(
+            "POST", f"/v1/conversations/{conversation['conversation_id']}/messages",
+            {"content": "Use my request capability", "request_id": "capability-request-1",
+             "expected_version": 0},
+            self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(result["answer"], "capability completed")
+        self.assertEqual(len(invoked), 1)
+        self.assertEqual(json.loads(invoked[0]), {"value": "bound-to-user"})
+
+    def test_tool_capability_and_legacy_schema_callback_are_mutually_exclusive(self):
+        with self.assertRaises(ValueError):
+            YukiConversationAPI(
+                self.auth, self.app.conversations,
+                tools_for_user=lambda user: [],
+                tool_capability_for_user=lambda user: object(),
+            )
+
+    def test_authenticated_request_context_reaches_context_aware_tool(self):
+        observed = []
+
+        class AllowPolicy:
+            def authorize_tool(self, name):
+                return name == "context.echo"
+
+        class ContextHandler:
+            def __call__(self, argument):
+                return "context-required"
+            def invoke_with_context(self, argument, context):
+                observed.append((argument, context))
+                return "context-ok"
+
+        calls = []
+        def model(**kwargs):
+            calls.append(True)
+            if len(calls) == 1:
+                return {"text": "", "tool_calls": {"tool_calls": [
+                    {"id": "ctx1", "name": "context.echo", "arguments": {"value": "safe"}}
+                ]}}
+            return {"text": "finished", "tool_calls": {"tool_calls": []}}
+
+        runtime = GuardedToolRuntime({"context.echo": ContextHandler()}, AllowPolicy(), context_required_tools={"context.echo"})
+        loop = AgentExecutionLoop(model, StructuredToolProtocol(runtime))
+        service = ConversationService(
+            ConversationStore(Path(self.tempdir.name) / "context-conversations.sqlite"), loop
+        )
+        self.app = YukiConversationAPI(
+            self.auth, service,
+            tools_for_user=lambda user: [{
+                "type": "function",
+                "function": {"name": "context.echo", "description": "Context test",
+                             "parameters": {"type": "object", "properties": {
+                                 "value": {"type": "string"}}, "required": ["value"]}},
+            }],
+        )
+        conversation = service.create(owner_id=self.user.user_id)
+        status, result, _ = self.request(
+            "POST", f"/v1/conversations/{conversation['conversation_id']}/messages",
+            {"content": "Use protected tool", "request_id": "ctx-request-1", "expected_version": 0},
+            self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(result["answer"], "finished")
+        self.assertEqual(len(observed), 1)
+        argument, context = observed[0]
+        self.assertEqual(argument, '{"value":"safe"}')
+        self.assertEqual(context.actor_id, self.user.user_id)
+        self.assertEqual(context.session_token, self.issued.token)
+        self.assertEqual(context.request_id, "ctx-request-1")
+        self.assertNotIn(self.issued.token, repr(context))
+
     def test_unauthenticated_and_forged_owner_fields_are_rejected(self):
         status, _, _ = self.request("GET", "/v1/conversations")
         self.assertEqual(status, 401)
@@ -222,6 +368,28 @@ class ConversationAPITests(unittest.TestCase):
         )
         self.assertEqual(status, 404)
         self.assertEqual(data, {"error": "not_found"})
+
+    def test_request_json_rejects_duplicate_keys_before_authentication(self):
+        raw = b'{"username":"admin-user","username":"attacker","password":"a-secure-test-password"}'
+        status, data, _ = self.request("POST", "/v1/auth/login", raw)
+        self.assertEqual(status, 400)
+        self.assertEqual(data, {"error": "invalid_request"})
+
+    def test_request_json_rejects_nonstandard_and_overflow_numbers(self):
+        for raw in (
+            b'{"username":"admin-user","password":"x","extra":NaN}',
+            b'{"username":"admin-user","password":"x","extra":Infinity}',
+            b'{"username":"admin-user","password":"x","extra":1e999}',
+        ):
+            status, data, _ = self.request("POST", "/v1/auth/login", raw)
+            self.assertEqual(status, 400)
+            self.assertEqual(data, {"error": "invalid_request"})
+
+    def test_request_json_rejects_excessive_nesting_without_traceback(self):
+        raw = b'{"value":' + (b"[" * 1200) + b"0" + (b"]" * 1200) + b"}"
+        status, data, _ = self.request("POST", "/v1/auth/login", raw)
+        self.assertEqual(status, 400)
+        self.assertEqual(data, {"error": "invalid_request"})
 
     def test_oversized_body_is_rejected(self):
         async def run():
@@ -280,6 +448,110 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual([item["role"] for item in history], ["user", "assistant"])
         self.assertEqual(history[-1]["content"], "Hello from Yuki")
 
+
+    def test_authenticated_stream_uses_request_capability_protocol(self):
+        invoked = []
+        class Allow:
+            def authorize_tool(self, name):
+                return name == "stream.echo"
+
+        protocol = StructuredToolProtocol(GuardedToolRuntime(
+            {"stream.echo": lambda raw: invoked.append(raw) or "stream-handler"}, Allow()
+        ))
+        class Capability:
+            def __init__(self):
+                self.protocol = protocol
+            def tools_for_user(self, user):
+                return [{"type": "function", "function": {
+                    "name": "stream.echo", "description": "stream request capability",
+                    "parameters": {"type": "object", "properties": {
+                        "value": {"type": "string"}}, "required": ["value"]},
+                }}]
+
+        turns = []
+        def model(**kwargs):
+            turns.append(True)
+            if len(turns) == 1:
+                return {"text": "", "tool_calls": {"tool_calls": [
+                    {"id": "stream-call", "name": "stream.echo",
+                     "arguments": {"value": "stream-bound"}},
+                ]}}
+            self.assertIn("stream-handler", kwargs["messages"][-1]["content"])
+            return {"text": "stream capability completed", "tool_calls": {"tool_calls": []}}
+
+        self.app.conversations.agent_loop = AgentExecutionLoop(
+            model, StructuredToolProtocol(GuardedToolRuntime({}, _NoApprovals()))
+        )
+        self.app.tool_capability_for_user = lambda user: Capability()
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        cid = conversation["conversation_id"]
+        async def run():
+            body = json.dumps({
+                "content": "Use stream capability", "request_id": "stream-capability-1",
+                "expected_version": 0,
+            }).encode()
+            events = [{"type": "http.request", "body": body, "more_body": False}]
+            sent = []
+            async def receive():
+                if events:
+                    return events.pop(0)
+                await asyncio.Future()
+            async def send(message):
+                sent.append(message)
+            await self.app(
+                {"type": "http", "method": "POST",
+                 "path": f"/v1/conversations/{cid}/messages/stream",
+                 "headers": [(b"authorization", f"Bearer {self.issued.token}".encode())],
+                 "query_string": b""},
+                receive, send,
+            )
+            return sent
+        sent = asyncio.run(run())
+        self.assertEqual(sent[0]["status"], 200)
+        stream = b"".join(item.get("body", b"") for item in sent[1:]).decode()
+        self.assertIn("event: completed", stream)
+        self.assertIn("stream capability completed", stream)
+        self.assertEqual(len(invoked), 1)
+        self.assertEqual(json.loads(invoked[0]), {"value": "stream-bound"})
+
+    def test_authenticated_stream_rejects_invalid_tool_schemas_before_sse(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        cid = conversation["conversation_id"]
+        duplicate = {
+            "type": "function",
+            "function": {"name": "duplicate.tool", "parameters": {"type": "object"}},
+        }
+        self.app.tools_for_user = lambda user: [duplicate, duplicate]
+
+        async def run():
+            body = json.dumps({
+                "content": "Stream please", "request_id": "stream-invalid-tools",
+                "expected_version": 0,
+            }).encode()
+            events = [{"type": "http.request", "body": body, "more_body": False}]
+            sent = []
+            async def receive():
+                if events:
+                    return events.pop(0)
+                await asyncio.Future()
+            async def send(message):
+                sent.append(message)
+            await self.app(
+                {"type": "http", "method": "POST",
+                 "path": f"/v1/conversations/{cid}/messages/stream",
+                 "headers": [(b"authorization", f"Bearer {self.issued.token}".encode())],
+                 "query_string": b""},
+                receive, send,
+            )
+            return sent
+
+        sent = asyncio.run(run())
+        self.assertEqual(sent[0]["status"], 500)
+        self.assertNotEqual(
+            dict(sent[0]["headers"]).get(b"content-type"),
+            b"text/event-stream; charset=utf-8",
+        )
+        self.assertIn(b"tool_configuration_error", sent[-1].get("body", b""))
 
     def test_authenticated_cancel_endpoint_only_cancels_active_owned_generation(self):
         conversation = self.app.conversations.create(owner_id=self.user.user_id)

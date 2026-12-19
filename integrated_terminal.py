@@ -4,12 +4,11 @@ from pathlib import Path
 import shlex
 
 from companion import DEFAULT_PERSONA
-from companion.memory import MemoryConsentStore, MemoryStore
+from companion.memory import MemoryStore
 from companion.proactive import ReminderQueue
 from companion.evolution import DailyEvolutionCycle
-from core.agent import YukiCoreAgent
 from core.config import load_config
-from core.permissions import ApprovalRequest, PermissionGate
+from core.permissions import ApprovalRequest
 from core.vector_memory import VectorMemory
 from defense.firewall import FirewallManager, FirewallError
 from defense.ids import PortScanDetector, PacketSniffer, IDSError
@@ -17,12 +16,11 @@ from hackback.exploit_runner import ExploitRunner
 from hackback.recon import NmapRecon, ReconError
 from hackback.sandbox import DockerSandbox, SandboxError
 from knowledge.indexer import KnowledgeIndexer
-from skills.registry import SkillRegistry
 from voice.stt import FasterWhisperSTT, STTError
 from voice.tts import LocalTTS, TTSError
 from voice.wakeword import WakeWordDetector, WakeWordError
 from voice.speaker_verification import SpeakerVerifier, SpeakerVerificationError
-from core.local_brain_application_runtime import build_local_brain_application_runtime
+from core.yuki_application_runtime import build_yuki_application_runtime
 from providers.hybrid import HybridProvider
 from yuki_agent import YukiAgent
 from core.task_agent import ApprovedTaskAgent
@@ -45,20 +43,13 @@ def _confirm(action, reason, risk="medium"):
     return _ask_approval(ApprovalRequest(action=action, reason=reason, risk=risk))
 
 
-def build_agent(config):
-    workspace = Path(config["workspace"]).expanduser()
-    workspace.mkdir(parents=True, exist_ok=True)
-    registry = SkillRegistry.defaults(
-        workspace, gmail_enabled=config["gmail_enabled"],
-        gmail_credentials=workspace / "google_oauth_client.json",
-        gmail_token=workspace / "google_token.json",
-        web_allowed_hosts=config["web_allowed_hosts"],
-        plugin_discovery_enabled=config["plugin_discovery_enabled"],
-        trusted_plugin_modules=config["trusted_plugin_modules"],
-        github_allowed_roots=config.get("github_allowed_roots", []),
-        mcp_servers=config.get("mcp_servers", []),
+def _build_terminal_application(config):
+    """Use the shared application composition and persistent skill governance."""
+    return build_yuki_application_runtime(
+        config,
+        include_skills=True,
+        skill_approver=_ask_approval,
     )
-    return YukiCoreAgent(registry=registry, permission_gate=PermissionGate(_ask_approval))
 
 
 def print_help():
@@ -139,9 +130,11 @@ def main():
     config = load_config()
     workspace = Path(config["workspace"])
     workspace.mkdir(parents=True, exist_ok=True)
-    agent = build_agent(config)
-    brain_application = build_local_brain_application_runtime(config, workspace=workspace)
+    brain_application = _build_terminal_application(config)
     try:
+        agent = brain_application.agent
+        if agent is None:
+            raise RuntimeError("The composed terminal skill runtime is unavailable.")
         # The composed Brain runtime owns the provider; terminal services borrow it.
         provider = brain_application.provider
         ai = YukiAgent(provider)
@@ -150,8 +143,8 @@ def main():
         memory_path = workspace / "yuki_memory.json"
         memory = MemoryStore(memory_path)
         searchable_memory = VectorMemory(memory_path)
-        memory_consent = MemoryConsentStore(workspace / "memory-consent.json")
-        memory_owner_id = "local-terminal"
+        memory_consent = brain_application.memory_consent_store
+        memory_owner_id = brain_application.owner_id
         indexer = KnowledgeIndexer(searchable_memory)
         brain = brain_application.brain
         recovery_audit = RecoveryAuditLog(workspace / "recovery_audit.sqlite3")

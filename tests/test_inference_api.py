@@ -140,5 +140,41 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
         self.assertEqual((status, body["delegated"]), (200, True))
 
 
+    def test_request_json_rejects_duplicate_keys_non_finite_values_and_invalid_utf8(self):
+        async def parse(raw):
+            consumed = False
+            async def receive():
+                nonlocal consumed
+                if consumed:
+                    return {"type": "http.disconnect"}
+                consumed = True
+                return {"type": "http.request", "body": raw, "more_body": False}
+            return await AuthenticatedInferenceAPI._body(receive)
+
+        for raw in (
+            b'{"model_id":"first","model_id":"second"}',
+            b'{"input_text":NaN}',
+            b'{"input_text":Infinity}',
+            b'{"input_text":"' + bytes([255]) + b'"}',
+        ):
+            with self.subTest(raw=raw), self.assertRaises((ValueError, UnicodeDecodeError)):
+                asyncio.run(parse(raw))
+
+    def test_request_json_rejects_excessive_nesting_as_client_error(self):
+        async def parse(raw):
+            consumed = False
+            async def receive():
+                nonlocal consumed
+                if consumed:
+                    return {"type": "http.disconnect"}
+                consumed = True
+                return {"type": "http.request", "body": raw, "more_body": False}
+            return await AuthenticatedInferenceAPI._body(receive)
+
+        raw = b'{"value":' + (b'[' * 1500) + b'0' + (b']' * 1500) + b'}'
+        with self.assertRaises((ValueError, RecursionError)):
+            asyncio.run(parse(raw))
+
+
 if __name__ == "__main__":
     unittest.main()

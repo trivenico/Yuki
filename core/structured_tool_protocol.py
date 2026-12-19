@@ -8,6 +8,7 @@ implement an autonomous model/tool loop or provider-specific API transport.
 from __future__ import annotations
 
 import json
+import math
 import re
 from dataclasses import dataclass
 from typing import Any, Mapping
@@ -19,6 +20,26 @@ _MAX_CALLS = 5
 _MAX_ARGUMENT_BYTES = 8_000
 _ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,127}$")
+
+
+def _reject_duplicate_json_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON object key")
+        result[key] = value
+    return result
+
+
+def _reject_json_constant(value: str):
+    raise ValueError("non-standard JSON numeric constant")
+
+
+def _parse_finite_json_float(value: str) -> float:
+    parsed = float(value)
+    if not math.isfinite(parsed):
+        raise ValueError("non-finite JSON number")
+    return parsed
 
 
 class ToolProtocolError(ValueError):
@@ -46,9 +67,14 @@ def parse_tool_calls(response: str) -> tuple[StructuredToolCall, ...]:
     if len(response) > _MAX_RESPONSE_CHARS or "\x00" in response:
         raise ToolProtocolError("tool response exceeds the protocol size limit.")
     try:
-        payload = json.loads(response)
-    except json.JSONDecodeError as exc:
-        raise ToolProtocolError("tool response must be valid JSON.") from exc
+        payload = json.loads(
+            response,
+            object_pairs_hook=_reject_duplicate_json_keys,
+            parse_constant=_reject_json_constant,
+            parse_float=_parse_finite_json_float,
+        )
+    except (json.JSONDecodeError, ValueError, RecursionError) as exc:
+        raise ToolProtocolError("tool response must be strict, finite JSON.") from exc
     if not isinstance(payload, dict) or set(payload) != {"tool_calls"}:
         raise ToolProtocolError("response must contain only the tool_calls field.")
     raw_calls = payload["tool_calls"]
@@ -68,7 +94,7 @@ def parse_tool_calls(response: str) -> tuple[StructuredToolCall, ...]:
         if not isinstance(arguments, dict):
             raise ToolProtocolError("tool arguments must be a JSON object.")
         try:
-            encoded = json.dumps(arguments, ensure_ascii=False, separators=(",", ":"))
+            encoded = json.dumps(arguments, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
             size = len(encoded.encode("utf-8"))
         except (TypeError, ValueError, UnicodeEncodeError) as exc:
             raise ToolProtocolError("tool arguments must be JSON-compatible.") from exc
@@ -87,14 +113,19 @@ class StructuredToolProtocol:
             raise TypeError("runtime must be a GuardedToolRuntime.")
         self._runtime = runtime
 
-    def dispatch(self, response: str) -> tuple[StructuredToolResult, ...]:
+    @property
+    def registered_tool_names(self) -> frozenset[str]:
+        """Expose the guarded runtime's immutable registration snapshot."""
+        return self._runtime.registered_tool_names
+
+    def dispatch(self, response: str, *, execution_context: Any = None) -> tuple[StructuredToolResult, ...]:
         # Parse the entire envelope before dispatching to avoid partial execution
         # when a later call in the same batch is malformed.
         calls = parse_tool_calls(response)
         results = []
         for call in calls:
-            argument = json.dumps(call.arguments, ensure_ascii=False, separators=(",", ":"))
-            output = self._runtime.invoke(call.name, argument)
+            argument = json.dumps(call.arguments, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+            output = self._runtime.invoke(call.name, argument, execution_context=execution_context)
             results.append(StructuredToolResult(call.call_id, call.name, output))
         return tuple(results)
 

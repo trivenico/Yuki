@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from core.structured_tool_protocol import StructuredToolProtocol
+from core.tool_execution_context import ToolExecutionContext
 
 
 class AgentExecutionError(RuntimeError):
@@ -84,6 +85,24 @@ class AgentExecutionLoop:
         self.on_event = on_event
         self.clock = clock
 
+    @staticmethod
+    def _advertised_tool_names(tools: Sequence[dict[str, Any]]) -> frozenset[str]:
+        """Return the exact function names exposed to this model request."""
+        names: set[str] = set()
+        for definition in tools:
+            if not isinstance(definition, Mapping) or definition.get("type") != "function":
+                raise ValueError("each tool definition must be a function tool schema")
+            function = definition.get("function")
+            if not isinstance(function, Mapping):
+                raise ValueError("each function tool schema must contain a function object")
+            name = function.get("name")
+            if not isinstance(name, str) or not name or len(name) > 128:
+                raise ValueError("each advertised tool must have a bounded name")
+            if name in names:
+                raise ValueError("advertised tool names must be unique")
+            names.add(name)
+        return frozenset(names)
+
     def _event(self, kind: str, **details: Any) -> None:
         if self.on_event is not None:
             # Event persistence is part of the execution contract. Do not silently
@@ -107,9 +126,13 @@ class AgentExecutionLoop:
         history: Sequence[Mapping[str, str]] = (),
         on_text_delta: Callable[[str], None] | None = None,
         cancellation_requested: Callable[[], bool] | None = None,
+        execution_context: ToolExecutionContext | None = None,
+        tool_protocol: StructuredToolProtocol | None = None,
     ) -> AgentExecutionResult:
         if cancellation_requested is not None and not callable(cancellation_requested):
             raise TypeError("cancellation_requested must be callable.")
+        if execution_context is not None and not isinstance(execution_context, ToolExecutionContext):
+            raise TypeError("execution_context must be a trusted ToolExecutionContext.")
         cancel_check = cancellation_requested or self.cancellation_requested
         if on_text_delta is not None and not callable(on_text_delta):
             raise TypeError("on_text_delta must be callable.")
@@ -119,6 +142,13 @@ class AgentExecutionLoop:
             raise ValueError("system_text must be text of at most 10000 characters.")
         if not isinstance(tools, (list, tuple)) or len(tools) > 32:
             raise ValueError("tools must contain at most 32 definitions.")
+        protocol = self.tool_protocol if tool_protocol is None else tool_protocol
+        if not isinstance(protocol, StructuredToolProtocol):
+            raise TypeError("tool_protocol must be a StructuredToolProtocol.")
+        advertised_tool_names = self._advertised_tool_names(tools)
+        registered_tool_names = protocol.registered_tool_names
+        if not advertised_tool_names.issubset(registered_tool_names):
+            raise ValueError("advertised tools must have registered guarded handlers.")
         if not isinstance(history, (list, tuple)) or len(history) > 126:
             raise ValueError("history must contain at most 126 prior messages.")
         normalized_history: list[dict[str, str]] = []
@@ -242,6 +272,21 @@ class AgentExecutionLoop:
                 return AgentExecutionResult("completed", text.strip(), turns, calls_total,
                                             max(0.0, self.clock() - started))
 
+            # A model may hallucinate a registered tool or replay a name from
+            # an earlier turn. Only tools advertised in this exact run are
+            # eligible; reject the entire batch before dispatch to prevent
+            # partial execution when any call is outside the request schema.
+            unadvertised = [call.name for call in parsed
+                            if call.name not in advertised_tool_names]
+            if unadvertised:
+                self._event(
+                    "agent.tool_call_not_advertised",
+                    count=len(unadvertised),
+                )
+                raise AgentExecutionError(
+                    "model proposed a tool that was not advertised for this request."
+                )
+
             if calls_total + len(parsed) > self.max_tool_calls:
                 self._event("agent.stopped", reason="limit_reached", limit="tool_calls",
                             model_turns=turns, tool_calls=calls_total)
@@ -255,8 +300,8 @@ class AgentExecutionLoop:
 
             messages.append({"role": "assistant", "content": text or encoded_envelope})
             try:
-                results = self.tool_protocol.dispatch(encoded_envelope)
-                formatted = self.tool_protocol.format_results(results)
+                results = protocol.dispatch(encoded_envelope, execution_context=execution_context)
+                formatted = protocol.format_results(results)
             except Exception as exc:
                 self._event("agent.tool_dispatch_failed", error_type=type(exc).__name__)
                 raise AgentExecutionError("guarded tool dispatch failed.") from exc

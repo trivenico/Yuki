@@ -50,4 +50,43 @@ class RemoteClientTests(unittest.TestCase):
         with self.assertRaisesRegex(TypeError,"OllamaProvider"):
             LocalInferenceWorker(Transport(),"x"*32,{"model":Provider()})
 
+
+    def test_rejects_ambiguous_nonfinite_and_invalid_utf8_json(self):
+        for payload in (
+            b'{"job":null,"job":null}',
+            b'{"job":NaN}',
+            b'{"job":Infinity}',
+            b'{"job":"' + bytes([255]) + b'"}',
+        ):
+            with self.subTest(payload=payload), patch(
+                "urllib.request.build_opener", return_value=FakeOpener(payload)
+            ):
+                with self.assertRaisesRegex(RuntimeError, "invalid_api_response"):
+                    self.client.claim_next()
+
+    def test_rejects_invalid_claim_identifiers_and_oversized_input(self):
+        invalid = {
+            "job_id": "../" + "a" * 29,
+            "model_id": "local/model",
+            "input_text": "hello",
+            "lease_expires_at": None,
+            "lease_token": "t" * 43,
+        }
+        payload = json.dumps({"job": invalid}).encode()
+        with patch("urllib.request.build_opener", return_value=FakeOpener(payload)):
+            with self.assertRaisesRegex(RuntimeError, "invalid_claim_response"):
+                self.client.claim_next()
+        invalid["job_id"] = "a" * 32
+        invalid["input_text"] = "x" * 64_001
+        payload = json.dumps({"job": invalid}).encode()
+        with patch("urllib.request.build_opener", return_value=FakeOpener(payload)):
+            with self.assertRaisesRegex(RuntimeError, "invalid_claim_response"):
+                self.client.claim_next()
+
+    def test_rejects_invalid_error_code_before_network(self):
+        with self.assertRaisesRegex(ValueError, "invalid_error_code"):
+            self.client.complete_job(
+                "x" * 32, "a" * 32, lease_token="t" * 43, error_code="../../bad"
+            )
+
 if __name__=="__main__": unittest.main()

@@ -80,5 +80,60 @@ class InferenceWorkerSupervisorTests(unittest.TestCase):
             InferenceWorkerSupervisor(FakeWorker([]), max_consecutive_errors=0)
 
 
+    def test_shutdown_drains_inflight_inference_task_without_claiming_another(self):
+        entered = threading.Event()
+        release = threading.Event()
+        stop = threading.Event()
+
+        class BlockingWorker:
+            def __init__(self):
+                self.calls = 0
+
+            def run_once(self):
+                self.calls += 1
+                entered.set()
+                if not release.wait(timeout=5):
+                    raise TimeoutError("inference test release timed out")
+                return SimpleNamespace(claimed=True, status="succeeded")
+
+        worker = BlockingWorker()
+        supervisor = InferenceWorkerSupervisor(worker, stop_event=stop)
+        result = {}
+        thread = threading.Thread(
+            target=lambda: result.setdefault("stats", supervisor.run_forever())
+        )
+        thread.start()
+        try:
+            self.assertTrue(entered.wait(timeout=5), "inference task did not start")
+            stop.set()
+        finally:
+            release.set()
+        thread.join(timeout=10)
+
+        self.assertFalse(thread.is_alive(), "inference supervisor did not drain")
+        stats = result["stats"]
+        self.assertEqual(stats.claimed, 1)
+        self.assertEqual(stats.succeeded, 1)
+        self.assertEqual(worker.calls, 1)
+        self.assertEqual(stats.stopped_reason, "stop_requested")
+
+    def test_falsey_explicit_stop_event_is_not_replaced(self):
+        class FalseyEvent:
+            def __bool__(self):
+                return False
+
+            def is_set(self):
+                return True
+
+            def wait(self, _):
+                return True
+
+        stop = FalseyEvent()
+        worker = FakeWorker([])
+        stats = InferenceWorkerSupervisor(worker, stop_event=stop).run_forever()
+        self.assertEqual(worker.calls, 0)
+        self.assertEqual(stats.stopped_reason, "stop_requested")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -8,6 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import re
+import hashlib
 from typing import Any, Callable
 
 from automation.workflow_store import WorkflowConflict, WorkflowRun, WorkflowRunStore, WorkflowTransitionError
@@ -60,13 +61,35 @@ class TaskRecord:
 class TaskRuntime:
     """Task-oriented API with idempotent enqueue and versioned progress events."""
 
-    def __init__(self, store: WorkflowRunStore, *, authorize: Callable[[str, str, str], bool] | None = None):
+    def __init__(
+        self, store: WorkflowRunStore, *,
+        authorize: Callable[[str, str, str], bool] | None = None,
+        experience_recorder: Callable[[str, str, str, str], None] | None = None,
+    ):
         if not isinstance(store, WorkflowRunStore):
             raise TypeError("store must be a WorkflowRunStore.")
         if authorize is not None and not callable(authorize):
             raise TypeError("authorize must be callable.")
+        if experience_recorder is not None and not callable(experience_recorder):
+            raise TypeError("experience_recorder must be callable or None.")
         self.store = store
         self.authorize = authorize
+        self.experience_recorder = experience_recorder
+
+    def _record_experience(self, actor: str, outcome: str) -> None:
+        """Best-effort metadata-only callback after an authoritative task transition.
+
+        The host callback must resolve the authenticated actor to an owner-scoped
+        learning service and re-check current consent. No task definition, result,
+        prompt, transcript, artifact or tool payload is supplied to this callback.
+        """
+        if self.experience_recorder is None:
+            return
+        try:
+            self.experience_recorder(actor, "workflow", outcome, "task_runtime_v1")
+        except Exception:
+            # Learning is optional telemetry and cannot reverse a committed task.
+            return
 
     @staticmethod
     def _actor(actor_id: str) -> str:
@@ -82,23 +105,54 @@ class TaskRuntime:
         except Exception:
             return False
 
+    def is_authorized(self, *, actor_id: str, action: str, resource_id: str = "") -> bool:
+        """Check one capability without exposing or mutating task state.
+
+        Authorization callback errors and malformed inputs fail closed. This
+        supports surface-level capability gates; task operations must still
+        authorize again against their concrete task identifier.
+        """
+        try:
+            actor = self._actor(actor_id)
+        except (TypeError, ValueError):
+            return False
+        if (
+            not isinstance(action, str) or not action.strip()
+            or len(action) > 100 or "\x00" in action
+            or not isinstance(resource_id, str) or len(resource_id) > 200
+            or "\x00" in resource_id
+        ):
+            return False
+        return self._allowed(actor, action.strip(), resource_id)
+
     @staticmethod
     def _record(run: WorkflowRun) -> TaskRecord:
         return TaskRecord(run.run_id, run.workflow_name, run.state, run.definition, run.result,
                           run.error_code, run.version, run.attempts, run.created_at, run.updated_at,
                           run.lease_owner, run.lease_expires_at)
 
+    @staticmethod
+    def _owner_scoped_key(owner_hash: str, idempotency_key: str) -> str:
+        if not isinstance(idempotency_key, str) or not idempotency_key.strip():
+            raise ValueError("idempotency_key must be non-empty text.")
+        digest = hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()
+        return f"{owner_hash}:{digest}"
+
     def enqueue(self, *, actor_id: str, idempotency_key: str, name: str, steps: list[dict[str, Any]]) -> TaskRecord:
         actor = self._actor(actor_id)
         if not self._allowed(actor, "task:create", ""):
             raise PermissionError("task creation is not authorized.")
-        run = self.store.create(idempotency_key=idempotency_key, workflow_name=name, definition=steps)
+        owner_hash = self.store.owner_digest(actor)
+        run = self.store.create(
+            idempotency_key=self._owner_scoped_key(owner_hash, idempotency_key),
+            workflow_name=name, definition=steps, owner_hash=owner_hash,
+        )
         existing = self.store.list_task_events(run.run_id, limit=1)
         if not existing:
             self.store.append_task_event(run.run_id, kind="task.created", actor_id=actor,
                                          payload={"name": run.workflow_name, "step_count": len(run.definition)},
                                          expected_version=run.version)
-        return self._record(self.store.get(run.run_id))
+        return self._record(self.store.get_for_owner(run.run_id, owner_id=actor))
 
     def list_tasks(
         self, *, actor_id: str, state: str | None = None, limit: int = 50,
@@ -112,7 +166,7 @@ class TaskRuntime:
         actor = self._actor(actor_id)
         if not self._allowed(actor, "task:list", ""):
             raise PermissionError("task listing is not authorized.")
-        return [self._record(run) for run in self.store.list_runs(state=state, limit=limit)]
+        return [self._record(run) for run in self.store.list_for_owner(owner_id=actor, state=state, limit=limit)]
 
     def list_task_summaries(
         self, *, actor_id: str, state: str | None = None, limit: int = 50,
@@ -125,7 +179,7 @@ class TaskRuntime:
         actor = self._actor(actor_id)
         if not self._allowed(actor, "task:list", ""):
             raise PermissionError("task listing is not authorized.")
-        runs = self.store.list_runs(state=state, limit=limit)
+        runs = self.store.list_for_owner(owner_id=actor, state=state, limit=limit)
         return [
             TaskSummary(
                 task_id=run.run_id,
@@ -145,7 +199,7 @@ class TaskRuntime:
         actor = self._actor(actor_id)
         if not self._allowed(actor, "task:read", task_id):
             raise PermissionError("task read is not authorized.")
-        run = self.store.get(task_id)
+        run = self.store.get_for_owner(task_id, owner_id=actor)
         if run is None:
             raise KeyError("task not found.")
         return self._record(run)
@@ -155,12 +209,12 @@ class TaskRuntime:
         actor = self._actor(actor_id)
         if not self._allowed(actor, "task:approve", task_id):
             raise PermissionError("task approval is not authorized.")
-        run = self.store.get(task_id)
+        run = self.store.get_for_owner(task_id, owner_id=actor)
         if run is None:
             raise KeyError("task not found.")
         approved = self.store.approve_with_event(
             task_id, actor_id=actor, session_id=session_id,
-            expected_version=expected_version,
+            expected_version=expected_version, owner_id=actor,
         )
         return self._record(approved)
 
@@ -207,6 +261,8 @@ class TaskRuntime:
         actor = self._actor(actor_id)
         if not self._allowed(actor, "task:read", task_id):
             raise PermissionError("task event read is not authorized.")
+        if self.store.get_for_owner(task_id, owner_id=actor) is None:
+            raise KeyError("task not found.")
         return self.store.list_task_events(
             task_id, after_sequence=after_sequence, limit=limit,
         )
@@ -220,7 +276,7 @@ class TaskRuntime:
             raise ValueError("message must be non-empty bounded text.")
         if percent is not None and (type(percent) is not int or not 0 <= percent <= 100):
             raise ValueError("percent must be an integer from 0 to 100.")
-        run = self.store.get(task_id)
+        run = self.store.get_for_owner(task_id, owner_id=actor)
         if run is None:
             raise KeyError("task not found.")
         if run.state != "running":
@@ -228,11 +284,11 @@ class TaskRuntime:
         self.store.append_task_event(task_id, kind="task.progress", actor_id=actor,
                                      payload={"message": message.strip(), "percent": percent},
                                      expected_version=expected_version)
-        return self._record(self.store.get(task_id))
+        return self._record(self.store.get_for_owner(task_id, owner_id=actor))
 
     def renew_lease(
         self, *, actor_id: str, task_id: str, worker_id: str,
-        expected_version: int, lease_seconds: int = 60,
+        expected_version: int, lease_seconds: int = 60, owner_id: str | None = None,
     ) -> TaskRecord:
         """Renew the current worker lease with authorization and compare-and-swap."""
         actor = self._actor(actor_id)
@@ -245,6 +301,7 @@ class TaskRuntime:
         renewed = self.store.renew_lease(
             task_id, worker_id=worker_id.strip(),
             expected_version=expected_version, lease_seconds=lease_seconds,
+            owner_id=owner_id,
         )
         return self._record(renewed)
 
@@ -261,7 +318,7 @@ class TaskRuntime:
             metadata = {}
         if not isinstance(metadata, dict):
             raise ValueError("metadata must be an object.")
-        run = self.store.get(task_id)
+        run = self.store.get_for_owner(task_id, owner_id=actor)
         if run is None:
             raise KeyError("task not found.")
         if run.state != "running":
@@ -270,14 +327,15 @@ class TaskRuntime:
                                      payload={"artifact_type": artifact_type, "reference": reference.strip(),
                                               "metadata": metadata},
                                      expected_version=expected_version)
-        return self._record(self.store.get(task_id))
+        return self._record(self.store.get_for_owner(task_id, owner_id=actor))
 
     def complete(self, *, actor_id: str, task_id: str, expected_version: int,
-                 worker_id: str, result: dict[str, Any] | list[Any]) -> TaskRecord:
+                 worker_id: str, result: dict[str, Any] | list[Any],
+                 owner_id: str | None = None) -> TaskRecord:
         actor = self._actor(actor_id)
         if not self._allowed(actor, "task:complete", task_id):
             raise PermissionError("task completion is not authorized.")
-        run = self.store.get(task_id)
+        run = self.store.get(task_id) if owner_id is None else self.store.get_for_owner(task_id, owner_id=owner_id)
         if run is None:
             raise KeyError("task not found.")
         if not isinstance(worker_id, str) or run.state != "running" or run.lease_owner != worker_id:
@@ -288,15 +346,17 @@ class TaskRuntime:
             task_id, expected_version=expected_version, to_state="succeeded",
             result=result, event_kind="task.completed", actor_id=actor,
             event_payload={"state_version": expected_version + 1},
+            owner_id=owner_id,
         )
+        self._record_experience(actor, "success")
         return self._record(completed)
 
     def fail(self, *, actor_id: str, task_id: str, expected_version: int,
-             worker_id: str, error_code: str) -> TaskRecord:
+             worker_id: str, error_code: str, owner_id: str | None = None) -> TaskRecord:
         actor = self._actor(actor_id)
         if not self._allowed(actor, "task:fail", task_id):
             raise PermissionError("task failure update is not authorized.")
-        run = self.store.get(task_id)
+        run = self.store.get(task_id) if owner_id is None else self.store.get_for_owner(task_id, owner_id=owner_id)
         if run is None:
             raise KeyError("task not found.")
         if run.state != "running" or run.lease_owner != worker_id:
@@ -307,7 +367,9 @@ class TaskRuntime:
             task_id, expected_version=expected_version, to_state="failed",
             error_code=error_code, event_kind="task.failed", actor_id=actor,
             event_payload={"error_code": error_code, "state_version": expected_version + 1},
+            owner_id=owner_id,
         )
+        self._record_experience(actor, "failure")
         return self._record(failed)
 
 
@@ -326,7 +388,7 @@ class TaskRuntime:
             raise ValueError("task_id must be non-empty bounded text.")
         if type(expected_version) is not int or expected_version < 0:
             raise ValueError("expected_version must be a non-negative integer.")
-        original = self.store.get(task_id)
+        original = self.store.get_for_owner(task_id, owner_id=actor)
         if original is None:
             raise KeyError("task not found.")
         if original.version != expected_version:
@@ -334,11 +396,15 @@ class TaskRuntime:
         if original.state not in {"failed", "interrupted"}:
             raise WorkflowTransitionError("only failed or interrupted tasks can be retried.")
         # A stable key makes duplicate submissions for the same observed version idempotent.
-        retry_key = f"retry:{original.run_id}:{expected_version}"
+        retry_key = self._owner_scoped_key(
+            self.store.owner_digest(actor),
+            f"retry:{original.run_id}:{expected_version}",
+        )
         retried = self.store.create(
             idempotency_key=retry_key,
             workflow_name=original.workflow_name,
             definition=original.definition,
+            owner_hash=self.store.owner_digest(actor),
         )
         existing_events = self.store.list_task_events(retried.run_id, limit=1)
         if not existing_events:
@@ -350,23 +416,23 @@ class TaskRuntime:
                          "approval_required": self.store._requires_approval(original.definition)},
                 expected_version=retried.version,
             )
-        return self._record(self.store.get(retried.run_id))
+        return self._record(self.store.get_for_owner(retried.run_id, owner_id=actor))
 
-    def recover_expired(self, *, actor_id: str, limit: int = 50) -> list[TaskRecord]:
+    def recover_expired(self, *, actor_id: str, limit: int = 50, owner_id: str | None = None) -> list[TaskRecord]:
         """Mark expired worker leases interrupted and journal each recovery; never replay them."""
         actor = self._actor(actor_id)
         if not self._allowed(actor, "task:recover", ""):
             raise PermissionError("task recovery is not authorized.")
         if type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError("limit must be an integer from 1 to 100.")
-        interrupted = self.store.recover_expired_with_events(actor_id=actor, limit=limit)
+        interrupted = self.store.recover_expired_with_events(actor_id=actor, limit=limit, owner_id=owner_id)
         return [self._record(run) for run in interrupted]
 
     def cancel(self, *, actor_id: str, task_id: str, expected_version: int) -> TaskRecord:
         actor = self._actor(actor_id)
         if not self._allowed(actor, "task:cancel", task_id):
             raise PermissionError("task cancellation is not authorized.")
-        run = self.store.get(task_id)
+        run = self.store.get_for_owner(task_id, owner_id=actor)
         if run is None:
             raise KeyError("task not found.")
         cancelled = self.store.transition_with_event(

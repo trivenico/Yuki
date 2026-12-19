@@ -179,6 +179,10 @@ def _build_services():
     from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator
     from automation.task_runtime import TaskRuntime
     from automation.workflow_store import WorkflowRunStore
+    from automation.hosted_specialist_runtime import build_hosted_specialist_runtime
+    from automation.desktop_worker_runtime import (
+        authorize_desktop_task_action, build_desktop_worker_runtime,
+    )
     from ui.desktop.auth import DesktopSessionManager, load_os_keyring
     from ui.desktop.lifecycle import DesktopServiceLifecycle
 
@@ -199,6 +203,15 @@ def _build_services():
         {
             "authentication": root / "auth.sqlite3",
             "task_workflow": root / "tasks.sqlite3",
+            "provider_health": root / "provider-health.sqlite3",
+            "specialist_manifests": root / "hosted-specialist-manifests.sqlite3",
+            "specialist_activations": root / "hosted-specialist-activations.sqlite3",
+            "specialist_health": root / "hosted-specialist-health.sqlite3",
+            "specialist_deployments": root / "hosted-specialist-deployments.sqlite3",
+            "specialist_tool_audit": root / "hosted-specialist-tool-audit.sqlite3",
+            "specialist_event_inbox": root / "hosted-specialist-event-inbox.sqlite3",
+            "specialist_registry": root / "hosted-specialist-registry.sqlite3",
+            "specialist_tasks": root / "hosted-specialist-tasks.sqlite3",
             "conversation_history": Path(config["workspace"]) / "conversations.sqlite3",
         },
         additional_checks=(inspect_encrypted_memory_store(
@@ -229,8 +242,25 @@ def _build_services():
         task_db = str(root / "tasks.sqlite3")
         workflow_store = WorkflowRunStore(task_db)
         startup_resources.append(workflow_store)
-        runtime = TaskRuntime(workflow_store, authorize=permission_check)
+        runtime = TaskRuntime(
+            workflow_store,
+            authorize=lambda actor_id, action, resource_id: authorize_desktop_task_action(
+                actor_id, action, resource_id, user_authorizer=permission_check,
+            ),
+        )
         startup_resources.append(runtime)
+        hosted_specialists = build_hosted_specialist_runtime(root, provider_runtime)
+
+        def current_worker_owner():
+            current_identity = sessions.current_identity()
+            return current_identity.actor_id if current_identity is not None else None
+
+        desktop_workers = build_desktop_worker_runtime(
+            runtime, provider_runtime, hosted_specialists, root,
+            owner_id_provider=current_worker_owner,
+            max_tasks_per_cycle=3,
+        )
+        worker_supervisor = desktop_workers.supervisor
         built_in_agents = (
             SpecialistAgent("research", "Research specialist", frozenset({"research"}), "emit"),
             SpecialistAgent("coding", "Software engineering specialist", frozenset({"coding"}), "emit"),
@@ -241,8 +271,13 @@ def _build_services():
             runtime, task_db, built_in_agents, authorize=permission_check,
         )
         startup_resources.append(coordinator)
-        lifecycle = DesktopServiceLifecycle((auth, sessions, provider_runtime, runtime, coordinator))
-        return auth, sessions, provider, coordinator, runtime, lifecycle
+        # Drain the supervised worker before closing its task store or borrowed provider.
+        # The supervisor is deliberately the final resource so reverse-order
+        # teardown fences claims and waits for active tasks first.
+        lifecycle = DesktopServiceLifecycle((
+            auth, sessions, provider_runtime, runtime, coordinator, worker_supervisor,
+        ))
+        return auth, sessions, provider, coordinator, runtime, worker_supervisor, hosted_specialists.event_inbox_store, lifecycle
     except Exception as startup_error:
         # Release every successfully constructed resource in reverse order.
         # Retain failed handles on the original exception for the window's
@@ -413,6 +448,24 @@ def run() -> int:
             except Exception as exc:
                 self.signals.finished.emit(None, exc, self.session, self)
 
+    class CloudWorkerSignals(QObject):
+        finished = Signal(object, object)
+
+    class CloudWorker(QRunnable):
+        """Execute one explicitly requested cloud operation off the Qt event thread."""
+
+        def __init__(self, operation):
+            super().__init__()
+            self.operation = operation
+            self.signals = CloudWorkerSignals()
+
+        @Slot()
+        def run(self):
+            try:
+                self.signals.finished.emit(self.operation(), None)
+            except Exception as exc:
+                self.signals.finished.emit(None, exc)
+
     class PlanWorkerSignals(QObject):
         finished = Signal(object, object)
 
@@ -429,6 +482,24 @@ def run() -> int:
                 self.signals.finished.emit(
                     self.controller.propose_agent_plan(self.goal), None
                 )
+            except Exception as exc:
+                self.signals.finished.emit(None, exc)
+
+    class TaskCycleWorkerSignals(QObject):
+        finished = Signal(object, object)
+
+    class TaskCycleWorker(QRunnable):
+        """Run one explicitly requested bounded desktop worker cycle."""
+
+        def __init__(self, controller):
+            super().__init__()
+            self.controller = controller
+            self.signals = TaskCycleWorkerSignals()
+
+        @Slot()
+        def run(self):
+            try:
+                self.signals.finished.emit(self.controller.run_worker_cycle(), None)
             except Exception as exc:
                 self.signals.finished.emit(None, exc)
 
@@ -668,14 +739,135 @@ def run() -> int:
             self.task_cancel_button.clicked.connect(self._cancel_selected_task)
             self.task_approve_button = QPushButton("Review & approve")
             self.task_approve_button.clicked.connect(self._review_and_approve_task)
+            self.task_run_button = QPushButton("Run approved work")
+            self.task_run_button.setToolTip(
+                "Run one bounded batch of tasks that have already received explicit approval."
+            )
+            self.task_run_button.clicked.connect(self._run_approved_work)
             task_progress = QPushButton("View progress")
             task_progress.clicked.connect(self._show_selected_progress)
             task_actions.addWidget(task_refresh)
             task_actions.addWidget(task_progress)
             task_actions.addWidget(self.task_approve_button)
+            task_actions.addWidget(self.task_run_button)
             task_actions.addWidget(self.task_cancel_button)
             tasks_layout.addLayout(task_actions)
             tabs.addTab(tasks_page, "Tasks")
+
+            events_page = QWidget()
+            events_layout = QVBoxLayout(events_page)
+            events_layout.addWidget(QLabel(
+                "Authenticated event inbox — metadata is owner-scoped; event content is not exposed here."
+            ))
+            self.event_list = QListWidget()
+            self.event_list.currentItemChanged.connect(self._show_selected_event)
+            events_layout.addWidget(self.event_list, 1)
+            self.event_details = QTextEdit()
+            self.event_details.setReadOnly(True)
+            self.event_details.setMaximumHeight(120)
+            self.event_details.setPlaceholderText("Select an event to inspect its safe metadata.")
+            events_layout.addWidget(self.event_details)
+            event_refresh = QPushButton("Refresh events")
+            event_refresh.clicked.connect(self._refresh_events)
+            events_layout.addWidget(event_refresh)
+            tabs.addTab(events_page, "Events")
+
+            cloud_page = QWidget()
+            cloud_layout = QVBoxLayout(cloud_page)
+            cloud_layout.addWidget(QLabel(
+                "Connect this desktop to a Yuki cloud account over HTTPS. "
+                "Pairing and remote inference are explicit owner actions."
+            ))
+            self.cloud_base_url = QLineEdit()
+            self.cloud_base_url.setPlaceholderText("https://yuki.example")
+            self.cloud_username = QLineEdit()
+            self.cloud_username.setPlaceholderText("Cloud account username")
+            self.cloud_password = QLineEdit()
+            self.cloud_password.setEchoMode(QLineEdit.Password)
+            self.cloud_password.setPlaceholderText("Cloud account password")
+            cloud_layout.addWidget(self.cloud_base_url)
+            cloud_layout.addWidget(self.cloud_username)
+            cloud_layout.addWidget(self.cloud_password)
+            cloud_connect_row = QHBoxLayout()
+            self.cloud_connect_button = QPushButton("Connect cloud account")
+            self.cloud_connect_button.clicked.connect(self._connect_cloud)
+            self.cloud_disconnect_button = QPushButton("Disconnect cloud account")
+            self.cloud_disconnect_button.clicked.connect(self._disconnect_cloud)
+            cloud_connect_row.addWidget(self.cloud_connect_button)
+            cloud_connect_row.addWidget(self.cloud_disconnect_button)
+            cloud_layout.addLayout(cloud_connect_row)
+            self.cloud_challenge_button = QPushButton("Create device-pairing challenge")
+            self.cloud_challenge_button.clicked.connect(self._create_cloud_challenge)
+            cloud_layout.addWidget(self.cloud_challenge_button)
+            self.cloud_pair_code = QLineEdit()
+            self.cloud_pair_code.setPlaceholderText("Pairing code from the device")
+            self.cloud_device_name = QLineEdit()
+            self.cloud_device_name.setPlaceholderText("Friendly device name")
+            self.cloud_pair_button = QPushButton("Pair this device")
+            self.cloud_pair_button.clicked.connect(self._pair_cloud_device)
+            cloud_layout.addWidget(self.cloud_pair_code)
+            cloud_layout.addWidget(self.cloud_device_name)
+            cloud_layout.addWidget(self.cloud_pair_button)
+            self.cloud_device_id = QLineEdit()
+            self.cloud_device_id.setPlaceholderText("Device ID (for list/revoke)")
+            cloud_device_row = QHBoxLayout()
+            self.cloud_list_devices_button = QPushButton("List paired devices")
+            self.cloud_list_devices_button.clicked.connect(self._list_cloud_devices)
+            self.cloud_revoke_device_button = QPushButton("Revoke device")
+            self.cloud_revoke_device_button.clicked.connect(self._revoke_cloud_device)
+            cloud_device_row.addWidget(self.cloud_list_devices_button)
+            cloud_device_row.addWidget(self.cloud_revoke_device_button)
+            cloud_layout.addWidget(self.cloud_device_id)
+            cloud_layout.addLayout(cloud_device_row)
+            self.cloud_model_id = QLineEdit()
+            self.cloud_model_id.setPlaceholderText("Model ID")
+            self.cloud_input_text = QLineEdit()
+            self.cloud_input_text.setMaxLength(64000)
+            self.cloud_input_text.setPlaceholderText("Remote inference input")
+            cloud_layout.addWidget(self.cloud_model_id)
+            cloud_layout.addWidget(self.cloud_input_text)
+            cloud_job_id = QHBoxLayout()
+            self.cloud_submit_button = QPushButton("Submit remote inference")
+            self.cloud_submit_button.clicked.connect(self._submit_cloud_inference)
+            self.cloud_job_id = QLineEdit()
+            self.cloud_job_id.setPlaceholderText("Inference job ID")
+            self.cloud_get_job_button = QPushButton("Check job")
+            self.cloud_get_job_button.clicked.connect(self._get_cloud_inference)
+            self.cloud_cancel_job_button = QPushButton("Cancel job")
+            self.cloud_cancel_job_button.clicked.connect(self._cancel_cloud_inference)
+            self.cloud_run_worker_button = QPushButton("Run one local worker cycle")
+            self.cloud_run_worker_button.clicked.connect(self._run_cloud_worker_once)
+            self.cloud_start_worker_button = QPushButton("Start background worker")
+            self.cloud_start_worker_button.clicked.connect(self._start_cloud_worker)
+            self.cloud_stop_worker_button = QPushButton("Stop background worker")
+            self.cloud_stop_worker_button.clicked.connect(self._stop_cloud_worker)
+            self.cloud_worker_status_button = QPushButton("Refresh worker status")
+            self.cloud_worker_status_button.clicked.connect(self._refresh_cloud_worker_status)
+            cloud_job_id.addWidget(self.cloud_submit_button)
+            cloud_layout.addWidget(self.cloud_job_id)
+            cloud_layout.addLayout(cloud_job_id)
+            cloud_actions = QHBoxLayout()
+            cloud_actions.addWidget(self.cloud_get_job_button)
+            cloud_actions.addWidget(self.cloud_cancel_job_button)
+            cloud_layout.addLayout(cloud_actions)
+            cloud_layout.addWidget(self.cloud_run_worker_button)
+            cloud_worker_actions = QHBoxLayout()
+            cloud_worker_actions.addWidget(self.cloud_start_worker_button)
+            cloud_worker_actions.addWidget(self.cloud_stop_worker_button)
+            cloud_worker_actions.addWidget(self.cloud_worker_status_button)
+            cloud_layout.addLayout(cloud_worker_actions)
+            cloud_layout.addWidget(QLabel(
+                "Background processing runs only after explicit approval, uses the configured local Ollama model, "
+                "and stops on sign-out, device revocation, or an explicit stop request."
+            ))
+            self.cloud_status = QLabel("Cloud is disconnected. No remote task runs without an explicit action.")
+            self.cloud_status.setWordWrap(True)
+            cloud_layout.addWidget(self.cloud_status)
+            self.cloud_result = QPlainTextEdit()
+            self.cloud_result.setReadOnly(True)
+            self.cloud_result.setPlaceholderText("Cloud operation results and pairing challenge appear here.")
+            cloud_layout.addWidget(self.cloud_result, 1)
+            tabs.addTab(cloud_page, "Cloud")
 
             backup_page = QWidget()
             backup_layout = QVBoxLayout(backup_page)
@@ -1076,7 +1268,8 @@ MIGRATION COMPLETE — verified manifest written to destination."
             try:
                 (
                     self.auth, self.sessions, self.provider,
-                    self.coordinator, self.runtime, self.lifecycle,
+                    self.coordinator, self.runtime, self.worker_supervisor,
+                    self.event_inbox_store, self.lifecycle,
                 ) = _build_services()
                 identity = self.sessions.current_identity()
                 if identity is not None:
@@ -1191,6 +1384,8 @@ MIGRATION COMPLETE — verified manifest written to destination."
             specialist_controller = DesktopCompanionController(
                 context.application, context.identity, self.sessions,
                 workspace_path=Path(config["workspace"]),
+                worker_supervisor=self.worker_supervisor,
+                event_inbox_store=self.event_inbox_store,
             )
             # Durable chat uses the canonical owner-scoped conversation runtime.
             # The existing specialist controller remains the authority for task
@@ -1211,6 +1406,7 @@ MIGRATION COMPLETE — verified manifest written to destination."
             self.pages.setCurrentIndex(1)
             self._refresh_specialists()
             self._refresh_tasks()
+            self._refresh_events()
             self.message.setFocus()
 
         def _set_memory_context(self, enabled: bool):
@@ -1352,15 +1548,324 @@ Updated: {task.updated_at}"
                 if isinstance(exc, PermissionError):
                     self._return_to_login()
 
+        def _run_cloud_action(self, operation, description: str):
+            if self.controller is None or self.busy:
+                return
+            self.busy = True
+            for control in (
+                self.cloud_connect_button, self.cloud_disconnect_button,
+                self.cloud_challenge_button, self.cloud_pair_button,
+                self.cloud_list_devices_button, self.cloud_revoke_device_button,
+                self.cloud_submit_button, self.cloud_get_job_button,
+                self.cloud_cancel_job_button, self.cloud_run_worker_button,
+                self.cloud_start_worker_button, self.cloud_stop_worker_button,
+                self.cloud_worker_status_button,
+            ):
+                control.setEnabled(False)
+            self.cloud_status.setText(description)
+            worker = CloudWorker(operation)
+            worker.signals.finished.connect(self._cloud_action_finished)
+            self._cloud_worker = worker
+            self.pool.start(worker)
+
+        @Slot(object, object)
+        def _cloud_action_finished(self, result, error):
+            self.busy = False
+            self._cloud_worker = None
+            controls = (
+                self.cloud_connect_button, self.cloud_disconnect_button,
+                self.cloud_challenge_button, self.cloud_pair_button,
+                self.cloud_list_devices_button, self.cloud_revoke_device_button,
+                self.cloud_submit_button, self.cloud_get_job_button,
+                self.cloud_cancel_job_button, self.cloud_run_worker_button,
+                self.cloud_start_worker_button, self.cloud_stop_worker_button,
+                self.cloud_worker_status_button,
+            )
+            for control in controls:
+                control.setEnabled(self.controller is not None)
+            if error is not None:
+                self.cloud_status.setText(
+                    "Cloud operation failed (" + type(error).__name__ + ")."
+                )
+                if isinstance(error, PermissionError):
+                    self._return_to_login()
+                return
+            import json
+            self.cloud_result.setPlainText(json.dumps(result, indent=2, ensure_ascii=False, default=str))
+            if hasattr(result, "status") and hasattr(result, "cycles"):
+                self.cloud_status.setText(
+                    f"Remote worker: {result.status} · cycles {result.cycles} · "
+                    f"completed {result.completed_jobs} · failed {result.failed_jobs}"
+                )
+            else:
+                self.cloud_status.setText("Cloud operation completed.")
+            if isinstance(result, dict):
+                job = result.get("job")
+                if isinstance(job, dict) and isinstance(job.get("job_id"), str):
+                    self.cloud_job_id.setText(job["job_id"])
+                device = result.get("device")
+                if isinstance(device, dict) and isinstance(device.get("device_id"), str):
+                    self.cloud_device_id.setText(device["device_id"])
+                if isinstance(result.get("device_id"), str):
+                    self.cloud_device_id.setText(result["device_id"])
+
+        def _connect_cloud(self):
+            base_url = self.cloud_base_url.text().strip()
+            username = self.cloud_username.text().strip()
+            password = self.cloud_password.text()
+            if not base_url or not username or not password:
+                self.cloud_status.setText("Enter the cloud HTTPS URL, username and password.")
+                return
+            self.cloud_password.clear()
+            self._run_cloud_action(
+                lambda: self.controller.connect_remote_cloud(base_url, username, password),
+                "Authenticating cloud account…",
+            )
+
+        def _disconnect_cloud(self):
+            self._run_cloud_action(
+                self.controller.disconnect_remote_cloud, "Disconnecting cloud account…"
+            )
+
+        def _create_cloud_challenge(self):
+            self._run_cloud_action(
+                self.controller.create_remote_pairing_challenge,
+                "Creating a one-time device-pairing challenge…",
+            )
+
+        def _pair_cloud_device(self):
+            code = self.cloud_pair_code.text().strip()
+            name = self.cloud_device_name.text().strip()
+            if not code or not name:
+                self.cloud_status.setText("Enter the pairing code and a friendly device name.")
+                return
+            self._run_cloud_action(
+                lambda: self.controller.pair_remote_device(code, name),
+                "Pairing device and storing its credential in the OS vault…",
+            )
+
+        def _list_cloud_devices(self):
+            self._run_cloud_action(
+                self.controller.list_remote_devices, "Loading paired devices…"
+            )
+
+        def _revoke_cloud_device(self):
+            device_id = self.cloud_device_id.text().strip()
+            if not device_id:
+                self.cloud_status.setText("Enter a device ID to revoke.")
+                return
+            answer = QMessageBox.question(
+                self, "Revoke cloud device",
+                "Revoke this device's cloud credential and remove its local vault entry?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+            )
+            if answer != QMessageBox.Yes:
+                return
+            self._run_cloud_action(
+                lambda: self.controller.revoke_remote_device(device_id),
+                "Revoking device…",
+            )
+
+        def _submit_cloud_inference(self):
+            model_id = self.cloud_model_id.text().strip()
+            device_id = self.cloud_device_id.text().strip()
+            input_text = self.cloud_input_text.text()
+            if not model_id or not device_id or not input_text.strip():
+                self.cloud_status.setText("Enter a model ID, paired device ID and inference input.")
+                return
+            answer = QMessageBox.question(
+                self, "Submit remote inference",
+                "Send this input to the selected cloud device now?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+            )
+            if answer != QMessageBox.Yes:
+                return
+            self._run_cloud_action(
+                lambda: self.controller.submit_remote_inference(
+                    model_id=model_id, device_id=device_id, input_text=input_text,
+                ),
+                "Submitting explicitly approved remote inference…",
+            )
+
+        def _run_cloud_worker_once(self):
+            base_url = self.cloud_base_url.text().strip()
+            device_id = self.cloud_device_id.text().strip()
+            model_id = self.cloud_model_id.text().strip()
+            if not base_url or not device_id or not model_id:
+                self.cloud_status.setText("Enter the cloud URL, paired device ID and allowed local model ID.")
+                return
+            answer = QMessageBox.question(
+                self, "Run one remote-device job",
+                "Allow this desktop to claim at most one queued job for this paired device "
+                "and process it with the configured local Ollama model?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+            )
+            if answer != QMessageBox.Yes:
+                return
+            self._run_cloud_action(
+                lambda: self.controller.run_remote_worker_once(
+                    base_url=base_url, device_id=device_id, model_id=model_id,
+                ),
+                "Claiming at most one job and running the approved local model…",
+            )
+
+        def _start_cloud_worker(self):
+            base_url = self.cloud_base_url.text().strip()
+            device_id = self.cloud_device_id.text().strip()
+            model_id = self.cloud_model_id.text().strip()
+            if not base_url or not device_id or not model_id:
+                self.cloud_status.setText("Enter the cloud URL, paired device ID and allowed local model ID.")
+                return
+            answer = QMessageBox.question(
+                self, "Start background inference worker",
+                "Allow this desktop to keep checking for jobs for this paired device and "
+                "run only the configured local Ollama model until stopped or signed out?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+            )
+            if answer != QMessageBox.Yes:
+                return
+            self._run_cloud_action(
+                lambda: self.controller.start_remote_worker(
+                    base_url=base_url, device_id=device_id, model_id=model_id,
+                ),
+                "Starting the explicitly authorized background worker…",
+            )
+
+        def _refresh_cloud_worker_status(self):
+            self._run_cloud_action(
+                self.controller.remote_worker_health,
+                "Refreshing sanitized background-worker health…",
+            )
+
+        def _stop_cloud_worker(self):
+            self._run_cloud_action(
+                lambda: self.controller.stop_remote_worker(timeout=120),
+                "Stopping the worker and waiting for any in-flight bounded inference…",
+            )
+
+        def _get_cloud_inference(self):
+            job_id = self.cloud_job_id.text().strip()
+            if not job_id:
+                self.cloud_status.setText("Enter an inference job ID.")
+                return
+            self._run_cloud_action(
+                lambda: self.controller.get_remote_inference(job_id),
+                "Loading remote inference status…",
+            )
+
+        def _cancel_cloud_inference(self):
+            job_id = self.cloud_job_id.text().strip()
+            if not job_id:
+                self.cloud_status.setText("Enter an inference job ID.")
+                return
+            answer = QMessageBox.question(
+                self, "Cancel remote inference",
+                "Cancel this remote inference job?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+            )
+            if answer != QMessageBox.Yes:
+                return
+            self._run_cloud_action(
+                lambda: self.controller.cancel_remote_inference(job_id),
+                "Cancelling remote inference…",
+            )
+
+        def _refresh_events(self):
+            if self.controller is None:
+                return
+            try:
+                self.event_list.clear()
+                for event in self.controller.list_events(limit=50):
+                    item = QListWidgetItem(
+                        f"{event['event_type']} — {event['state']} — {event['created_at']}"
+                    )
+                    item.setData(256, event["event_id"])
+                    self.event_list.addItem(item)
+                if self.event_list.count() == 0:
+                    self.event_details.setPlainText("No events have been received.")
+            except Exception as exc:
+                self.event_details.setPlainText(
+                    "Event inbox unavailable (" + type(exc).__name__ + ")."
+                )
+                if isinstance(exc, PermissionError):
+                    self._return_to_login()
+
+        def _show_selected_event(self, item, _previous=None):
+            if self.controller is None or item is None:
+                return
+            event_id = item.data(256)
+            try:
+                event = self.controller.get_event(event_id)
+                if event is None:
+                    self.event_details.setPlainText(
+                        "This event is no longer available to the current account."
+                    )
+                    return
+                self.event_details.setPlainText(
+                    f"Event ID: {event['event_id']}\n"
+                    f"Type: {event['event_type']}\n"
+                    f"State: {event['state']}\n"
+                    f"Workflow run: {event['workflow_run_id'] or 'not dispatched'}\n"
+                    f"Created: {event['created_at']}"
+                )
+            except Exception as exc:
+                self.event_details.setPlainText(
+                    "Event details unavailable (" + type(exc).__name__ + ")."
+                )
+                if isinstance(exc, PermissionError):
+                    self._return_to_login()
+
         def _update_task_actions(self, *_args):
             item = self.task_list.currentItem()
             if item is None:
                 self.task_approve_button.setEnabled(False)
                 self.task_cancel_button.setEnabled(False)
+                self.task_run_button.setEnabled(self.controller is not None and not self.busy)
                 return
             _task_id, _name, state, _version = item.data(256)
             self.task_approve_button.setEnabled(state == "waiting_approval")
             self.task_cancel_button.setEnabled(state in {"queued", "waiting_approval", "running"})
+            self.task_run_button.setEnabled(self.controller is not None and not self.busy)
+
+        def _run_approved_work(self):
+            if self.controller is None or self.busy:
+                return
+            answer = QMessageBox.question(
+                self, "Run approved work",
+                "Run up to three already-approved specialist tasks now? "
+                "Tasks that still require approval will not run. "
+                "Provider calls use the currently selected provider; cloud routing is disabled.",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+            )
+            if answer != QMessageBox.Yes:
+                return
+            worker = TaskCycleWorker(self.controller)
+            worker.signals.finished.connect(self._on_worker_cycle_finished)
+            self._task_cycle_worker = worker
+            self.busy = True
+            self.task_run_button.setEnabled(False)
+            self.chat_status.setText("Running approved work…")
+            self.pool.start(worker)
+
+        def _on_worker_cycle_finished(self, report, error):
+            self.busy = False
+            self._task_cycle_worker = None
+            if self.controller is None:
+                return
+            self.task_run_button.setEnabled(True)
+            if error is not None:
+                self.chat_status.setText(
+                    "Approved work could not run (" + type(error).__name__ + ")."
+                )
+                if isinstance(error, PermissionError):
+                    self._return_to_login()
+                return
+            self._refresh_tasks()
+            self.chat_status.setText(
+                f"Worker cycle finished: {report.processed_count} processed, "
+                f"{report.succeeded_count} succeeded, {report.failed_count} failed, "
+                f"{len(report.recovered_task_ids)} interrupted for recovery."
+            )
 
         def _show_selected_progress(self):
             if self.controller is None:
@@ -1792,6 +2297,16 @@ Version: {version}",
             self.specialist_list.clear()
             self.task_list.clear()
             self.task_progress_view.clear()
+            self.event_list.clear()
+            self.event_details.clear()
+            self.cloud_username.clear()
+            self.cloud_password.clear()
+            self.cloud_pair_code.clear()
+            self.cloud_device_id.clear()
+            self.cloud_input_text.clear()
+            self.cloud_job_id.clear()
+            self.cloud_result.clear()
+            self.cloud_status.setText("Cloud is disconnected. No remote task runs without an explicit action.")
             self.backup_path.clear()
             self.backup_passphrase.clear()
             self.backup_confirmation.clear()

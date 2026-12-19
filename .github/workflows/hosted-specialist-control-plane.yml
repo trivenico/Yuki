@@ -1,0 +1,94 @@
+name: Hosted specialist control plane
+on:
+  pull_request:
+    paths:
+      - 'automation/hosted_specialist_runtime.py'
+      - 'automation/agent_activation.py'
+      - 'automation/agent_catalog.py'
+      - 'automation/agent_coordinator.py'
+      - 'automation/specialist_catalog.py'
+      - 'automation/specialist_tool_audit.py'
+      - 'automation/specialist_worker.py'
+      - 'automation/provider_health.py'
+      - 'tests/test_provider_health.py'
+      - 'api/agents.py'
+      - 'api/specialist_tool_audit.py'
+      - 'automation/specialist_tool_audit.py'
+      - 'automation/manifest_authorized_read_tools.py'
+      - 'tests/test_specialist_tool_audit.py'
+      - 'tests/test_specialist_tool_audit_api.py'
+      - 'tests/test_manifest_authorized_read_tools.py'
+      - 'tests/test_authenticated_agent_manifest_api.py'
+      - 'api/launcher.py'
+      - 'api/runtime.py'
+      - 'tests/test_hosted_specialist_runtime.py'
+      - 'tests/test_specialist_operations_ui.py'
+      - 'ui/web/chat.js'
+      - 'tests/test_api_launcher.py'
+      - 'tests/test_api_runtime.py'
+      - 'tests/test_authenticated_agent_activation_api.py'
+      - 'tests/test_authenticated_agent_manifest_api.py'
+      - '.github/workflows/hosted-specialist-control-plane.yml'
+  push:
+    branches: [main, architecture/shared-yuki-application-runtime, integration/web-specialist-control-plane]
+    paths:
+      - 'tests/test_specialist_operations_ui.py'
+      - 'automation/provider_health.py'
+      - 'tests/test_provider_health.py'
+      - 'automation/hosted_specialist_runtime.py'
+      - 'automation/agent_activation.py'
+      - 'automation/agent_catalog.py'
+      - 'automation/agent_coordinator.py'
+      - 'automation/specialist_catalog.py'
+      - 'automation/specialist_tool_audit.py'
+      - 'automation/specialist_worker.py'
+      - 'api/agents.py'
+      - 'api/launcher.py'
+      - 'api/runtime.py'
+      - 'tests/test_hosted_specialist_runtime.py'
+      - 'tests/test_api_launcher.py'
+      - 'tests/test_api_runtime.py'
+      - 'tests/test_authenticated_agent_activation_api.py'
+      - 'tests/test_authenticated_agent_manifest_api.py'
+      - '.github/workflows/hosted-specialist-control-plane.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: hosted-specialist-control-plane-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install dependencies
+        run: python -m pip install --requirement requirements.txt
+      - name: Compile hosted specialist runtime and API
+        run: python -m compileall -q automation/hosted_specialist_runtime.py automation/agent_activation.py api/agents.py api/launcher.py api/runtime.py
+      - name: Test hosted specialist composition
+        run: python -m unittest discover -s tests -p 'test_hosted_specialist_runtime.py' -v
+      - name: Test specialist operations console
+        run: python -m unittest discover -s tests -p 'test_specialist_operations_ui.py' -v
+      - name: Test web launcher integration
+        run: python -m unittest discover -s tests -p 'test_api_launcher.py' -v
+      - name: Test API runtime composition
+        run: python -m unittest discover -s tests -p 'test_api_runtime.py' -v
+      - name: Test authenticated manifest API
+        run: python -m unittest discover -s tests -p 'test_authenticated_agent_manifest_api.py' -v
+      - name: Test authenticated activation API
+        run: python -m unittest discover -s tests -p 'test_authenticated_agent_activation_api.py' -v
+      - name: Test specialist tool audit store and API
+        run: |
+          python -m unittest discover -s tests -p 'test_specialist_tool_audit.py' -v
+          python -m unittest discover -s tests -p 'test_specialist_tool_audit_api.py' -v
+      - name: Test manifest-authorized read gateway
+        run: python -m unittest discover -s tests -p 'test_manifest_authorized_read_tools.py' -v
+      - name: Test specialist worker activation gate
+        run: python -m unittest discover -s tests -p 'test_specialist_worker.py' -v
+      - name: Test provider health persistence and circuit breakers
+        run: python -m unittest discover -s tests -p 'test_provider_health.py' -v

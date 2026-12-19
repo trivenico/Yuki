@@ -6,7 +6,7 @@
 
 ## Contracts
 
-- `AgentRegistry` registers named specialists with one or more explicit capabilities.
+- `AgentRegistry` registers named specialists with one or more explicit capabilities. Production construction should use `AgentRegistry.from_config(agents, config)`, which requires each registered handler name to appear in the explicit `agent_allowlist` setting. An empty allow-list authorizes no agents. The lower-level constructor without an allow-list remains available for trusted in-process tests and controlled embedding; it must not be used as the production registration path.
 - A capability may have only one owner when it is resolved. Ambiguous ownership fails closed.
 - One specialist must provide every capability requested by a task. The orchestrator does not silently split a task across handlers.
 - `AgentOrchestrator` accepts only `PlanTask` objects validated by `Planner.validate_tasks`.
@@ -22,13 +22,13 @@ Agent registration is a trust decision: a handler executes Python in Yuki's proc
 
 The approval gate is a policy checkpoint, not process isolation. High-risk handlers still require their own least-privilege interfaces and operating-system isolation. The orchestrator does not grant a capability merely because a task requests it.
 
-The handler result is returned to the caller and may contain arbitrary Python objects. Callers must validate and safely serialize results before persisting them, displaying them, or passing them to another trust boundary.
+The orchestrator validates every handler result before marking its task complete or exposing it to dependent tasks. Results must use exact built-in JSON types, finite numbers, string dictionary keys, valid Unicode and bounded nesting/size. Invalid output fails the task with a sanitized reason and stops the plan. The validated result is detached through the result validator; callers must still apply context-specific escaping and authorization before displaying it.
 
 ## Integration gates
 
 Before connecting this primitive to the runtime:
 
-1. Add an explicit configuration allow-list for agent registrations and capability ownership.
+1. Review the configured `agent_allowlist` and capability ownership before startup.
 2. Bind approvals to a stable task/agent/action summary and record decisions in the existing audit system.
 3. Add result size/type limits and structured, schema-validated outputs.
 4. Add cancellation and execution deadlines for handlers that support cooperative cancellation.

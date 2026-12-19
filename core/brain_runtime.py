@@ -28,12 +28,23 @@ class BrainRuntime:
         self._coordinator = coordinator
         self._actor_id = actor_id
 
-    def create_plan(self, goal: str):
+    def create_plan(self, goal: str, *, idempotency_key: str | None = None):
         """Persist a bounded plan and make dependency-ready tasks visible.
 
-        A fresh idempotency key is generated for each explicit user command;
-        retries inside the coordinator remain idempotent for that request.
+        Callers that retry a user command may supply the same idempotency key.
+        When omitted, a new key represents a distinct explicit user command.
         """
+        if idempotency_key is not None:
+            if (
+                not isinstance(idempotency_key, str)
+                or not idempotency_key.strip()
+                or len(idempotency_key) > 180
+                or "\x00" in idempotency_key
+            ):
+                raise ValueError("idempotency_key must be non-empty bounded text.")
+            request_key = "brain:" + idempotency_key.strip()
+        else:
+            request_key = "brain:" + token_hex(16)
         tasks = self._planner.decompose(goal)
         subtasks = [
             SubtaskSpec(
@@ -47,7 +58,7 @@ class BrainRuntime:
         ]
         plan = self._coordinator.submit(
             actor_id=self._actor_id,
-            idempotency_key="brain:" + token_hex(16),
+            idempotency_key=request_key,
             subtasks=subtasks,
         )
         return self._coordinator.advance(

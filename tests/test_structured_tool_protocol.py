@@ -46,6 +46,27 @@ class StructuredToolProtocolTests(unittest.TestCase):
         self.assertEqual(self.policy.requests, ["echo"])
         self.assertEqual(self.audit[-1], ("tool:echo", "completed"))
 
+    def test_dispatch_propagates_context_out_of_band(self):
+        from core.tool_execution_context import ToolExecutionContext
+
+        observed = []
+        class Handler:
+            def __call__(self, argument):
+                return "context required"
+            def invoke_with_context(self, argument, context):
+                observed.append((argument, context))
+                return "ok"
+
+        runtime = GuardedToolRuntime({"protected": Handler()}, self.policy, context_required_tools={"protected"})
+        protocol = StructuredToolProtocol(runtime)
+        context = ToolExecutionContext("actor", "private-token", "request")
+        results = protocol.dispatch(
+            self.envelope([self.call(name="protected", arguments={"q": "x"})]),
+            execution_context=context,
+        )
+        self.assertEqual(results[0].output, "ok")
+        self.assertEqual(observed, [('{"q":"x"}', context)])
+
     def test_multiple_calls_preserve_order_and_ids(self):
         results = self.protocol.dispatch(self.envelope([
             self.call("first", arguments={"n": 1}),
@@ -84,6 +105,41 @@ class StructuredToolProtocolTests(unittest.TestCase):
                 parse_tool_calls(value)
         with self.assertRaises(ToolProtocolError):
             parse_tool_calls(self.envelope([self.call(str(i)) for i in range(6)]))
+
+    def test_duplicate_json_keys_are_rejected_before_dispatch(self):
+        payload = '{"tool_calls":[{"id":"call_1","name":"echo","arguments":{"text":"safe","text":"override"}}]}'
+        with self.assertRaises(ToolProtocolError):
+            self.protocol.dispatch(payload)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.policy.requests, [])
+
+    def test_non_finite_and_overflowing_numbers_are_rejected(self):
+        for number in ("NaN", "Infinity", "-Infinity", "1e999"):
+            payload = (
+                '{"tool_calls":[{"id":"call_1","name":"echo",'
+                '"arguments":{"value":' + number + '}}]}'
+            )
+            with self.subTest(number=number), self.assertRaises(ToolProtocolError):
+                self.protocol.dispatch(payload)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.policy.requests, [])
+
+    def test_excessively_nested_json_is_rejected_without_execution(self):
+        payload = '{"tool_calls":[{"id":"call_1","name":"echo","arguments":{"x":' + (
+            "[" * 1500 + "]" * 1500
+        ) + '}}]}'
+        with self.assertRaises(ToolProtocolError):
+            self.protocol.dispatch(payload)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.policy.requests, [])
+
+    def test_non_finite_python_number_is_rejected_during_argument_serialization(self):
+        payload = (
+            '{"tool_calls":[{"id":"call_1","name":"echo","arguments":{"value":NaN}}]}'
+        )
+        with self.assertRaises(ToolProtocolError):
+            parse_tool_calls(payload)
+        self.assertEqual(self.calls, [])
 
     def test_policy_denial_does_not_execute(self):
         self.policy.allowed = False

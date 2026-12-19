@@ -11,6 +11,7 @@ from typing import Callable, Mapping
 
 from core.permissions import PermissionGate
 from core.planner import PlanTask, Planner
+from core.agent_results import validate_agent_result
 
 
 @dataclass(frozen=True)
@@ -59,10 +60,38 @@ class OrchestrationResult:
 class AgentRegistry:
     """Registry of explicitly trusted local handlers and their capabilities."""
 
-    def __init__(self, agents: tuple[Agent, ...] = ()) -> None:
+    def __init__(
+        self,
+        agents: tuple[Agent, ...] = (),
+        *,
+        allowed_agents: tuple[str, ...] | list[str] | None = None,
+    ) -> None:
+        if allowed_agents is not None and (
+            not isinstance(allowed_agents, (tuple, list))
+            or len(allowed_agents) > 100
+            or any(
+                not isinstance(name, str) or not name or len(name) > 80
+                or not name.replace("_", "").replace("-", "").isalnum()
+                for name in allowed_agents
+            )
+            or len(set(allowed_agents)) != len(allowed_agents)
+        ):
+            raise ValueError("allowed_agents must contain at most 100 unique simple agent names.")
+        self._allowed_agents = None if allowed_agents is None else frozenset(allowed_agents)
         self._agents: dict[str, Agent] = {}
         for agent in agents:
             self.register(agent)
+
+    @classmethod
+    def from_config(
+        cls, agents: tuple[Agent, ...], config: Mapping[str, object],
+    ) -> "AgentRegistry":
+        if not isinstance(config, Mapping):
+            raise TypeError("config must be a mapping.")
+        allowed = config.get("agent_allowlist")
+        if not isinstance(allowed, list) or any(not isinstance(name, str) for name in allowed):
+            raise ValueError("Configuration must provide agent_allowlist as a list of names.")
+        return cls(agents, allowed_agents=allowed)
 
     def register(self, agent: Agent) -> None:
         if not isinstance(agent, Agent):
@@ -74,6 +103,8 @@ class AgentRegistry:
             or not agent.name.replace("_", "").replace("-", "").isalnum()
         ):
             raise ValueError("Agent name must be a bounded simple identifier.")
+        if self._allowed_agents is not None and agent.name not in self._allowed_agents:
+            raise ValueError("Agent is not present in the explicit agent allow-list.")
         if agent.name in self._agents:
             raise ValueError(f"Duplicate agent name: {agent.name}")
         if (
@@ -184,7 +215,14 @@ class AgentOrchestrator:
                     dependency: completed[dependency] for dependency in task.depends_on
                 }
                 try:
-                    result = agent.handler(task, dependency_results)
+                    raw_result = agent.handler(task, dependency_results)
+                    result = validate_agent_result(raw_result)
+                except (TypeError, ValueError, RecursionError):
+                    executions.append(TaskExecution(
+                        task.task_id, agent.name, "failed",
+                        reason="Agent handler returned an invalid or oversized result.",
+                    ))
+                    return OrchestrationResult(tuple(executions))
                 except Exception as exc:
                     executions.append(TaskExecution(
                         task.task_id, agent.name, "failed",

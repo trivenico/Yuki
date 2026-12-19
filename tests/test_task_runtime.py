@@ -1,4 +1,5 @@
 import sqlite3
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -27,6 +28,24 @@ class TaskRuntimeTests(unittest.TestCase):
 
     def claim(self, task):
         return self.store.claim_next(worker_id="worker-a")
+
+    def test_capability_probe_is_read_only_and_fails_closed(self):
+        self.assertTrue(self.runtime.is_authorized(
+            actor_id="alice", action="task:approve", resource_id="",
+        ))
+        self.assertFalse(self.runtime.is_authorized(
+            actor_id="mallory", action="task:approve", resource_id="",
+        ))
+        self.assertFalse(self.runtime.is_authorized(
+            actor_id="alice", action="task:approve\x00", resource_id="",
+        ))
+        broken = TaskRuntime(self.store, authorize=lambda *_: (_ for _ in ()).throw(RuntimeError("secret")))
+        self.assertFalse(broken.is_authorized(
+            actor_id="alice", action="task:approve", resource_id="",
+        ))
+        self.assertFalse(TaskRuntime(self.store).is_authorized(
+            actor_id="alice", action="task:approve", resource_id="",
+        ))
 
     def test_enqueue_is_idempotent_and_event_is_persisted(self):
         first = self.create()
@@ -328,6 +347,138 @@ class TaskRuntimeTests(unittest.TestCase):
         self.assertEqual(unchanged.lease_owner, "worker-a")
         self.assertEqual([event.kind for event in self.store.list_task_events(task.task_id)],
                          ["task.created"])
+
+
+    def test_task_records_are_isolated_by_authenticated_owner(self):
+        grants = set(self.grants)
+        shared_runtime = TaskRuntime(
+            self.store,
+            authorize=lambda actor, action, task: actor in {"alice", "bob"} and action in grants,
+        )
+        alice_task = shared_runtime.enqueue(
+            actor_id="alice", idempotency_key="same-client-key",
+            name="alice-private", steps=self.steps,
+        )
+        bob_task = shared_runtime.enqueue(
+            actor_id="bob", idempotency_key="same-client-key",
+            name="bob-private", steps=self.steps,
+        )
+        self.assertNotEqual(alice_task.task_id, bob_task.task_id)
+        self.assertEqual(
+            [item.task_id for item in shared_runtime.list_tasks(actor_id="alice")],
+            [alice_task.task_id],
+        )
+        self.assertEqual(
+            [item.task_id for item in shared_runtime.list_tasks(actor_id="bob")],
+            [bob_task.task_id],
+        )
+        with self.assertRaises(KeyError):
+            shared_runtime.get(actor_id="alice", task_id=bob_task.task_id)
+        with self.assertRaises(KeyError):
+            shared_runtime.events(actor_id="alice", task_id=bob_task.task_id)
+        with self.assertRaises(KeyError):
+            shared_runtime.cancel(
+                actor_id="alice", task_id=bob_task.task_id,
+                expected_version=bob_task.version,
+            )
+
+    def test_task_approval_is_owner_scoped_before_durable_commit(self):
+        shared_runtime = TaskRuntime(
+            self.store,
+            authorize=lambda actor, action, _task: actor in {"alice", "bob"} and action in self.grants,
+        )
+        task = shared_runtime.enqueue(
+            actor_id="alice", idempotency_key="approval-owner-scope",
+            name="approval-owner-scope",
+            steps=[{"name": "review", "action": "emit", "argument": "inspect",
+                    "requires_approval": True}],
+        )
+        with self.assertRaises(KeyError):
+            shared_runtime.approve(
+                actor_id="bob", task_id=task.task_id, session_id="bob-session",
+                expected_version=task.version,
+            )
+        persisted = self.store.get(task.task_id)
+        self.assertIsNone(persisted.approved_by)
+        self.assertEqual(persisted.version, task.version)
+        self.assertEqual(
+            [event.kind for event in self.store.list_task_events(task.task_id)],
+            ["task.created"],
+        )
+
+    def test_legacy_unowned_tasks_are_not_visible_through_owner_scoped_runtime(self):
+        legacy = self.store.create(
+            idempotency_key="legacy-unowned", workflow_name="legacy",
+            definition=self.steps,
+        )
+        self.assertIsNone(self.store.get_for_owner(legacy.run_id, owner_id="alice"))
+        self.assertEqual(self.runtime.list_tasks(actor_id="alice"), [])
+
+
+    def test_task_owner_digest_is_immutable_in_storage(self):
+        task = self.runtime.enqueue(
+            actor_id="alice", idempotency_key="immutable-owner",
+            name="owner-bound", steps=self.steps,
+        )
+        with self.assertRaises(sqlite3.IntegrityError):
+            with self.store._connect() as db:
+                db.execute(
+                    "UPDATE workflow_runs SET owner_hash=? WHERE run_id=?",
+                    (self.store.owner_digest("bob"), task.task_id),
+                )
+        self.assertEqual(
+            self.store.get_for_owner(task.task_id, owner_id="alice").owner_hash,
+            self.store.owner_digest("alice"),
+        )
+
+    def test_worker_claim_can_be_restricted_to_one_owner(self):
+        runtime = TaskRuntime(
+            self.store,
+            authorize=lambda actor, action, task: actor in {"alice", "bob"} and action in self.grants,
+        )
+        alice = runtime.enqueue(
+            actor_id="alice", idempotency_key="claim-alice",
+            name="alice-task", steps=self.steps,
+        )
+        bob = runtime.enqueue(
+            actor_id="bob", idempotency_key="claim-bob",
+            name="bob-task", steps=self.steps,
+        )
+        claimed = self.store.claim_next(worker_id="alice-worker", owner_id="alice")
+        self.assertIsNotNone(claimed)
+        self.assertEqual(claimed.run_id, alice.task_id)
+        self.assertEqual(claimed.owner_hash, self.store.owner_digest("alice"))
+        self.assertEqual(self.store.get_for_owner(bob.task_id, owner_id="alice"), None)
+        self.assertIsNone(self.store.claim_next(worker_id="alice-worker", owner_id="alice"))
+        bob_claimed = self.store.claim_next(worker_id="bob-worker", owner_id="bob")
+        self.assertEqual(bob_claimed.run_id, bob.task_id)
+
+
+    def test_retry_preserves_owner_scope_and_cannot_be_read_by_another_owner(self):
+        runtime = TaskRuntime(
+            self.store,
+            authorize=lambda actor, action, task: actor in {"alice", "bob"} and action in self.grants,
+        )
+        original = runtime.enqueue(
+            actor_id="alice", idempotency_key="owner-retry",
+            name="private-retry", steps=self.steps,
+        )
+        claimed = self.store.claim_next(worker_id="alice-worker", owner_id="alice")
+        failed = runtime.fail(
+            actor_id="alice", task_id=original.task_id,
+            expected_version=claimed.version, worker_id="alice-worker",
+            error_code="provider_error",
+        )
+        retried = runtime.retry_failed(
+            actor_id="alice", task_id=original.task_id,
+            expected_version=failed.version,
+        )
+        self.assertEqual(
+            self.store.get_for_owner(retried.task_id, owner_id="alice").owner_hash,
+            self.store.owner_digest("alice"),
+        )
+        with self.assertRaises(KeyError):
+            runtime.get(actor_id="bob", task_id=retried.task_id)
 
 
 if __name__ == "__main__":

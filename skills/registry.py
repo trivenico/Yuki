@@ -51,8 +51,6 @@ from skills.github_push import GitHubPushSkill
 from skills.mcp_plugin import MCPPluginSkill
 from skills.github_lifecycle import GitHubLifecycleSkill
 from skills.connector_management import ConnectorManagementSkill
-from core.plugin_loader import PluginLoader
-from core.skill_packs import load_installed_skill_packs
 
 
 class SkillRegistry:
@@ -61,6 +59,7 @@ class SkillRegistry:
         self.skill_pack_load_errors = []
         for skill in skills:
             self.register(skill)
+        self._trusted_builtin_instances = dict(self._skills)
 
     def register(self, skill):
         name = getattr(skill, "name", None)
@@ -82,6 +81,16 @@ class SkillRegistry:
         return [{"name": s.name, "description": s.description, "risk": s.risk}
                 for s in sorted(self._skills.values(), key=lambda item: item.name)]
 
+    @property
+    def trusted_builtin_instances(self):
+        """Exact first-party default objects, excluding packs and discovered plugins."""
+        return dict(getattr(self, "_trusted_builtin_instances", {}))
+
+    @property
+    def trusted_builtin_names(self):
+        """Names of first-party defaults, excluding packs and discovered plugins."""
+        return frozenset(self.trusted_builtin_instances)
+
     def __len__(self):
         return len(self._skills)
 
@@ -92,25 +101,28 @@ class SkillRegistry:
         configured_github_roots = [root]
         if github_allowed_roots:
             configured_github_roots.extend(Path(item).expanduser().resolve() for item in github_allowed_roots)
-        registry = cls((
+        builtin_skills = (
             TimeSkill(), SystemSkill(), FileSkill(root), InterviewSkill(), CourseCoachSkill(), WebSkill(allowed_hosts=web_allowed_hosts),
             GmailReadSkill(enabled=gmail_enabled, credentials_path=gmail_credentials, token_path=gmail_token),
             DeepReadSkill(allowed_hosts=web_allowed_hosts),
-            KnowledgeSkill(root), HealthSkill(root), ExploitSuggesterSkill(),
-            BrowserSkill(allowed_hosts=web_allowed_hosts), YouTubeSkill(), ImageGenerationSkill(), WebcamSkill(),
-            WikiSkill(allowed_hosts=web_allowed_hosts), IdentitySkill(IdentityManager(root / "yuki_identities.json")), ProjectSkill(),
-            ContentMarketerSkill(), SEOOptimizerSkill(), MonetizationAdvisorSkill(),
-            PredictionEngineSkill(), MultiModelCritiqueSkill(), AIMentorSkill(root), AIHumanizerSkill(),
-            YouTubeShortsSkill(), SEOGEOOptimizerSkill(), ConversationAnalyzerSkill(root), VibeCoderSkill(), LongVideoGeneratorSkill(),
-            VideoGeneratorSkill(root), AutoPersonalizerSkill(root), ChatOrganizerSkill(root),
-            SmartHomeFullSkill(), DeviceScannerSkill(), CarIntegrationSkill(), CanvasWorkspaceSkill(root),
-            FinancialManagerSkill(root), HealthAgentSkill(root), HomeSecuritySkill(root),
-            MessagingExpandedSkill(root), TieredAutonomySkill(root),
-            RoleSkill(), GitHubPushSkill(allowed_roots=configured_github_roots), GitHubLifecycleSkill(allowed_roots=configured_github_roots), MCPPluginSkill(servers=mcp_servers), ConnectorManagementSkill(servers=mcp_servers),
-        ))
-        # Installed packs contain bounded, data-only guidance. They are loaded from
-        # the shared YUKI_HOME data root and remain subject to the normal skill
-        # approval runtime; importing a pack never imports or executes its code.
+            KnowledgeSkill(root), HealthSkill(root), ExploitSuggesterSkill(), BrowserSkill(allowed_hosts=web_allowed_hosts),
+            YouTubeSkill(), ImageGenerationSkill(), WebcamSkill(), WikiSkill(allowed_hosts=web_allowed_hosts),
+            IdentitySkill(IdentityManager(root / "yuki_identities.json")), ProjectSkill(), ContentMarketerSkill(),
+            SEOOptimizerSkill(), MonetizationAdvisorSkill(), PredictionEngineSkill(), MultiModelCritiqueSkill(),
+            AIMentorSkill(root), AIHumanizerSkill(), YouTubeShortsSkill(), SEOGEOOptimizerSkill(),
+            ConversationAnalyzerSkill(root), VibeCoderSkill(), LongVideoGeneratorSkill(), VideoGeneratorSkill(root),
+            AutoPersonalizerSkill(root), ChatOrganizerSkill(root), SmartHomeFullSkill(), DeviceScannerSkill(),
+            CarIntegrationSkill(), CanvasWorkspaceSkill(root), FinancialManagerSkill(root), HealthAgentSkill(root),
+            HomeSecuritySkill(root), MessagingExpandedSkill(root), TieredAutonomySkill(root), RoleSkill(),
+            GitHubPushSkill(allowed_roots=configured_github_roots),
+            GitHubLifecycleSkill(allowed_roots=configured_github_roots),
+            MCPPluginSkill(servers=mcp_servers), ConnectorManagementSkill(servers=mcp_servers),
+        )
+        registry = cls(builtin_skills)
+        registry._trusted_builtin_instances = {name: registry.get(name) for name in registry.names()}
+        # Import lazily: core.skill_packs imports skills.base, which initializes the
+        # skills package. A module-level import here creates a package-init cycle.
+        from core.skill_packs import load_installed_skill_packs
         installed_packs, load_errors = load_installed_skill_packs()
         registry.skill_pack_load_errors = load_errors
         for skill in installed_packs:
@@ -121,13 +133,8 @@ class SkillRegistry:
                     "file": skill.name,
                     "error": f"skill pack could not be registered ({type(exc).__name__})",
                 })
-        if plugin_discovery_enabled:
-            loader = PluginLoader(enabled=True, trusted_modules=trusted_plugin_modules)
-            discovered = loader.discover()
-            for skill in discovered["loaded"]:
-                if skill.name not in registry._skills:
-                    try:
-                        registry.register(skill)
-                    except (ValueError, TypeError):
-                        continue
+        if plugin_discovery_enabled and (
+            trusted_plugin_modules is None or bool(trusted_plugin_modules)
+        ):
+            raise ValueError("plugin_discovery_requires_persistent_approval_and_isolation")
         return registry

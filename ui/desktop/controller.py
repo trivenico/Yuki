@@ -9,8 +9,11 @@ from core.portable_paths import desktop_data_root
 from ui.desktop.migration import migrate_data, preview_migration
 
 from companion.application import CompanionApplicationService
+from automation.event_inbox import EventInboxStore
 from ui.desktop.auth import DesktopSessionManager
 from ui.desktop.bootstrap import AuthenticatedDesktopIdentity
+from ui.desktop.remote import RemoteYukiOwnerClient
+from ui.desktop.remote_credentials import RemoteDeviceCredentialStore
 
 
 class DesktopCompanionController:
@@ -21,7 +24,11 @@ class DesktopCompanionController:
         application: CompanionApplicationService,
         identity: AuthenticatedDesktopIdentity,
         sessions: DesktopSessionManager,
-        *, workspace_path: Path | None = None,
+        *, workspace_path: Path | None = None, worker_supervisor=None,
+        event_inbox_store: EventInboxStore | None = None,
+        remote_device_store: RemoteDeviceCredentialStore | None = None,
+        remote_owner_client: RemoteYukiOwnerClient | None = None,
+        remote_worker_supervisor=None,
     ) -> None:
         if not isinstance(application, CompanionApplicationService):
             raise TypeError("application must be a CompanionApplicationService.")
@@ -35,6 +42,32 @@ class DesktopCompanionController:
         self.application = application
         self.identity = identity
         self.sessions = sessions
+        if worker_supervisor is not None and not callable(getattr(worker_supervisor, "run_cycle", None)):
+            raise TypeError("worker_supervisor must expose run_cycle().")
+        self.worker_supervisor = worker_supervisor
+        if event_inbox_store is not None and not isinstance(event_inbox_store, EventInboxStore):
+            raise TypeError("event_inbox_store must be an EventInboxStore.")
+        self.event_inbox_store = event_inbox_store
+        if remote_device_store is not None and not isinstance(remote_device_store, RemoteDeviceCredentialStore):
+            raise TypeError("remote_device_store must be a RemoteDeviceCredentialStore.")
+        self.remote_device_store = remote_device_store or RemoteDeviceCredentialStore(
+            identity.actor_id, sessions.keyring,
+        )
+        if remote_owner_client is not None and not isinstance(remote_owner_client, RemoteYukiOwnerClient):
+            raise TypeError("remote_owner_client must be a RemoteYukiOwnerClient.")
+        self.remote_owner_client: RemoteYukiOwnerClient | None = remote_owner_client
+        if remote_worker_supervisor is not None and not callable(getattr(remote_worker_supervisor, "start", None)):
+            raise TypeError("remote_worker_supervisor must expose start().")
+        self.remote_worker_supervisor = remote_worker_supervisor
+        self._remote_worker_device_id: str | None = None
+        if worker_supervisor is not None:
+            worker = getattr(worker_supervisor, "worker", None)
+            if worker is None or not hasattr(worker, "owner_id_provider"):
+                raise TypeError("desktop worker must support session-bound owner resolution.")
+            if worker.claim_owner_id is not None and worker.claim_owner_id != identity.actor_id:
+                raise ValueError("desktop worker claim owner does not match the authenticated identity.")
+            worker.claim_owner_id = None
+            worker.owner_id_provider = self._worker_owner_id
         self.workspace_path = Path(workspace_path).expanduser().resolve() if workspace_path is not None else None
 
     def respond(self, message: str) -> str:
@@ -89,6 +122,39 @@ class DesktopCompanionController:
             actor_id=self._require_live_session(), plan_id=plan_id
         )
 
+    def _worker_owner_id(self) -> str | None:
+        """Return only this controller's actor while its exact session remains live."""
+        return self.identity.actor_id if self.sessions.current_identity() == self.identity else None
+
+    def run_worker_cycle(self):
+        """Run one bounded batch of already-approved work after live-session authorization."""
+        actor_id = self._require_live_session()
+        if self.worker_supervisor is None:
+            raise RuntimeError("The supervised desktop worker is not configured.")
+        if self.application.task_runtime is None or not self.application.task_runtime.is_authorized(
+            actor_id=actor_id, action="task:approve", resource_id="",
+        ):
+            raise PermissionError("The current session cannot run approved specialist work.")
+        report = self.worker_supervisor.run_cycle()
+        # Detect expiry/account switching that happened while a synchronous
+        # provider call was in flight; the bridge will then revoke the session.
+        self._require_live_session()
+        return report
+
+    def list_events(self, *, limit: int = 50):
+        """List only this authenticated owner's event-inbox metadata."""
+        owner_id = self._require_live_session()
+        if self.event_inbox_store is None:
+            raise RuntimeError("The desktop event inbox is not configured.")
+        return self.event_inbox_store.list(owner_id=owner_id, limit=limit)
+
+    def get_event(self, event_id: str):
+        """Read one event's public metadata only within the live owner's scope."""
+        owner_id = self._require_live_session()
+        if self.event_inbox_store is None:
+            raise RuntimeError("The desktop event inbox is not configured.")
+        return self.event_inbox_store.get(event_id, owner_id=owner_id)
+
     def list_tasks(self, *, state: str | None = None, limit: int = 50):
         return self.application.list_tasks(
             actor_id=self._require_live_session(), state=state, limit=limit
@@ -116,6 +182,156 @@ class DesktopCompanionController:
             actor_id=self._require_live_session(), task_id=task_id,
             expected_version=expected_version,
         )
+
+    def connect_remote_cloud(self, base_url: str, username: str, password: str):
+        """Authenticate a separate cloud owner session over HTTPS; password is never retained."""
+        self._require_live_session()
+        if self.remote_owner_client is not None:
+            raise RuntimeError("Disconnect the existing cloud session before connecting another account.")
+        client = RemoteYukiOwnerClient(base_url)
+        session = client.login(username, password)
+        self.remote_owner_client = client
+        return {
+            "owner_id": session.owner_id,
+            "username": session.username,
+            "role": session.role,
+            "expires_at": session.expires_at,
+        }
+
+    def disconnect_remote_cloud(self) -> bool:
+        """Revoke the cloud owner session before discarding its in-memory token."""
+        self._require_live_session()
+        if not self.stop_remote_worker(timeout=120):
+            raise RuntimeError("Remote inference worker is still stopping; cloud session was not disconnected.")
+        if self.remote_owner_client is None:
+            return False
+        client = self.remote_owner_client
+        result = client.logout()
+        self.remote_owner_client = None
+        return result
+
+    def create_remote_pairing_challenge(self) -> dict:
+        self._require_live_session()
+        if self.remote_owner_client is None:
+            raise PermissionError("Connect an authenticated Yuki cloud account first.")
+        return self.remote_owner_client.create_pairing_challenge()
+
+    def pair_remote_device(self, code: str, name: str) -> dict:
+        """Pair a device and vault its token; compensate by revoking if vaulting fails."""
+        self._require_live_session()
+        if self.remote_owner_client is None:
+            raise PermissionError("Connect an authenticated Yuki cloud account first.")
+        paired = self.remote_owner_client.pair_device(code, name)
+        device = paired.get("device")
+        token = paired.get("device_token")
+        if not isinstance(device, dict) or not isinstance(device.get("device_id"), str):
+            raise RuntimeError("Cloud pairing returned an invalid device record.")
+        device_id = device["device_id"]
+        if not isinstance(token, str):
+            raise RuntimeError("Cloud pairing returned an invalid device credential.")
+        try:
+            self.remote_device_store.save(device_id, token)
+        except Exception:
+            # Never leave a cloud credential active when secure local storage fails.
+            try:
+                self.remote_owner_client.revoke_device(device_id)
+            except Exception:
+                pass
+            raise
+        return device
+
+    def list_remote_devices(self) -> list[dict]:
+        self._require_live_session()
+        if self.remote_owner_client is None:
+            raise PermissionError("Connect an authenticated Yuki cloud account first.")
+        return self.remote_owner_client.list_devices()
+
+    def revoke_remote_device(self, device_id: str) -> bool:
+        """Revoke at the cloud before deleting the matching local vault entry."""
+        self._require_live_session()
+        if self._remote_worker_device_id == device_id and not self.stop_remote_worker(timeout=120):
+            raise RuntimeError("Remote inference worker is still stopping; device was not revoked.")
+        if self.remote_owner_client is None:
+            raise PermissionError("Connect an authenticated Yuki cloud account first.")
+        self.remote_owner_client.revoke_device(device_id)
+        self.remote_device_store.delete(device_id)
+        return True
+
+    def submit_remote_inference(self, *, model_id: str, device_id: str, input_text: str) -> dict:
+        self._require_live_session()
+        if self.remote_owner_client is None:
+            raise PermissionError("Connect an authenticated Yuki cloud account first.")
+        # Require a locally vaulted credential as evidence this desktop paired the device.
+        if self.remote_device_store.get(device_id) is None:
+            raise PermissionError("This desktop has no securely stored credential for that device.")
+        return self.remote_owner_client.submit_inference(
+            model_id=model_id, device_id=device_id, input_text=input_text,
+        )
+
+    def run_remote_worker_once(self, *, base_url: str, device_id: str, model_id: str):
+        """Run one explicitly requested lease-fenced job using the local Ollama provider."""
+        self._require_live_session()
+        token = self.remote_device_store.get(device_id)
+        if token is None:
+            raise PermissionError("This desktop has no securely stored credential for that device.")
+        from providers.ollama import OllamaProvider
+        provider = getattr(getattr(self.application, "session", None), "provider", None)
+        if not isinstance(provider, OllamaProvider):
+            raise RuntimeError("Remote device execution currently requires a configured local Ollama provider.")
+        from automation.remote_inference_client import RemoteInferenceJobClient
+        from automation.local_inference_worker import LocalInferenceWorker
+        client = RemoteInferenceJobClient(base_url, token)
+        worker = LocalInferenceWorker(client, token, {model_id: provider})
+        return worker.run_once()
+
+    def start_remote_worker(self, *, base_url: str, device_id: str, model_id: str):
+        """Start explicit background processing for one paired device/model."""
+        self._require_live_session()
+        if self.remote_worker_supervisor is not None and self.remote_worker_supervisor.running:
+            raise RuntimeError("A remote inference worker is already running.")
+        token = self.remote_device_store.get(device_id)
+        if token is None:
+            raise PermissionError("This desktop has no securely stored credential for that device.")
+        from providers.ollama import OllamaProvider
+        provider = getattr(getattr(self.application, "session", None), "provider", None)
+        if not isinstance(provider, OllamaProvider):
+            raise RuntimeError("Remote device execution currently requires a configured local Ollama provider.")
+        from automation.remote_inference_client import RemoteInferenceJobClient
+        from automation.local_inference_worker import LocalInferenceWorker
+        from automation.remote_inference_supervisor import RemoteInferenceSupervisor
+        client = RemoteInferenceJobClient(base_url, token)
+        worker = LocalInferenceWorker(client, token, {model_id: provider})
+        supervisor = RemoteInferenceSupervisor(worker, authorization_check=lambda: self.sessions.current_identity() == self.identity)
+        supervisor.start()
+        self.remote_worker_supervisor = supervisor
+        self._remote_worker_device_id = device_id
+        return supervisor.health
+
+    def stop_remote_worker(self, *, timeout: float | None = 120) -> bool:
+        """Request graceful stop and wait for the in-flight bounded provider call."""
+        supervisor = self.remote_worker_supervisor
+        if supervisor is None:
+            return True
+        stopped = supervisor.stop(timeout=timeout)
+        if stopped:
+            self._remote_worker_device_id = None
+        return stopped
+
+    def remote_worker_health(self):
+        self._require_live_session()
+        return None if self.remote_worker_supervisor is None else self.remote_worker_supervisor.health
+
+    def get_remote_inference(self, job_id: str) -> dict:
+        self._require_live_session()
+        if self.remote_owner_client is None:
+            raise PermissionError("Connect an authenticated Yuki cloud account first.")
+        return self.remote_owner_client.get_inference(job_id)
+
+    def cancel_remote_inference(self, job_id: str) -> bool:
+        self._require_live_session()
+        if self.remote_owner_client is None:
+            raise PermissionError("Connect an authenticated Yuki cloud account first.")
+        return self.remote_owner_client.cancel_inference(job_id)
 
     def _validate_migration_destination(self, destination: Path) -> Path:
         raw = Path(destination).expanduser()
@@ -193,6 +409,21 @@ class DesktopCompanionController:
         """Revoke the authenticated session before best-effort local cleanup."""
         errors: list[Exception] = []
         revoked = False
+        if not self.stop_remote_worker(timeout=120):
+            raise RuntimeError("Remote inference worker did not stop; sign-out is paused to avoid leaving it authorized.")
+        if self.remote_owner_client is not None:
+            remote = self.remote_owner_client
+            try:
+                remote.logout()
+            except Exception as exc:
+                # Local sign-out must still proceed. Drop the in-memory token even
+                # when the cloud is unreachable; its server-side expiry remains
+                # the final revocation bound.
+                remote.owner_token = None
+                errors.append(exc)
+            finally:
+                self.remote_owner_client = None
+
         try:
             # Cancel work authorized by this exact session before revoking its
             # credentials. The store serializes this against worker claims.

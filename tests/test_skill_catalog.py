@@ -48,38 +48,31 @@ class SkillCatalogTests(unittest.TestCase):
         self.catalog.search("project research")
         self.assertFalse(hasattr(self.skill, "was_executed"))
 
-    def test_invocation_uses_shared_approval_guard(self):
-        approvals = OneShotSkillApprovals()
-        result = self.catalog.invoke("workspace_search", "deploy", approvals=approvals)
-        self.assertTrue(result.ok)
-        self.assertEqual(result.message, "found:deploy")
+    def test_catalog_is_discovery_only_and_cannot_execute_skills(self):
+        result = self.catalog.invoke(
+            "workspace_search", "deploy",
+            approvals=OneShotSkillApprovals(),
+        )
+        self.assertFalse(result.ok)
+        self.assertEqual(result.status, "execution_boundary_required")
+        self.assertNotIn("was_executed", vars(self.skill))
 
-    def test_high_risk_skill_still_requires_one_shot_approval(self):
+    def test_catalog_blocks_high_risk_execution_even_with_one_shot_approval(self):
         self.skill.risk = "high"
         self.skill.requires_approval = True
         approvals = OneShotSkillApprovals()
-        first = self.catalog.invoke("workspace_search", "deploy", approvals=approvals)
-        self.assertEqual(first.status, "approval_required")
         approvals.approve("workspace_search", "deploy")
-        second = self.catalog.invoke("workspace_search", "deploy", approvals=approvals)
-        self.assertTrue(second.ok)
-        third = self.catalog.invoke("workspace_search", "deploy", approvals=approvals)
-        self.assertEqual(third.status, "approval_required")
-
-    def test_high_risk_approval_is_consumed_once(self):
-        approvals = OneShotSkillApprovals()
-        self.skill.risk = "high"
-        self.skill.requires_approval = True
-        approvals.approve("workspace_search", "first")
-        first = self.catalog.invoke("workspace_search", "first", approvals=approvals)
-        second = self.catalog.invoke("workspace_search", "second", approvals=approvals)
-        self.assertTrue(first.ok)
-        self.assertEqual(first.message, "found:first")
-        self.assertEqual(second.status, "approval_required")
+        result = self.catalog.invoke(
+            "workspace_search", "deploy", approvals=approvals
+        )
+        self.assertFalse(result.ok)
+        self.assertEqual(result.status, "execution_boundary_required")
+        self.assertTrue(approvals.consume("workspace_search", "deploy"))
 
     def test_unknown_skill_is_not_invoked(self):
         result = self.catalog.invoke("missing", "", approvals=OneShotSkillApprovals())
-        self.assertEqual(result.status, "not_found")
+        self.assertFalse(result.ok)
+        self.assertEqual(result.status, "execution_boundary_required")
 
 
 if __name__ == "__main__":

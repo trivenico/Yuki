@@ -1,0 +1,100 @@
+name: Host worker process manager and fleet operations
+on:
+  pull_request:
+    paths:
+      - 'api/worker_fleet.py'
+      - 'api/launcher.py'
+      - 'automation/hosted_specialist_runtime.py'
+      - 'tests/test_api_launcher.py'
+      - 'tests/test_hosted_specialist_runtime.py'
+      - 'tests/test_agent_health.py'
+      - 'api/runtime.py'
+      - 'core/auth.py'
+      - 'automation/worker_process_manager.py'
+      - 'automation/worker_fleet_audit.py'
+      - 'automation/worker_fleet_observability.py'
+      - 'automation/posix_multiprocessing_worker_adapter.py'
+      - 'automation/worker_host_bootstrap.py'
+      - 'automation/specialist_worker_deployment.py'
+      - 'automation/worker_supervisor.py'
+      - 'automation/specialist_worker.py'
+      - 'automation/agent_activation.py'
+      - 'automation/agent_catalog.py'
+      - 'automation/agent_health.py'
+      - 'tests/test_worker_process_manager.py'
+      - 'tests/test_worker_fleet_audit.py'
+      - 'tests/test_worker_fleet_api.py'
+      - 'tests/test_api_runtime.py'
+      - 'tests/test_auth.py'
+      - 'tests/test_posix_multiprocessing_worker_adapter.py'
+      - 'tests/test_specialist_worker_deployment.py'
+      - 'tests/test_worker_supervisor_service.py'
+      - 'docs/AGENT_MANIFEST_CATALOG.md'
+      - 'docs/WORKER_FLEET_OPERATIONS_API.md'
+      - '.github/workflows/host-worker-process-manager.yml'
+  push:
+    branches: [main, architecture/shared-yuki-application-runtime, integration/authenticated-worker-fleet-operations]
+    paths:
+      - 'api/worker_fleet.py'
+      - 'api/runtime.py'
+      - 'core/auth.py'
+      - 'automation/worker_process_manager.py'
+      - 'automation/worker_fleet_audit.py'
+      - 'automation/worker_fleet_observability.py'
+      - 'automation/posix_multiprocessing_worker_adapter.py'
+      - 'automation/worker_host_bootstrap.py'
+      - 'automation/specialist_worker_deployment.py'
+      - 'automation/worker_supervisor.py'
+      - 'automation/specialist_worker.py'
+      - 'automation/agent_activation.py'
+      - 'automation/agent_catalog.py'
+      - 'automation/agent_health.py'
+      - 'tests/test_worker_process_manager.py'
+      - 'tests/test_worker_fleet_audit.py'
+      - 'tests/test_worker_fleet_api.py'
+      - 'tests/test_api_runtime.py'
+      - 'tests/test_auth.py'
+      - 'tests/test_posix_multiprocessing_worker_adapter.py'
+      - 'tests/test_specialist_worker_deployment.py'
+      - 'tests/test_worker_supervisor_service.py'
+      - 'docs/AGENT_MANIFEST_CATALOG.md'
+      - 'docs/WORKER_FLEET_OPERATIONS_API.md'
+      - '.github/workflows/host-worker-process-manager.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: host-worker-process-manager-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  process-manager:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install declared dependencies
+        run: python -m pip install --requirement requirements.txt
+      - name: Compile process lifecycle and API modules
+        run: |
+          python -m compileall -q automation/worker_process_manager.py automation/posix_multiprocessing_worker_adapter.py automation/worker_host_bootstrap.py automation/specialist_worker_deployment.py automation/worker_fleet_audit.py automation/worker_fleet_observability.py automation/hosted_specialist_runtime.py api/worker_fleet.py api/launcher.py api/runtime.py core/auth.py tests/test_worker_process_manager.py tests/test_posix_multiprocessing_worker_adapter.py tests/test_worker_fleet_audit.py tests/test_specialist_worker_deployment.py tests/test_worker_fleet_api.py tests/test_api_runtime.py tests/test_auth.py
+      - name: Run worker lifecycle and fleet audit tests
+        run: |
+          python -m unittest discover -s tests -p 'test_worker_process_manager.py' -v
+          python -m unittest discover -s tests -p 'test_posix_multiprocessing_worker_adapter.py' -v
+          python -m unittest discover -s tests -p 'test_worker_fleet_audit.py' -v
+          python -m unittest discover -s tests -p 'test_specialist_worker_deployment.py' -v
+          python -m unittest discover -s tests -p 'test_worker_supervisor_service.py' -v
+      - name: Run authenticated worker fleet API and runtime tests
+        run: |
+          python -m unittest discover -s tests -p 'test_worker_fleet_api.py' -v
+          python -m unittest discover -s tests -p 'test_api_runtime.py' -v
+          python -m unittest discover -s tests -p 'test_auth.py' -v
+      - name: Test hosted web launcher and specialist composition
+        run: |
+          python -m unittest discover -s tests -p 'test_hosted_specialist_runtime.py' -v
+          python -m unittest discover -s tests -p 'test_api_launcher.py' -v
+      - name: Test specialist heartbeat storage
+        run: python -m unittest discover -s tests -p 'test_agent_health.py' -v

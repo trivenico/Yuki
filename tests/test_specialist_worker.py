@@ -11,6 +11,7 @@ from automation.specialist_worker import (
 )
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
+from automation.provider_health import ProviderHealthStore
 
 
 class FakeProvider:
@@ -33,8 +34,8 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         db = str(Path(self.tmp.name) / "yuki.sqlite3")
         self.store = WorkflowRunStore(db)
-        grants = {"task:create", "task:read", "task:progress", "task:artifact",
-                  "task:complete", "task:fail", "task:cancel"}
+        grants = {"task:create", "task:read", "task:approve", "task:progress", "task:artifact",
+                  "task:complete", "task:fail", "task:cancel", "task:lease:renew"}
         self.runtime = TaskRuntime(
             self.store,
             authorize=lambda actor, action, _task: actor in {"alice", "worker-service"} and action in grants,
@@ -56,10 +57,10 @@ class SpecialistWorkerTests(unittest.TestCase):
         plan = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
         return plan.subtasks[0].task_id
 
-    def worker(self, handlers):
+    def worker(self, handlers, **kwargs):
         return SpecialistTaskWorker(
             self.runtime, worker_id="worker-a", service_actor_id="worker-service",
-            handlers=handlers,
+            handlers=handlers, **kwargs,
         )
 
     def test_registered_handler_executes_and_persists_bounded_result(self):
@@ -70,8 +71,138 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(result.result["specialist"], "code-review")
         self.assertEqual(result.result["output"], "reviewed: Propose a safe patch")
         self.assertEqual(result.result["execution"], "text-only")
-        self.assertEqual(self.runtime.events(actor_id="worker-service", task_id=task_id)[-1].kind,
+        self.assertEqual(self.runtime.events(actor_id="alice", task_id=task_id)[-1].kind,
                          "task.completed")
+
+    def test_long_handler_renews_lease_and_completes_with_latest_version(self):
+        task_id = self.create_task()
+        worker = SpecialistTaskWorker(
+            self.runtime, worker_id="worker-a", service_actor_id="worker-service",
+            handlers={"code-review": lambda _: (Event().wait(1.35) or "renewed result")},
+            lease_seconds=1, lease_renewal_interval_seconds=0.1,
+        )
+        result = worker.run_once()
+        self.assertEqual(result.task_id, task_id)
+        self.assertEqual(result.state, "succeeded")
+        self.assertEqual(result.result["output"], "renewed result")
+        self.assertEqual(self.store.get(task_id).state, "succeeded")
+
+    def test_lost_lease_fences_handler_result_from_completion(self):
+        from unittest.mock import patch
+        from automation.workflow_store import WorkflowConflict
+        task_id = self.create_task()
+        worker = SpecialistTaskWorker(
+            self.runtime, worker_id="worker-a", service_actor_id="worker-service",
+            handlers={"code-review": lambda _: (Event().wait(1.2) or "must not commit")},
+            lease_seconds=1, lease_renewal_interval_seconds=0.1,
+        )
+        with patch.object(self.store, "renew_lease", side_effect=WorkflowConflict("lease lost")):
+            result = worker.run_once()
+        self.assertEqual(result.task_id, task_id)
+        self.assertEqual(result.state, "running")
+        self.assertIsNone(result.result)
+        self.assertNotIn(
+            "task.completed",
+            [event.kind for event in self.store.list_task_events(task_id)],
+        )
+    def test_activation_registry_gates_execution_and_selects_trusted_handler(self):
+        from automation.agent_activation import AgentActivationRegistry, TrustedHandlerBinding
+        from automation.agent_catalog import AgentManifestStore
+
+        self.create_task()
+        catalog = AgentManifestStore(str(Path(self.tmp.name) / "catalog.sqlite"))
+        submitted = catalog.submit(owner_id="owner", manifest={
+            "agent_id": "code-review", "name": "Code review", "version": "1.0.0",
+            "capabilities": ["coding"], "action": "emit", "permissions": [],
+        })
+        approved = catalog.review(
+            reviewer_id="admin", agent_id="code-review", version="1.0.0",
+            expected_digest=submitted["digest"], approve=True,
+        )
+        activations = AgentActivationRegistry(
+            str(Path(self.tmp.name) / "activations.sqlite"), catalog,
+            {"code-review": TrustedHandlerBinding(
+                lambda _: "host-approved-handler", frozenset({"coding"}), frozenset(),
+            )},
+        )
+        inactive = self.worker(
+            {"code-review": lambda _: "must-not-run"},
+            activation_registry=activations,
+        ).run_once()
+        self.assertEqual(inactive.state, "failed")
+        self.assertEqual(inactive.error_code, "agent_activation_required")
+
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="worker-task-activation-enabled",
+            subtasks=[SubtaskSpec(
+                "implement", "Propose an approved patch", ("coding",),
+                requires_approval=False,
+            )],
+        )
+        plan = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        task_id = plan.subtasks[0].task_id
+        activations.activate(
+            actor_id="admin", agent_id="code-review", version="1.0.0",
+            expected_digest=approved["digest"],
+        )
+        active = self.worker(
+            {"code-review": lambda _: "untrusted-worker-override"},
+            activation_registry=activations,
+        ).run_once()
+        self.assertEqual(active.task_id, task_id)
+        self.assertEqual(active.state, "succeeded")
+        self.assertEqual(active.result["output"], "host-approved-handler")
+
+    def test_approved_task_executes_only_after_manifest_activation(self):
+        from automation.agent_activation import AgentActivationRegistry, TrustedHandlerBinding
+        from automation.agent_catalog import AgentManifestStore
+
+        task_id = self.create_task(approval=True)
+        catalog = AgentManifestStore(str(Path(self.tmp.name) / "e2e-catalog.sqlite"))
+        submitted = catalog.submit(owner_id="owner", manifest={
+            "agent_id": "code-review", "name": "Code review", "version": "1.0.0",
+            "capabilities": ["coding"], "action": "emit", "permissions": [],
+        })
+        reviewed = catalog.review(
+            reviewer_id="admin", agent_id="code-review", version="1.0.0",
+            expected_digest=submitted["digest"], approve=True,
+        )
+        registry = AgentActivationRegistry(
+            str(Path(self.tmp.name) / "e2e-activations.sqlite"),
+            catalog,
+            {"code-review": TrustedHandlerBinding(
+                lambda _: "manifest-authorized result",
+                frozenset({"coding"}), frozenset(),
+            )},
+        )
+        registry.activate(
+            actor_id="admin", agent_id="code-review", version="1.0.0",
+            expected_digest=reviewed["digest"],
+        )
+        worker = self.worker(
+            {"code-review": lambda _: "untrusted injected handler"},
+            activation_registry=registry,
+        )
+
+        # A trusted, activated specialist still cannot claim a task until the
+        # user approves this exact queued task version in their session.
+        self.assertIsNone(worker.run_once())
+        queued = self.store.get(task_id)
+        self.assertEqual(queued.state, "queued")
+        approved = self.runtime.approve(
+            actor_id="alice", task_id=task_id, session_id="alice-session",
+            expected_version=queued.version,
+        )
+        self.assertEqual(approved.state, "queued")
+
+        result = worker.run_once()
+        self.assertEqual(result.task_id, task_id)
+        self.assertEqual(result.state, "succeeded")
+        self.assertEqual(result.result["output"], "manifest-authorized result")
+        self.assertEqual(
+            self.runtime.events(actor_id="alice", task_id=task_id)[-1].kind,
+            "task.completed",
+        )
 
     def test_unapproved_task_is_not_claimed(self):
         task_id = self.create_task(approval=True)
@@ -113,7 +244,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertFalse(thread.is_alive(), "worker did not exit after handler returned")
         self.assertEqual(outcome["result"].state, "cancelled")
         self.assertEqual(self.store.get(task_id).state, "cancelled")
-        events = self.runtime.events(actor_id="worker-service", task_id=task_id)
+        events = self.runtime.events(actor_id="alice", task_id=task_id)
         self.assertEqual(events[-1].kind, "task.cancelled")
 
     def test_handler_failure_is_redacted_and_terminal(self):
@@ -125,7 +256,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(result.state, "failed")
         self.assertEqual(result.error_code, "specialist_handler_failed")
         self.assertNotIn("secret", str(result.result))
-        self.assertEqual(self.runtime.events(actor_id="worker-service", task_id=task_id)[-1].kind,
+        self.assertEqual(self.runtime.events(actor_id="alice", task_id=task_id)[-1].kind,
                          "task.failed")
 
     def test_provider_handlers_are_bounded_and_role_specific(self):
@@ -138,6 +269,69 @@ class SpecialistWorkerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             handlers["research"]("x" * 2_001)
 
+    def test_provider_handlers_fail_closed_without_fresh_probe_and_record_outcomes(self):
+        health = ProviderHealthStore(str(Path(self.tmp.name) / "provider-health.sqlite3"))
+        provider = FakeProvider(output="verified specialist output")
+        class Resolver:
+            def resolve_provider_selection(self):
+                return "test-provider", provider
+        handlers = build_provider_specialist_handlers(
+            Resolver(), health_store=health,
+            provider_selection_resolver=Resolver().resolve_provider_selection,
+        )
+        with self.assertRaisesRegex(RuntimeError, "health is not freshly verified"):
+            handlers["research"]("Inspect the supplied material")
+        self.assertEqual(provider.prompts, [])
+        health.record_probe(provider_id="test-provider", available=True)
+        result = handlers["research"]("Inspect the supplied material")
+        self.assertEqual(result, "verified specialist output")
+        metrics = health.agent_metrics("research")
+        self.assertEqual(metrics["outcome_count"], 1)
+        self.assertEqual(metrics["success_rate"], 1.0)
+
+    def test_unavailable_provider_records_failed_health_outcome(self):
+        health = ProviderHealthStore(str(Path(self.tmp.name) / "provider-health-unavailable.sqlite3"))
+        class UnavailableProvider(FakeProvider):
+            def __init__(self):
+                super().__init__(available=False)
+        provider = UnavailableProvider()
+        class Resolver:
+            def resolve_provider_selection(self):
+                return "test-provider", provider
+        resolver = Resolver()
+        health.record_probe(provider_id="test-provider", available=True)
+        handlers = build_provider_specialist_handlers(
+            resolver, health_store=health,
+            provider_selection_resolver=resolver.resolve_provider_selection,
+        )
+        with self.assertRaisesRegex(RuntimeError, "health gate is closed"):
+            handlers["research"]("Inspect the supplied material")
+        self.assertEqual(provider.prompts, [])
+        metrics = health.agent_metrics("research")
+        self.assertEqual(metrics["outcome_count"], 1)
+        self.assertEqual(metrics["success_rate"], 0.0)
+        self.assertEqual(metrics["last_error_code"], "provider_unavailable")
+
+    def test_provider_handler_records_failed_attempt_without_leaking_error(self):
+        health = ProviderHealthStore(str(Path(self.tmp.name) / "provider-health-failure.sqlite3"))
+        class FailingProvider(FakeProvider):
+            def generate(self, prompt):
+                raise RuntimeError("secret-bearing provider exception")
+        failing_provider = FailingProvider()
+        class Resolver:
+            def resolve_provider_selection(self):
+                return "test-provider", failing_provider
+        resolver = Resolver()
+        health.record_probe(provider_id="test-provider", available=True)
+        handlers = build_provider_specialist_handlers(
+            resolver, health_store=health,
+            provider_selection_resolver=resolver.resolve_provider_selection,
+        )
+        with self.assertRaisesRegex(RuntimeError, "secret-bearing"):
+            handlers["coding"]("Review this change")
+        metrics = health.agent_metrics("coding")
+        self.assertEqual(metrics["outcome_count"], 1)
+        self.assertEqual(metrics["success_rate"], 0.0)
     def test_hybrid_specialists_use_only_explicit_cloud_task_allowlist(self):
         from providers.hybrid import HybridProvider
         local = FakeProvider(output="local result")
@@ -165,6 +359,22 @@ class SpecialistWorkerTests(unittest.TestCase):
         )
         self.assertEqual(set(handlers), {"code-review", "qa-check"})
         self.assertEqual(handlers["code-review"]("Review this patch"), "provider result")
+
+    def test_selected_provider_adapter_pins_one_provider_for_each_task(self):
+        class Switchable:
+            def __init__(self):
+                self.active = FakeProvider(output="first")
+            def resolve_provider(self):
+                return self.active
+
+        switchable = Switchable()
+        handler = build_provider_specialist_handlers(switchable)["research"]
+        self.assertEqual(handler("first request"), "first")
+        first = switchable.active
+        switchable.active = FakeProvider(output="second")
+        self.assertEqual(handler("second request"), "second")
+        self.assertEqual(first.prompts.__len__(), 1)
+        self.assertEqual(switchable.active.prompts.__len__(), 1)
 
     def test_provider_preferences_route_each_specialist_independently(self):
         class RoutedManager:
@@ -283,6 +493,30 @@ class SpecialistWorkerTests(unittest.TestCase):
             self.worker({})
         with self.assertRaises(ValueError):
             self.worker({"not valid": lambda _: "no"})
+
+
+    def test_session_revocation_fences_desktop_worker_output(self):
+        task_id = self.create_task()
+        session_live = Event()
+
+        def owner_provider():
+            return "alice" if not session_live.is_set() else None
+
+        def handler(_):
+            session_live.set()
+            return "must not persist after logout"
+
+        worker = self.worker(
+            {"code-review": handler},
+            owner_id_provider=owner_provider,
+            lease_seconds=5,
+            lease_renewal_interval_seconds=0.1,
+        )
+        result = worker.run_once()
+        self.assertEqual(result.task_id, task_id)
+        self.assertEqual(result.state, "running")
+        self.assertIsNone(result.result)
+        self.assertEqual(self.store.get(task_id).state, "running")
 
 
 if __name__ == "__main__":

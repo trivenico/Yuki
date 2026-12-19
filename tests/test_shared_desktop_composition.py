@@ -53,6 +53,11 @@ def add_specialist_contract(target):
         "dispatch_agent_plan", "cancel_agent_plan", "list_tasks",
         "get_task", "task_progress", "approve_task", "cancel_task",
         "preview_migration", "migrate_data", "create_backup", "restore_backup",
+        "connect_remote_cloud", "disconnect_remote_cloud",
+        "create_remote_pairing_challenge", "pair_remote_device",
+        "list_remote_devices", "revoke_remote_device",
+        "submit_remote_inference", "get_remote_inference",
+        "cancel_remote_inference", "run_remote_worker_once",
     )
     for name in names:
         setattr(target, name, lambda *args, _name=name, **kwargs: _name)
@@ -103,6 +108,40 @@ class SharedDesktopCompositionTests(unittest.TestCase):
         bridge.logout()
         with self.assertRaisesRegex(RuntimeError, "closed"):
             bridge.history()
+
+    @patch("ui.desktop.shared_desktop_composition.build_authenticated_desktop_conversation")
+    def test_bridge_exposes_authenticated_remote_device_and_inference_operations(self, build):
+        session = FakeSession()
+        build.return_value = session
+        specialists = SpecialistController()
+        add_specialist_contract(specialists)
+        bridge = build_shared_desktop_controller(
+            {}, provider=object(), identity=object(), sessions=object(),
+            specialist_controller=specialists,
+        )
+
+        self.assertEqual(
+            bridge.connect_remote_cloud("https://yuki.example", "owner", "password"),
+            "connect_remote_cloud",
+        )
+        self.assertEqual(bridge.create_remote_pairing_challenge(), "create_remote_pairing_challenge")
+        self.assertEqual(bridge.pair_remote_device("p" * 32, "desktop"), "pair_remote_device")
+        self.assertEqual(bridge.list_remote_devices(), "list_remote_devices")
+        self.assertEqual(bridge.revoke_remote_device("dev_1"), "revoke_remote_device")
+        self.assertEqual(
+            bridge.submit_remote_inference(model_id="local", device_id="dev_1", input_text="hi"),
+            "submit_remote_inference",
+        )
+        self.assertEqual(bridge.get_remote_inference("a" * 32), "get_remote_inference")
+        self.assertEqual(bridge.cancel_remote_inference("a" * 32), "cancel_remote_inference")
+        self.assertEqual(
+            bridge.run_remote_worker_once(
+                base_url="https://yuki.example", device_id="dev_1", model_id="local",
+            ),
+            "run_remote_worker_once", "start_remote_worker", "stop_remote_worker", "remote_worker_health",
+        )
+        self.assertEqual(bridge.disconnect_remote_cloud(), "disconnect_remote_cloud")
+        bridge.logout()
 
     @patch("ui.desktop.shared_desktop_composition.build_authenticated_desktop_conversation")
     def test_invalid_specialist_contract_closes_new_conversation_session(self, build):

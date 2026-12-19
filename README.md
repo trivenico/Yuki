@@ -10,9 +10,15 @@ Yuki is a modular personal-agent project combining a companion interface, guarde
 
 Yuki owns its identity, memory, planning, permissions, task execution, and local workflows. External model providers are optional adapters rather than the authority for core behavior. See [Native intelligence architecture](docs/NATIVE_INTELLIGENCE_ARCHITECTURE.md) for the decision, degraded-operation requirements, and acceptance criteria. This is an architectural direction; Yuki does not yet claim to contain a trained foundation model.
 
+## Run the local MVP
+
+See [Local MVP quick start](docs/LOCAL_MVP_QUICKSTART.md) for installation, provider setup, first-run checks, canonical launcher commands, and current limitations.
+
 ## Release readiness and progress
 
 See [release readiness and progress](docs/RELEASE_READINESS.md) for the current estimated completion, what is usable today, and the explicit gates for a practical personal MVP. The percentage is an engineering estimate, not a test-derived score.
+
+See [legacy PR integration backlog](docs/LEGACY_PR_INTEGRATION_BACKLOG.md) for the capability stacks being reconciled into the canonical runtime, their dependencies, and the safe delivery order.
 
 ## Minimal project structure and navigation
 
@@ -293,6 +299,10 @@ The following modules are registered as bounded foundations, not claims of full 
 The new tests cover registry wiring, input bounds, workspace path containment, and fail-closed provider behavior. CI status must be checked independently; a commit is not evidence that tests passed.
 
 
+## WSL2 support
+
+The shared Python core and CLI can run in WSL2. Desktop, audio, secure workspace access, and Windows-host provider networking have separate acceptance requirements; see [WSL2 setup and support boundaries](docs/WSL2_SETUP.md) before treating the full product as WSL-ready.
+
 ## Installable CLI (first release slice)
 
 Python 3.10+ is required. From a source checkout, install the declared package and run the stable console command:
@@ -307,3 +317,37 @@ yuki chat
 ```
 
 The installed CLI creates a user-owned configuration from packaged safe defaults on first use. See [installation and provider setup](docs/INSTALLATION.md). This packaging milestone provides the stable CLI entry point; it does not make the broader agent runtime, desktop application, or product production-ready.
+
+## Inspect the specialist catalog
+
+Yuki includes 100 bounded specialist profiles across research, coding, testing, and reporting. They share four supervised execution families; they are not 100 permanently running model processes.
+
+```sh
+python main.py agents catalog list
+```
+
+This read-only command lists profile metadata without initializing a provider, starting workers, or granting execution permissions. Specialist task execution remains operator-driven and approval-gated.
+
+
+### Manage saved local memory
+
+The CLI can save and manage notes for the current local owner without initializing an AI provider:
+
+```sh
+yuki memory add --category preference "Prefer concise technical answers"
+yuki memory list
+yuki memory delete MEMORY_ID --confirm
+```
+
+Saved notes are owner-isolated. Saving a note does not grant permission to include it in model context; memory context remains disabled until explicitly enabled in persistent chat with `/memory context enable`. Disabling context does not delete notes.
+
+
+Manage saved-memory context consent separately from saved notes:
+
+```sh
+yuki memory context status
+yuki memory context enable --confirm
+yuki memory context disable --confirm
+```
+
+Enabling or disabling context requires an explicit confirmation flag. These commands do not initialize a model provider. Saved notes remain stored when context is disabled.

@@ -13,6 +13,7 @@ import json
 from pathlib import Path
 
 from core.sqlite_file_security import prepare_private_sqlite_path
+from core.agent_results import validate_agent_result
 import secrets
 import sqlite3
 from typing import Any
@@ -55,11 +56,48 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _reject_json_constant(_value: str):
+    raise ValueError("non_finite_json_constant")
+
+
+def _unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate_json_key")
+        result[key] = value
+    return result
+
+
+def _strict_json_loads(encoded: str, limit: int, field: str):
+    if not isinstance(encoded, str) or len(encoded) > limit:
+        raise ValueError(f"Stored {field} exceeds its size limit.")
+    try:
+        if len(encoded.encode("utf-8")) > limit:
+            raise ValueError(f"Stored {field} exceeds its size limit.")
+        value = json.loads(
+            encoded, object_pairs_hook=_unique_json_object,
+            parse_constant=_reject_json_constant,
+        )
+        return validate_agent_result(value, max_bytes=limit)
+    except (TypeError, ValueError, RecursionError) as exc:
+        raise ValueError(f"Stored {field} is invalid strict JSON.") from exc
+
+
 def _bounded_json(value: Any, limit: int, field: str) -> str:
     try:
-        encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-    except (TypeError, ValueError) as exc:
-        raise ValueError(f"{field} must be JSON-serializable.") from exc
+        safe_value = validate_agent_result(value, max_bytes=limit)
+        encoded = json.dumps(
+            safe_value, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False,
+        )
+    except (TypeError, ValueError, RecursionError) as exc:
+        # Preserve the public size-limit diagnostic when the shared validator
+        # rejects an oversized value before canonical encoding. Other invalid
+        # values use one stable strict-JSON contract for callers and tests.
+        if isinstance(exc, ValueError) and "exceeds the size limit" in str(exc):
+            raise ValueError(f"{field} exceeds the {limit}-byte limit.") from exc
+        raise ValueError(f"{field} must be strict bounded JSON.") from exc
     if len(encoded.encode("utf-8")) > limit:
         raise ValueError(f"{field} exceeds the {limit}-byte limit.")
     return encoded
@@ -83,6 +121,7 @@ class WorkflowRun:
     approved_by: str | None
     approved_at: str | None
     approved_session_hash: str | None
+    owner_hash: str | None = None
 
 
 class WorkflowRunStore:
@@ -114,13 +153,23 @@ class WorkflowRunStore:
                     approved_by TEXT,
                     approved_at TEXT,
                     approval_digest TEXT,
-                    approved_session_hash TEXT
+                    approved_session_hash TEXT,
+                    owner_hash TEXT
                 )
             """)
             columns = {row["name"] for row in db.execute("PRAGMA table_info(workflow_runs)")}
-            for column in ("approved_by", "approved_at", "approval_digest", "approved_session_hash"):
+            for column in ("approved_by", "approved_at", "approval_digest", "approved_session_hash", "owner_hash"):
                 if column not in columns:
                     db.execute("ALTER TABLE workflow_runs ADD COLUMN " + column + " TEXT")
+            db.execute("CREATE INDEX IF NOT EXISTS idx_workflow_runs_owner_created ON workflow_runs(owner_hash, created_at, run_id)")
+            db.execute("""
+                CREATE TRIGGER IF NOT EXISTS trg_workflow_runs_owner_immutable
+                BEFORE UPDATE OF owner_hash ON workflow_runs
+                WHEN OLD.owner_hash IS NOT NEW.owner_hash
+                BEGIN
+                    SELECT RAISE(ABORT, 'workflow owner is immutable');
+                END
+            """)
             db.execute(
                 "CREATE INDEX IF NOT EXISTS idx_workflow_runs_state_updated "
                 "ON workflow_runs(state, updated_at)"
@@ -191,9 +240,9 @@ class WorkflowRunStore:
             run_id=row["run_id"],
             idempotency_key=row["idempotency_key"],
             workflow_name=row["workflow_name"],
-            definition=json.loads(row["definition_json"]),
+            definition=_strict_json_loads(row["definition_json"], _MAX_DEFINITION_BYTES, "definition"),
             state=row["state"],
-            result=json.loads(row["result_json"]) if row["result_json"] is not None else None,
+            result=_strict_json_loads(row["result_json"], _MAX_RESULT_BYTES, "result") if row["result_json"] is not None else None,
             error_code=row["error_code"],
             created_at=row["created_at"],
             updated_at=row["updated_at"],
@@ -204,9 +253,10 @@ class WorkflowRunStore:
             approved_by=row["approved_by"],
             approved_at=row["approved_at"],
             approved_session_hash=row["approved_session_hash"],
+            owner_hash=row["owner_hash"],
         )
 
-    def create(self, *, idempotency_key: str, workflow_name: str, definition: list[dict[str, Any]]) -> WorkflowRun:
+    def create(self, *, idempotency_key: str, workflow_name: str, definition: list[dict[str, Any]], owner_hash: str | None = None) -> WorkflowRun:
         if (
             not isinstance(idempotency_key, str)
             or not idempotency_key.strip()
@@ -215,6 +265,8 @@ class WorkflowRunStore:
         ):
             raise ValueError("idempotency_key must be non-empty text of at most 200 characters.")
         key = idempotency_key.strip()
+        if owner_hash is not None and (not isinstance(owner_hash, str) or len(owner_hash) != 64 or any(ch not in "0123456789abcdef" for ch in owner_hash)):
+            raise ValueError("owner_hash must be a lowercase SHA-256 digest.")
         name = self._validate_name(workflow_name)
         canonical = self._validate_definition(definition)
         definition_json = _bounded_json(canonical, _MAX_DEFINITION_BYTES, "definition")
@@ -230,16 +282,16 @@ class WorkflowRunStore:
                 "SELECT * FROM workflow_runs WHERE idempotency_key=?", (key,)
             ).fetchone()
             if existing:
-                if existing["request_digest"] != digest:
-                    raise WorkflowConflict("idempotency key was already used for a different workflow.")
+                if existing["request_digest"] != digest or existing["owner_hash"] != owner_hash:
+                    raise WorkflowConflict("idempotency key was already used for a different workflow or owner.")
                 return self._row(existing)
             run_id = secrets.token_urlsafe(18)
             db.execute("""
                 INSERT INTO workflow_runs (
                     run_id, idempotency_key, request_digest, workflow_name,
-                    definition_json, state, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, 'queued', ?, ?)
-            """, (run_id, key, digest, name, definition_json, now, now))
+                    definition_json, state, created_at, updated_at, owner_hash
+                ) VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?)
+            """, (run_id, key, digest, name, definition_json, now, now, owner_hash))
             return self._row(db.execute(
                 "SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)
             ).fetchone())
@@ -279,7 +331,7 @@ class WorkflowRunStore:
                 "SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)
             ).fetchone())
 
-    def claim_next(self, *, worker_id: str, lease_seconds: int = 60) -> WorkflowRun | None:
+    def claim_next(self, *, worker_id: str, lease_seconds: int = 60, owner_id: str | None = None) -> WorkflowRun | None:
         """Atomically claim the oldest queued run; never steals or replays running work."""
         if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\x00" in worker_id:
             raise ValueError("worker_id must be non-empty bounded text.")
@@ -292,13 +344,20 @@ class WorkflowRunStore:
             # Serialize selection and claim so concurrent workers cannot claim
             # the same queued run.
             db.execute("BEGIN IMMEDIATE")
-            rows = db.execute(
-                "SELECT * FROM workflow_runs WHERE state='queued' "
-                "ORDER BY created_at, run_id LIMIT 100"
-            ).fetchall()
+            if owner_id is None:
+                rows = db.execute(
+                    "SELECT * FROM workflow_runs WHERE state='queued' "
+                    "ORDER BY created_at, run_id LIMIT 100"
+                ).fetchall()
+            else:
+                rows = db.execute(
+                    "SELECT * FROM workflow_runs WHERE state='queued' AND owner_hash=? "
+                    "ORDER BY created_at, run_id LIMIT 100",
+                    (self.owner_digest(owner_id),),
+                ).fetchall()
             row = next((
                 candidate for candidate in rows
-                if not self._requires_approval(json.loads(candidate["definition_json"]))
+                if not self._requires_approval(_strict_json_loads(candidate["definition_json"], _MAX_DEFINITION_BYTES, "definition"))
                 or (
                     candidate["approved_by"] and candidate["approved_at"]
                     and candidate["approved_session_hash"]
@@ -322,7 +381,7 @@ class WorkflowRunStore:
 
     def renew_lease(
         self, run_id: str, *, worker_id: str, expected_version: int,
-        lease_seconds: int = 60,
+        lease_seconds: int = 60, owner_id: str | None = None,
     ) -> WorkflowRun:
         """Renew only the active worker's unexpired lease using compare-and-swap."""
         if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200:
@@ -336,9 +395,15 @@ class WorkflowRunStore:
         lease_expires = (now_dt + timedelta(seconds=lease_seconds)).isoformat()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute(
-                "SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)
-            ).fetchone()
+            if owner_id is None:
+                row = db.execute(
+                    "SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)
+                ).fetchone()
+            else:
+                row = db.execute(
+                    "SELECT * FROM workflow_runs WHERE run_id=? AND owner_hash=?",
+                    (run_id, self.owner_digest(owner_id)),
+                ).fetchone()
             if row is None:
                 raise KeyError("workflow run not found.")
             if row["state"] != "running" or row["lease_owner"] != worker_id:
@@ -347,11 +412,19 @@ class WorkflowRunStore:
                 raise WorkflowConflict("workflow run version changed; reload before renewing.")
             if not row["lease_expires_at"] or row["lease_expires_at"] < now:
                 raise WorkflowConflict("expired workflow lease cannot be renewed.")
-            updated = db.execute("""
-                UPDATE workflow_runs SET lease_expires_at=?, updated_at=?, version=version+1
-                WHERE run_id=? AND version=? AND state='running'
-                    AND lease_owner=? AND lease_expires_at>=?
-            """, (lease_expires, now, run_id, expected_version, worker_id, now))
+            if owner_id is None:
+                updated = db.execute("""
+                    UPDATE workflow_runs SET lease_expires_at=?, updated_at=?, version=version+1
+                    WHERE run_id=? AND version=? AND state='running'
+                        AND lease_owner=? AND lease_expires_at>=?
+                """, (lease_expires, now, run_id, expected_version, worker_id, now))
+            else:
+                updated = db.execute("""
+                    UPDATE workflow_runs SET lease_expires_at=?, updated_at=?, version=version+1
+                    WHERE run_id=? AND version=? AND state='running'
+                        AND lease_owner=? AND lease_expires_at>=? AND owner_hash=?
+                """, (lease_expires, now, run_id, expected_version, worker_id, now,
+                      self.owner_digest(owner_id)))
             if updated.rowcount != 1:
                 raise WorkflowConflict("workflow lease changed concurrently or expired.")
             renewed = db.execute(
@@ -365,6 +438,41 @@ class WorkflowRunStore:
         with self._connect() as db:
             row = db.execute("SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)).fetchone()
             return self._row(row) if row else None
+
+    @staticmethod
+    def owner_digest(owner_id: str) -> str:
+        if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 200 or "\x00" in owner_id:
+            raise ValueError("owner_id must be non-empty bounded text.")
+        return hashlib.sha256(owner_id.strip().encode("utf-8")).hexdigest()
+
+    def get_for_owner(self, run_id: str, *, owner_id: str) -> WorkflowRun | None:
+        if not isinstance(run_id, str) or not run_id:
+            raise ValueError("run_id must be non-empty text.")
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT * FROM workflow_runs WHERE run_id=? AND owner_hash=?",
+                (run_id, self.owner_digest(owner_id)),
+            ).fetchone()
+            return self._row(row) if row else None
+
+    def list_for_owner(self, *, owner_id: str, state: str | None = None, limit: int = 50) -> list[WorkflowRun]:
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("limit must be an integer from 1 to 100.")
+        if state is not None and state not in _STATES:
+            raise ValueError("Unknown workflow state.")
+        digest = self.owner_digest(owner_id)
+        with self._connect() as db:
+            if state is None:
+                rows = db.execute(
+                    "SELECT * FROM workflow_runs WHERE owner_hash=? ORDER BY created_at DESC LIMIT ?",
+                    (digest, limit),
+                ).fetchall()
+            else:
+                rows = db.execute(
+                    "SELECT * FROM workflow_runs WHERE owner_hash=? AND state=? ORDER BY created_at DESC LIMIT ?",
+                    (digest, state, limit),
+                ).fetchall()
+            return [self._row(row) for row in rows]
 
     def list_runs(self, *, state: str | None = None, limit: int = 50) -> list[WorkflowRun]:
         if type(limit) is not int or not 1 <= limit <= 100:
@@ -560,10 +668,11 @@ class WorkflowRunStore:
             (task_id, sequence, kind, actor_id.strip(), payload_json, now),
         )
         return TaskEvent(cursor.lastrowid, task_id, sequence, kind, actor_id.strip(),
-                         json.loads(payload_json), now)
+                         _strict_json_loads(payload_json, 8 * 1024, "task event payload"), now)
 
     def approve_with_event(
         self, run_id: str, *, actor_id: str, session_id: str, expected_version: int,
+        owner_id: str | None = None,
     ) -> WorkflowRun:
         """Commit session approval and its audit event as one SQLite transaction."""
         if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 200 or chr(0) in actor_id:
@@ -576,7 +685,13 @@ class WorkflowRunStore:
         now = _now()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)).fetchone()
+            if owner_id is None:
+                row = db.execute("SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)).fetchone()
+            else:
+                row = db.execute(
+                    "SELECT * FROM workflow_runs WHERE run_id=? AND owner_hash=?",
+                    (run_id, self.owner_digest(owner_id)),
+                ).fetchone()
             if row is None:
                 raise KeyError("workflow run not found.")
             if row["version"] != expected_version:
@@ -596,12 +711,19 @@ class WorkflowRunStore:
                 payload={"state_version": expected_version + 1},
                 expected_version=expected_version + 1, now=now,
             )
-            return self._row(db.execute(
-                "SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)
-            ).fetchone())
+            if owner_id is None:
+                approved_row = db.execute(
+                    "SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)
+                ).fetchone()
+            else:
+                approved_row = db.execute(
+                    "SELECT * FROM workflow_runs WHERE run_id=? AND owner_hash=?",
+                    (run_id, self.owner_digest(owner_id)),
+                ).fetchone()
+            return self._row(approved_row)
 
     def recover_expired_with_events(
-        self, *, actor_id: str, limit: int = 50,
+        self, *, actor_id: str, limit: int = 50, owner_id: str | None = None,
     ) -> list[WorkflowRun]:
         """Atomically interrupt expired leases and append their audit events."""
         if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 200 or "\x00" in actor_id:
@@ -613,12 +735,20 @@ class WorkflowRunStore:
         changed: list[WorkflowRun] = []
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            rows = db.execute(
-                "SELECT * FROM workflow_runs WHERE state='running' "
-                "AND lease_expires_at IS NOT NULL AND lease_expires_at < ? "
-                "ORDER BY lease_expires_at LIMIT ?",
-                (now, limit),
-            ).fetchall()
+            if owner_id is None:
+                rows = db.execute(
+                    "SELECT * FROM workflow_runs WHERE state='running' "
+                    "AND lease_expires_at IS NOT NULL AND lease_expires_at < ? "
+                    "ORDER BY lease_expires_at LIMIT ?",
+                    (now, limit),
+                ).fetchall()
+            else:
+                rows = db.execute(
+                    "SELECT * FROM workflow_runs WHERE state='running' AND owner_hash=? "
+                    "AND lease_expires_at IS NOT NULL AND lease_expires_at < ? "
+                    "ORDER BY lease_expires_at LIMIT ?",
+                    (self.owner_digest(owner_id), now, limit),
+                ).fetchall()
             for row in rows:
                 updated = db.execute(
                     "UPDATE workflow_runs SET state='interrupted', error_code='lease_expired', "
@@ -644,7 +774,7 @@ class WorkflowRunStore:
         self, run_id: str, *, expected_version: int, to_state: str,
         event_kind: str, actor_id: str, event_payload: dict[str, Any],
         result: dict[str, Any] | list[Any] | None = None,
-        error_code: str | None = None,
+        error_code: str | None = None, owner_id: str | None = None,
     ) -> WorkflowRun:
         """Commit a state transition and its audit event atomically."""
         if to_state not in _STATES:
@@ -669,7 +799,13 @@ class WorkflowRunStore:
         now = _now()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)).fetchone()
+            if owner_id is None:
+                row = db.execute("SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)).fetchone()
+            else:
+                row = db.execute(
+                    "SELECT * FROM workflow_runs WHERE run_id=? AND owner_hash=?",
+                    (run_id, self.owner_digest(owner_id)),
+                ).fetchone()
             if row is None:
                 raise KeyError("workflow run not found.")
             current = self._row(row)
@@ -681,11 +817,19 @@ class WorkflowRunStore:
                     raise WorkflowTransitionError("workflow requires explicit approval before execution.")
             if to_state not in _TRANSITIONS[current.state]:
                 raise WorkflowTransitionError(f"transition {current.state!r} -> {to_state!r} is not allowed.")
-            updated = db.execute("""
-                UPDATE workflow_runs SET state=?, result_json=?, error_code=?,
-                    updated_at=?, version=version+1, lease_owner=NULL, lease_expires_at=NULL
-                WHERE run_id=? AND version=?
-            """, (to_state, result_json, error_code, now, run_id, expected_version))
+            if owner_id is None:
+                updated = db.execute("""
+                    UPDATE workflow_runs SET state=?, result_json=?, error_code=?,
+                        updated_at=?, version=version+1, lease_owner=NULL, lease_expires_at=NULL
+                    WHERE run_id=? AND version=?
+                """, (to_state, result_json, error_code, now, run_id, expected_version))
+            else:
+                updated = db.execute("""
+                    UPDATE workflow_runs SET state=?, result_json=?, error_code=?,
+                        updated_at=?, version=version+1, lease_owner=NULL, lease_expires_at=NULL
+                    WHERE run_id=? AND version=? AND owner_hash=?
+                """, (to_state, result_json, error_code, now, run_id, expected_version,
+                      self.owner_digest(owner_id)))
             if updated.rowcount != 1:
                 raise WorkflowConflict("workflow run changed concurrently.")
             self._append_task_event_in_transaction(
@@ -751,7 +895,7 @@ class WorkflowRunStore:
                 (task_id, sequence, kind, actor_id.strip(), payload_json, now),
             )
             return TaskEvent(cursor.lastrowid, task_id, sequence, kind, actor_id.strip(),
-                             json.loads(payload_json), now)
+                             _strict_json_loads(payload_json, 8 * 1024, "task event payload"), now)
 
     def list_task_events(self, task_id: str, *, after_sequence: int = 0, limit: int = 100):
         from automation.task_runtime import TaskEvent
@@ -767,5 +911,5 @@ class WorkflowRunStore:
                 (task_id, after_sequence, limit),
             ).fetchall()
             return [TaskEvent(row["event_id"], row["task_id"], row["sequence"], row["kind"],
-                              row["actor_id"], json.loads(row["payload_json"]), row["created_at"])
+                              row["actor_id"], _strict_json_loads(row["payload_json"], 8 * 1024, "task event payload"), row["created_at"])
                     for row in rows]

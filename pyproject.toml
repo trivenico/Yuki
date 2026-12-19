@@ -14,6 +14,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+test = [
+  "pytest>=8,<9",
+]
 production-storage = [
   "psycopg[binary]>=3.2.3,<4",
   "psycopg-pool>=3.2.4,<4",
@@ -52,12 +55,14 @@ include-package-data = true
 where = ["."]
 include = [
   "api*", "automation*", "companion*", "core*", "defense*", "evaluation*",
-  "hackback*", "knowledge*", "providers*", "skills*", "ui*", "voice*",
+  "hackback*", "knowledge*", "learning*", "migrations*", "providers*", "skills*", "ui*", "voice*",
 ]
 exclude = ["tests*", "benchmarks*", "scripts*"]
 
 [tool.setuptools.package-data]
 core = ["default_config.yaml"]
+migrations = ["security/*.sql"]
+skills = ["routes.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

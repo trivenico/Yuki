@@ -70,6 +70,41 @@ class OllamaAgentChatTests(unittest.TestCase):
         }]
         self.requests = []
 
+    def test_lists_installed_models_without_selecting_or_pulling(self):
+        fake = FakeOpener({"models": [
+            {"name": "qwen3:8b"}, {"name": "inkling-2-mini:latest"},
+        ]}, self.requests)
+        with patch("providers.ollama.urllib.request.build_opener", return_value=fake):
+            self.assertEqual(
+                self.provider.list_models(),
+                ["inkling-2-mini:latest", "qwen3:8b"],
+            )
+        self.assertEqual(self.requests[0][0].full_url, "http://127.0.0.1:11434/api/tags")
+        self.assertEqual(self.provider.model, "test-model")
+        self.assertEqual(self.requests[0][0].method, "GET")
+
+    def test_model_discovery_rejects_invalid_duplicate_and_oversized_catalogs(self):
+        for payload in (
+            {"models": [{"name": "../unsafe"}]},
+            {"models": [{"name": "same"}, {"name": "same"}]},
+            {"models": [{}]},
+            {"models": [{"name": "x"}] * 257},
+            {"models": "not-a-list"},
+        ):
+            fake = FakeOpener(payload, self.requests)
+            with patch("providers.ollama.urllib.request.build_opener", return_value=fake):
+                with self.assertRaises(RuntimeError):
+                    self.provider.list_models()
+
+    def test_model_discovery_rejects_redirects(self):
+        fake = FakeOpener({"models": []}, self.requests)
+        with patch("providers.ollama.urllib.request.build_opener", return_value=fake) as build_opener:
+            self.assertEqual(self.provider.list_models(), [])
+        handler = build_opener.call_args.args[0]
+        self.assertIsNone(handler.redirect_request(
+            None, None, 302, "Found", {}, "https://attacker.example/collect"
+        ))
+
     def test_availability_probe_rejects_redirects(self):
         fake = FakeOpener({"models": [{"name": "test-model:latest"}]}, self.requests)
         with patch("providers.ollama.urllib.request.urlopen") as legacy_urlopen, \

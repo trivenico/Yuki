@@ -1,0 +1,56 @@
+name: Approved specialist activation
+on:
+  pull_request:
+    paths:
+      - 'automation/agent_activation.py'
+      - 'automation/specialist_worker.py'
+      - 'api/agents.py'
+      - 'api/runtime.py'
+      - 'docs/AGENT_MANIFEST_CATALOG.md'
+      - 'tests/test_agent_activation.py'
+      - 'tests/test_specialist_worker.py'
+      - 'tests/test_authenticated_agent_activation_api.py'
+      - 'tests/test_api_runtime.py'
+      - '.github/workflows/approved-specialist-activation.yml'
+  push:
+    branches: [main, architecture/shared-yuki-application-runtime, integration/approved-specialist-activation]
+    paths:
+      - 'automation/agent_activation.py'
+      - 'automation/specialist_worker.py'
+      - 'api/agents.py'
+      - 'api/runtime.py'
+      - 'tests/test_agent_activation.py'
+      - 'tests/test_specialist_worker.py'
+      - 'tests/test_authenticated_agent_activation_api.py'
+      - 'tests/test_api_runtime.py'
+      - 'docs/AGENT_MANIFEST_CATALOG.md'
+      - 'automation/agent_activation.py'
+      - 'automation/specialist_worker.py'
+      - 'api/agents.py'
+      - 'api/runtime.py'
+      - 'tests/test_agent_activation.py'
+      - 'tests/test_specialist_worker.py'
+      - 'tests/test_authenticated_agent_activation_api.py'
+      - 'tests/test_api_runtime.py'
+      - '.github/workflows/approved-specialist-activation.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: approved-specialist-activation-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  activation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Run activation, worker, API and runtime tests
+        run: |
+          python -m unittest discover -s tests -p 'test_agent_activation.py' -v
+          python -m unittest discover -s tests -p 'test_specialist_worker.py' -v
+          python -m unittest discover -s tests -p 'test_authenticated_agent_activation_api.py' -v
+          python -m unittest discover -s tests -p 'test_api_runtime.py' -v

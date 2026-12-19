@@ -35,6 +35,10 @@ class ApiLauncherTests(unittest.TestCase):
         ), patch.object(launcher, "InferenceJobService", return_value=object()), patch.object(
             launcher, "SQLiteIncomeOpportunityStore", return_value=object()
         ), patch.object(
+            launcher, "build_hosted_specialist_runtime", return_value=SimpleNamespace(
+                coordinator=object(), manifest_store=object(), activation_registry=object(), health_store=object(), deployment_supervisor=object(), tool_audit_store=object(), event_inbox_store=Mock(),
+            )
+        ), patch.object(
             launcher, "build_conversation_runtime", side_effect=RuntimeError("API failed")
         ):
             with self.assertRaisesRegex(RuntimeError, "API failed"):
@@ -43,12 +47,15 @@ class ApiLauncherTests(unittest.TestCase):
 
     def test_create_app_wires_persistent_owner_memory_with_consent_off_by_default(self):
         import tempfile
-        from companion.memory import MemoryConsentStore, OwnerMemoryContextFactory
+        from companion.memory import MemoryConsentStore
 
         provider_runtime = Mock()
         provider_runtime.agent_loop = object()
         provider_runtime.catalog = Mock(return_value=[])
         provider_runtime.select = Mock(return_value={"name": "openai"})
+        specialists = SimpleNamespace(
+            coordinator=object(), manifest_store=object(), activation_registry=object(), health_store=object(), deployment_supervisor=object(), tool_audit_store=object(), event_inbox_store=Mock(),
+        )
         captured = {}
         def build_runtime(*args, **kwargs):
             captured.update(kwargs)
@@ -67,17 +74,24 @@ class ApiLauncherTests(unittest.TestCase):
         ), patch.object(
             launcher, "SQLiteIncomeOpportunityStore", return_value=object()
         ), patch.object(
+            launcher, "build_hosted_specialist_runtime", return_value=specialists
+        ), patch.object(
             launcher, "build_conversation_runtime", side_effect=build_runtime
         ):
             launcher.create_app()
 
         consent = captured["memory_consent_store"]
-        memory_factory = captured["memory_for_owner"]
         self.assertIsInstance(consent, MemoryConsentStore)
-        self.assertIsInstance(memory_factory, OwnerMemoryContextFactory)
         self.assertFalse(consent.is_enabled("first-owner"))
         self.assertFalse(consent.is_enabled("second-owner"))
-        self.assertFalse(memory_factory("first-owner").context_enabled)
+        self.assertNotIn("memory_for_owner", captured)
+        self.assertIs(captured["agent_coordinator"], specialists.coordinator)
+        self.assertIs(captured["agent_manifest_store"], specialists.manifest_store)
+        self.assertIs(captured["agent_activation_registry"], specialists.activation_registry)
+        self.assertIs(captured["agent_deployment_supervisor"], specialists.deployment_supervisor)
+        self.assertIs(captured["agent_health_store"], specialists.health_store)
+        self.assertIs(captured["specialist_tool_audit_store"], specialists.tool_audit_store)
+        self.assertIs(captured["event_inbox_store"], specialists.event_inbox_store)
 
     def test_default_bind_is_loopback_and_uses_configured_port(self):
         app = object()

@@ -7,11 +7,13 @@ directories unless YUKI_CONFIG or YUKI_HOME explicitly overrides them.
 from __future__ import annotations
 
 import os
+import stat
 import sys
 from pathlib import Path
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+_WINDOWS_REPARSE_POINT = 0x400
 
 
 def _user_config_root() -> Path:
@@ -41,46 +43,83 @@ def data_root() -> Path:
         if not root.is_absolute():
             root = (REPOSITORY_ROOT / root).resolve()
         return root.resolve()
-    # Preserve repository-local behavior for developers; installed wheels use
-    # user-owned writable storage rather than site-packages.
     if (REPOSITORY_ROOT / "config.yaml").is_file():
         return REPOSITORY_ROOT.resolve()
     return _user_data_root().resolve()
 
 
 def desktop_data_root() -> Path:
-    """Return the private profile directory shared by native desktop services.
-
-    YUKI_HOME names the portable application root; desktop state lives in its
-    .yuki child. Source-checkout and installed defaults follow data_root().
-    """
+    """Return the private profile directory shared by native desktop services."""
     return (data_root() / ".yuki").resolve()
 
 
-def ensure_private_directory(path: str | Path) -> Path:
-    """Create missing directory components with owner-only POSIX permissions.
+def _is_reparse_point(info: os.stat_result) -> bool:
+    attributes = getattr(info, "st_file_attributes", 0)
+    return bool(attributes & _WINDOWS_REPARSE_POINT)
 
-    Existing directories are deliberately left unchanged. Creating each
-    missing component separately avoids pathlib's parents=True behavior, which
-    can create intermediate directories using the process default mode.
+
+def _normalize_known_system_alias(path: Path) -> Path:
+    """Normalize macOS's documented /var alias without resolving user paths.
+
+    macOS exposes temporary and variable data under /var, which is a system
+    symlink to /private/var. Treat only this exact OS-managed alias as a
+    canonical mount path; arbitrary user-controlled symlinks remain rejected.
     """
-    target = Path(path).expanduser().resolve()
-    missing: list[Path] = []
-    current = target
-    while not current.exists():
-        missing.append(current)
-        parent = current.parent
-        if parent == current:
-            raise OSError("Cannot find an existing ancestor for the private directory.")
-        current = parent
-    if not current.is_dir():
-        raise NotADirectoryError(str(current))
-    for directory in reversed(missing):
+    if sys.platform != "darwin":
+        return path
+    system_var = Path("/var")
+    try:
+        if (
+            os.path.islink(system_var)
+            and os.path.realpath(system_var) == "/private/var"
+            and (path == system_var or system_var in path.parents)
+        ):
+            return Path("/private/var") / path.relative_to(system_var)
+    except OSError:
+        # Leave the path unchanged; the component validator will fail closed.
+        return path
+    return path
+
+
+def ensure_private_directory(path: str | Path) -> Path:
+    """Create and validate a directory without resolving away linked components.
+
+    Every existing component is checked with lstat before use. This rejects
+    symlinks and Windows reparse points, including junctions. The path-based
+    checks are not a race-resistant handle-relative traversal primitive: callers
+    exposed to a hostile concurrent filesystem actor must use a stronger
+    platform-specific workspace adapter or fail closed.
+    """
+    target = _normalize_known_system_alias(Path(path).expanduser().absolute())
+    anchor = Path(target.anchor)
+    if not target.anchor:
+        raise ValueError("Private directory path must be absolute.")
+    current = anchor
+    for component in target.parts[1:]:
+        current = current / component
         try:
-            directory.mkdir(mode=0o700)
-        except FileExistsError:
-            if not directory.is_dir():
-                raise
+            info = current.lstat()
+        except FileNotFoundError:
+            try:
+                current.mkdir(mode=0o700)
+            except FileExistsError:
+                # Another process may have created it; validate what won.
+                pass
+            try:
+                info = current.lstat()
+            except OSError as exc:
+                raise OSError("Could not validate private directory component.") from exc
+            if not stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode) or _is_reparse_point(info):
+                raise NotADirectoryError(f"Unsafe private directory component: {current}")
+            if os.name == "posix":
+                current.chmod(0o700)
+            continue
+        except OSError as exc:
+            raise OSError("Could not inspect private directory component.") from exc
+        if stat.S_ISLNK(info.st_mode) or _is_reparse_point(info):
+            raise OSError(f"Private directory path must not contain links or reparse points: {current}")
+        if not stat.S_ISDIR(info.st_mode):
+            raise NotADirectoryError(str(current))
     return target
 
 

@@ -5,7 +5,11 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from yuki_cli import build_parser, run_cli
+from companion.memory import MemoryConsentStore
+import tempfile
+from pathlib import Path
 from automation.agent_coordinator import AgentPlan, PlannedSubtask
+from automation.task_runtime import TaskSummary
 
 
 class FakeProvider:
@@ -32,6 +36,713 @@ class FakeReport:
 
 
 class YukiCliTests(unittest.TestCase):
+    def test_skills_audit_is_static_and_does_not_initialize_provider(self):
+        report = {
+            "skill_module_count": 2,
+            "registry_import_count": 1,
+            "directly_wired": ["time_skill"],
+            "not_directly_wired": ["sample_skill"],
+            "issues": [],
+            "interpretation": "Static imports are only a wiring signal.",
+        }
+        output = []
+        with patch("core.skill_registry_audit.audit_skill_registry", return_value=report) as audit:
+            code = run_cli(
+                ["skills", "audit"],
+                config_loader=lambda: (_ for _ in ()).throw(
+                    AssertionError("skill audit must not load provider configuration")
+                ),
+                provider_factory=lambda config: (_ for _ in ()).throw(
+                    AssertionError("skill audit must not initialize a provider")
+                ),
+                output_fn=output.append,
+            )
+        self.assertEqual(code, 0)
+        audit.assert_called_once()
+        self.assertEqual(json.loads(output[0]), report)
+
+    def test_skills_audit_command_is_exposed_in_cli_parser(self):
+        parser = build_parser()
+        choices = parser._subparsers._group_actions[0].choices
+        skill_choices = choices["skills"]._subparsers._group_actions[0].choices
+        self.assertIn("audit", skill_choices)
+
+    def test_provider_select_requires_confirmation_before_loading_configuration(self):
+        output = []
+        code = run_cli(
+            ["provider-select", "ollama"],
+            config_loader=lambda: (_ for _ in ()).throw(
+                AssertionError("unconfirmed selection must not load configuration")
+            ),
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 2)
+        payload = json.loads(output[0])
+        self.assertEqual(payload["status"], "confirmation_required")
+        self.assertFalse(payload["selection_changed"])
+
+    def test_provider_select_switches_only_after_explicit_confirmation(self):
+        class Runtime:
+            adapter = SimpleNamespace(provider=FakeProvider())
+            selected_provider_id = "ollama"
+
+            def __init__(self):
+                self.closed = False
+                self.selected = []
+
+            def select(self, name):
+                self.selected.append(name)
+                return {"name": name, "privacy": "local_runtime"}
+
+            def close(self):
+                self.closed = True
+
+        runtime = Runtime()
+        output = []
+        with patch("yuki_cli.build_provider_application_runtime", return_value=runtime):
+            code = run_cli(
+                ["provider-select", "ollama", "--confirm"],
+                config_loader=lambda: {"provider": "openai", "workspace": "."},
+                output_fn=output.append,
+            )
+        self.assertEqual(code, 0)
+        self.assertEqual(runtime.selected, ["ollama"])
+        self.assertTrue(runtime.closed)
+        payload = json.loads(output[0])
+        self.assertEqual(payload["status"], "selected")
+        self.assertTrue(payload["selection_changed"])
+        self.assertEqual(payload["privacy"], "local_runtime")
+
+    def test_provider_select_command_is_exposed(self):
+        parsed = build_parser().parse_args(["provider-select", "ollama", "--confirm"])
+        self.assertEqual(parsed.provider, "ollama")
+        self.assertTrue(parsed.confirm)
+
+    def test_provider_catalog_is_read_only_and_reports_selection(self):
+        class Runtime:
+            selected_provider_id = "ollama"
+            adapter = SimpleNamespace(provider=FakeProvider())
+
+            def __init__(self):
+                self.closed = False
+                self.catalog_calls = 0
+
+            def catalog(self):
+                self.catalog_calls += 1
+                return [{"name": "ollama", "implemented": True, "ready": True}]
+
+            def close(self):
+                self.closed = True
+
+        runtime = Runtime()
+        output = []
+        with patch("yuki_cli.build_provider_application_runtime", return_value=runtime):
+            code = run_cli(
+                ["provider-catalog"],
+                config_loader=lambda: {"provider": "ollama", "workspace": "."},
+                output_fn=output.append,
+            )
+        self.assertEqual(code, 0)
+        payload = json.loads(output[0])
+        self.assertEqual(payload["selected_provider"], "ollama")
+        self.assertFalse(payload["selection_changed"])
+        self.assertEqual(payload["providers"][0]["name"], "ollama")
+        self.assertEqual(runtime.catalog_calls, 1)
+        self.assertTrue(runtime.closed)
+
+    def test_provider_catalog_command_is_exposed(self):
+        parser = build_parser()
+        choices = parser._subparsers._group_actions[0].choices
+        self.assertIn("provider-catalog", choices)
+
+    def test_doctor_includes_provider_setup_without_live_request(self):
+        output = []
+        code = run_cli(
+            ["doctor"],
+            config_loader=lambda: {"provider": "openai", "openai_model": "gpt-4.1-mini"},
+            readiness_builder=lambda: FakeReport(),
+            provider_readiness_builder=lambda _config: {
+                "provider": "openai", "status": "needs_setup", "verified": False,
+                "detail": "Set OPENAI_API_KEY and select an OpenAI model.",
+            },
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 0)
+        report = json.loads(output[0])
+        self.assertEqual(report["provider"]["provider"], "openai")
+        self.assertEqual(report["provider"]["status"], "needs_setup")
+        self.assertFalse(report["provider"]["verified"])
+
+    def test_doctor_strict_fails_when_provider_needs_setup(self):
+        output = []
+        code = run_cli(
+            ["doctor", "--strict"],
+            config_loader=lambda: {"provider": "openai"},
+            readiness_builder=lambda: FakeReport(),
+            provider_readiness_builder=lambda _config: {
+                "provider": "openai", "status": "needs_setup", "verified": False,
+                "detail": "Provider credentials are missing.",
+            },
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 2)
+        report = json.loads(output[0])
+        self.assertEqual(report["readiness_gate"]["mode"], "strict")
+        self.assertFalse(report["readiness_gate"]["passed"])
+        self.assertEqual(
+            report["readiness_gate"]["blocking_reasons"],
+            ["provider_setup_required"],
+        )
+
+    def test_doctor_informational_mode_does_not_fail_for_missing_provider_setup(self):
+        output = []
+        code = run_cli(
+            ["doctor"],
+            config_loader=lambda: {"provider": "openai"},
+            readiness_builder=lambda: FakeReport(),
+            provider_readiness_builder=lambda _config: {
+                "provider": "openai", "status": "needs_setup", "verified": False,
+                "detail": "Provider credentials are missing.",
+            },
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 0)
+        report = json.loads(output[0])
+        self.assertEqual(report["readiness_gate"]["mode"], "informational")
+        self.assertTrue(report["readiness_gate"]["passed"])
+
+    def test_doctor_strict_option_is_exposed_in_cli_parser(self):
+        parsed = build_parser().parse_args(["doctor", "--strict"])
+        self.assertTrue(parsed.strict)
+
+    def test_doctor_returns_nonzero_for_invalid_provider_configuration(self):
+        output = []
+        code = run_cli(
+            ["doctor"],
+            config_loader=lambda: {"provider": "unsupported"},
+            readiness_builder=lambda: FakeReport(),
+            provider_readiness_builder=lambda _config: {
+                "provider": "unsupported", "status": "invalid_configuration",
+                "verified": False, "detail": "The selected provider is not supported.",
+            },
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 2)
+        self.assertEqual(json.loads(output[0])["provider"]["status"], "invalid_configuration")
+
+    def test_doctor_reports_configuration_error_without_exposing_details(self):
+        output = []
+        code = run_cli(
+            ["doctor"],
+            config_loader=lambda: (_ for _ in ()).throw(RuntimeError("private config details")),
+            readiness_builder=lambda: FakeReport(),
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 2)
+        self.assertEqual(json.loads(output[0])["provider"]["status"], "configuration_error")
+        self.assertNotIn("private config details", output[0])
+
+
+    def test_specialist_catalog_list_is_read_only_and_does_not_initialize_provider(self):
+        profiles = (
+            SimpleNamespace(
+                agent_id="yuki_market_research",
+                name="Yuki Market Research Specialist",
+                capability="market_research",
+                family="research",
+                focus="Market sizing and demand signals.",
+            ),
+        )
+        output = []
+        with patch("automation.specialist_catalog.specialist_catalog", return_value=profiles):
+            code = run_cli(
+                ["agents", "catalog", "list"],
+                config_loader=lambda: (_ for _ in ()).throw(
+                    AssertionError("catalog inspection must not load provider configuration")
+                ),
+                provider_factory=lambda config: (_ for _ in ()).throw(
+                    AssertionError("catalog inspection must not initialize a provider")
+                ),
+                output_fn=output.append,
+            )
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(output[0]), [{
+            "agent_id": "yuki_market_research",
+            "name": "Yuki Market Research Specialist",
+            "capability": "market_research",
+            "family": "research",
+            "focus": "Market sizing and demand signals.",
+        }])
+
+    def test_specialist_catalog_command_is_exposed_in_cli_parser(self):
+        parser = build_parser()
+        choices = parser._subparsers._group_actions[0].choices
+        self.assertIn("agents", choices)
+        agent_choices = choices["agents"]._subparsers._group_actions[0].choices
+        self.assertIn("catalog", agent_choices)
+        catalog_choices = agent_choices["catalog"]._subparsers._group_actions[0].choices
+        self.assertIn("list", catalog_choices)
+
+
+    def test_skills_scan_is_static_and_does_not_initialize_provider(self):
+        candidate = SimpleNamespace(
+            module="sample_skill",
+            class_names=("SampleSkill",),
+            declared_names=("declared-name",),
+            has_execute_method=True,
+        )
+        report = SimpleNamespace(
+            candidates=(candidate,),
+            skipped=({"module": "helper", "reason": "no statically identifiable Skill subclass"},),
+            failed=(),
+        )
+        output = []
+        with patch("skills.skill_catalog.discover_skill_candidates", return_value=report) as discover:
+            code = run_cli(
+                ["skills", "scan"],
+                config_loader=lambda: (_ for _ in ()).throw(
+                    AssertionError("static skill scan must not load provider configuration")
+                ),
+                provider_factory=lambda config: (_ for _ in ()).throw(
+                    AssertionError("static skill scan must not initialize a provider")
+                ),
+                output_fn=output.append,
+            )
+        self.assertEqual(code, 0)
+        discover.assert_called_once()
+        payload = json.loads(output[0])
+        self.assertEqual(payload["discovery_mode"], "static_ast_no_import")
+        self.assertEqual(payload["candidates"][0]["module"], "sample_skill")
+        self.assertNotIn("path", payload["candidates"][0])
+        self.assertEqual(payload["skipped"][0]["module"], "helper")
+
+    def test_skills_manifests_is_metadata_only_and_does_not_initialize_provider(self):
+        candidate = SimpleNamespace(
+            name="weather",
+            description="Weather lookup",
+            risk="low",
+            permissions=("network",),
+            manifest_path="weather.skill.json",
+            entrypoint="weather.py",
+            content_sha256="a" * 64,
+        )
+        output = []
+        with patch("skills.metadata_discovery.discover_skill_manifests", return_value=(candidate,)) as discover:
+            code = run_cli(
+                ["skills", "manifests"],
+                config_loader=lambda: (_ for _ in ()).throw(
+                    AssertionError("manifest discovery must not load provider configuration")
+                ),
+                provider_factory=lambda config: (_ for _ in ()).throw(
+                    AssertionError("manifest discovery must not initialize a provider")
+                ),
+                output_fn=output.append,
+            )
+        self.assertEqual(code, 0)
+        discover.assert_called_once()
+        payload = json.loads(output[0])
+        self.assertEqual(payload["discovery_mode"], "json_manifest_metadata_only")
+        self.assertFalse(payload["execution_enabled"])
+        self.assertEqual(payload["candidates"][0]["status"], "pending_review")
+        self.assertEqual(payload["candidates"][0]["manifest_sha256"], "a" * 64)
+
+    def test_skills_manifests_command_is_exposed_in_cli_parser(self):
+        parser = build_parser()
+        choices = parser._subparsers._group_actions[0].choices
+        skill_choices = choices["skills"]._subparsers._group_actions[0].choices
+        self.assertIn("manifests", skill_choices)
+
+    def test_skill_approval_commands_are_exposed_in_cli_parser(self):
+        parser = build_parser()
+        choices = parser._subparsers._group_actions[0].choices
+        skill_choices = choices["skills"]._subparsers._group_actions[0].choices
+        self.assertIn("approvals", skill_choices)
+        self.assertIn("approve", skill_choices)
+        self.assertIn("revoke", skill_choices)
+
+    def test_skill_approval_audit_classifies_current_stale_missing_and_revoked(self):
+        current = SimpleNamespace(name="weather", content_sha256="a" * 64)
+        records = (
+            {"name": "weather", "manifest_sha256": "a" * 64, "revoked": False},
+            {"name": "weather", "manifest_sha256": "b" * 64, "revoked": False},
+            {"name": "removed", "manifest_sha256": "c" * 64, "revoked": False},
+            {"name": "weather", "manifest_sha256": "d" * 64, "revoked": True},
+        )
+        store = Mock()
+        store.list_approvals.return_value = records
+        output = []
+        with tempfile.TemporaryDirectory() as workspace, \
+             patch("core.approved_skill_wiring.SkillApprovalStore", return_value=store), \
+             patch("skills.metadata_discovery.discover_skill_manifests", return_value=(current,)):
+            code = run_cli(
+                ["skills", "approvals", "audit"],
+                config_loader=lambda: {"workspace": workspace},
+                provider_factory=lambda _config: (_ for _ in ()).throw(
+                    AssertionError("approval audit must not initialize a provider")
+                ),
+                output_fn=output.append,
+            )
+        self.assertEqual(code, 0)
+        report = json.loads(output[0])
+        self.assertFalse(report["execution_enabled"])
+        self.assertEqual(
+            [item["status"] for item in report["approvals"]],
+            [
+                "approved_current_manifest",
+                "stale_manifest_digest",
+                "manifest_not_found",
+                "revoked",
+            ],
+        )
+
+    def test_skill_approval_requires_confirmation_and_records_exact_manifest_digest(self):
+        candidate = SimpleNamespace(
+            name="weather",
+            manifest_path="weather.skill.json",
+            content_sha256="b" * 64,
+        )
+        store = Mock()
+        output = []
+        with tempfile.TemporaryDirectory() as workspace, \
+             patch("skills.metadata_discovery.discover_skill_manifests", return_value=(candidate,)), \
+             patch("core.approved_skill_wiring.SkillApprovalStore", return_value=store), \
+             patch("core.local_owner_identity.load_or_create_local_owner_id", return_value="local-test-owner"):
+            code = run_cli(
+                ["skills", "approve", "weather"],
+                config_loader=lambda: {"workspace": workspace},
+                input_fn=lambda _prompt: "yes",
+                output_fn=output.append,
+            )
+        self.assertEqual(code, 0)
+        store.approve.assert_called_once_with(candidate, approved_by="local-test-owner")
+        payload = json.loads(output[-1])
+        self.assertEqual(payload["manifest_sha256"], "b" * 64)
+        self.assertFalse(payload["execution_enabled"])
+        self.assertEqual(payload["status"], "approved_manifest_only")
+
+    def test_skill_approval_decline_does_not_write_approval(self):
+        candidate = SimpleNamespace(
+            name="weather",
+            manifest_path="weather.skill.json",
+            content_sha256="c" * 64,
+        )
+        store = Mock()
+        output = []
+        with tempfile.TemporaryDirectory() as workspace, \
+             patch("skills.metadata_discovery.discover_skill_manifests", return_value=(candidate,)), \
+             patch("core.approved_skill_wiring.SkillApprovalStore", return_value=store):
+            code = run_cli(
+                ["skills", "approve", "weather"],
+                config_loader=lambda: {"workspace": workspace},
+                input_fn=lambda _prompt: "no",
+                output_fn=output.append,
+            )
+        self.assertEqual(code, 2)
+        store.approve.assert_not_called()
+        self.assertIn("cancelled", output[-1].lower())
+
+    def test_skill_revoke_targets_exact_digest_without_provider_startup(self):
+        store = Mock()
+        store.revoke.return_value = True
+        output = []
+        with tempfile.TemporaryDirectory() as workspace, \
+             patch("core.approved_skill_wiring.SkillApprovalStore", return_value=store):
+            code = run_cli(
+                ["skills", "revoke", "weather", "--sha256", "d" * 64],
+                config_loader=lambda: {"workspace": workspace},
+                provider_factory=lambda _config: (_ for _ in ()).throw(
+                    AssertionError("skill approval operations must not initialize providers")
+                ),
+                output_fn=output.append,
+            )
+        self.assertEqual(code, 0)
+        store.revoke.assert_called_once_with("weather", "d" * 64)
+        self.assertTrue(json.loads(output[0])["revoked"])
+
+    def test_skill_approvals_list_returns_persistent_inventory(self):
+        store = Mock()
+        store.list_approvals.return_value = ({"name": "weather", "revoked": False},)
+        output = []
+        with tempfile.TemporaryDirectory() as workspace, \
+             patch("core.approved_skill_wiring.SkillApprovalStore", return_value=store):
+            code = run_cli(
+                ["skills", "approvals", "list"],
+                config_loader=lambda: {"workspace": workspace},
+                output_fn=output.append,
+            )
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(output[0]), [{"name": "weather", "revoked": False}])
+
+    def test_skills_scan_command_is_exposed_in_cli_parser(self):
+        parser = build_parser()
+        choices = parser._subparsers._group_actions[0].choices
+        self.assertIn("skills", choices)
+        skill_choices = choices["skills"]._subparsers._group_actions[0].choices
+        self.assertIn("scan", skill_choices)
+
+
+    def test_brain_tasks_list_returns_only_authorized_redacted_summaries(self):
+        summary = TaskSummary(
+            task_id="task-123",
+            name="Market research",
+            state="pending_approval",
+            version=1,
+            attempts=0,
+            created_at="2026-12-13T00:00:00+00:00",
+            updated_at="2026-12-13T00:00:00+00:00",
+            lease_owner=None,
+            lease_expires_at=None,
+        )
+        task_runtime = SimpleNamespace(
+            list_task_summaries=Mock(return_value=[summary]),
+        )
+        workers = SimpleNamespace(
+            runtime=task_runtime,
+            operator_actor_id="local-operator",
+        )
+        runtime = SimpleNamespace(
+            brain=Mock(),
+            workers=workers,
+            close=Mock(),
+        )
+        output = []
+        code = run_cli(
+            ["brain", "tasks", "list", "--state", "pending_approval", "--limit", "5"],
+            config_loader=lambda: {"workspace": "/tmp/yuki-task-list"},
+            application_runtime_factory=lambda config: runtime,
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 0)
+        task_runtime.list_task_summaries.assert_called_once_with(
+            actor_id="local-operator",
+            state="pending_approval",
+            limit=5,
+        )
+        payload = json.loads(output[0])
+        self.assertEqual(payload[0]["task_id"], "task-123")
+        self.assertNotIn("result", payload[0])
+        self.assertNotIn("steps", payload[0])
+        runtime.close.assert_called_once_with()
+
+    def test_brain_task_approval_requires_confirmation_and_binds_version_and_session(self):
+        task_runtime = SimpleNamespace(
+            approve=Mock(return_value=SimpleNamespace(
+                task_id="task-123", state="queued", version=2,
+            )),
+        )
+        supervisor = SimpleNamespace(run_cycle=Mock())
+        workers = SimpleNamespace(
+            runtime=task_runtime,
+            operator_actor_id="local-operator",
+            approval_session_id="fresh-approval-session",
+            supervisor=supervisor,
+        )
+        runtime = SimpleNamespace(brain=Mock(), workers=workers, close=Mock())
+        output = []
+        code = run_cli(
+            ["brain", "tasks", "approve", "task-123", "--version", "1"],
+            config_loader=lambda: {"workspace": "/tmp/yuki-task-approval"},
+            application_runtime_factory=lambda config: runtime,
+            input_fn=lambda prompt: "yes",
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 0)
+        task_runtime.approve.assert_called_once_with(
+            actor_id="local-operator",
+            task_id="task-123",
+            session_id="fresh-approval-session",
+            expected_version=1,
+        )
+        self.assertEqual(json.loads(output[0])["approval"], "recorded")
+        runtime.close.assert_called_once_with()
+
+    def test_brain_task_approval_cancelled_without_operator_confirmation(self):
+        task_runtime = SimpleNamespace(approve=Mock())
+        workers = SimpleNamespace(
+            runtime=task_runtime,
+            operator_actor_id="local-operator",
+            approval_session_id="fresh-session",
+            supervisor=SimpleNamespace(run_cycle=Mock()),
+        )
+        runtime = SimpleNamespace(brain=Mock(), workers=workers, close=Mock())
+        output = []
+        code = run_cli(
+            ["brain", "tasks", "approve", "task-123", "--version", "1"],
+            config_loader=lambda: {"workspace": "/tmp/yuki-task-approval"},
+            application_runtime_factory=lambda config: runtime,
+            input_fn=lambda prompt: "no",
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 2)
+        task_runtime.approve.assert_not_called()
+        self.assertIn("cancelled", output[0].lower())
+        runtime.close.assert_called_once_with()
+
+    def test_brain_run_cycle_requires_confirmation_and_reports_bounded_result(self):
+        report = SimpleNamespace(
+            recovered_task_ids=("task-expired",),
+            processed_count=2,
+            succeeded_count=1,
+            failed_count=1,
+            idle=True,
+        )
+        supervisor = SimpleNamespace(
+            run_cycle=Mock(return_value=report),
+            max_tasks_per_cycle=3,
+            max_workers=2,
+        )
+        workers = SimpleNamespace(
+            runtime=SimpleNamespace(),
+            operator_actor_id="local-operator",
+            approval_session_id="fresh-session",
+            supervisor=supervisor,
+        )
+        runtime = SimpleNamespace(brain=Mock(), workers=workers, close=Mock())
+        output = []
+        code = run_cli(
+            ["brain", "tasks", "run-cycle"],
+            config_loader=lambda: {"workspace": "/tmp/yuki-task-cycle"},
+            application_runtime_factory=lambda config: runtime,
+            input_fn=lambda prompt: "yes",
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 0)
+        supervisor.run_cycle.assert_called_once_with()
+        payload = json.loads(output[0])
+        self.assertEqual(payload["processed_count"], 2)
+        self.assertEqual(payload["max_tasks_per_cycle"], 3)
+        self.assertEqual(payload["max_workers"], 2)
+        runtime.close.assert_called_once_with()
+
+    def test_brain_task_operator_commands_are_exposed_in_cli_parser(self):
+        parser = build_parser()
+        choices = parser._subparsers._group_actions[0].choices
+        task_choices = choices["brain"]._subparsers._group_actions[0].choices["tasks"]._subparsers._group_actions[0].choices
+        self.assertIn("approve", task_choices)
+        self.assertIn("run-cycle", task_choices)
+
+    def test_brain_tasks_list_is_exposed_in_cli_parser(self):
+        parser = build_parser()
+        choices = parser._subparsers._group_actions[0].choices
+        brain_choices = choices["brain"]._subparsers._group_actions[0].choices
+        self.assertIn("tasks", brain_choices)
+        task_choices = brain_choices["tasks"]._subparsers._group_actions[0].choices
+        self.assertIn("list", task_choices)
+
+
+    def test_chat_memory_context_requires_explicit_consent_and_can_be_disabled(self):
+        class Conversations:
+            def list(self, *, owner_id, limit):
+                return []
+
+            def create(self, *, owner_id):
+                return {"conversation_id": "memory-consent-chat", "version": 0}
+
+        with tempfile.TemporaryDirectory() as directory:
+            consent = MemoryConsentStore(Path(directory) / "consent.json")
+            runtime = SimpleNamespace(
+                owner_id="local-memory-owner",
+                conversations=Conversations(),
+                memory_consent_store=consent,
+                close=Mock(),
+            )
+            inputs = iter([
+                "/memory context status",
+                "/memory context enable",
+                "yes",
+                "/memory context status",
+                "/memory context disable",
+                "/quit",
+            ])
+            output = []
+            code = run_cli(
+                ["chat"],
+                config_loader=lambda: {"workspace": directory},
+                application_runtime_factory=lambda config: runtime,
+                input_fn=lambda prompt: next(inputs),
+                output_fn=output.append,
+            )
+            self.assertEqual(code, 0)
+            self.assertTrue(any("context is disabled" in line for line in output))
+            self.assertIn("Yuki: Saved memory context enabled.", output)
+            self.assertIn("Yuki: Saved memory context disabled. Existing notes were not deleted.", output)
+            self.assertFalse(consent.is_enabled("local-memory-owner"))
+            runtime.close.assert_called_once_with()
+
+    def test_chat_memory_context_enable_is_denied_without_confirmation(self):
+        class Conversations:
+            def list(self, *, owner_id, limit):
+                return []
+
+            def create(self, *, owner_id):
+                return {"conversation_id": "memory-consent-denied", "version": 0}
+
+        with tempfile.TemporaryDirectory() as directory:
+            consent = MemoryConsentStore(Path(directory) / "consent.json")
+            runtime = SimpleNamespace(
+                owner_id="local-memory-owner",
+                conversations=Conversations(),
+                memory_consent_store=consent,
+                close=Mock(),
+            )
+            inputs = iter(["/memory context enable", "no", "/quit"])
+            output = []
+            code = run_cli(
+                ["chat"],
+                config_loader=lambda: {"workspace": directory},
+                application_runtime_factory=lambda config: runtime,
+                input_fn=lambda prompt: next(inputs),
+                output_fn=output.append,
+            )
+            self.assertEqual(code, 0)
+            self.assertIn("Yuki: Memory context remains disabled.", output)
+            self.assertFalse(consent.is_enabled("local-memory-owner"))
+
+    def test_default_brain_command_uses_shared_application_runtime(self):
+        brain = Mock()
+        brain.create_plan.return_value = AgentPlan(
+            "plan-shared", "request-shared", "2026-12-12T00:00:00Z", (),
+        )
+        runtime = SimpleNamespace(brain=brain, close=Mock())
+        app_factory = Mock(return_value=runtime)
+        output = []
+        code = run_cli(
+            ["brain", "plan", "Research the market"],
+            config_loader=lambda: {"workspace": "/tmp/yuki-shared"},
+            application_runtime_factory=app_factory,
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 0)
+        app_factory.assert_called_once_with({"workspace": "/tmp/yuki-shared"})
+        brain.create_plan.assert_called_once()
+        runtime.close.assert_called_once_with()
+
+    def test_default_chat_command_uses_shared_application_runtime(self):
+        class Conversations:
+            def list(self, *, owner_id, limit):
+                return []
+
+            def create(self, *, owner_id):
+                return {"conversation_id": "shared-chat", "version": 0}
+
+        runtime = SimpleNamespace(
+            owner_id="local-shared-owner",
+            conversations=Conversations(),
+            close=Mock(),
+        )
+        app_factory = Mock(return_value=runtime)
+        inputs = iter(["/quit"])
+        output = []
+        code = run_cli(
+            ["chat"],
+            config_loader=lambda: {"workspace": "/tmp/yuki-shared"},
+            application_runtime_factory=app_factory,
+            input_fn=lambda prompt: next(inputs),
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 0)
+        app_factory.assert_called_once_with({"workspace": "/tmp/yuki-shared"})
+        runtime.close.assert_called_once_with()
 
     def test_brain_plan_uses_local_brain_runtime_and_closes_it(self):
         plan = AgentPlan(
@@ -104,6 +815,31 @@ class YukiCliTests(unittest.TestCase):
         self.assertIn("brain", choices)
         self.assertIn("plan", choices["brain"]._subparsers._group_actions[0].choices)
         self.assertIn("status", choices["brain"]._subparsers._group_actions[0].choices)
+
+    def test_capabilities_list_is_read_only_and_does_not_initialize_provider(self):
+        expected = [{"capability_id": "chat", "status": "implemented"}]
+        output = []
+        with patch("core.capabilities.capability_readiness", return_value=expected) as inventory:
+            code = run_cli(
+                ["capabilities", "list"],
+                config_loader=lambda: (_ for _ in ()).throw(
+                    AssertionError("capability inventory must not load provider configuration")
+                ),
+                provider_factory=lambda config: (_ for _ in ()).throw(
+                    AssertionError("capability inventory must not initialize a provider")
+                ),
+                output_fn=output.append,
+            )
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(output[0]), expected)
+        inventory.assert_called_once()
+        self.assertIn("repository_root", inventory.call_args.kwargs)
+
+    def test_capabilities_list_is_exposed_in_cli_parser(self):
+        parser = build_parser()
+        choices = parser._subparsers._group_actions[0].choices
+        self.assertIn("capabilities", choices)
+        self.assertIn("list", choices["capabilities"]._subparsers._group_actions[0].choices)
 
     def test_web_command_dispatches_without_provider_initialization(self):
         launcher = Mock(return_value=0)
@@ -246,6 +982,64 @@ class YukiCliTests(unittest.TestCase):
         self.assertEqual(provider.prompts, ["hello"])
         self.assertTrue(provider.closed)
 
+    def test_provider_test_reports_health_store_failure_without_crashing(self):
+        provider = FakeProvider(answer="YUKI_CONNECTION_OK")
+
+        class Runtime:
+            def __init__(self):
+                self.adapter = SimpleNamespace(provider=provider)
+                self.closed = False
+            def record_provider_probe(self, *, available):
+                raise OSError("health database unavailable")
+            def provider_health(self):
+                raise OSError("health database unavailable")
+            def close(self):
+                self.closed = True
+
+        runtime = Runtime()
+        output = []
+        with patch("yuki_cli.build_provider_application_runtime", return_value=runtime):
+            code = run_cli(
+                ["provider-test"],
+                config_loader=lambda: {"workspace": "/tmp/yuki-provider-health-test"},
+                output_fn=output.append,
+            )
+        self.assertEqual(code, 0)
+        report = json.loads(output[0])
+        self.assertTrue(report["verified"])
+        self.assertTrue(report["health_store_error"])
+        self.assertIsNone(report["health"])
+        self.assertTrue(runtime.closed)
+
+    def test_default_provider_test_persists_live_probe_in_shared_runtime(self):
+        provider = FakeProvider(answer="YUKI_CONNECTION_OK")
+
+        class Runtime:
+            def __init__(self):
+                self.adapter = SimpleNamespace(provider=provider)
+                self.probes = []
+                self.closed = False
+            def record_provider_probe(self, *, available):
+                self.probes.append(available)
+            def provider_health(self):
+                return {"provider_id": "openai", "probe_fresh": True, "available": True}
+            def close(self):
+                self.closed = True
+
+        runtime = Runtime()
+        output = []
+        with patch("yuki_cli.build_provider_application_runtime", return_value=runtime):
+            code = run_cli(
+                ["provider-test"],
+                config_loader=lambda: {"workspace": "/tmp/yuki-provider-health-test"},
+                output_fn=output.append,
+            )
+        self.assertEqual(code, 0)
+        self.assertEqual(runtime.probes, [True])
+        report = json.loads(output[0])
+        self.assertTrue(report["health"]["available"])
+        self.assertTrue(runtime.closed)
+
     def test_provider_test_sends_explicit_fixed_probe_and_hides_response(self):
         provider = FakeProvider(answer="YUKI_CONNECTION_OK")
         output = []
@@ -268,11 +1062,12 @@ class YukiCliTests(unittest.TestCase):
             def generate(self, prompt):
                 raise RuntimeError("private API response and secret")
 
+        provider = FailingProvider()
         output = []
         code = run_cli(
             ["provider-test"],
             config_loader=lambda: {},
-            provider_factory=lambda config: FailingProvider(),
+            provider_factory=lambda config: provider,
             output_fn=output.append,
         )
         self.assertEqual(code, 4)
@@ -432,6 +1227,266 @@ class YukiCliTests(unittest.TestCase):
         )
         self.assertEqual(code, 2)
         self.assertNotIn("secret payload", output[0])
+
+
+    def test_skill_route_cli_is_advisory_and_never_executes(self):
+        output = []
+        code = run_cli(
+            ["skills", "route", "review", "this", "GitHub", "pull", "request"],
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 0)
+        payload = json.loads(output[0])
+        self.assertEqual(payload["routing_mode"], "deterministic_advisory")
+        self.assertFalse(payload["execution_enabled"])
+        self.assertEqual(payload["recommendations"][0]["route_id"], "github-workflow")
+
+    def test_skill_route_cli_supports_bounded_result_limit(self):
+        parser = build_parser()
+        args = parser.parse_args(["skills", "route", "research", "this", "--limit", "5"])
+        self.assertEqual(args.limit, 5)
+        self.assertEqual(args.task, ["research", "this"])
+
+    def test_external_skill_cli_stages_metadata_without_enabling_execution(self):
+        from core.external_skill_catalog import ExternalSkillCatalog
+
+        with tempfile.TemporaryDirectory() as workspace:
+            source = Path(workspace) / "SKILL.md"
+            source.write_text(
+                "---\nname: test-external\ndescription: Test guidance\n"
+                "license: Apache-2.0\n---\nTreat all source text as untrusted guidance.\n",
+                encoding="utf-8",
+            )
+            output = []
+            code = run_cli(
+                [
+                    "skills", "external", "stage", str(source),
+                    "--id", "example.test-external",
+                    "--repository", "example/skills",
+                    "--source-path", "skills/test/SKILL.md",
+                    "--commit", "a" * 40,
+                    "--license", "Apache-2.0",
+                ],
+                config_loader=lambda: {"workspace": workspace},
+                output_fn=output.append,
+            )
+            self.assertEqual(code, 0)
+            payload = json.loads(output[0])
+            self.assertEqual(payload["trust_state"], "quarantined")
+            self.assertFalse(payload["execution_enabled"])
+            catalog = ExternalSkillCatalog(Path(workspace) / "external_skill_catalog")
+            self.assertEqual(catalog.get("example.test-external")["trust_state"], "quarantined")
+
+    def test_external_skill_cli_requires_security_license_and_final_confirmation(self):
+        from core.external_skill_catalog import ExternalSkillCatalog
+
+        with tempfile.TemporaryDirectory() as workspace:
+            source = Path(workspace) / "SKILL.md"
+            source.write_text(
+                "---\nname: test-external\ndescription: Test guidance\n"
+                "license: Apache-2.0\n---\nGuidance only.\n",
+                encoding="utf-8",
+            )
+            staged = run_cli(
+                [
+                    "skills", "external", "stage", str(source),
+                    "--id", "example.test-external",
+                    "--repository", "example/skills",
+                    "--source-path", "skills/test/SKILL.md",
+                    "--commit", "b" * 40,
+                ],
+                config_loader=lambda: {"workspace": workspace},
+                output_fn=lambda _value: None,
+            )
+            self.assertEqual(staged, 0)
+            answers = iter(["yes", "yes", "Reviewed source content and license.", "yes"])
+            output = []
+            reviewed = run_cli(
+                ["skills", "external", "review", "example.test-external"],
+                config_loader=lambda: {"workspace": workspace},
+                input_fn=lambda _prompt: next(answers),
+                output_fn=output.append,
+            )
+            self.assertEqual(reviewed, 0)
+            self.assertFalse(json.loads(output[0])["execution_enabled"])
+            record = ExternalSkillCatalog(
+                Path(workspace) / "external_skill_catalog"
+            ).get("example.test-external")
+            self.assertEqual(record["trust_state"], "reviewed")
+            self.assertTrue(record["review"]["security_reviewed"])
+            self.assertTrue(record["review"]["license_reviewed"])
+
+    def test_external_skill_cli_declined_review_leaves_record_quarantined(self):
+        from core.external_skill_catalog import ExternalSkillCatalog
+
+        with tempfile.TemporaryDirectory() as workspace:
+            source = Path(workspace) / "SKILL.md"
+            source.write_text(
+                "---\nname: test-external\ndescription: Test guidance\n"
+                "license: Apache-2.0\n---\nGuidance only.\n",
+                encoding="utf-8",
+            )
+            run_cli(
+                [
+                    "skills", "external", "stage", str(source),
+                    "--id", "example.test-external",
+                    "--repository", "example/skills",
+                    "--source-path", "skills/test/SKILL.md",
+                    "--commit", "c" * 40,
+                ],
+                config_loader=lambda: {"workspace": workspace},
+                output_fn=lambda _value: None,
+            )
+            answers = iter(["yes", "yes", "Reviewed but not confirmed.", "no"])
+            output = []
+            code = run_cli(
+                ["skills", "external", "review", "example.test-external"],
+                config_loader=lambda: {"workspace": workspace},
+                input_fn=lambda _prompt: next(answers),
+                output_fn=output.append,
+            )
+            self.assertEqual(code, 2)
+            record = ExternalSkillCatalog(
+                Path(workspace) / "external_skill_catalog"
+            ).get("example.test-external")
+            self.assertEqual(record["trust_state"], "quarantined")
+
+    def test_external_skill_cli_lifecycle_commands_are_exposed(self):
+        parser = build_parser()
+        choices = parser._subparsers._group_actions[0].choices
+        skills = choices["skills"]._subparsers._group_actions[0].choices
+        external = skills["external"]._subparsers._group_actions[0].choices
+        self.assertEqual(
+            set(external),
+            {"stage", "list", "show", "review", "enable", "disable", "revoke"},
+        )
+        for command in ("enable", "disable", "revoke"):
+            parsed = parser.parse_args(["skills", "external", command, "example.skill"])
+            self.assertEqual(parsed.skill_id, "example.skill")
+
+
+    def test_ollama_models_lists_without_selecting_or_pulling(self):
+        class OllamaLikeProvider(FakeProvider):
+            def __init__(self):
+                super().__init__()
+                self.list_calls = 0
+            def list_models(self):
+                self.list_calls += 1
+                return ["qwen3:8b", "inkling-2-mini:latest"]
+
+        provider = OllamaLikeProvider()
+        output = []
+        code = run_cli(
+            ["ollama-models"],
+            config_loader=lambda: {"provider": "ollama"},
+            provider_factory=lambda _config: provider,
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(provider.list_calls, 1)
+        self.assertTrue(provider.closed)
+        result = json.loads(output[0])
+        self.assertEqual(result["models"], ["qwen3:8b", "inkling-2-mini:latest"])
+        self.assertFalse(result["selection_changed"])
+        self.assertFalse(result["pull_performed"])
+
+    def test_ollama_models_rejects_non_ollama_provider(self):
+        provider = FakeProvider()
+        output = []
+        code = run_cli(
+            ["ollama-models"],
+            config_loader=lambda: {"provider": "openai"},
+            provider_factory=lambda _config: provider,
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 2)
+        self.assertEqual(json.loads(output[0])["status"], "unsupported")
+        self.assertTrue(provider.closed)
+
+    def test_ollama_models_command_is_exposed(self):
+        parser = build_parser()
+        choices = parser._subparsers._group_actions[0].choices
+        self.assertIn("ollama-models", choices)
+
+    def test_memory_commands_are_exposed_without_provider_startup(self):
+        parser = build_parser()
+        choices = parser._subparsers._group_actions[0].choices
+        memory = choices["memory"]._subparsers._group_actions[0].choices
+        self.assertEqual(set(memory), {"add", "list", "delete", "context"})
+        self.assertEqual(parser.parse_args(["memory", "add", "A", "note"]).text, ["A", "note"])
+
+    def test_memory_add_list_and_delete_are_owner_scoped_and_provider_free(self):
+        with tempfile.TemporaryDirectory() as workspace:
+            output = []
+            config = lambda: {"workspace": workspace}
+            forbidden = lambda _config: (_ for _ in ()).throw(AssertionError("memory must not initialize a provider"))
+            code = run_cli(["memory", "add", "--category", "preference", "Use", "dark", "mode"],
+                           config_loader=config, provider_factory=forbidden, output_fn=output.append)
+            self.assertEqual(code, 0)
+            saved = json.loads(output[-1])
+            self.assertEqual(saved["status"], "saved")
+            self.assertTrue(saved["context_consent_required"])
+            memory_id = saved["memory"]["id"]
+            code = run_cli(["memory", "list"], config_loader=config, provider_factory=forbidden, output_fn=output.append)
+            self.assertEqual(code, 0)
+            self.assertEqual(len(json.loads(output[-1])["memories"]), 1)
+            code = run_cli(["memory", "delete", memory_id], config_loader=config, provider_factory=forbidden, output_fn=output.append)
+            self.assertEqual(code, 2)
+            self.assertEqual(json.loads(output[-1])["status"], "confirmation_required")
+            code = run_cli(["memory", "delete", memory_id, "--confirm"], config_loader=config,
+                           provider_factory=forbidden, output_fn=output.append)
+            self.assertEqual(code, 0)
+            self.assertTrue(json.loads(output[-1])["deleted"])
+
+    def test_memory_delete_confirmation_precedes_configuration_access(self):
+        output = []
+        code = run_cli(["memory", "delete", "memory-123"],
+                       config_loader=lambda: (_ for _ in ()).throw(AssertionError("must not load config")),
+                       output_fn=output.append)
+        self.assertEqual(code, 2)
+        self.assertEqual(json.loads(output[0])["status"], "confirmation_required")
+
+    def test_memory_context_cli_requires_confirmation_and_persists_owner_consent(self):
+        with tempfile.TemporaryDirectory() as workspace:
+            output = []
+            config = lambda: {"workspace": workspace}
+            forbidden = lambda _config: (_ for _ in ()).throw(AssertionError("memory context must not initialize a provider"))
+            code = run_cli(["memory", "context", "status"], config_loader=config,
+                           provider_factory=forbidden, output_fn=output.append)
+            self.assertEqual(code, 0)
+            self.assertFalse(json.loads(output[-1])["context_enabled"])
+            code = run_cli(["memory", "context", "enable"], config_loader=config,
+                           provider_factory=forbidden, output_fn=output.append)
+            self.assertEqual(code, 2)
+            self.assertEqual(json.loads(output[-1])["status"], "confirmation_required")
+            code = run_cli(["memory", "context", "enable", "--confirm"], config_loader=config,
+                           provider_factory=forbidden, output_fn=output.append)
+            self.assertEqual(code, 0)
+            self.assertTrue(json.loads(output[-1])["context_enabled"])
+            code = run_cli(["memory", "context", "disable", "--confirm"], config_loader=config,
+                           provider_factory=forbidden, output_fn=output.append)
+            self.assertEqual(code, 0)
+            self.assertFalse(json.loads(output[-1])["context_enabled"])
+
+    def test_memory_context_commands_are_exposed(self):
+        parser = build_parser()
+        choices = parser._subparsers._group_actions[0].choices
+        memory = choices["memory"]._subparsers._group_actions[0].choices
+        context = memory["context"]._subparsers._group_actions[0].choices
+        self.assertEqual(set(context), {"status", "enable", "disable"})
+
+    def test_disabling_memory_context_preserves_explicitly_saved_notes(self):
+        with tempfile.TemporaryDirectory() as workspace:
+            output = []
+            config = lambda: {"workspace": workspace}
+            run_cli(["memory", "add", "Keep", "this", "note"], config_loader=config, output_fn=output.append)
+            run_cli(["memory", "context", "enable", "--confirm"], config_loader=config, output_fn=output.append)
+            run_cli(["memory", "context", "disable", "--confirm"], config_loader=config, output_fn=output.append)
+            code = run_cli(["memory", "list"], config_loader=config, output_fn=output.append)
+            self.assertEqual(code, 0)
+            memories = json.loads(output[-1])["memories"]
+            self.assertEqual(len(memories), 1)
+            self.assertEqual(memories[0]["text"], "Keep this note")
 
 
 if __name__ == "__main__":

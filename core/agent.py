@@ -1,7 +1,7 @@
 """Bounded, permission-gated tool loop; never exposes arbitrary shell execution."""
 from dataclasses import dataclass
 import hashlib
-from typing import Iterable, Optional
+from typing import Any, Iterable, Optional
 
 from companion import DEFAULT_PERSONA, EmotionState
 from core.permissions import PermissionGate
@@ -25,7 +25,8 @@ class YukiCoreAgent:
 
     def __init__(self, skills: Optional[Iterable[Skill]] = None,
                  permission_gate: Optional[PermissionGate] = None,
-                 registry: Optional[SkillRegistry] = None):
+                 registry: Optional[SkillRegistry] = None,
+                 approved_skill_runtime: Any | None = None):
         if registry is not None and skills is not None:
             raise ValueError("Pass either skills or registry, not both.")
         if registry is not None:
@@ -34,6 +35,7 @@ class YukiCoreAgent:
             available = list(skills) if skills is not None else [TimeSkill(), SystemSkill(), FileSkill()]
             self.registry = SkillRegistry(available)
         self.permission_gate = permission_gate or PermissionGate()
+        self.approved_skill_runtime = approved_skill_runtime
         self.invocation_approvals = OneShotSkillApprovals()
         self.persona = DEFAULT_PERSONA
         self.emotion = EmotionState()
@@ -84,6 +86,15 @@ class YukiCoreAgent:
         skill = self.registry.get(name)
         if skill is None:
             return AgentResponse(False, "Blocked: that skill is not registered.", name, stage="blocked")
+        if self.approved_skill_runtime is None:
+            trusted_instances = getattr(self.registry, "trusted_builtin_instances", {})
+            if not isinstance(trusted_instances, dict) or trusted_instances.get(name) is not skill:
+                return AgentResponse(
+                    False,
+                    "Blocked: persistent skill authorization is unavailable for this skill.",
+                    name,
+                    stage="persistent_approval_unavailable",
+                )
         # Strict policy: request fresh approval for every skill invocation. This is
         # intentionally stricter than per-skill defaults so model output cannot
         # invoke a state-changing or external capability without human confirmation.
@@ -99,6 +110,33 @@ class YukiCoreAgent:
         if not approved:
             return AgentResponse(False, "Not executed: explicit human approval was not granted.",
                                  name, stage="permission_denied")
+        # External skills wired through persistent review must pass that
+        # boundary as well as the per-invocation human approval above. Built-in
+        # first-party skills remain on the existing guarded invocation path.
+        if self.approved_skill_runtime is not None:
+            try:
+                persistently_managed = self.approved_skill_runtime.manages(name)
+            except Exception:
+                return AgentResponse(
+                    False, "Blocked: persistent skill authorization is unavailable.",
+                    name, stage="persistent_approval_unavailable",
+                )
+            if persistently_managed:
+                try:
+                    self.approved_skill_runtime.approve_invocation(name, argument)
+                    managed_result = self.approved_skill_runtime.invoke(name, argument)
+                except Exception:
+                    return AgentResponse(
+                        False, "Blocked: persistent skill authorization failed.",
+                        name, stage="persistent_approval_denied",
+                    )
+                return AgentResponse(
+                    managed_result.ok,
+                    managed_result.message,
+                    name,
+                    managed_result.data,
+                    stage="report" if managed_result.ok else "observe",
+                )
         risk = str(getattr(skill, "risk", "high")).lower()
         needs_guard_approval = (
             bool(getattr(skill, "requires_approval", True))

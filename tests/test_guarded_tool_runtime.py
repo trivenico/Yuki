@@ -13,6 +13,37 @@ class Policy:
 
 
 class GuardedToolRuntimeTests(unittest.TestCase):
+    def test_context_bound_handler_runs_only_through_protected_dispatch(self):
+        from core.context_bound_tool import ContextBoundToolHandler
+        from core.tool_execution_context import ToolExecutionContext
+
+        events = []
+        handler = ContextBoundToolHandler(
+            authorize=lambda context, arguments: (
+                events.append(("authorize", context.actor_id, arguments["resource"])) or True
+            ),
+            execute=lambda context, arguments: (
+                events.append(("execute", context.actor_id, arguments["resource"])) or "read-only-result"
+            ),
+        )
+        runtime = GuardedToolRuntime(
+            {"knowledge.search": handler},
+            Policy(),
+            context_required_tools={"knowledge.search"},
+        )
+        self.assertIn("context", runtime.invoke("knowledge.search", '{"resource":"doc-1"}'))
+        self.assertEqual(events, [])
+        context = ToolExecutionContext("owner-1", "session-secret", "request-1")
+        self.assertEqual(
+            runtime.invoke("knowledge.search", '{"resource":"doc-1"}',
+                           execution_context=context),
+            "read-only-result",
+        )
+        self.assertEqual(events, [
+            ("authorize", "owner-1", "doc-1"),
+            ("execute", "owner-1", "doc-1"),
+        ])
+
     def setUp(self):
         self.calls = []
         self.events = []
@@ -28,6 +59,59 @@ class GuardedToolRuntimeTests(unittest.TestCase):
         self.assertEqual(self.runtime.invoke("echo", "hello"), "hello")
         self.assertEqual(self.calls, ["hello"])
         self.assertEqual(self.events[-1], ("tool:echo", "completed"))
+
+    def test_context_is_passed_only_to_context_aware_handlers(self):
+        from core.tool_execution_context import ToolExecutionContext
+
+        class ContextHandler:
+            def __init__(self):
+                self.contexts = []
+                self.legacy_calls = []
+            def __call__(self, argument):
+                self.legacy_calls.append(argument)
+                return "legacy path must never run"
+            def invoke_with_context(self, argument, context):
+                self.contexts.append((argument, context))
+                return "authorized-context"
+
+        handler = ContextHandler()
+        runtime = GuardedToolRuntime({"protected": handler}, Policy(), context_required_tools={"protected"})
+        context = ToolExecutionContext("actor", "session-secret", "request")
+        self.assertIn("context", runtime.invoke("protected", "{}").lower())
+        self.assertEqual(handler.contexts, [])
+        self.assertEqual(handler.legacy_calls, [])
+        self.assertEqual(runtime.invoke("protected", "{}", execution_context=context),
+                         "authorized-context")
+        self.assertEqual(handler.contexts, [("{}", context)])
+        self.assertEqual(handler.legacy_calls, [])
+
+    def test_context_does_not_break_explicitly_unprotected_legacy_handlers(self):
+        from core.tool_execution_context import ToolExecutionContext
+
+        calls = []
+        runtime = GuardedToolRuntime(
+            {"plain": lambda value: calls.append(value) or "ran"}, Policy()
+        )
+        context = ToolExecutionContext("actor", "session-secret", "request")
+        self.assertEqual(runtime.invoke("plain", "{}", execution_context=context), "ran")
+        self.assertEqual(calls, ["{}"])
+
+    def test_explicit_classification_must_cover_every_registered_tool(self):
+        with self.assertRaisesRegex(ValueError, "every registered tool"):
+            GuardedToolRuntime(
+                {"protected": lambda _: "p", "legacy": lambda _: "l"},
+                Policy(),
+                context_required_tools=set(),
+                legacy_tools={"legacy"},
+            )
+
+    def test_context_required_handler_must_implement_context_dispatch(self):
+        with self.assertRaisesRegex(TypeError, "invoke_with_context"):
+            GuardedToolRuntime(
+                {"protected": lambda _: "unsafe"},
+                Policy(),
+                context_required_tools={"protected"},
+            )
 
     def test_denied_tool_does_not_execute(self):
         runtime = GuardedToolRuntime(
@@ -48,6 +132,20 @@ class GuardedToolRuntimeTests(unittest.TestCase):
     def test_tool_exception_does_not_leak_exception(self):
         runtime = GuardedToolRuntime({"bad": lambda _: 1 / 0}, Policy())
         self.assertEqual(runtime.invoke("bad"), "The tool failed. Check the input and try again.")
+
+    def test_policy_must_return_literal_true_to_authorize(self):
+        for decision in (1, "true", ["allow"], object(), None, False):
+            with self.subTest(decision=type(decision).__name__):
+                calls = []
+                class NonBooleanPolicy:
+                    def authorize_tool(self, name):
+                        return decision
+                runtime = GuardedToolRuntime(
+                    {"echo": lambda _: calls.append("ran") or "result"},
+                    NonBooleanPolicy(),
+                )
+                self.assertIn("blocked", runtime.invoke("echo"))
+                self.assertEqual(calls, [])
 
     def test_policy_exception_denies_execution(self):
         class BrokenPolicy:

@@ -1,9 +1,26 @@
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
-from integrated_terminal import _close_owned_provider
+from integrated_terminal import _build_terminal_application, _close_owned_provider, _ask_approval
 
 
 class TerminalProviderLifecycleTests(unittest.TestCase):
+    def test_terminal_composition_enables_persistent_skill_governance(self):
+        config = {"workspace": "/tmp/yuki-test"}
+        composed = SimpleNamespace(agent=object())
+        with patch(
+            "integrated_terminal.build_yuki_application_runtime",
+            return_value=composed,
+        ) as build_runtime:
+            result = _build_terminal_application(config)
+        self.assertIs(result, composed)
+        build_runtime.assert_called_once_with(
+            config,
+            include_skills=True,
+            skill_approver=_ask_approval,
+        )
+
     def test_closes_owned_provider_once(self):
         class Provider:
             def __init__(self):

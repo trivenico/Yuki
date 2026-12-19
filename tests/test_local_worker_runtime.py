@@ -5,11 +5,14 @@ from pathlib import Path
 from automation.agent_coordinator import SubtaskSpec
 from core.planner import Planner
 
+from automation.specialist_catalog import specialist_catalog
 from automation.local_worker_runtime import (
     LOCAL_OPERATOR_ACTOR,
     WORKER_SERVICE_ACTOR,
     build_local_worker_runtime,
 )
+from core.local_owner_identity import load_or_create_local_owner_id
+from learning.consent import OwnerLearningService
 
 
 class FakeProvider:
@@ -28,10 +31,90 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
             self.assertEqual(built.operator_actor_id, LOCAL_OPERATOR_ACTOR)
             self.assertEqual(
                 set(built.supervisor.worker.handlers),
-                {"research", "coding", "testing", "reporting"},
+                {"research", "coding", "testing", "reporting"}
+                | {item.agent_id for item in specialist_catalog()},
             )
             self.assertTrue((Path(directory) / "yuki_tasks.sqlite3").exists())
 
+    def test_local_task_outcomes_are_recorded_only_after_owner_consent(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            built = build_local_worker_runtime(root, FakeProvider())
+            owner_id = load_or_create_local_owner_id(root)
+            learning = OwnerLearningService(root / "owner-learning", owner_id)
+            self.assertFalse(learning.status()["local_learning"])
+
+            task = built.runtime.enqueue(
+                actor_id=LOCAL_OPERATOR_ACTOR,
+                idempotency_key="learning-consent-off",
+                name="consent-off-task",
+                steps=[{"name": "step", "action": "emit", "argument": "safe", "requires_approval": False}],
+            )
+            claimed = built.runtime.store.claim_next(worker_id="learning-worker", owner_id=LOCAL_OPERATOR_ACTOR)
+            built.runtime.complete(
+                actor_id=WORKER_SERVICE_ACTOR, task_id=task.task_id,
+                expected_version=claimed.version, worker_id="learning-worker",
+                result={"ignored_by_learning": True},
+            )
+            self.assertEqual(learning.summary()["total"], 0)
+
+            learning.set_consent("local_learning", True)
+            task = built.runtime.enqueue(
+                actor_id=LOCAL_OPERATOR_ACTOR,
+                idempotency_key="learning-consent-on",
+                name="consent-on-task",
+                steps=[{"name": "step", "action": "emit", "argument": "safe", "requires_approval": False}],
+            )
+            claimed = built.runtime.store.claim_next(worker_id="learning-worker", owner_id=LOCAL_OPERATOR_ACTOR)
+            built.runtime.complete(
+                actor_id=WORKER_SERVICE_ACTOR, task_id=task.task_id,
+                expected_version=claimed.version, worker_id="learning-worker",
+                result={"private_result": "never copied into ledger"},
+            )
+            summary = learning.summary()
+            self.assertEqual(summary["total"], 1)
+            self.assertEqual(summary["by_task_type"]["workflow"]["success"], 1)
+            self.assertFalse(summary["contains_conversation_content"])
+
+    def test_local_task_failure_is_recorded_after_owner_consent(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            built = build_local_worker_runtime(root, FakeProvider())
+            owner_id = load_or_create_local_owner_id(root)
+            learning = OwnerLearningService(root / "owner-learning", owner_id)
+            learning.set_consent("local_learning", True)
+            task = built.runtime.enqueue(
+                actor_id=LOCAL_OPERATOR_ACTOR,
+                idempotency_key="learning-failure",
+                name="failure-task",
+                steps=[{"name": "step", "action": "emit", "argument": "safe", "requires_approval": False}],
+            )
+            claimed = built.runtime.store.claim_next(worker_id="learning-worker", owner_id=LOCAL_OPERATOR_ACTOR)
+            built.runtime.fail(
+                actor_id=WORKER_SERVICE_ACTOR, task_id=task.task_id,
+                expected_version=claimed.version, worker_id="learning-worker",
+                error_code="worker_failed",
+            )
+            self.assertEqual(learning.summary()["by_task_type"]["workflow"]["failure"], 1)
+
+    def test_local_worker_claim_and_recovery_are_owner_scoped(self):
+        with tempfile.TemporaryDirectory() as directory:
+            built = build_local_worker_runtime(Path(directory), FakeProvider())
+            self.assertEqual(built.supervisor.worker.claim_owner_id, LOCAL_OPERATOR_ACTOR)
+            self.assertEqual(built.supervisor.recovery_owner_id, LOCAL_OPERATOR_ACTOR)
+
+    def test_factory_passes_configured_lease_policy_to_worker(self):
+        with tempfile.TemporaryDirectory() as directory:
+            built = build_local_worker_runtime(
+                Path(directory), FakeProvider(), lease_seconds=90,
+                lease_renewal_interval_seconds=15,
+            )
+            self.assertEqual(built.supervisor.worker.lease_seconds, 90)
+            self.assertEqual(built.supervisor.worker.lease_renewal_interval_seconds, 15.0)
+            with self.assertRaises(ValueError):
+                build_local_worker_runtime(
+                    Path(directory) / "invalid", FakeProvider(), lease_seconds=0,
+                )
     def test_local_runtime_accepts_per_specialist_provider_preferences(self):
         class RoutedManager:
             def __init__(self):
@@ -56,7 +139,8 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
             )
             self.assertEqual(
                 set(built.supervisor.worker.handlers),
-                {"research", "coding", "testing", "reporting"},
+                {"research", "coding", "testing", "reporting"}
+                | {item.agent_id for item in specialist_catalog()},
             )
             self.assertEqual(manager.calls, [
                 (("text",), ("ollama",), True),
@@ -64,19 +148,45 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
             ])
 
     def test_local_runtime_requires_cloud_opt_in_for_selected_cloud_provider(self):
-        from yuki_providers import ProviderManager
-        manager = ProviderManager(environ={"OPENAI_API_KEY": "test-only-key"})
+        class CloudManager:
+            def __init__(self):
+                self.calls = []
+
+            def current(self):
+                return type("ProviderSelection", (), {"name": "openai"})()
+
+            def create_selected_adapter(self):
+                return FakeProvider()
+
+            def create_routed_adapter(self, *, required, preference, allow_cloud):
+                self.calls.append((required, preference, allow_cloud))
+                if "openai" in preference and not allow_cloud:
+                    raise LookupError("cloud provider requires explicit opt-in")
+                return FakeProvider()
+
+        manager = CloudManager()
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaises(LookupError):
                 build_local_worker_runtime(directory, provider_manager=manager)
+            # Exclude the intentionally rejected no-opt-in probe from the
+            # successful construction assertions below.
+            manager.calls.clear()
             built = build_local_worker_runtime(
                 directory, provider_manager=manager, allow_cloud=True,
             )
             self.assertEqual(
                 set(built.supervisor.worker.handlers),
-                {"research", "coding", "testing", "reporting"},
+                {"research", "coding", "testing", "reporting"}
+                | {item.agent_id for item in specialist_catalog()},
             )
+            self.assertTrue(all(call[2] is True for call in manager.calls[-4:]))
 
+    def test_health_aware_execution_requires_provider_manager(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(ValueError, "requires provider_manager"):
+                build_local_worker_runtime(
+                    directory, FakeProvider(), health_store=object(),
+                )
     def test_local_runtime_rejects_ambiguous_provider_configuration(self):
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaises(ValueError):

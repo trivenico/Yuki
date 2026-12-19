@@ -11,6 +11,8 @@ from pathlib import Path
 from secrets import token_urlsafe
 
 from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator
+from automation.agent_activation import AgentActivationRegistry
+from automation.agent_health import AgentHealthStore
 from automation.specialist_worker import (
     SpecialistTaskWorker,
     build_handlers_from_provider_manager,
@@ -19,12 +21,15 @@ from automation.specialist_worker import (
 from automation.task_runtime import TaskRuntime
 from automation.worker_supervisor import WorkerSupervisor
 from automation.workflow_store import WorkflowRunStore
+from automation.specialist_catalog import build_specialist_agents, build_specialist_handlers
+from core.local_owner_identity import load_or_create_local_owner_id
+from learning.consent import OwnerLearningService
 
 LOCAL_OPERATOR_ACTOR = "local-operator"
 WORKER_SERVICE_ACTOR = "yuki-worker-service"
 
 _OPERATOR_ACTIONS = frozenset({"task:create", "task:list", "task:read", "task:approve", "task:cancel"})
-_WORKER_ACTIONS = frozenset({"task:complete", "task:fail", "task:recover"})
+_WORKER_ACTIONS = frozenset({"task:complete", "task:fail", "task:recover", "task:lease:renew"})
 
 
 @dataclass(frozen=True)
@@ -34,6 +39,8 @@ class LocalWorkerRuntime:
     coordinator: SpecialistAgentCoordinator
     operator_actor_id: str
     approval_session_id: str
+    activation_registry: AgentActivationRegistry | None = None
+    agent_health_store: AgentHealthStore | None = None
 
 
 def build_local_worker_runtime(
@@ -43,6 +50,11 @@ def build_local_worker_runtime(
     provider_manager=None,
     provider_preferences=None,
     allow_cloud: bool = False,
+    health_store=None,
+    activation_registry: AgentActivationRegistry | None = None,
+    agent_health_store: AgentHealthStore | None = None,
+    lease_seconds: int = 60,
+    lease_renewal_interval_seconds: float | None = None,
     max_tasks_per_cycle: int = 3,
     max_workers: int = 2,
 ) -> LocalWorkerRuntime:
@@ -57,6 +69,12 @@ def build_local_worker_runtime(
         raise ValueError("A provider or provider_manager is required.")
     if provider_manager is None and (provider_preferences is not None or allow_cloud is not False):
         raise ValueError("provider_preferences and allow_cloud require provider_manager.")
+    if health_store is not None and provider_manager is None:
+        raise ValueError("health-aware specialist execution requires provider_manager.")
+    if activation_registry is not None and not isinstance(activation_registry, AgentActivationRegistry):
+        raise TypeError("activation_registry must be an AgentActivationRegistry.")
+    if agent_health_store is not None and not isinstance(agent_health_store, AgentHealthStore):
+        raise TypeError("agent_health_store must be an AgentHealthStore.")
     if type(allow_cloud) is not bool:
         raise ValueError("allow_cloud must be a boolean.")
     root = Path(workspace).expanduser()
@@ -73,42 +91,65 @@ def build_local_worker_runtime(
             return action in _WORKER_ACTIONS
         return False
 
+    # The local worker has one owner namespace. The worker service actor is
+    # not treated as the owner; outcome metadata is recorded under the stable
+    # local owner identity and the service re-checks consent on every write.
+    local_owner_id = load_or_create_local_owner_id(root)
+    learning_service = OwnerLearningService(root / "owner-learning", local_owner_id)
+
     database_path = str(root / "yuki_tasks.sqlite3")
     runtime = TaskRuntime(
         WorkflowRunStore(database_path),
         authorize=authorize,
+        experience_recorder=lambda _actor, task_type, outcome, strategy_id: (
+            learning_service.record(
+                task_type=task_type, outcome=outcome, strategy_id=strategy_id,
+            )
+        ),
     )
+    role_names = ("research", "coding", "testing", "reporting")
+    base_agents = [
+        SpecialistAgent(
+            agent_id=role,
+            name=f"Yuki {role.title()} Generalist",
+            capabilities=frozenset({role}),
+            action="emit",
+        )
+        for role in role_names
+    ]
+    specialist_agents = build_specialist_agents()
     coordinator = SpecialistAgentCoordinator(
         runtime,
         database_path,
-        [
-            SpecialistAgent(
-                agent_id=role,
-                name=f"Yuki {role.title()} Specialist",
-                capabilities=frozenset({role}),
-                action="emit",
-            )
-            for role in ("research", "coding", "testing", "reporting")
-        ],
+        (*base_agents, *specialist_agents),
         authorize=lambda actor_id, action, _resource: (
             actor_id == LOCAL_OPERATOR_ACTOR
             and action in {"agent:plan", "agent:dispatch", "agent:read", "agent:cancel"}
         ),
     )
     if provider_manager is not None:
-        handlers = build_handlers_from_provider_manager(
+        role_handlers = build_handlers_from_provider_manager(
             provider_manager,
-            {role: role for role in ("research", "coding", "testing", "reporting")},
+            {role: role for role in role_names},
             provider_preferences=provider_preferences,
             allow_cloud=allow_cloud,
+            health_store=health_store,
         )
     else:
-        handlers = build_provider_specialist_handlers(provider)
+        role_handlers = build_provider_specialist_handlers(provider)
+    handlers = {
+        **role_handlers,
+        **build_specialist_handlers(role_handlers),
+    }
     worker = SpecialistTaskWorker(
         runtime,
         worker_id="yuki-local-worker",
         service_actor_id=WORKER_SERVICE_ACTOR,
         handlers=handlers,
+        lease_seconds=lease_seconds,
+        lease_renewal_interval_seconds=lease_renewal_interval_seconds,
+        activation_registry=activation_registry,
+        claim_owner_id=LOCAL_OPERATOR_ACTOR,
     )
     supervisor = WorkerSupervisor(
         runtime,
@@ -116,6 +157,8 @@ def build_local_worker_runtime(
         max_tasks_per_cycle=max_tasks_per_cycle,
         recovery_limit=10,
         max_workers=max_workers,
+        agent_health_store=agent_health_store,
+        recovery_owner_id=LOCAL_OPERATOR_ACTOR,
     )
     return LocalWorkerRuntime(
         runtime=runtime,
@@ -123,4 +166,6 @@ def build_local_worker_runtime(
         coordinator=coordinator,
         operator_actor_id=LOCAL_OPERATOR_ACTOR,
         approval_session_id=token_urlsafe(32),
+        activation_registry=activation_registry,
+        agent_health_store=agent_health_store,
     )

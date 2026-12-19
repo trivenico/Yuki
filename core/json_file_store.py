@@ -29,15 +29,9 @@ def _thread_lock(path: Path) -> RLock:
 
 @contextmanager
 def file_lock(path: str | Path):
-    """Exclusively lock a path using a sibling .lock file.
-
-    POSIX uses flock; Windows uses a one-byte msvcrt region lock. The process-
-    local lock also serializes multiple store instances in the same process.
-    Lock files are regular, single-link files and owner-only on POSIX.
-    """
+    """Exclusively lock a path using a sibling .lock file."""
     target = Path(path).expanduser()
-    parent = target.parent.resolve()
-    ensure_private_directory(parent)
+    parent = ensure_private_directory(target.parent)
     lock_path = parent / (target.name + ".lock")
     thread_lock = _thread_lock(lock_path)
     with thread_lock:
@@ -84,9 +78,9 @@ def file_lock(path: str | Path):
 def atomic_write_json(path: str | Path, value: Any, *, indent: int = 2) -> None:
     """Durably replace a JSON file without exposing a partial write."""
     target = Path(path).expanduser()
-    ensure_private_directory(target.parent)
+    parent = ensure_private_directory(target.parent)
     descriptor, temporary_name = tempfile.mkstemp(
-        prefix="." + target.name + "-", suffix=".tmp", dir=str(target.parent)
+        prefix="." + target.name + "-", suffix=".tmp", dir=str(parent)
     )
     try:
         if os.name == "posix":
@@ -97,7 +91,7 @@ def atomic_write_json(path: str | Path, value: Any, *, indent: int = 2) -> None:
             os.fsync(handle.fileno())
         os.replace(temporary_name, target)
         if os.name == "posix":
-            directory_fd = os.open(target.parent, os.O_RDONLY)
+            directory_fd = os.open(parent, os.O_RDONLY)
             try:
                 os.fsync(directory_fd)
             finally:

@@ -40,6 +40,83 @@
             <p class="integration-empty">Loading connected services…</p>
           </div>
         </section>
+        <section class="specialist-audit-panel" aria-labelledby="specialist-audit-heading">
+          <div class="integration-heading">
+            <span id="specialist-audit-heading" class="section-label">SPECIALIST TOOL AUDIT</span>
+            <button id="refresh-specialist-audit" class="quiet-button" type="button">Verify status</button>
+          </div>
+          <div id="specialist-audit-status" class="specialist-audit-status" aria-live="polite">
+            <p class="integration-empty">Audit status loads after sign-in.</p>
+          </div>
+          <div class="specialist-audit-filters">
+            <label for="specialist-audit-agent">Specialist ID</label>
+            <input id="specialist-audit-agent" type="text" maxlength="80" autocomplete="off" placeholder="e.g. research">
+            <label for="specialist-audit-correlation">Correlation UUID</label>
+            <input id="specialist-audit-correlation" type="text" maxlength="36" autocomplete="off" placeholder="Optional invocation trace">
+            <button id="search-specialist-audit" class="integration-action" type="button">Search audit history</button>
+          </div>
+          <div id="specialist-audit-results" class="integration-list" aria-live="polite">
+            <p class="integration-empty">Audit history loads on request.</p>
+          </div>
+          <p class="provider-health-note">Read-only operational evidence. Full integrity verification scans the ledger and runs only when requested.</p>
+        </section>
+        <section class="agent-governance-panel" aria-labelledby="agent-governance-heading">
+          <div class="integration-heading">
+            <span id="agent-governance-heading" class="section-label">MANIFEST GOVERNANCE</span>
+            <button id="refresh-agent-governance" class="quiet-button" type="button">Refresh</button>
+          </div>
+          <div id="agent-governance-list" class="integration-list" aria-live="polite">
+            <p class="integration-empty">Pending manifest reviews are administrator-only.</p>
+          </div>
+          <div class="agent-governance-subheading">CATALOG HISTORY &amp; REVOCATION</div>
+          <div id="agent-catalog-history-list" class="integration-list" aria-live="polite">
+            <p class="integration-empty">Approved and revoked versions are administrator-only.</p>
+          </div>
+        </section>
+        <section class="agent-operations-panel" aria-labelledby="agent-operations-heading">
+          <div class="integration-heading">
+            <span id="agent-operations-heading" class="section-label">SPECIALIST OPERATIONS OVERVIEW</span>
+            <button id="refresh-agent-operations" class="quiet-button" type="button">Refresh all</button>
+          </div>
+          <div id="agent-operations-summary" class="agent-operations-grid" aria-live="polite">
+            <p class="integration-empty">Loading governance, activation and worker status…</p>
+          </div>
+          <p id="agent-operations-footnote" class="provider-health-note">Point-in-time summary. Detailed controls remain in their respective sections.</p>
+        </section>
+        <section class="agent-activation-panel" aria-labelledby="agent-activation-heading">
+          <div class="integration-heading">
+            <span id="agent-activation-heading" class="section-label">SPECIALIST ACTIVATIONS</span>
+            <button id="refresh-agent-activations" class="quiet-button" type="button">Refresh</button>
+          </div>
+          <div id="agent-activation-list" class="integration-list" aria-live="polite">
+            <p class="integration-empty">Approved specialist versions load after sign-in.</p>
+          </div>
+        </section>
+        <section class="worker-fleet-panel" aria-labelledby="worker-fleet-heading">
+          <div class="integration-heading">
+            <span id="worker-fleet-heading" class="section-label">WORKER FLEET</span>
+            <button id="refresh-worker-fleet" class="quiet-button" type="button">Refresh</button>
+          </div>
+          <div id="worker-fleet-summary" class="worker-fleet-summary" aria-live="polite">
+            <strong>FLEET STATUS</strong>
+            <span>Loading process state…</span>
+          </div>
+          <div id="worker-fleet-list" class="integration-list" aria-live="polite">
+            <p class="integration-empty">Worker processes load after sign-in.</p>
+          </div>
+          <div class="worker-fleet-audit-heading">
+            <span class="section-label">LIFECYCLE AUDIT</span>
+            <button id="verify-worker-fleet-audit" class="quiet-button" type="button">Verify chain</button>
+          </div>
+          <div id="worker-fleet-audit" class="integration-list" aria-live="polite">
+            <p class="integration-empty">Audit history loads after sign-in.</p>
+          </div>
+          <div id="worker-fleet-integrity" class="worker-fleet-integrity" aria-live="polite">
+            <span>Integrity has not been checked.</span>
+          </div>
+          <button id="stop-worker-fleet" class="integration-action worker-fleet-stop danger-action" type="button" hidden>Stop all workers</button>
+          <p class="provider-health-note">Startup is a host-bootstrap operation. Stop is cooperative; in-flight work is not force-killed.</p>
+        </section>
         <p class="section-label">RECENT</p>
         <nav id="conversation-list" aria-label="Conversations"></nav>
         <div class="sidebar-bottom">

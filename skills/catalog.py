@@ -9,7 +9,7 @@ from dataclasses import dataclass
 import re
 from typing import Any
 
-from core.guarded_skill_runtime import OneShotSkillApprovals, SkillInvocationResult, invoke_registered_skill
+from core.guarded_skill_runtime import OneShotSkillApprovals, SkillInvocationResult
 
 _TOKEN = re.compile(r"[a-zA-Z0-9_+-]{2,}")
 _RISKS = {"low", "medium", "high", "critical"}
@@ -118,10 +118,17 @@ class SkillCatalog:
         name: str,
         argument: str = "",
         *,
-        approvals: OneShotSkillApprovals,
+        approvals: OneShotSkillApprovals | None = None,
         audit=None,
     ) -> SkillInvocationResult:
-        """Invoke only through Yuki's shared guarded skill execution boundary."""
-        return invoke_registered_skill(
-            self._registry, name, argument, approvals=approvals, audit=audit
+        """Reject execution: catalogs are discovery-only, never an execution boundary.
+
+        Keep this compatibility method fail-closed so older integrations cannot
+        bypass YukiCoreAgent's human approval and persistent skill authorization.
+        """
+        return SkillInvocationResult(
+            False,
+            "Skill catalog is discovery-only; invoke through the approved agent runtime.",
+            name if isinstance(name, str) else "",
+            "execution_boundary_required",
         )

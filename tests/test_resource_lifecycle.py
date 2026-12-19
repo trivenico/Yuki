@@ -55,5 +55,25 @@ class ResourceLifecycleTests(unittest.TestCase):
         self.assertTrue(lifecycle.closed)
 
 
+    def test_stop_on_error_preserves_dependency_order_and_retries_failed_resource(self):
+        events = []
+        provider = _Resource("provider", events)
+        borrower = _Resource("borrower", events, fail=1)
+        lifecycle = ResourceLifecycle((provider, borrower), stop_on_error=True)
+
+        with self.assertRaises(ResourceShutdownError):
+            lifecycle.close()
+        self.assertEqual(events, ["borrower"])
+        self.assertFalse(lifecycle.closed)
+
+        lifecycle.close()
+        self.assertEqual(events, ["borrower", "borrower", "provider"])
+        self.assertTrue(lifecycle.closed)
+
+    def test_stop_on_error_requires_boolean(self):
+        with self.assertRaisesRegex(TypeError, "boolean"):
+            ResourceLifecycle((), stop_on_error=1)
+
+
 if __name__ == "__main__":
     unittest.main()

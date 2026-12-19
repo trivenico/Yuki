@@ -23,6 +23,68 @@ class WorkflowRunStoreTests(unittest.TestCase):
             idempotency_key=key, workflow_name="release-check", definition=self.definition
         )
 
+    def test_definitions_and_event_payloads_require_strict_bounded_json(self):
+        invalid_values = [
+            float("nan"), float("inf"), 2**80, ("tuple",), object(),
+            [None] * 1_001,
+        ]
+        nested = "leaf"
+        for _ in range(10):
+            nested = [nested]
+        invalid_values.append(nested)
+        for index, value in enumerate(invalid_values):
+            definition = [{
+                "name": "review", "action": "emit", "argument": value,
+                "requires_approval": True,
+            }]
+            with self.subTest(index=index), self.assertRaises(ValueError):
+                self.store.create(
+                    idempotency_key=f"invalid-definition-{index}",
+                    workflow_name="release-check", definition=definition,
+                )
+        queued = self.create(key="strict-event-payload")
+        with self.assertRaises(ValueError):
+            self.store.append_task_event(
+                queued.run_id, kind="task.progress", actor_id="worker",
+                payload={"non_finite": float("nan")}, expected_version=queued.version,
+            )
+
+    def test_persisted_non_finite_json_fails_closed_on_reads_and_claims(self):
+        from contextlib import closing
+        queued = self.create(key="tampered-definition")
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE workflow_runs SET definition_json=? WHERE run_id=?",
+                ('[{"name":"review","action":"emit","argument":NaN,"requires_approval":true}]',
+                 queued.run_id),
+            )
+        with self.assertRaises(ValueError):
+            self.store.get(queued.run_id)
+        with self.assertRaises(ValueError):
+            self.store.claim_next(worker_id="worker-a")
+
+        queued = self.create(key="tampered-result")
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE workflow_runs SET result_json='NaN' WHERE run_id=?",
+                (queued.run_id,),
+            )
+        with self.assertRaises(ValueError):
+            self.store.get(queued.run_id)
+
+        queued = self.create(key="tampered-event")
+        event = self.store.append_task_event(
+            queued.run_id, kind="task.progress", actor_id="worker",
+            payload={"progress": 1}, expected_version=queued.version,
+        )
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE task_events SET payload_json=? WHERE event_id=?",
+                ('{"bad":NaN}', event.event_id),
+            )
+        with self.assertRaises(ValueError):
+            self.store.list_task_events(queued.run_id)
+
     def test_create_and_idempotent_retry(self):
         first = self.create()
         second = self.create()

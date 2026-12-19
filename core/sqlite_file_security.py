@@ -11,6 +11,8 @@ import os
 from pathlib import Path
 import stat
 
+from core.portable_paths import ensure_private_directory
+
 
 class SQLitePathSecurityError(ValueError):
     """The requested SQLite path is unsafe or cannot be secured."""
@@ -26,13 +28,22 @@ def prepare_private_sqlite_path(database_path: str | Path) -> str:
     if not isinstance(database_path, (str, Path)) or not str(database_path).strip():
         raise SQLitePathSecurityError("database_path_required")
 
-    requested = Path(database_path).expanduser()
+    requested = Path(database_path).expanduser().absolute()
     if requested.name in {"", ".", ".."}:
         raise SQLitePathSecurityError("database_path_invalid")
 
     try:
-        parent = requested.parent.resolve()
-        parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        # SQLite journal/WAL/SHM files share the database directory. Require
+        # that directory to be a verified, private location before SQLite is
+        # allowed to create any of those sidecars. Do not chmod an arbitrary
+        # caller-owned working directory as a surprising side effect.
+        parent = ensure_private_directory(requested.parent)
+        if os.name == "posix":
+            parent_info = parent.stat()
+            if parent_info.st_uid != os.getuid():
+                raise SQLitePathSecurityError("database_parent_must_be_owned_by_user")
+            if stat.S_IMODE(parent_info.st_mode) & 0o077:
+                raise SQLitePathSecurityError("database_parent_permissions_not_private")
         target = parent / requested.name
         flags = os.O_RDWR | os.O_CREAT
         flags |= getattr(os, "O_CLOEXEC", 0)

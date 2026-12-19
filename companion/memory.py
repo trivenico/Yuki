@@ -14,28 +14,79 @@ from typing import Callable
 from uuid import uuid4
 
 from core.json_file_store import atomic_write_json, file_lock
+from core.secure_local_files import LocalFileTooLargeError, read_bounded_regular_file
 
 
 class MemoryStore:
     MAX_ENTRIES = 2000
     MAX_TEXT = 4000
+    # 2,000 maximum-size notes plus bounded JSON metadata and encoding overhead.
+    MAX_FILE_BYTES = 12 * 1024 * 1024
 
     def __init__(self, path: str | Path = "yuki_memory.json"):
-        self.path = Path(path).expanduser().resolve()
+        self.path = Path(path).expanduser().absolute()
         self._lock = RLock()
 
     def _load(self) -> list[dict]:
         try:
-            raw = json.loads(self.path.read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            return []
-        except (OSError, json.JSONDecodeError) as exc:
+            # Read the opened file handle without following a final symlink or
+            # Windows reparse point; validate size and identity while bounded.
+            payload = read_bounded_regular_file(
+                self.path, max_bytes=self.MAX_FILE_BYTES, missing_ok=True
+            )
+            if payload is None:
+                return []
+        except LocalFileTooLargeError as exc:
+            raise RuntimeError("Memory file exceeds the maximum supported size.") from exc
+        except OSError as exc:
+            raise RuntimeError("Memory file is unreadable; no data was overwritten.") from exc
+        def reject_duplicate_keys(pairs):
+            parsed = {}
+            for key, value in pairs:
+                if key in parsed:
+                    raise ValueError("duplicate JSON object key")
+                parsed[key] = value
+            return parsed
+
+        def reject_nonstandard_constant(value):
+            raise ValueError("non-standard JSON constant")
+
+        try:
+            raw = json.loads(
+                payload.decode("utf-8"),
+                object_pairs_hook=reject_duplicate_keys,
+                parse_constant=reject_nonstandard_constant,
+            )
+        except (UnicodeDecodeError, json.JSONDecodeError, ValueError, RecursionError) as exc:
             raise RuntimeError("Memory file is unreadable; no data was overwritten.") from exc
         if not isinstance(raw, list) or len(raw) > self.MAX_ENTRIES:
             raise RuntimeError("Memory file has an invalid structure or exceeds limits.")
+        seen_ids: set[str] = set()
         for item in raw:
             if not isinstance(item, dict) or not all(k in item for k in ("id", "created_at", "text")):
                 raise RuntimeError("Memory file contains an invalid entry.")
+            memory_id = item["id"]
+            created_at = item["created_at"]
+            note_text = item["text"]
+            if (not isinstance(memory_id, str) or not memory_id.strip() or len(memory_id) > 128
+                    or memory_id in seen_ids):
+                raise RuntimeError("Memory file contains an invalid or duplicate entry ID.")
+            if not isinstance(created_at, str) or not created_at or len(created_at) > 64:
+                raise RuntimeError("Memory file contains an invalid creation timestamp.")
+            if not isinstance(note_text, str) or not note_text.strip() or len(note_text) > self.MAX_TEXT:
+                raise RuntimeError("Memory file contains invalid note text.")
+            category = item.get("category")
+            if category is not None and (
+                not isinstance(category, str)
+                or category not in {"note", "preference", "lesson"}
+            ):
+                raise RuntimeError("Memory file contains an invalid note category.")
+            provenance = item.get("provenance")
+            if provenance is not None and (
+                not isinstance(provenance, str) or not provenance or len(provenance) > 64
+            ):
+                raise RuntimeError("Memory file contains invalid provenance metadata.")
+            seen_ids.add(memory_id)
         return raw
 
     def _save(self, entries: list[dict]) -> None:
@@ -115,8 +166,11 @@ class MemoryStore:
 class MemoryConsentStore:
     """Persist explicit per-owner memory-context consent; missing means disabled."""
 
+    MAX_FILE_BYTES = 1024 * 1024
+    _OWNER_KEY = re.compile(r"^[0-9a-f]{64}$")
+
     def __init__(self, path: str | Path):
-        self.path = Path(path).expanduser().resolve()
+        self.path = Path(path).expanduser().absolute()
         self._lock = RLock()
 
     @staticmethod
@@ -127,13 +181,45 @@ class MemoryConsentStore:
 
     def _load(self) -> dict[str, bool]:
         try:
-            raw = json.loads(self.path.read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            return {}
-        except (OSError, json.JSONDecodeError) as exc:
-            raise RuntimeError("Memory consent state is unreadable; no state was overwritten.") from exc
+            payload = read_bounded_regular_file(
+                self.path, max_bytes=self.MAX_FILE_BYTES, missing_ok=True
+            )
+            if payload is None:
+                return {}
+        except LocalFileTooLargeError as exc:
+            raise RuntimeError(
+                "Memory consent state exceeds the maximum supported size."
+            ) from exc
+        except OSError as exc:
+            raise RuntimeError(
+                "Memory consent state is unreadable; no state was overwritten."
+            ) from exc
+
+        def reject_duplicate_keys(pairs):
+            parsed = {}
+            for key, value in pairs:
+                if key in parsed:
+                    raise ValueError("duplicate JSON object key")
+                parsed[key] = value
+            return parsed
+
+        def reject_nonstandard_constant(value):
+            raise ValueError("non-standard JSON constant")
+
+        try:
+            raw = json.loads(
+                payload.decode("utf-8"),
+                object_pairs_hook=reject_duplicate_keys,
+                parse_constant=reject_nonstandard_constant,
+            )
+        except (UnicodeDecodeError, json.JSONDecodeError, ValueError, RecursionError) as exc:
+            raise RuntimeError(
+                "Memory consent state is unreadable; no state was overwritten."
+            ) from exc
         if not isinstance(raw, dict) or any(
-            not isinstance(key, str) or not isinstance(value, bool)
+            not isinstance(key, str)
+            or self._OWNER_KEY.fullmatch(key) is None
+            or type(value) is not bool
             for key, value in raw.items()
         ):
             raise RuntimeError("Memory consent state has an invalid structure.")
@@ -173,10 +259,12 @@ class MemoryContextAdapter:
 
 
 class OwnerMemoryContextFactory:
-    """Create isolated memory context adapters for authenticated owners.
+    """Create isolated memory stores and consent-gated context adapters.
 
-    The consent callback must read an explicit, authoritative owner preference.
-    This factory deliberately does not create, infer, or persist consent itself.
+    ``store_for_owner`` is for explicit owner-directed note management and does
+    not grant model-context access. ``__call__`` creates the conversation adapter
+    and reads the authoritative consent callback on every construction. This
+    factory never creates, infers, or persists consent itself.
     """
 
     def __init__(
@@ -190,12 +278,17 @@ class OwnerMemoryContextFactory:
         self.root = Path(root).expanduser().resolve()
         self.consent_for_owner = consent_for_owner
 
+    def store_for_owner(self, owner_id: str) -> MemoryStore:
+        """Return the durable note store isolated to one validated local owner."""
+        if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 256:
+            raise ValueError("owner_id must be non-empty text up to 256 characters.")
+        owner_key = hashlib.sha256(owner_id.encode("utf-8")).hexdigest()
+        return MemoryStore(self.root / owner_key / "memory.json")
+
     def __call__(self, owner_id: str) -> MemoryContextAdapter:
         if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 256:
             raise ValueError("owner_id must be non-empty text up to 256 characters.")
         enabled = self.consent_for_owner(owner_id)
         if type(enabled) is not bool:
             raise TypeError("owner memory consent must resolve to a boolean.")
-        owner_key = hashlib.sha256(owner_id.encode("utf-8")).hexdigest()
-        store = MemoryStore(self.root / owner_key / "memory.json")
-        return MemoryContextAdapter(store, enabled=enabled)
+        return MemoryContextAdapter(self.store_for_owner(owner_id), enabled=enabled)

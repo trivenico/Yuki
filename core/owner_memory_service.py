@@ -1,0 +1,85 @@
+"""Authenticated owner-scoped memory operations for the conversation API."""
+from __future__ import annotations
+
+import hashlib
+import os
+from pathlib import Path
+from typing import Any
+
+from companion.memory import MemoryConsentStore, MemoryStore
+from core.portable_paths import ensure_private_directory
+
+
+class OwnerMemoryService:
+    """Expose explicit CRUD operations over the existing per-owner memory store."""
+
+    def __init__(self, root: str | Path, consent_store: MemoryConsentStore):
+        if not isinstance(consent_store, MemoryConsentStore):
+            raise TypeError("consent_store must be a MemoryConsentStore.")
+        self.root = ensure_private_directory(Path(root).expanduser())
+        if os.name == "posix":
+            self.root.chmod(0o700)
+        self.consent = consent_store
+
+    @staticmethod
+    def _user_id(user: Any) -> str:
+        user_id = getattr(user, "user_id", None)
+        if (not isinstance(user_id, str) or not user_id.strip()
+                or len(user_id) > 256
+                or any(ord(char) < 32 or ord(char) == 127 for char in user_id)):
+            raise PermissionError("verified_authenticated_user_required")
+        return user_id
+
+    def _store(self, user: Any) -> MemoryStore:
+        user_id = self._user_id(user)
+        key = hashlib.sha256(user_id.encode("utf-8")).hexdigest()
+        namespace = ensure_private_directory(self.root / key)
+        if os.name == "posix":
+            namespace.chmod(0o700)
+        database = namespace / "memory.json"
+        try:
+            info = database.lstat()
+        except FileNotFoundError:
+            pass
+        else:
+            if (not database.is_file() or database.is_symlink()
+                    or getattr(info, "st_nlink", 1) != 1
+                    or getattr(info, "st_file_attributes", 0) & 0x400):
+                raise RuntimeError("owner_memory_file_unsafe")
+            if os.name == "posix":
+                database.chmod(0o600)
+        return MemoryStore(database)
+
+    def status(self, user: Any) -> dict[str, bool]:
+        return {"enabled": self.consent.is_enabled(self._user_id(user))}
+
+    def set_enabled(self, user: Any, enabled: bool) -> dict[str, bool]:
+        if type(enabled) is not bool:
+            raise ValueError("memory_consent_must_be_boolean")
+        self.consent.set_enabled(self._user_id(user), enabled)
+        return {"enabled": enabled}
+
+    def remember(self, user: Any, text: str, *, category: str = "note") -> dict:
+        user_id = self._user_id(user)
+        if not self.consent.is_enabled(user_id):
+            raise PermissionError("memory_consent_required")
+        return self._store(user).add(text, category=category)
+
+    def list(self, user: Any, *, limit: int = 50) -> list[dict]:
+        user_id = self._user_id(user)
+        if not self.consent.is_enabled(user_id):
+            return []
+        if type(limit) is not int or not 1 <= limit <= 50:
+            raise ValueError("memory_list_limit_invalid")
+        return self._store(user).list(limit=limit)
+
+    def forget(self, user: Any, memory_id: str) -> bool:
+        return self._store(user).delete(memory_id)
+
+    def context_for_owner(self, owner_id: str):
+        """Return the existing consent-gated adapter for a verified owner ID."""
+        from companion.memory import MemoryContextAdapter
+
+        identity = type("VerifiedOwner", (), {"user_id": owner_id})()
+        enabled = self.consent.is_enabled(self._user_id(identity))
+        return MemoryContextAdapter(self._store(identity), enabled=enabled)
