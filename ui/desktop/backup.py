@@ -520,6 +520,13 @@ def restore_encrypted_backup(
             if not isinstance(manifest, dict) or manifest.get("schema_version") not in {1, 2, 3}:
                 raise BackupError("Backup manifest is missing or unsupported.")
             schema_version = manifest["schema_version"]
+            # A supplied trusted erasure callback marks this as an
+            # account-bound restore. Legacy archives have no authenticated
+            # owner identity, so they cannot be checked against a tombstone.
+            if owner_erasure_check is not None and schema_version != 3:
+                raise BackupError(
+                    "Legacy unscoped backups cannot be restored through the account-bound restore path."
+                )
             if schema_version in {2, 3} and manifest.get("layout") != "yuki-home":
                 raise BackupError("Backup profile layout is unsupported.")
             if schema_version == 3:
