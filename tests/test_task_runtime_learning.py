@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 from automation.task_runtime import TaskRuntime
-from automation.workflow_store import WorkflowRunStore
+from automation.workflow_store import WorkflowConflict, WorkflowRunStore
 from learning.service import OwnerLearningService
 
 
@@ -13,7 +13,7 @@ class TaskRuntimeLearningTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.store = WorkflowRunStore(str(self.root / "tasks.sqlite3"))
         self.learning = OwnerLearningService(self.root / "learning")
-        self.grants = {"task:create", "task:complete", "task:fail"}
+        self.grants = {"task:create", "task:complete", "task:fail", "task:feedback"}
         self.runtime = TaskRuntime(
             self.store,
             authorize=lambda actor, action, task: actor == "alice" and action in self.grants,
@@ -167,6 +167,62 @@ class TaskRuntimeLearningTests(unittest.TestCase):
             self._reconciliation_runtime().reconcile_learning_events(
                 actor_id="alice", limit=0,
             )
+
+
+    def test_terminal_task_feedback_is_owner_bound_and_single_submission(self):
+        self.learning.set_consent(
+            "alice", local_learning=True, model_training=False, confirm=True,
+        )
+        task, claimed = self._enqueue_and_claim("feedback-owner-bound")
+        completed = self.runtime.complete(
+            actor_id="alice", task_id=task.task_id,
+            expected_version=claimed.version,
+            expected_lease_generation=claimed.lease_generation,
+            worker_id="worker-a", result={"ok": True}, learning_owner_id="alice",
+        )
+        feedback = self.runtime.submit_feedback(
+            actor_id="alice", task_id=task.task_id, rating=5,
+        )
+        self.assertTrue(feedback["learning_recorded"])
+        self.assertEqual(feedback["event_sequence"], 3)
+        self.assertEqual(self.learning.summary("alice")["total"], 2)
+        with self.assertRaises(WorkflowConflict):
+            self.runtime.submit_feedback(
+                actor_id="alice", task_id=task.task_id, rating=4,
+            )
+        with self.assertRaises(PermissionError):
+            self.runtime.submit_feedback(
+                actor_id="bob", task_id=task.task_id, rating=5,
+            )
+
+    def test_task_feedback_event_is_replayed_after_learning_store_failure(self):
+        from unittest.mock import patch
+        self.learning.set_consent(
+            "alice", local_learning=True, model_training=False, confirm=True,
+        )
+        runtime = self._reconciliation_runtime()
+        task, claimed = self._enqueue_and_claim("feedback-replay-recovery")
+        runtime.complete(
+            actor_id="alice", task_id=task.task_id,
+            expected_version=claimed.version,
+            expected_lease_generation=claimed.lease_generation,
+            worker_id="worker-a", result={"ok": True}, learning_owner_id="alice",
+        )
+        with patch.object(
+            self.learning, "record_user_feedback",
+            side_effect=OSError("temporary learning store failure"),
+        ):
+            feedback = runtime.submit_feedback(
+                actor_id="alice", task_id=task.task_id, rating=2,
+            )
+        self.assertFalse(feedback["learning_recorded"])
+        self.assertEqual(self.store.get_learning_reconciliation_cursor("alice"), 0)
+        recovered = runtime.reconcile_learning_events(actor_id="alice", limit=100)
+        self.assertEqual(recovered["recorded"], 2)
+        self.assertEqual(self.learning.summary("alice")["total"], 2)
+        self.assertEqual(
+            self.learning.summary("alice")["by_outcome"]["failure"], 1,
+        )
 
 
 if __name__ == "__main__":
