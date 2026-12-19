@@ -627,3 +627,25 @@ Production enablement still requires a trusted local embedding implementation,
 owner-consent gating, bounded resource budgets, erasure-aware vector lifecycle,
 and evaluation against synthetic/non-sensitive fixtures. Lexical retrieval
 must remain the fallback when no approved local provider is configured.
+
+## Historical PR #1578 reconciliation
+
+A fresh comparison of the historical provider-health and specialist-worker
+changes against this integration head found that the key lifecycle improvements
+are already present; they should not be cherry-picked a second time:
+
+- `automation/provider_health.py` already uses a connection context manager,
+  applies SQLite busy timeout and FULL synchronous mode, and closes each
+  connection deterministically.
+- `automation/specialist_worker.py` already includes live probe hooks,
+  selected-provider identity resolution, per-attempt provider attribution,
+  provider-context reset hooks and fail-closed telemetry handling.
+- `automation/local_worker_runtime.py` already composes provider health
+  storage with provider-backed specialist handlers.
+
+The remaining #1578 reconciliation is not a missing-file port. It is a
+canonical-runtime/deployment audit: prove provider-health store ownership and
+shutdown ordering across the worker host, verify live probe identity cannot
+drift between probe and generation, and add end-to-end lifecycle coverage to
+the canonical launcher. Keep any provider-health/specialist activation disabled
+where those trusted host dependencies are absent.
