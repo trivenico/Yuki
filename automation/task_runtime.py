@@ -272,6 +272,40 @@ class TaskRuntime:
             # The durable workflow event is the recovery source of truth.
             return
 
+    def submit_feedback(
+        self, *, actor_id: str, task_id: str, rating: int,
+        corrected: bool = False,
+    ) -> dict[str, Any]:
+        """Accept one explicit, content-free owner rating for a terminal task."""
+        actor = self._actor(actor_id)
+        if not self._allowed(actor, "task:feedback", task_id):
+            raise PermissionError("task feedback is not authorized.")
+        run = self.store.get_for_owner(task_id, owner_id=actor)
+        if run is None:
+            raise KeyError("task not found.")
+        event = self.store.append_task_feedback(
+            task_id, owner_id=actor, actor_id=actor, rating=rating,
+            corrected=corrected, expected_version=run.version,
+        )
+        outcome = "user_corrected" if corrected else (
+            "success" if rating >= 4 else "partial" if rating == 3 else "failure"
+        )
+        recorded = False
+        if self.learning_service is not None:
+            try:
+                recorded = self.learning_service.record_user_feedback(
+                    actor, task_type="workflow", outcome=outcome, rating=rating,
+                    source_event_id=f"{task_id}:feedback:{event.sequence}",
+                ) is True
+            except Exception:
+                # The immutable task event remains the source of truth. A
+                # reconciler can replay it; the user can safely retry status reads.
+                recorded = False
+        return {
+            "task_id": task_id, "rating": rating, "corrected": corrected,
+            "learning_recorded": recorded, "event_sequence": event.sequence,
+        }
+
     def reconcile_learning_events(self, *, actor_id: str, limit: int = 100) -> dict[str, int]:
         """Replay bounded terminal task events for one owner under host authorization."""
         actor = self._actor(actor_id)
@@ -296,8 +330,25 @@ class TaskRuntime:
         last_event_id = cursor
         for event in events:
             last_event_id = event.event_id
-            if event.kind not in {"task.completed", "task.failed"}:
+            if event.kind not in {"task.completed", "task.failed", "task.feedback"}:
                 skipped += 1
+                continue
+            if event.kind == "task.feedback":
+                rating = event.payload.get("rating")
+                corrected = event.payload.get("corrected")
+                if type(rating) is not int or not 1 <= rating <= 5 or type(corrected) is not bool:
+                    raise ValueError("task feedback event is malformed.")
+                outcome = "user_corrected" if corrected else (
+                    "success" if rating >= 4 else "partial" if rating == 3 else "failure"
+                )
+                source_event_id = f"{event.task_id}:feedback:{event.sequence}"
+                if self.learning_service.record_user_feedback(
+                    actor, task_type="workflow", outcome=outcome, rating=rating,
+                    source_event_id=source_event_id,
+                ) is True:
+                    recorded += 1
+                else:
+                    skipped += 1
                 continue
             version = event.payload.get("state_version")
             if type(version) is not int or version < 1:
