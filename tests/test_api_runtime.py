@@ -454,7 +454,7 @@ class ConversationRuntimeTests(unittest.TestCase):
             self.assertEqual(events, ["second", "second", "first"])
             self.assertTrue(runtime._closed)
             runtime.close()
-            self.assertEqual(events, ["second", "first", "second"])
+            self.assertEqual(events, ["second", "second", "first"])
 
 
     def test_runtime_composes_authenticated_agent_manifest_api(self):
