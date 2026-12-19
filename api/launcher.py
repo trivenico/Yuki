@@ -57,6 +57,12 @@ def create_app(*, production_security: ProductionSecurityContext | None = None,
         account_erasure_ledger, AccountErasureLedger
     ):
         raise TypeError("account_erasure_ledger_must_be_trusted_ledger")
+    if account_erasure_scheduler is not None and account_erasure_ledger is None:
+        raise ValueError("account_erasure_scheduler_requires_explicit_shared_ledger")
+    if account_erasure_scheduler is not None and (
+        getattr(account_erasure_scheduler.supervisor, "ledger", None) is not account_erasure_ledger
+    ):
+        raise ValueError("account_erasure_scheduler_must_share_runtime_ledger")
     if knowledge_tool_runtime_for_owner is not None and not callable(knowledge_tool_runtime_for_owner):
         raise TypeError("knowledge_tool_runtime_for_owner must be callable")
     if knowledge_tool_runtime_for_owner is not None and not strict_mode:
