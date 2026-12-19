@@ -201,3 +201,44 @@ established by this snapshot.
 The current PR metadata reports #1606 open/draft and mergeable; the three
 stacked PRs are also open/draft. GitHub's mergeability flag is not a substitute
 for reconciliation, exact-head CI, security review or release acceptance.
+
+
+### OAuth erasure composition port — 19 December 2026
+
+The host-owned OAuth erasure composition from historical PR #1608 has now
+been selectively ported onto the current integration branch:
+
+- `api/launcher.py` accepts an explicitly host-supplied
+  `OAuthErasureService` and forwards it into the canonical runtime.
+- `api/runtime.py` validates the service type and requires its
+  `work_fence_store` to be the exact conversation store owned by the runtime.
+  The service is retained by `ConversationRuntime` and supplied to the
+  account-erasure scheduler unless a separately host-supplied service is
+  explicitly passed at supervision configuration.
+- Launcher and runtime tests cover host forwarding, exact-fence acceptance,
+  and rejection of a service bound to a foreign fence.
+- The restart-recovery regression from #1608 was ported to reconstruct the
+  OAuth registry, credential vault and conversation store after interruption,
+  verifying that confirmed provider revocation is not repeated while local
+  cleanup completes.
+- Added `docs/security/OAUTH_ERASURE_RECOVERY.md` documenting ambiguous
+  journal handling and operator recovery boundaries.
+
+This is a selective integration, not proof that remote revocation is enabled
+in production. The host must still construct the registry, vault, trusted
+provider revoker and OAuthErasureService with deployment-owned secrets and
+configuration, then pass the service to `create_app`. The erasure supervisor
+remains opt-in and requires the host to supply the complete adapter set.
+No default revoker is synthesized, and no ambiguous provider outcome is
+automatically retried.
+
+The code/test changes were pushed as commits
+`186279027f5dfb8b153ce57e2770db2791e6b8ba`,
+`4576334254f7d5402ab15909cb3e177c55ea42f1`,
+`e747cea9d42e966290b601bb3094b71d6b5b09a2`,
+`022e3556b7166520794d359122eefe10515da700` and
+`dfd05ea42673335a7c1c3886186dc29521c3694c`; the recovery runbook is
+`33268e2073c78443ede17d9ac5bdb72f3d67e3d8`. The latest PR #1606 head is
+`33268e2073c78443ede17d9ac5bdb72f3d67e3d8`. Its pull-request workflow
+matrix was observed queued/pending at the time of this update; no test pass
+is claimed until the jobs reach terminal states.
