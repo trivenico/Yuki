@@ -234,5 +234,5 @@ def build_yuki_application_runtime(
         resources = (brain_runtime,) + (
             (conversation_runtime,) if conversation_runtime is not None else ()
         )
-        rollback_resources(startup_error, resources)
+        rollback_resources(startup_error, resources, stop_on_error=True)
         raise
