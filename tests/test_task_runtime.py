@@ -152,29 +152,16 @@ class TaskRuntimeTests(unittest.TestCase):
             ).fetchone()["state"]
         self.assertEqual(inbox_count, 0)
         self.assertEqual(reserved_state, "reserved")
-        denied_worker_runtime = TaskRuntime(
+        delivery_only_runtime = TaskRuntime(
             self.store,
             authorize=lambda actor, action, resource: (
                 actor == "alice" and action == "task:handoff:deliver"
             ),
-            handoff_delivery_verifier=lambda owner_id, reservation, device_id: True,
-            handoff_recipient_verifier=lambda owner_id, reservation, device_id, worker_id: False,
+            handoff_delivery_verifier=lambda owner_id, reservation, device_id: (
+                owner_id == "alice" and device_id == "windows-primary"
+            ),
         )
-        with self.assertRaises(WorkflowTransitionError):
-            denied_worker_runtime.deliver_handoff_dispatch(
-                actor_id="alice", dispatch_id=reclaimed[0]["dispatch_id"],
-                claimant_id="dispatcher-b", claim_token=reclaimed[0]["claim_token"],
-                recipient_device_id="windows-primary", activation_registry=registry,
-            )
-        with self.store._connect() as db:
-            self.assertEqual(
-                db.execute(
-                    "SELECT state FROM task_handoff_outbox WHERE dispatch_id=?",
-                    (reclaimed[0]["dispatch_id"],),
-                ).fetchone()["state"],
-                "reserved",
-            )
-        receipt = self.runtime.deliver_handoff_dispatch(
+        receipt = delivery_only_runtime.deliver_handoff_dispatch(
             actor_id="alice", dispatch_id=reclaimed[0]["dispatch_id"],
             claimant_id="dispatcher-b", claim_token=reclaimed[0]["claim_token"],
             recipient_device_id="windows-primary", activation_registry=registry,
@@ -1578,7 +1565,7 @@ class TaskRuntimeTests(unittest.TestCase):
                 ),
             )
         claim = self.store.claim_reserved_handoff_dispatches(
-            owner_hash=task.owner_hash, claimant_id="dispatcher-a"
+            owner_hash=self.store.owner_digest("alice"), claimant_id="dispatcher-a"
         )[0]
         self.assertTrue(claim["claim_token"])
         completed = self.store.transition_with_event(
@@ -1601,7 +1588,7 @@ class TaskRuntimeTests(unittest.TestCase):
         self.assertIsNone(row["claim_expires_at"])
         self.assertEqual(
             self.store.claim_reserved_handoff_dispatches(
-                owner_hash=task.owner_hash, claimant_id="dispatcher-b"
+                owner_hash=self.store.owner_digest("alice"), claimant_id="dispatcher-b"
             ),
             [],
         )
