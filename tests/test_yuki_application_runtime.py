@@ -316,6 +316,33 @@ class YukiApplicationRuntimeTests(unittest.TestCase):
                 })
             build_brain.assert_not_called()
 
+    def test_application_runtime_passes_trusted_cloud_authorization_to_brain(self):
+        gateway, principal, revision = object(), object(), "policy-v1"
+        brain = Mock()
+        brain.provider = Mock()
+        brain.workers = Mock()
+        conversation = Mock()
+        with tempfile.TemporaryDirectory() as directory, patch(
+            "core.yuki_application_runtime.build_local_brain_application_runtime",
+            return_value=brain,
+        ) as build_brain, patch(
+            "core.yuki_application_runtime.build_conversation_application_runtime",
+            return_value=conversation,
+        ), patch(
+            "core.yuki_application_runtime.OwnerMemoryService",
+        ) as memory_service_type:
+            memory_service_type.return_value = Mock()
+            build_yuki_application_runtime(
+                {"workspace": directory, "max_agent_steps": 4},
+                cloud_authorization_gateway=gateway,
+                cloud_principal=principal,
+                cloud_policy_revision=revision,
+            )
+        kwargs = build_brain.call_args.kwargs
+        self.assertIs(kwargs["cloud_authorization_gateway"], gateway)
+        self.assertIs(kwargs["cloud_principal"], principal)
+        self.assertEqual(kwargs["cloud_policy_revision"], revision)
+
 
 if __name__ == "__main__":
     unittest.main()
