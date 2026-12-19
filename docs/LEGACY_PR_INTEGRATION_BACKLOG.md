@@ -2503,3 +2503,5 @@ The latest Knowledge runtime helper is still a host-composition seam. It does no
 - Corrected exact-head CI is queued; the prior failing 16-step workflow is not counted as a pass. Live PostgreSQL acceptance remains pending.
 
 - Fresh comparison after the #1585 PostgreSQL migration work: #1595 learning branch is 257 commits behind and 186 ahead of active #1585, with 41 overlapping changed paths (API auth/runtime, task runtime/store, hosted/local worker runtime, learning reconciliation, consent/preference modules and tests). Prior 194-behind estimate is superseded. Keep draft; no blind rebase/merge. Reconcile adapters and tests in small slices.
+
+- Follow-up PostgreSQL hardening: fixed migration search_path now orders pg_catalog before public and pg_temp, so application schema objects cannot shadow built-in catalog functions. Live disposable-PostgreSQL integration asserts executor LOGIN loses SET ROLE privileges after migration and cannot create schema objects or mutate ledger (only explicit ledger SELECT remains). Commits 6711b67ac93dc3b313f8f89557b1544415c386a8, ff4eb498125821f8c2b311f0c44bd556f40638ba, f7094a147f51c53361eaf8b8f818fca10623b60d.
