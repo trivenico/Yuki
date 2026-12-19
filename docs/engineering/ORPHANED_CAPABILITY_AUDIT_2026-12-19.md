@@ -435,3 +435,57 @@ The remaining #1600 review is limited to any unique key-destruction evidence,
 registry/vault hardening or tests not covered by current request-bound erasure
 and recovery contracts. The local OAuth path is not a substitute for the
 separate owner-memory durable consent/fence integration gap.
+
+
+### Strict-mode memory wiring and exact-head validation — 19 December 2026
+
+The canonical runtime path was re-read at the implementation boundary:
+
+- `build_conversation_runtime` constructs `OwnerMemoryService` only when a
+  consent store is explicitly supplied, then binds that service to the exact
+  `application.store` owner-work fence. The memory context factory is wired
+  into the conversation application and the authenticated memory API receives
+  the same service/consent object.
+- The canonical `create_app` launcher intentionally creates the JSON
+  `MemoryConsentStore`, encrypted owner memory context and local learning
+  service only when strict mode is off. Strict mode passes none of them.
+  Thus the immediate gap is not a missing memory CRUD API: it is the absence
+  of a trusted production consent adapter, secure key-management composition,
+  and an owner-operation fence with semantics proven across all participating
+  resources.
+- `PostgresMemoryConsentStore` from #1599 delegates consent transitions to a
+  separate PostgreSQL owner coordinator. It cannot be enabled by simply
+  passing it into the current runtime: its coordinator is not the exact
+  `application.store` used by conversation writes, and its constructor
+  performs schema DDL outside the registered migration runner. Do not enable
+  strict memory until the shared-fence contract and migration ownership are
+  reconciled.
+- Memory CRUD and model-context reads already use the `OwnerMemoryService`
+  work guard when one is injected; the service is bound to the conversation
+  store after application construction. Erasure additionally requires the
+  matching request ID and durable owner fence, and writes a tombstone before
+  key/file cleanup. The host composition must preserve this order and provide
+  a cross-process guard, not merely a local mutex.
+
+**Required implementation sequence:** (1) define the durable owner-operation
+protocol and its linearization boundary; (2) move all schema DDL into numbered,
+checksummed migrations and separate migration-owner/runtime DB roles; (3)
+provide a production consent adapter whose transition and context-read gate
+share the same owner generation; (4) inject the trusted adapter and key
+provider through `create_app` and runtime with strict type/identity checks;
+(5) ensure account erasure fences/drains memory and learning operations before
+deleting memory keys/files and recording tombstones; (6) add canonical ASGI
+tests for authenticated owner isolation, consent-off/on/revoke races,
+cross-process admission, concurrent erasure, restart recovery, audit failure,
+and resource shutdown. Keep strict production memory disabled until this
+sequence passes.
+
+For commit `584bd40db3b58e5597f75352d101c7b1226c45eb`, current push workflow
+observations: dependency manifest audit succeeded; workflow-engine safety
+succeeded; durable workflow-store test was in progress; one Python 3.12
+installed-CLI matrix job succeeded; one authentication job succeeded while
+its Windows matrix sibling remained queued. The quality-gate matrix was
+mostly queued, with the macOS Python 3.12 installed-CLI job successful.
+Consent-aware learning, inference payload security and execution-evidence
+workflows were queued. This is partial evidence only, not a complete green
+CI run.
