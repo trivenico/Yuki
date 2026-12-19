@@ -116,6 +116,11 @@ class GuardedToolRuntime:
         return frozenset(self._tools)
 
     @property
+    def context_required_tool_names(self) -> frozenset[str]:
+        """Expose which registered tools require trusted request context."""
+        return self._context_required_tools
+
+    @property
     def authorization_gateway(self):
         """Return the central audited gateway when configured."""
         return self._policy if self._authorization_gateway else None
