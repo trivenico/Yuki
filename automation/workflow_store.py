@@ -1519,7 +1519,7 @@ class WorkflowRunStore:
         if type(inbox_id) is not int or inbox_id < 1:
             raise ValueError("inbox_id must be a positive integer.")
         for value, name in ((recipient_device_id, "recipient_device_id"), (claimant_id, "claimant_id")):
-            if not isinstance(value, str) or not value.strip() or len(value) > 200 or "\\x00" in value:
+            if not isinstance(value, str) or not value.strip() or len(value) > 200 or "\x00" in value:
                 raise ValueError(f"{name} must be bounded non-empty text.")
         if not isinstance(execution_token, str) or not 32 <= len(execution_token) <= 128:
             raise ValueError("execution_token is invalid.")
@@ -1575,6 +1575,7 @@ class WorkflowRunStore:
                  supplied_hash, claimant_id.strip(), now),
             )
             return updated.rowcount == 1
+
     def deliver_handoff_dispatch(
         self, *, owner_hash: str, dispatch_id: int, claimant_id: str,
         claim_token: str, recipient_device_id: str,
