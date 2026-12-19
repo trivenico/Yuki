@@ -522,3 +522,65 @@ pending: durable workflow-store tests, workflow-engine safety tests, quality
 gate matrix, dependency audit, authentication matrix, and inference-payload
 security matrix. One macOS inference-security job was in progress. No complete
 green result was available at audit time.
+
+
+### Expanded historical PR inventory — 19 December 2026
+
+A fresh changed-file inventory was taken for #1599, #1498, #1578, #1600 and
+#1609. These are capability inventories, not a recommendation to merge the
+branches wholesale.
+
+**#1498 — broad application/specialist capability lineage.** Its changed-file
+set includes substantial subsystems that need per-file lineage checks:
+- Agent orchestration, plan/result validation, specialist catalog and
+  deployment/activation/health.
+- Worker fleet/process management, task ownership, local and desktop workers,
+  event inbox/dispatch and workflow persistence.
+- Approval-gated skill catalogs/routing, external skill discovery and
+  authenticated tool gateways.
+- Brain/provider setup, provider health/readiness, remote inference supervisors,
+  model registry and desktop/web interfaces.
+- Knowledge repository/retrieval/source verification and training-dataset
+  evaluation receipts.
+- Memory, consent, learning experience/insight, and evolution-candidate
+  evaluation.
+
+This branch is highly divergent and contains many files that have since been
+reworked on newer branches. Treat each capability as a candidate only after
+checking current file/blob identity, dependency contracts, security gates and
+tests. The existing integration already includes selected shared-runtime,
+resource-lifecycle, specialist, workflow and learning pieces; do not duplicate
+them.
+
+**#1578 — provider health and specialist hosted control plane.** Its unique
+inventory includes provider health, specialist tool audit, local worker
+runtime, provider adapters, auth and desktop wiring. Prior patch review found
+some core connection-lifecycle and dynamic-provider-selection fixes already
+present. Remaining work is to compare supervisor startup/shutdown ordering,
+deployment lifecycle, API exposure and cross-platform tests at exact file
+level. No wholesale cherry-pick.
+
+**#1599 — production memory/security and storage operations.** Beyond the
+PostgreSQL owner coordinator, this PR contains memory conflict/correction,
+semantic retrieval metrics, storage composition/routing/health, authorization
+audit maintenance, worker supervision and strict production bootstrap. The
+coordinator and consent store cannot be enabled independently of the canonical
+runtime's SQLite fence. Each other subsystem requires a separate integration
+review and production-role/migration analysis.
+
+**#1600 — OAuth erasure.** Basic owner-wide deletion adapters are superseded by
+the request-bound vault/registry deletion already integrated. Review only
+unique key-destruction evidence and additional hardening/tests.
+
+**#1609 — learning strategy advisor.** Its unique changed-file inventory is
+the historical advisor regression suite; eight relevant tests have already
+been selectively ported into the integration branch. Keep the old branch
+unmerged.
+
+**Next review order:** (1) #1599 storage-health and authorization-audit
+maintenance, (2) #1578 hosted specialist supervisor/deployment composition,
+(3) #1498 event/worker fleet and knowledge repository capability lineage,
+(4) #1599 memory conflict/correction and semantic retrieval, (5) #1498
+evaluation/evolution candidates. Each port needs canonical runtime wiring,
+owner isolation, explicit approvals, bounded resource use, restart behavior,
+and CI evidence—not just copied source files.
