@@ -167,6 +167,10 @@ def build_conversation_runtime(
     """
     if type(require_central_authorization) is not bool:
         raise TypeError("require_central_authorization must be a boolean")
+    if type(knowledge_search_enabled) is not bool:
+        raise TypeError("knowledge_search_enabled must be a boolean")
+    if knowledge_search_enabled and not require_central_authorization:
+        raise ValueError("knowledge_search_requires_central_authorization")
     if authorization_gateway is not None and not isinstance(authorization_gateway, AuthorizationGateway):
         raise TypeError("authorization_gateway must be an AuthorizationGateway")
     if production_security is not None and not isinstance(production_security, ProductionSecurityContext):
