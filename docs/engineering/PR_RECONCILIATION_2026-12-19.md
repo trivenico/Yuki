@@ -71,3 +71,29 @@ Do not train foundation-model weights from raw everyday conversations by default
 The #1606 head observed during this review is 8554290664d5c956b44574c9f8ab63d4dfc2f97e. On that exact head, several targeted workflows had completed successfully (execution evidence, dependency audit, durable workflow store, workflow safety, authentication regressions, and inference payload encryption). The full Yuki quality matrix was still pending; the pull-request matrix had many queued jobs; learning and cross-platform runtime checks were not all terminal. These are partial checks, not a green release matrix.
 
 Yuki remains a restricted developer preview. No production-ready claim, completion percentage, or calendar delivery date is justified until Gate A MVP acceptance passes on one exact release commit.
+
+## Additional production integration findings — 19 December 2026
+
+Review of `api/launcher.py`, `api/runtime.py`, `core/owner_memory_service.py`, and `learning/service.py` confirms an important boundary that must not be papered over:
+
+- The local launcher currently constructs `OwnerMemoryContextFactory` and `OwnerLearningService` in non-strict mode. These are not equivalent to the encrypted `OwnerMemoryService` and its erasure adapter.
+- Strict/public production mode deliberately omits memory, learning, device pairing, inference jobs, income opportunities, OAuth, specialist coordination, MCP, and sandbox surfaces until their central authorization and resource ownership contracts are composed. The strict-mode guard in `build_conversation_runtime` rejects these feature dependencies rather than silently exposing partially authorized services.
+- The runtime accepts an opt-in `AccountErasureScheduler` and owns its ASGI lifespan start/close, but `api/launcher.py` does not construct a complete deployment-owned erasure supervisor or its adapters. Passing a scheduler remains a host bootstrap responsibility.
+- `OwnerMemoryService` and `OwnerLearningService` can accept a work-fence store, but the canonical launcher does not yet create and inject them against the exact `ConversationStore` instance owned by the conversation application runtime. Do not instantiate a second fence store and call it shared.
+- `KnowledgeCoreErasureService` requires a caller-owned, idle SQLite connection at the canonical Knowledge schema version. `OAuthErasureService` requires the exact shared fence plus registry/vault and a trusted provider revoker. The artifact registry requires trusted inventory, deletion-receipt, destination-fence and authoritative status verifiers. These are deployment contracts, not safe defaults to synthesize inside the generic local launcher.
+
+### Required next implementation slice
+
+1. Refactor application composition to expose a single runtime-owned owner-work-fence handle before dependent stores are constructed, without allowing feature adapters to create their own independent fence databases.
+2. Add an explicit `RuntimeServices`/composition object for optional services, with typed dependencies, lifecycle ownership, and validation of object identity for every shared-fence adapter.
+3. Implement a deployment bootstrap contract that supplies production auth/audit, canonical Knowledge DB, OAuth registry/vault/provider revokers, artifact inventory/evidence verifiers, and trusted service identity. Reject incomplete configurations before startup.
+4. Add one integration test that builds the composition root and verifies exact fence object identity across memory, learning, Knowledge, OAuth and artifact adapters; then exercise one stage at a time, restart/recovery, adapter outage, and cross-owner isolation.
+5. Keep public/strict mode feature-disabled until those tests and authorization checks pass. Do not loosen `build_conversation_runtime` strict-mode guards to make features appear available.
+
+### Exact-head CI snapshot after documentation commit
+
+Commit `fcf471d38dac8232a0cfbd6e6af3666d5d1eefe0` triggered seven push workflows. Durable workflow store, dependency manifest audit, workflow engine safety, authentication/login regressions and execution-evidence staging had completed successfully. The full Yuki quality gate and inference payload encryption workflows were queued. The PR matrix had consent-aware learning and two Phase 82/93 checks running, many platform/security/unit jobs queued, and several specialist/runtime gates completed. This snapshot is partial; it is not a green matrix.
+
+### MVP usability decision
+
+The quick-start documents a real CLI and local web flow, but the repository's own release-readiness gate still requires a clean install on the target OS, a successful live provider probe, persistent chat and memory acceptance, approved task execution/recovery, backup/restore, and all relevant exact-release CI checks. The current strict-mode production path intentionally exposes only a narrower authenticated surface. Until Gate A is complete, describe Yuki as a developer preview and do not advertise production deployment.
