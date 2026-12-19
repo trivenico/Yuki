@@ -89,8 +89,9 @@ class ControllerTests(unittest.TestCase):
             actor_id=self.identity.actor_id,
             policy_version="privacy-v1",
         )
+        restarted_service = _build_account_backup_service(profile_root)
         self.assertEqual(
-            service.ledger.list_owner_requests(owner_id=self.identity.actor_id)[0]["request_id"],
+            restarted_service.ledger.list_owner_requests(owner_id=self.identity.actor_id)[0]["request_id"],
             request["request_id"],
         )
 
