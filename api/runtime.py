@@ -212,8 +212,8 @@ def build_conversation_runtime(
                     "parameters": {
                         "type": "object",
                         "properties": {
-                            "query": {"type": "string", "minLength": 1, "maxLength": 1000},
-                            "limit": {"type": "integer", "minimum": 1, "maximum": 10},
+                            "query": {"type": "string", "minLength": 1, "maxLength": 2000},
+                            "limit": {"type": "integer", "minimum": 1, "maximum": 5},
                         },
                         "required": ["query"],
                         "additionalProperties": False,
