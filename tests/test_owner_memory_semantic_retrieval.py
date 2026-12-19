@@ -114,6 +114,41 @@ class OwnerMemorySemanticRetrievalTests(unittest.TestCase):
             )
             self.assertEqual([item["text"] for item in ranked], ["Python preferred setup"])
 
+    def test_embedding_failure_preserves_lexical_context(self):
+        class BrokenEmbedder:
+            local_only = True
+            network_access = False
+            def embed(self, text):
+                raise RuntimeError("embedding backend unavailable")
+
+        with tempfile.TemporaryDirectory() as directory:
+            service = OwnerMemoryService(
+                Path(directory) / "memory", Consent(enabled=True),
+                keyring_module=FakeKeyring(),
+                semantic_embedder_for_owner=lambda owner: BrokenEmbedder(),
+            )
+            service.store_for_owner("alice").add("Python preferred setup")
+            ranked = service.context_for_owner("alice").context_entries(
+                query="Python", limit=10,
+            )
+            self.assertEqual([item["text"] for item in ranked], ["Python preferred setup"])
+
+    def test_semantic_candidate_snapshot_is_bounded_to_recent_entries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            service = OwnerMemoryService(
+                Path(directory) / "memory", Consent(enabled=True),
+                keyring_module=FakeKeyring(),
+            )
+            store = service.store_for_owner("alice")
+            store.add("older memory")
+            store.add("middle memory")
+            store.add("newest memory")
+            candidates = store.semantic_candidates(limit=2)
+            self.assertEqual(
+                [item["text"] for item in candidates],
+                ["middle memory", "newest memory"],
+            )
+
     def test_semantic_provider_factory_must_be_callable(self):
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaisesRegex(TypeError, "callable"):
