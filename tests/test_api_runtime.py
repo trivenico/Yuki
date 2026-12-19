@@ -120,7 +120,9 @@ class ConversationRuntimeTests(unittest.TestCase):
                 {"storage_backend": "sqlite", "workspace": directory},
                 auth_service=auth, agent_loop=_loop(),
                 account_erasure_scheduler=scheduler,
+                account_erasure_ledger=ledger,
             )
+            self.assertIs(runtime.app.ledger, ledger)
             messages = asyncio.Queue()
             messages.put_nowait({"type": "lifespan.startup"})
             sent = []
