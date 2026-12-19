@@ -53,8 +53,6 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
     def test_worker_uses_shared_approved_activation_and_health_stores(self):
         class Manager:
             def create_selected_adapter(self, *, allow_cloud=False):
-                if self.current().name == "openai" and not allow_cloud:
-                    raise LookupError("cloud provider requires explicit opt-in")
                 return FakeProvider()
 
         manager = Manager()
@@ -82,7 +80,7 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
             def __init__(self):
                 self.selected = FakeProvider()
                 self.calls = []
-            def create_selected_adapter(self):
+            def create_selected_adapter(self, *, allow_cloud=False):
                 return self.selected
             def create_routed_adapter(self, *, required, preference, allow_cloud):
                 self.calls.append((required, preference, allow_cloud))
@@ -119,7 +117,9 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
             def current(self):
                 return type("ProviderSelection", (), {"name": "openai"})()
 
-            def create_selected_adapter(self):
+            def create_selected_adapter(self, *, allow_cloud=False):
+                if self.current().name == "openai" and not allow_cloud:
+                    raise LookupError("cloud provider requires explicit opt-in")
                 return FakeProvider()
 
             def create_routed_adapter(self, *, required, preference, allow_cloud):
