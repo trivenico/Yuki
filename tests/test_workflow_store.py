@@ -305,5 +305,64 @@ class WorkflowRunStoreTests(unittest.TestCase):
         self.assertFalse((Path(self.tmp.name) / "workflows.sqlite3").exists())
 
 
+    def test_learning_reconciliation_events_and_cursor_are_owner_scoped(self):
+        alice = self.store.create(
+            idempotency_key="alice-learning-events", workflow_name="alice",
+            definition=self.definition, owner_hash=self.store.owner_digest("alice"),
+        )
+        bob = self.store.create(
+            idempotency_key="bob-learning-events", workflow_name="bob",
+            definition=self.definition, owner_hash=self.store.owner_digest("bob"),
+        )
+        alice_event = self.store.append_task_event(
+            alice.run_id, kind="task.completed", actor_id="worker",
+            payload={"state_version": 1}, expected_version=alice.version,
+        )
+        bob_event = self.store.append_task_event(
+            bob.run_id, kind="task.completed", actor_id="worker",
+            payload={"state_version": 1}, expected_version=bob.version,
+        )
+
+        self.assertEqual(
+            [event.event_id for event in self.store.list_owner_task_events("alice")],
+            [alice_event.event_id],
+        )
+        self.assertEqual(
+            [event.event_id for event in self.store.list_owner_task_events("bob")],
+            [bob_event.event_id],
+        )
+        self.assertEqual(self.store.get_learning_reconciliation_cursor("alice"), 0)
+        self.assertEqual(self.store.get_learning_reconciliation_cursor("bob"), 0)
+
+        self.assertEqual(
+            self.store.advance_learning_reconciliation_cursor(
+                "alice", expected_event_id=0, next_event_id=alice_event.event_id,
+            ),
+            alice_event.event_id,
+        )
+        self.assertEqual(self.store.get_learning_reconciliation_cursor("alice"), alice_event.event_id)
+        self.assertEqual(self.store.get_learning_reconciliation_cursor("bob"), 0)
+
+        with self.assertRaises(WorkflowConflict):
+            self.store.advance_learning_reconciliation_cursor(
+                "alice", expected_event_id=0, next_event_id=bob_event.event_id,
+            )
+        with self.assertRaises(ValueError):
+            self.store.advance_learning_reconciliation_cursor(
+                "alice", expected_event_id=alice_event.event_id,
+                next_event_id=bob_event.event_id,
+            )
+
+    def test_learning_reconciliation_event_pages_are_bounded(self):
+        with self.assertRaises(ValueError):
+            self.store.list_owner_task_events("alice", after_event_id=-1)
+        with self.assertRaises(ValueError):
+            self.store.list_owner_task_events("alice", limit=0)
+        with self.assertRaises(ValueError):
+            self.store.advance_learning_reconciliation_cursor(
+                "alice", expected_event_id=-1, next_event_id=0,
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
