@@ -107,5 +107,67 @@ class TaskRuntimeLearningTests(unittest.TestCase):
         self.assertEqual(completed.state, "succeeded")
 
 
+    def _reconciliation_runtime(self, learning_service=None, authorizer=None):
+        return TaskRuntime(
+            self.store,
+            authorize=lambda actor, action, task: actor == "alice" and action in self.grants,
+            learning_service=learning_service or self.learning,
+            learning_reconciliation_authorize=authorizer or (lambda owner: owner == "alice"),
+        )
+
+    def test_reconciliation_replays_committed_completion_idempotently(self):
+        self.learning.set_consent(
+            "alice", local_learning=True, model_training=False, confirm=True,
+        )
+        runtime = self._reconciliation_runtime()
+        task, claimed = self._enqueue_and_claim("learning-replay-idempotent")
+        runtime.complete(
+            actor_id="alice", task_id=task.task_id,
+            expected_version=claimed.version,
+            expected_lease_generation=claimed.lease_generation,
+            worker_id="worker-a", result={"ok": True}, learning_owner_id="alice",
+        )
+        self.assertEqual(self.learning.summary("alice")["total"], 1)
+        replay = runtime.reconcile_learning_events(actor_id="alice", limit=100)
+        self.assertGreaterEqual(replay["scanned"], 1)
+        self.assertEqual(self.learning.summary("alice")["total"], 1)
+        second = runtime.reconcile_learning_events(actor_id="alice", limit=100)
+        self.assertEqual(second["scanned"], 0)
+
+    def test_reconciliation_recovers_learning_write_failure_without_advancing_cursor(self):
+        from unittest.mock import patch
+        self.learning.set_consent(
+            "alice", local_learning=True, model_training=False, confirm=True,
+        )
+        runtime = self._reconciliation_runtime()
+        task, claimed = self._enqueue_and_claim("learning-replay-recovery")
+        with patch.object(
+            self.learning, "record_task_outcome",
+            side_effect=OSError("temporary learning store failure"),
+        ):
+            completed = runtime.complete(
+                actor_id="alice", task_id=task.task_id,
+                expected_version=claimed.version,
+                expected_lease_generation=claimed.lease_generation,
+                worker_id="worker-a", result={"ok": True}, learning_owner_id="alice",
+            )
+            self.assertEqual(completed.state, "succeeded")
+            with self.assertRaises(OSError):
+                runtime.reconcile_learning_events(actor_id="alice", limit=100)
+        self.assertEqual(self.store.get_learning_reconciliation_cursor("alice"), 0)
+        recovered = runtime.reconcile_learning_events(actor_id="alice", limit=100)
+        self.assertEqual(recovered["recorded"], 1)
+        self.assertEqual(self.learning.summary("alice")["total"], 1)
+
+    def test_reconciliation_requires_separate_trusted_host_authorization(self):
+        runtime = self._reconciliation_runtime(authorizer=lambda _owner: False)
+        with self.assertRaises(PermissionError):
+            runtime.reconcile_learning_events(actor_id="alice")
+        with self.assertRaises(ValueError):
+            self._reconciliation_runtime().reconcile_learning_events(
+                actor_id="alice", limit=0,
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
