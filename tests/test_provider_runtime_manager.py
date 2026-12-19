@@ -193,6 +193,30 @@ class ProviderRuntimeManagerTests(unittest.TestCase):
             selected = manager.create_selected_adapter(allow_cloud=True)
             self.assertEqual(selected.generate("hello"), "cloud:hello")
 
+    def test_selected_adapter_rechecks_privacy_after_admin_provider_switch(self):
+        class Provider:
+            def __init__(self, name):
+                self.name = name
+            def probe(self):
+                return True
+            def generate(self, prompt):
+                return self.name + ":" + prompt
+
+        with tempfile.TemporaryDirectory() as directory:
+            config = {"provider": "ollama"}
+            adapter = SimpleNamespace(provider=Provider("ollama"))
+            manager = ProviderRuntimeManager(
+                config, adapter, Path(directory) / "selection.json",
+                environ={"YUKI_OLLAMA_MODEL": "qwen3"},
+                provider_factory=lambda cfg, environ: Provider(cfg["provider"]),
+                catalog_factory=_catalog,
+            )
+            selected = manager.create_selected_adapter(allow_cloud=False)
+            self.assertEqual(selected.generate("local"), "ollama:local")
+            manager.select("openai")
+            with self.assertRaisesRegex(LookupError, "explicit opt-in"):
+                selected.generate("must-not-route")
+
     def test_close_releases_active_provider_once_and_blocks_selection(self):
         class Provider:
             def __init__(self, name):
