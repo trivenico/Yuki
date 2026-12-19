@@ -6,7 +6,7 @@ from yuki_providers import ProviderManager
 
 class ProviderRegistryRuntimeTests(unittest.TestCase):
     def test_registry_reports_only_factory_supported_integrations(self):
-        manager = ProviderManager(environ={})
+        manager = ProviderManager({"provider": "openai"}, environ={})
         entries = {item["name"]: item for item in manager.list_providers()}
         self.assertNotIn("mock", entries)
         self.assertTrue(entries["ollama"]["implemented"])
@@ -15,7 +15,7 @@ class ProviderRegistryRuntimeTests(unittest.TestCase):
         self.assertFalse(entries["anthropic"]["implemented"])
         self.assertTrue(entries["gemini"]["implemented"])
 
-    def test_default_openai_adapter_is_constructible_without_credentials(self):
+    def test_explicit_openai_adapter_is_constructible_without_credentials(self):
         from providers.openai_compatible import OpenAICompatibleProvider
         adapter = ProviderManager(environ={}).create_selected_adapter()
         self.assertIsInstance(adapter, OpenAICompatibleProvider)
