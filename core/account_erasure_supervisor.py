@@ -243,7 +243,7 @@ class AccountErasureSupervisor:
                     dispatched += 1
                 stage_status = result.get("status")
                 if stage_status == "completed":
-                    pass
+                    completed += 1
                 elif stage_status == "failed":
                     failed += 1
                 elif stage_status == "blocked":
