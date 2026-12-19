@@ -17,12 +17,12 @@ class ProviderRegistryRuntimeTests(unittest.TestCase):
 
     def test_explicit_openai_adapter_is_constructible_without_credentials(self):
         from providers.openai_compatible import OpenAICompatibleProvider
-        adapter = ProviderManager(environ={}).create_selected_adapter()
+        adapter = ProviderManager({"provider": "openai"}, environ={}).create_selected_adapter()
         self.assertIsInstance(adapter, OpenAICompatibleProvider)
         self.assertFalse(adapter.is_available())
 
     def test_ollama_requires_configuration_and_failed_selection_is_atomic(self):
-        manager = ProviderManager(environ={})
+        manager = ProviderManager({"provider": "openai"}, environ={})
         message = manager.select("ollama")
         self.assertIn("Cannot select ollama", message)
         self.assertEqual(manager.current().name, "openai")
