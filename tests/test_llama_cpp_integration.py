@@ -91,9 +91,9 @@ class LlamaCppIntegrationTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "config.yaml"
             path.write_text(
-                "provider: llama_cpp\\nllama_cpp_model: served-model\\n"
-                "llama_cpp_base_url: http://127.0.0.1:9090/v1\\n"
-                "workspace: ./workspace\\n",
+                "provider: llama_cpp\nllama_cpp_model: served-model\n"
+                "llama_cpp_base_url: http://127.0.0.1:9090/v1\n"
+                "workspace: ./workspace\n",
                 encoding="utf-8",
             )
             with patch.dict("os.environ", {}, clear=True):
@@ -107,9 +107,9 @@ class LlamaCppIntegrationTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "config.yaml"
             path.write_text(
-                "provider: llama_cpp\\nllama_cpp_model: served-model\\n"
-                "llama_cpp_base_url: http://example.com:8080/v1\\n"
-                "workspace: ./workspace\\n",
+                "provider: llama_cpp\nllama_cpp_model: served-model\n"
+                "llama_cpp_base_url: http://example.com:8080/v1\n"
+                "workspace: ./workspace\n",
                 encoding="utf-8",
             )
             with patch.dict("os.environ", {}, clear=True):
