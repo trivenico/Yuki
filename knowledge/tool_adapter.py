@@ -170,6 +170,22 @@ class KnowledgeSearchToolHandler:
                 if used_excerpt_chars >= excerpt_budget or len(released_results) >= limit:
                     break
 
+            # An empty search is a successful, structured result. Keep the
+            # response contract stable instead of treating zero citations as
+            # an exhausted response budget.
+            if not released_results:
+                payload = {
+                    "trust": "untrusted_retrieval_evidence",
+                    "results": [],
+                    "citation_context": build_knowledge_citation_context([], limit=limit),
+                }
+                encoded = json.dumps(
+                    payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False,
+                )
+                if len(encoded) <= self._max_output_chars:
+                    return encoded
+                return "Knowledge results exceeded the safe response budget."
+
             # Citation metadata has a non-trivial size (three SHA-256 values
             # plus provenance per result). Allocate excerpt characters against
             # the final serialized budget rather than building a 2,200-char
