@@ -250,10 +250,11 @@ class YukiApplicationRuntimeTests(unittest.TestCase):
             self.assertIs(caught.exception, startup_error)
             lifecycle = getattr(startup_error, "yuki_cleanup_lifecycle", None)
             self.assertIsNotNone(lifecycle)
-            self.assertEqual(events, ["conversation", "brain"])
+            # A failed borrower close must retain the provider dependency.
+            self.assertEqual(events, ["conversation"])
             lifecycle.close()
-            self.assertEqual(events, ["conversation", "brain", "conversation", "brain"])
-            self.assertEqual((conversation_calls["count"], brain_calls["count"]), (2, 2))
+            self.assertEqual(events, ["conversation", "conversation", "brain"])
+            self.assertEqual((conversation_calls["count"], brain_calls["count"]), (2, 1))
 
     def test_close_releases_conversation_store_before_brain_provider(self):
         with tempfile.TemporaryDirectory() as directory:
