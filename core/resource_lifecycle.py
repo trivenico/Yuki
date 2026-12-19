@@ -80,7 +80,12 @@ class ResourceLifecycle:
                     f"{len(errors)} resource shutdown operation(s) failed; "
                     "successful cleanup is retained and failed resources can be retried."
                 ) from errors[0]
-def rollback_resources(original_error: BaseException, resources: Iterable[Any]) -> ResourceLifecycle:
+def rollback_resources(
+    original_error: BaseException,
+    resources: Iterable[Any],
+    *,
+    stop_on_error: bool = False,
+) -> ResourceLifecycle:
     """Close partially constructed resources without losing failed handles.
 
     A failed startup must preserve its original exception. If cleanup itself
@@ -88,7 +93,7 @@ def rollback_resources(original_error: BaseException, resources: Iterable[Any]) 
     supervisor can retry teardown instead of silently leaking the resource.
     Resources are supplied in construction order and closed in reverse order.
     """
-    lifecycle = ResourceLifecycle(resources)
+    lifecycle = ResourceLifecycle(resources, stop_on_error=stop_on_error)
     try:
         lifecycle.close()
     except Exception as cleanup_error:
