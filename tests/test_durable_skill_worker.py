@@ -51,14 +51,37 @@ class DurableSkillWorkerTests(unittest.TestCase):
         self.addCleanup(self.engine.close)
         self.approvals = OneShotSkillApprovals()
         self.high_risk = HighRiskSkill()
-        self.registry = Registry(ReadSkill(), self.high_risk)
+        self.read_skill = ReadSkill()
+        self.registry = Registry(self.read_skill, self.high_risk)
+        self.approval_store = SkillApprovalStore(root / "approvals.sqlite")
         self.runtime = ApprovedSkillRuntime(
             self.registry,
-            SkillApprovalStore(root / "approvals.sqlite"),
+            self.approval_store,
             invocation_approvals=self.approvals,
+        )
+        manifest_root = root / "skill-manifests"
+        manifest_root.mkdir()
+        import json
+        for skill in (self.read_skill, self.high_risk):
+            (manifest_root / (skill.name + ".skill.json")).write_text(json.dumps({
+                "name": skill.name,
+                "description": "Reviewed integration-test skill",
+                "risk": skill.risk,
+                "permissions": [],
+                "entrypoint": skill.name + ".py",
+            }), encoding="utf-8")
+        candidates = self.runtime.discover(manifest_root)
+        for candidate in candidates:
+            self.approval_store.approve(candidate, approved_by="test-owner")
+        self.runtime.wire_approved(
+            candidates,
+            {self.read_skill.name: self.read_skill, self.high_risk.name: self.high_risk},
         )
         self.worker = DurableSkillWorker(self.engine, self.runtime, worker_id="test-worker")
         self.goal = self.engine.create_goal()
+
+    def approve_invocation(self, skill_name, argument=""):
+        self.runtime.approve_invocation(skill_name, argument)
 
     def submit(self, skill_name, argument="", *, task_type="skill.invoke", max_attempts=1, key="task"):
         return self.engine.submit(
@@ -71,6 +94,7 @@ class DurableSkillWorkerTests(unittest.TestCase):
 
     def test_registered_low_risk_skill_runs_and_only_metadata_is_persisted(self):
         task = self.submit("read_demo", "hello")
+        self.approve_invocation("read_demo", "hello")
         result = self.worker.run_once()
         self.assertEqual(result["task_id"], task["id"])
         self.assertEqual(result["state"], "succeeded")
@@ -88,7 +112,7 @@ class DurableSkillWorkerTests(unittest.TestCase):
 
     def test_high_risk_skill_executes_after_exact_argument_approval(self):
         task = self.submit("write_demo", "change", key="approved-task")
-        self.approvals.approve("write_demo", "change")
+        self.approve_invocation("write_demo", "change")
         result = self.worker.run_once()
         self.assertEqual(result["state"], "succeeded")
         self.assertEqual(self.high_risk.calls, 1)
@@ -189,6 +213,7 @@ class DurableSkillWorkerTests(unittest.TestCase):
 
     def test_worker_reports_committed_success_if_followup_response_fails(self):
         task = self.submit("read_demo", "commit-then-error", key="commit-response-error")
+        self.approve_invocation("read_demo", "commit-then-error")
         original_complete = self.engine.complete
 
         def commit_then_raise(task_id, worker_id, result=None):
