@@ -16,7 +16,7 @@ See [Local MVP quick start](docs/LOCAL_MVP_QUICKSTART.md) for installation, prov
 
 ## Release readiness and progress
 
-See [release readiness and progress](docs/RELEASE_READINESS.md) for the current estimated completion, what is usable today, and the explicit gates for a practical personal MVP. The percentage is an engineering estimate, not a test-derived score.
+See [release readiness and validation](docs/RELEASE_READINESS.md) for the current integration status, what is usable today, and the explicit gates for a practical personal MVP. We do not publish a completion percentage until it can be supported by verified release evidence. The percentage is an engineering estimate, not a test-derived score.
 
 See [legacy PR integration backlog](docs/LEGACY_PR_INTEGRATION_BACKLOG.md) for the capability stacks being reconciled into the canonical runtime, their dependencies, and the safe delivery order.
 

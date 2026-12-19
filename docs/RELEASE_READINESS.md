@@ -1,15 +1,17 @@
 # Yuki release readiness and progress
 
-**Snapshot:** 20 November 2026  
-**Overall estimate:** approximately **40% of the intended personal-assistant MVP**. This is an engineering estimate, not a test-derived metric. It weights user-facing capability, integration, reliability, security, and packaging—not the number of modules or commits.
+**Current snapshot:** 19 December 2026  
+**Overall completion percentage:** not reported. The previous 40% figure and workstream percentages are historical estimates from 20 November, not a current measurement; they are retained below only as archived context.
 
-**Current status update: 13 December 2026**
+**Current status update: 19 December 2026**
 
-The 40% estimate and workstream percentages below are a historical 20 November snapshot, not a current measurement. The active integration base is PR #1555, which descends from the shared application runtime in #1498. Its parent chain (#1495, #1498, #1551–#1554) must be reconciled bottom-up; #1552 and #1554 currently report merge conflicts. PR #1578 adds provider-specific live health probes, exact provider attribution, failed-probe reliability accounting, and deterministic provider-health database cleanup. It also restores the missing session-bound desktop task permission authorizer and registers the 100 specialist profiles in desktop planning.
+Yuki remains a restricted developer preview and is **not production-ready**. Work is proceeding across independent draft integration branches rather than one release candidate. Current evidence: PR #1578 has passed its hosted specialist control-plane and three-OS specialist read-tool checks, along with several targeted worker/security checks, but its full quality matrix is still running. PR #1597 now integrates owner-work fencing across conversation writes, generation leases, individual deletion and account-wide conversation erasure; its exact-head quality matrix is queued/running and coordinator-level integration remains to be proven. PR #1605 has many targeted runtime/security gates passing, but its full cross-platform quality matrix is incomplete. None of these PRs is merged. No local clean-install acceptance run was performed in this connector session.
+
+The active integration branches are not yet a single tested release commit. Do not combine their passing checks into a claim that the integrated application is green. Fresh-install acceptance, provider inference acceptance, backup/restore drills, cross-platform full-suite tests, security review and the full release gate remain required. Do not distribute a production build based on code presence or queued workflows. The active integration base is PR #1555, which descends from the shared application runtime in #1498. Its parent chain (#1495, #1498, #1551–#1554) must be reconciled bottom-up; #1552 and #1554 currently report merge conflicts. PR #1578 adds provider-specific live health probes, exact provider attribution, failed-probe reliability accounting, and deterministic provider-health database cleanup. It also restores the missing session-bound desktop task permission authorizer and registers the 100 specialist profiles in desktop planning.
 
 **Current release decision: NOT READY.** The integration work is in draft PRs and its exact-head GitHub Actions runs must pass. PR #1580 now connects the desktop supervisor to the same `TaskRuntime` and `tasks.sqlite3` used by plans, approvals, and task lists. It adds an explicit bounded UI-triggered cycle and owner-scoped task operations; exact-head CI is still required, and CLI/API parity remains unverified. Task ownership is persisted as a one-way owner hash; ownerless legacy rows remain hidden from user views and are not eligible for an owner-scoped desktop cycle until an explicit migration policy is approved. Fresh-install acceptance, provider inference acceptance, backup/restore drills, cross-platform tests, security review, and the full release gate remain required. Do not distribute a production build based on code presence or queued workflows.
 
-## What the percentage means
+## Historical workstream estimates (20 November 2026 — not current)
 
 | Workstream | Estimated completion | Evidence / remaining gap |
 |---|---:|---|

@@ -62,7 +62,7 @@ class SandboxExecutionRuntimeTests(unittest.TestCase):
         self.addCleanup(runtime.close)
         self.assertTrue(runtime.sandbox.enabled)
         self.assertEqual(runtime.sandbox.allowed_images, frozenset({self.image}))
-        self.assertEqual(runtime.sandbox.workspace, self.root / "sandbox-workspace")
+        self.assertEqual(runtime.sandbox.workspace, (self.root / "sandbox-workspace").resolve())
         self.assertIs(runtime.worker.engine, runtime.engine)
         self.assertIs(runtime.submission_service.worker, runtime.worker)
         self.assertFalse(runtime._closed)
