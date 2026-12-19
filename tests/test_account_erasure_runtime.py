@@ -71,20 +71,17 @@ class AccountErasureRuntimeCompositionTests(unittest.TestCase):
                 MemoryConsentStore(root / "memory-consent.json"),
                 work_fence_store=foreign,
             )
-            try:
-                with self.assertRaisesRegex(
-                    ValueError,
-                    "memory_erasure_requires_same_trusted_conversation_fence_store",
-                ):
-                    build_account_erasure_scheduler(
-                        ledger=ledger,
-                        auth_service=auth,
-                        conversation_store=conversations,
-                        worker_id="yuki-erasure-worker",
-                        owner_memory_service=memory,
-                    )
-            finally:
-                foreign.close()
+            with self.assertRaisesRegex(
+                ValueError,
+                "memory_erasure_requires_same_trusted_conversation_fence_store",
+            ):
+                build_account_erasure_scheduler(
+                    ledger=ledger,
+                    auth_service=auth,
+                    conversation_store=conversations,
+                    worker_id="yuki-erasure-worker",
+                    owner_memory_service=memory,
+                )
 
     def test_scheduler_requires_trusted_worker_identity(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -95,20 +92,18 @@ class AccountErasureRuntimeCompositionTests(unittest.TestCase):
             )
             ledger = AccountErasureLedger(root / "erasure.sqlite3")
             conversations = ConversationStore(root / "conversations.sqlite3")
-            try:
-                for worker_id in ("", " worker ", "bad\\nworker"):
-                    with self.subTest(worker_id=worker_id):
-                        with self.assertRaisesRegex(
-                            ValueError,
-                            "trusted_worker_id_required",
-                        ):
-                            build_account_erasure_scheduler(
-                                ledger=ledger,
-                                auth_service=auth,
-                                conversation_store=conversations,
-                                worker_id=worker_id,
-                            )
-            finally:
+            for worker_id in ("", " worker ", "bad\\nworker"):
+                with self.subTest(worker_id=worker_id):
+                    with self.assertRaisesRegex(
+                        ValueError,
+                        "trusted_worker_id_required",
+                    ):
+                        build_account_erasure_scheduler(
+                            ledger=ledger,
+                            auth_service=auth,
+                            conversation_store=conversations,
+                            worker_id=worker_id,
+                        )
 
 
 if __name__ == "__main__":
