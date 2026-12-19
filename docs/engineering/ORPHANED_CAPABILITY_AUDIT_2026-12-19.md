@@ -841,3 +841,39 @@ define a safe streaming revocation protocol that prevents further disclosure.
 This is an implementation requirement derived from the current call chain,
 not a claim that a complete streaming revocation protocol already exists.
 
+## 19 December — PR #1595 reconciliation capability verification
+
+Verified the active integration branch against historical PR #1595 by blob
+SHA, not filename alone. The following five files are byte-identical on both
+branches and therefore already integrated; no cherry-pick is needed:
+
+- `automation/learning_reconciliation.py`
+- `automation/learning_reconciliation_supervisor.py`
+- `automation/maintenance_lease.py`
+- `tests/test_learning_reconciliation_worker.py`
+- `tests/test_learning_reconciliation_supervisor.py`
+
+The active `automation/task_runtime.py` also contains
+`reconcile_learning_events`. It authorizes each owner through the configured
+reconciliation callback, reads a bounded per-owner event cursor, uses stable
+source event IDs for idempotent learning writes, and advances the cursor only
+after processing the selected event batch. The learning service independently
+checks owner consent when recording signals. Consent-off events are skipped
+rather than backfilled later.
+
+Operational limitation: `SQLiteMaintenanceLeaseStore` currently creates its
+`maintenance_leases` table in its constructor. That is convenient for local
+composition but does not satisfy a production migration-runner / least-privilege
+deployment model by itself. Before enabling the supervisor in a production
+host, move schema creation into the registered migration process, give the
+runtime role only the required DML permissions, and test lease acquisition,
+renewal, expiry, fencing-generation monotonicity, multi-process contention,
+and shutdown/restart behavior on the actual deployment filesystem.
+
+The supervisor is explicitly started and its lease is SQLite-local; the module
+documentation correctly warns that this is not distributed consensus and
+must not be treated as a multi-host lock. Production deployment must either
+pin the supervisor to one host/volume with reliable SQLite locking or replace
+the lease backend with a reviewed distributed coordinator. Do not run one
+supervisor per web worker without that deployment-level decision.
+
