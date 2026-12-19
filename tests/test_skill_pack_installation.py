@@ -130,6 +130,10 @@ class SkillPackTests(unittest.TestCase):
         self.assertEqual(manifest["source_format"], "agentskills-md")
         self.assertEqual(manifest["license"], "MIT")
         self.assertEqual(manifest["author"], "Upstream Example")
+        self.assertEqual(
+            manifest["upstream_metadata"]["hermes"]["tags"],
+            ["research", "citations"],
+        )
 
     def test_agent_skills_metadata_cannot_downgrade_risk(self):
         source = self.root / "SKILL.md"
