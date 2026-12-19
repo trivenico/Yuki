@@ -47,6 +47,37 @@ class OAuthConnectionRegistryTests(unittest.TestCase):
         self.assertFalse(self.registry.remove(owner_id="o", provider_id="p", account_id="a", expected_generation=first.generation))
         self.assertEqual(self.registry.get(owner_id="o", provider_id="p", account_id="a"), second)
 
+    def test_delete_owner_removes_only_local_metadata_for_that_owner(self):
+        self.registry.register(owner_id="owner-a", provider_id="p", account_id="a", scopes=())
+        self.registry.register(owner_id="owner-a", provider_id="p", account_id="b", scopes=())
+        self.registry.register(owner_id="owner-b", provider_id="p", account_id="a", scopes=())
+
+        self.assertEqual(self.registry.delete_owner(owner_id="owner-a"), 2)
+        self.assertEqual(self.registry.list_for_owner(owner_id="owner-a"), [])
+        self.assertEqual(len(self.registry.list_for_owner(owner_id="owner-b")), 1)
+        self.assertEqual(self.registry.delete_owner(owner_id="owner-a"), 0)
+
+    def test_delete_owner_rolls_back_when_sqlite_rejects_deletion(self):
+        self.registry.register(owner_id="owner-a", provider_id="p", account_id="a", scopes=())
+        self.registry.register(owner_id="owner-a", provider_id="p", account_id="b", scopes=())
+        self.registry.register(owner_id="owner-b", provider_id="p", account_id="a", scopes=())
+        with self.registry._connection() as db:
+            db.execute("""
+                CREATE TRIGGER reject_owner_a_erasure
+                BEFORE DELETE ON oauth_connections
+                WHEN OLD.owner_id = 'owner-a'
+                BEGIN
+                    SELECT RAISE(ABORT, 'simulated erasure failure');
+                END
+            """)
+
+        import sqlite3
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.registry.delete_owner(owner_id="owner-a")
+
+        self.assertEqual(len(self.registry.list_for_owner(owner_id="owner-a")), 2)
+        self.assertEqual(len(self.registry.list_for_owner(owner_id="owner-b")), 1)
+
     def test_creates_missing_database_parent_directory(self):
         nested = str(Path(self.temp.name) / "nested" / "registry.sqlite3")
         registry = SQLiteOAuthConnectionRegistry(nested, clock=lambda: 1234)
