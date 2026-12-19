@@ -47,6 +47,11 @@ class PostgreSQLMigrationIntegrationTests(unittest.TestCase):
             )
             cursor.execute("GRANT yuki_schema_owner TO yuki_migration_executor")
             cursor.execute("ALTER SCHEMA public OWNER TO yuki_schema_owner")
+            # A hostile object in public must not shadow pg_catalog built-ins.
+            cursor.execute(
+                "CREATE FUNCTION public.length(text) RETURNS integer "
+                "LANGUAGE sql IMMUTABLE AS 'SELECT 999'"
+            )
             cursor.execute(
                 "GRANT CONNECT ON DATABASE yuki_migrations_test TO yuki_migration_executor"
             )
@@ -67,6 +72,10 @@ class PostgreSQLMigrationIntegrationTests(unittest.TestCase):
             self.connection, apply=True, owner_role="yuki_schema_owner"
         )
         self.assertEqual(applied, expected)
+        with self.connection.cursor() as cursor:
+            cursor.execute("SET search_path = public, pg_temp")
+            cursor.execute("SELECT length(%s)", ("abc",))
+            self.assertEqual(cursor.fetchone()[0], 3)
         self.assertEqual(postgres_migrations.migrate(
             self.connection, apply=False, owner_role="yuki_schema_owner"
         ), ())
