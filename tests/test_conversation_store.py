@@ -396,6 +396,67 @@ class ConversationStoreTests(unittest.TestCase):
             owner_id=self.owner, conversation_id=conversation_id,
         ))
 
+    def test_owner_erasure_fence_blocks_all_conversation_mutations_and_erases_after_drain(self):
+        conversation_id = self.conversation["conversation_id"]
+        lease = self.store.acquire_generation_lease(
+            owner_id=self.owner, conversation_id=conversation_id,
+            lease_token="pre-erasure-lease",
+        )
+        fence = self.store.fence_owner_work(
+            owner_id=self.owner, request_id="erasure-request-2",
+        )
+        self.assertEqual(fence["active_generation_leases"], 1)
+        self.assertTrue(self.store.is_owner_work_fenced(
+            owner_id=self.owner, request_id="erasure-request-2",
+        ))
+        with self.assertRaises(ConversationConflict):
+            self.store.create_conversation(owner_id=self.owner)
+        with self.assertRaises(ConversationConflict):
+            self.append("user", "must be blocked", "fenced-write", 0)
+        with self.assertRaises(ConversationConflict):
+            self.store.acquire_generation_lease(
+                owner_id=self.owner, conversation_id=conversation_id,
+                lease_token="new-lease",
+            )
+        self.assertIsNone(self.store.renew_generation_lease(
+            owner_id=self.owner, conversation_id=conversation_id,
+            lease_token="pre-erasure-lease",
+        ))
+        with self.assertRaises(ConversationConflict):
+            self.store.archive_conversation(
+                owner_id=self.owner, conversation_id=conversation_id,
+            )
+        with self.assertRaises(ConversationConflict):
+            self.store.delete_conversation(
+                owner_id=self.owner, conversation_id=conversation_id,
+            )
+        with self.assertRaises(PermissionError):
+            with self.store.owner_work_write_guard(owner_id=self.owner):
+                self.fail("fenced owner write guard must not yield")
+        self.assertTrue(self.store.release_generation_lease(
+            owner_id=self.owner, conversation_id=conversation_id,
+            lease_token="pre-erasure-lease",
+        ))
+        outcome = self.store.delete_all_owner_conversations(
+            owner_id=self.owner, request_id="erasure-request-2",
+        )
+        self.assertEqual(outcome["conversations_deleted"], 1)
+        self.assertEqual(outcome["remaining_conversations"], 0)
+        self.assertTrue(self.store.is_owner_work_fenced(owner_id=self.owner))
+
+    def test_owner_erasure_fence_is_idempotent_but_request_bound(self):
+        first = self.store.fence_owner_work(
+            owner_id=self.owner, request_id="erasure-request-3",
+        )
+        second = self.store.fence_owner_work(
+            owner_id=self.owner, request_id="erasure-request-3",
+        )
+        self.assertEqual(first["request_id"], second["request_id"])
+        with self.assertRaises(ConversationConflict):
+            self.store.fence_owner_work(
+                owner_id=self.owner, request_id="different-erasure-request",
+            )
+
     def test_delete_conversation_rejects_blank_identifier(self):
         with self.assertRaises(ValueError):
             self.store.delete_conversation(owner_id=self.owner, conversation_id="  ")
