@@ -55,8 +55,6 @@ class AccountErasureRuntimeCompositionTests(unittest.TestCase):
                 self.assertEqual(supervisor.request_limit, 7)
             finally:
                 asyncio.run(scheduler.close())
-                conversations.close()
-                auth.close()
 
     def test_scheduler_rejects_owner_adapter_bound_to_foreign_fence(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -87,8 +85,6 @@ class AccountErasureRuntimeCompositionTests(unittest.TestCase):
                     )
             finally:
                 foreign.close()
-                conversations.close()
-                auth.close()
 
     def test_scheduler_requires_trusted_worker_identity(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -113,8 +109,6 @@ class AccountErasureRuntimeCompositionTests(unittest.TestCase):
                                 worker_id=worker_id,
                             )
             finally:
-                conversations.close()
-                auth.close()
 
 
 if __name__ == "__main__":
