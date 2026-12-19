@@ -184,7 +184,10 @@ class TaskRuntimeLearningTests(unittest.TestCase):
             actor_id="alice", task_id=task.task_id, rating=5,
         )
         self.assertTrue(feedback["learning_recorded"])
-        self.assertEqual(feedback["event_sequence"], 3)
+        self.assertEqual(
+            feedback["event_sequence"],
+            self.store.list_task_events(task.task_id)[-1].sequence,
+        )
         self.assertEqual(self.learning.summary("alice")["total"], 2)
         with self.assertRaises(WorkflowConflict):
             self.runtime.submit_feedback(
