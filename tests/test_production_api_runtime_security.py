@@ -134,6 +134,8 @@ class StrictConversationRuntimeSecurityTests(unittest.TestCase):
                 function = definitions[0]["function"]
                 self.assertEqual(function["name"], "knowledge_search")
                 self.assertEqual(function["parameters"]["required"], ["query"])
+                self.assertEqual(function["parameters"]["properties"]["query"]["maxLength"], 2000)
+                self.assertEqual(function["parameters"]["properties"]["limit"]["maximum"], 5)
                 self.assertFalse(function["parameters"]["additionalProperties"])
                 self.assertIs(
                     runtime.application.conversations.agent_loop_for_owner("alice").guarded_tool_runtime
