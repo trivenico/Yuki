@@ -17,30 +17,65 @@ DSN = os.environ.get("YUKI_TEST_POSTGRES_URL", "").strip()
 @unittest.skipUnless(DSN and psycopg is not None, "requires disposable PostgreSQL integration database")
 class PostgreSQLMigrationIntegrationTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.connection = psycopg.connect(DSN, autocommit=True)
-        # The workflow provisions a dedicated disposable database for this suite.
-        with self.connection.cursor() as cursor:
+        self.admin_connection = psycopg.connect(DSN, autocommit=True)
+        # The workflow provisions a disposable database. Build the same least-
+        # privilege LOGIN -> NOLOGIN schema-owner chain used by deployment.
+        with self.admin_connection.cursor() as cursor:
             cursor.execute("DROP SCHEMA public CASCADE")
             cursor.execute("CREATE SCHEMA public")
-            cursor.execute("GRANT ALL ON SCHEMA public TO CURRENT_USER")
+            cursor.execute("DROP ROLE IF EXISTS yuki_migration_executor")
+            cursor.execute("DROP ROLE IF EXISTS yuki_schema_owner")
+            cursor.execute(
+                "CREATE ROLE yuki_schema_owner NOLOGIN NOSUPERUSER NOCREATEDB "
+                "NOCREATEROLE NOREPLICATION NOBYPASSRLS"
+            )
+            cursor.execute(
+                "CREATE ROLE yuki_migration_executor LOGIN NOINHERIT NOSUPERUSER "
+                "NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS "
+                "PASSWORD 'yuki_migration_test_password'"
+            )
+            cursor.execute("GRANT yuki_schema_owner TO yuki_migration_executor")
+            cursor.execute("ALTER SCHEMA public OWNER TO yuki_schema_owner")
+            cursor.execute(
+                "GRANT CONNECT ON DATABASE yuki_migrations_test TO yuki_migration_executor"
+            )
+        from psycopg.conninfo import make_conninfo
+        executor_dsn = make_conninfo(
+            DSN, user="yuki_migration_executor",
+            password="yuki_migration_test_password",
+        )
+        self.connection = psycopg.connect(executor_dsn, autocommit=True)
 
     def tearDown(self) -> None:
         self.connection.close()
+        self.admin_connection.close()
 
     def test_fresh_database_applies_all_migrations_and_is_idempotent(self) -> None:
         expected = tuple(item.name for item in postgres_migrations.load_migrations())
-        applied = postgres_migrations.migrate(self.connection, apply=True)
+        applied = postgres_migrations.migrate(
+            self.connection, apply=True, owner_role="yuki_schema_owner"
+        )
         self.assertEqual(applied, expected)
-        self.assertEqual(postgres_migrations.migrate(self.connection, apply=False), ())
-        self.assertEqual(postgres_migrations.migrate(self.connection, apply=True), ())
+        self.assertEqual(postgres_migrations.migrate(
+            self.connection, apply=False, owner_role="yuki_schema_owner"
+        ), ())
+        self.assertEqual(postgres_migrations.migrate(
+            self.connection, apply=True, owner_role="yuki_schema_owner"
+        ), ())
         with self.connection.cursor() as cursor:
             cursor.execute(
                 f"SELECT version, name FROM {postgres_migrations.LEDGER_TABLE} ORDER BY version"
             )
             rows = cursor.fetchall()
-        self.assertEqual([row[0] for row in rows], list(range(1, 24)))
+        self.assertEqual([row[0] for row in rows], list(range(1, 25)))
         self.assertEqual([row[1] for row in rows], list(expected))
         with self.connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT r.rolname FROM pg_catalog.pg_class c "
+                "JOIN pg_catalog.pg_roles r ON r.oid = c.relowner "
+                "WHERE c.oid = 'public.workflow_runs'::regclass"
+            )
+            self.assertEqual(cursor.fetchone()[0], "yuki_schema_owner")
             cursor.execute(
                 "SELECT column_name FROM information_schema.columns "
                 "WHERE table_schema='public' AND table_name='workflow_runs' "
@@ -71,7 +106,9 @@ class PostgreSQLMigrationIntegrationTests(unittest.TestCase):
                 ("0" * 64,),
             )
         with self.assertRaisesRegex(postgres_migrations.MigrationError, "history mismatch"):
-            postgres_migrations.migrate(self.connection, apply=False)
+            postgres_migrations.migrate(
+                self.connection, apply=False, owner_role="yuki_schema_owner"
+            )
 
 
 if __name__ == "__main__":
