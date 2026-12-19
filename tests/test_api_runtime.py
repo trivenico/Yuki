@@ -215,6 +215,38 @@ class ConversationRuntimeTests(unittest.TestCase):
             self.assertIs(runtime.app.conversations.memory_for_owner, factory)
             runtime.close()
 
+    def test_runtime_wires_owner_scoped_semantic_embedder_into_encrypted_memory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            class Consent:
+                def is_enabled(self, owner_id):
+                    return True
+                def set_enabled(self, owner_id, enabled):
+                    return None
+            consent = Consent()
+            provider_factory = lambda owner_id: None
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                memory_consent_store=consent,
+                semantic_embedder_for_owner=provider_factory,
+            )
+            self.assertIs(
+                runtime.owner_memory_service.semantic_embedder_for_owner,
+                provider_factory,
+            )
+            runtime.close()
+
+    def test_runtime_rejects_semantic_embedder_without_explicit_consent_store(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            with self.assertRaisesRegex(ValueError, "semantic_memory_requires_explicit_owner_consent_store"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(),
+                    semantic_embedder_for_owner=lambda owner_id: None,
+                )
+
     def test_runtime_wires_memory_consent_store_to_authenticated_api(self):
         with tempfile.TemporaryDirectory() as directory:
             auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
