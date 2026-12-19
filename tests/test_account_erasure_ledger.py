@@ -527,5 +527,42 @@ class AccountErasureLedgerTests(unittest.TestCase):
         )["status"], "completed")
 
 
+    def test_internal_dispatch_queue_returns_only_next_eligible_stage(self):
+        rows = self.ledger.list_dispatchable_requests(limit=10)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["owner_id"], self.owner)
+        self.assertEqual(rows[0]["request_id"], self.request["request_id"])
+        self.assertEqual(rows[0]["stage_name"], ERASURE_STAGES[0])
+        self.assertEqual(rows[0]["stage_status"], "pending")
+
+    def test_internal_dispatch_queue_never_skips_blocked_or_running_stages(self):
+        claim = self._claim_first()
+        self.ledger.fail_stage(
+            owner_id=self.owner, request_id=self.request["request_id"],
+            stage_name=ERASURE_STAGES[0], worker_id="worker-a",
+            lease_token=claim["lease_token"], reason_code="adapter_unavailable",
+            blocked=True,
+        )
+        self.assertEqual(self.ledger.list_dispatchable_requests(), [])
+
+    def test_internal_dispatch_queue_requires_opt_in_for_failed_requests(self):
+        claim = self._claim_first()
+        self.ledger.fail_stage(
+            owner_id=self.owner, request_id=self.request["request_id"],
+            stage_name=ERASURE_STAGES[0], worker_id="worker-a",
+            lease_token=claim["lease_token"], reason_code="temporary_failure",
+        )
+        self.assertEqual(self.ledger.list_dispatchable_requests(), [])
+        retryable = self.ledger.list_dispatchable_requests(include_failed=True)
+        self.assertEqual(len(retryable), 1)
+        self.assertEqual(retryable[0]["stage_status"], "failed")
+
+    def test_internal_dispatch_queue_is_bounded_and_validates_policy(self):
+        with self.assertRaises(ValueError):
+            self.ledger.list_dispatchable_requests(limit=0)
+        with self.assertRaises(ValueError):
+            self.ledger.list_dispatchable_requests(include_failed=1)
+
+
 if __name__ == "__main__":
     unittest.main()
