@@ -24,6 +24,45 @@ def _hosted_specialists():
     )
 
 class ApiLauncherTests(unittest.TestCase):
+    def test_create_app_forwards_host_owned_oauth_erasure_service(self):
+        import tempfile
+
+        oauth_service = object()
+        provider_runtime = SimpleNamespace(
+            agent_loop=object(), catalog=lambda: [], select=lambda _name: {},
+            adapter=SimpleNamespace(provider=object()),
+            manager=object(), close=Mock(),
+        )
+        captured = {}
+        with tempfile.TemporaryDirectory() as directory:
+            def capture_runtime(*args, **kwargs):
+                captured.update(kwargs)
+                return object()
+
+            with patch.object(
+                launcher, "_strict_security_required", return_value=False
+            ), patch.object(
+                launcher, "load_config",
+                return_value={"workspace": directory, "storage_backend": "sqlite"},
+            ), patch.object(
+                launcher, "BuiltInAuthService", return_value=object()
+            ), patch.object(
+                launcher, "build_provider_application_runtime", return_value=provider_runtime
+            ), patch.object(
+                launcher, "DevicePairingService", return_value=object()
+            ), patch.object(
+                launcher, "build_inference_job_service", return_value=object()
+            ), patch.object(
+                launcher, "SQLiteIncomeOpportunityStore", return_value=object()
+            ), patch.object(
+                launcher, "build_hosted_specialist_runtime", return_value=_hosted_specialists()
+            ), patch.object(
+                launcher, "build_conversation_runtime", side_effect=capture_runtime
+            ):
+                launcher.create_app(oauth_erasure_service=oauth_service)
+
+        self.assertIs(captured["oauth_erasure_service"], oauth_service)
+
     def test_create_app_passes_explicit_trusted_erasure_scheduler_to_runtime(self):
         import tempfile
 
