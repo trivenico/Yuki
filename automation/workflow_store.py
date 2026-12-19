@@ -1540,7 +1540,8 @@ class WorkflowRunStore:
             ).fetchone()
             if row is None or row["execution_state"] != "active":
                 return False
-            if (row["execution_claimant"] != claimant_id.strip() or row["started_by"] != claimant_id.strip()\n                    or not isinstance(row["execution_token_hash"], str)):
+            if (row["execution_claimant"] != claimant_id.strip() or row["started_by"] != claimant_id.strip()
+                    or not isinstance(row["execution_token_hash"], str)):
                 return False
             if not secrets.compare_digest(row["execution_token_hash"], supplied_hash):
                 return False
