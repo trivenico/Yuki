@@ -83,6 +83,13 @@ class ApprovedSkillRuntime:
             if current != candidate:
                 self._remove_unapproved_instance(candidate.name, instance)
                 continue
+            try:
+                persistently_approved = self.approval_store.is_approved(candidate)
+            except Exception:
+                persistently_approved = False
+            if not persistently_approved:
+                self._remove_unapproved_instance(candidate.name, instance)
+                continue
             if instance is None:
                 continue
             instance_risk = getattr(instance, "risk", "high")
