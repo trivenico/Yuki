@@ -33,6 +33,7 @@ on:
       - "docs/HUMAN_FEEDBACK_AND_OFFLINE_TRAINING.md"
       - "docs/LEARNING_LIFECYCLE.md"
       - "docs/LEGACY_PR_INTEGRATION_BACKLOG.md"
+      - "docs/AGENTIC_INTELLIGENCE_ROADMAP.md"
   push:
     paths:
       - "learning/**"
@@ -65,6 +66,7 @@ on:
       - "docs/HUMAN_FEEDBACK_AND_OFFLINE_TRAINING.md"
       - "docs/LEARNING_LIFECYCLE.md"
       - "docs/LEGACY_PR_INTEGRATION_BACKLOG.md"
+      - "docs/AGENTIC_INTELLIGENCE_ROADMAP.md"
   workflow_dispatch:
 
 permissions:
