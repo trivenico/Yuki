@@ -26,7 +26,7 @@ class WorkflowStoreStrictJsonTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "strict bounded JSON"):
             _bounded_json(cycle, 1024, "result")
         with self.assertRaisesRegex(ValueError, "strict bounded JSON"):
-            _bounded_json("\\ud800", 1024, "result")
+            _bounded_json(chr(0xD800), 1024, "result")
 
     def test_enforces_encoded_size_limit(self):
         with self.assertRaisesRegex(ValueError, "byte limit"):
