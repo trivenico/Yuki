@@ -39,6 +39,19 @@ class ResourceLifecycleTests(unittest.TestCase):
         self.assertTrue(lifecycle.closed)
         self.assertEqual(events, ["retry", "stable", "retry"])
 
+    def test_stop_on_error_retains_borrowed_dependencies_until_retry(self):
+        events = []
+        provider = _Resource("provider", events)
+        borrower = _Resource("borrower", events, fail=1)
+        lifecycle = ResourceLifecycle((provider, borrower), stop_on_error=True)
+        with self.assertRaises(ResourceShutdownError):
+            lifecycle.close()
+        self.assertEqual(events, ["borrower"])
+        self.assertFalse(lifecycle.closed)
+        lifecycle.close()
+        self.assertEqual(events, ["borrower", "borrower", "provider"])
+        self.assertTrue(lifecycle.closed)
+
     def test_prerequisite_failure_keeps_all_resources_open(self):
         events = []
         resource = _Resource("resource", events)
