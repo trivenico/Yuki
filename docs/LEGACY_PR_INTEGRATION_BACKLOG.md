@@ -2472,3 +2472,5 @@ The latest Knowledge runtime helper is still a host-composition seam. It does no
 - #1585 exact-head focused CI on `70aabc55e314cc3072c96f83e6b2939e99af655f` passed dependency manifest audit, durable workflow store, execution evidence staging, inference payload encryption, workflow-engine safety, and authentication/login abuse. The 29-job Yuki quality gate remains queued; do not describe the full suite as green.
 
 - #1590 exact-head CI on `669c841f7e98948aab90164cb020e24ec8815d07` is progressing without failures observed at latest poll. Durable event inbox/store, dependency audit, execution evidence, capability contract, owner memory, agent health, unified task runtime, auth abuse and several specialist phase checks have passed. Knowledge read-tool, launcher, specialist activation, workflow safety, provider security and full quality gate remain queued/in progress.
+
+- #1590 focused Knowledge integration checks: 2 of 3 Phase 91 read-tool jobs and 2 of 3 canonical launcher jobs passed on the synchronized head; remaining platform jobs queued, no failures reported. The full quality gate remains mostly queued.
