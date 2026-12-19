@@ -1894,7 +1894,7 @@ class WorkflowRunStore:
                 record = db.execute(
                     "SELECT dispatch_id, task_id, handoff_sequence, dispatch_key, target_worker, "
                     "data_scope, handoff_payload_json, activation_version, activation_digest, "
-                    "activation_activated_at, activation_id, state, created_at, updated_at, "
+                    "activation_activated_at, activation_id, state, created_at, updated_at, expires_at, "
                     "claim_token, claimed_by, claim_expires_at, claim_attempts "
                     "FROM task_handoff_outbox WHERE dispatch_id=?",
                     (row["dispatch_id"],),
