@@ -27,6 +27,7 @@ from core.resource_lifecycle import rollback_resources
 from core.portable_paths import ensure_private_directory
 from core.account_erasure_scheduler import AccountErasureScheduler
 from core.account_erasure_ledger import AccountErasureLedger
+from core.oauth_erasure_service import OAuthErasureService
 
 
 def _strict_security_required() -> bool:
@@ -42,6 +43,7 @@ def create_app(*, production_security: ProductionSecurityContext | None = None,
                knowledge_tool_runtime_for_owner=None,
                account_erasure_scheduler: AccountErasureScheduler | None = None,
                account_erasure_ledger: AccountErasureLedger | None = None,
+               oauth_erasure_service: OAuthErasureService | None = None,
                account_erasure_worker_id: str | None = None,
                account_erasure_interval_seconds: float = 30.0):
     """Build the ASGI application; public/production mode requires trusted host security.
@@ -192,6 +194,7 @@ def create_app(*, production_security: ProductionSecurityContext | None = None,
             owned_resources=(provider_runtime,),
             account_erasure_scheduler=account_erasure_scheduler,
             account_erasure_ledger=account_erasure_ledger,
+            oauth_erasure_service=oauth_erasure_service,
         )
         # The runtime now owns the provider resources. If optional host
         # supervision cannot be composed, close the complete runtime once.
