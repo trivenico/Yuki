@@ -288,7 +288,7 @@ class TaskRuntime:
             raise ValueError("limit must be an integer from 1 to 100.")
         cursor = self.store.get_learning_reconciliation_cursor(actor)
         if self.learning_service is None:
-            return {"scanned": 0, "recorded": 0, "skipped": 0}
+            return {"scanned": 0, "recorded": 0, "skipped": 0, "last_event_id": cursor}
         events = self.store.list_owner_task_events(
             actor, after_event_id=cursor, limit=limit,
         )
@@ -315,7 +315,10 @@ class TaskRuntime:
             self.store.advance_learning_reconciliation_cursor(
                 actor, expected_event_id=cursor, next_event_id=last_event_id,
             )
-        return {"scanned": len(events), "recorded": recorded, "skipped": skipped}
+        return {
+            "scanned": len(events), "recorded": recorded, "skipped": skipped,
+            "last_event_id": last_event_id,
+        }
 
     @staticmethod
     def _actor(actor_id: str) -> str:
