@@ -228,8 +228,11 @@ def build_conversation_runtime(
             guarded = loop.guarded_tool_runtime
             if guarded.authorization_gateway is not authorization_gateway:
                 raise ValueError("owner_agent_loop_not_bound_to_shared_authorization_gateway")
-            if knowledge_search_enabled and "knowledge_search" not in guarded.tool_names:
-                raise ValueError("owner_agent_loop_missing_guarded_knowledge_search")
+            if knowledge_search_enabled and (
+                "knowledge_search" not in guarded.tool_names
+                or "knowledge_search" not in guarded.context_required_tool_names
+            ):
+                raise ValueError("owner_agent_loop_missing_context_required_knowledge_search")
             principal = guarded.principal
             expected_principal = production_security.require_actor(owner_id)
             if not isinstance(principal, Principal) or principal != expected_principal:
