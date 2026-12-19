@@ -128,6 +128,7 @@ def build_yuki_application_runtime(
     workspace = Path(workspace_value).expanduser()
     workspace.mkdir(parents=True, exist_ok=True)
     brain_runtime = build_local_brain_application_runtime(resolved, workspace=workspace)
+    conversation_runtime = None
     try:
         owner_id = load_or_create_local_owner_id(workspace)
         provider_adapter = ProviderAgentAdapter(brain_runtime.provider)
@@ -222,6 +223,18 @@ def build_yuki_application_runtime(
             external_skill_catalog=external_skill_catalog,
         )
     except Exception:
+        # The conversation runtime borrows the Brain-owned provider. If it was
+        # created before a later composition step failed, release that borrower
+        # before closing the provider. If borrower cleanup fails, deliberately
+        # retain the provider rather than leave a live borrower with a dead client.
+        if conversation_runtime is not None:
+            try:
+                conversation_runtime.close()
+            except Exception as cleanup_error:
+                raise RuntimeError(
+                    "Yuki startup failed and conversation cleanup failed; "
+                    "the shared provider was retained for safe recovery."
+                ) from cleanup_error
         try:
             brain_runtime.close()
         except Exception:
