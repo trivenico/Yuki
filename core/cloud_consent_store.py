@@ -186,6 +186,11 @@ class PostgresCloudConsentStore:
         if type(require_tls) is not bool:
             raise ValueError("require_tls_must_be_boolean")
         if require_tls:
+            # libpq accepts postgresql:///dbname as a Unix-domain socket
+            # connection. sslmode=verify-full cannot secure a Unix socket,
+            # so a TLS-required configuration must name a TCP host.
+            if not parsed_database_url.hostname:
+                raise ValueError("postgresql_tls_requires_tcp_host")
             query = parse_qs(parsed_database_url.query, keep_blank_values=True)
             ssl_modes = query.get("sslmode", [])
             if ssl_modes != ["verify-full"]:
