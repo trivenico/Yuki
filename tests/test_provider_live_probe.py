@@ -29,7 +29,8 @@ class ProviderLiveProbeTests(unittest.TestCase):
             json.dumps({"data": [{"id": "gpt-4.1-mini"}]}).encode()
         )) as opened:
             self.assertTrue(provider.probe())
-        request, timeout = opened.call_args.args
+        request = opened.call_args.args[0]
+        timeout = opened.call_args.kwargs["timeout"]
         self.assertEqual(request.full_url, "https://api.openai.com/v1/models")
         self.assertEqual(request.get_method(), "GET")
         self.assertEqual(request.get_header("Authorization"), "Bearer test-secret")
@@ -68,11 +69,11 @@ class ProviderLiveProbeTests(unittest.TestCase):
                 environ={"YUKI_OLLAMA_MODEL": "qwen3"},
                 provider_factory=lambda cfg, environ: second,
                 catalog_factory=lambda **_kwargs: [
-                    {"name": "openai", "implemented": True, "ready": True},
-                    {"name": "ollama", "implemented": True, "ready": True},
+                    {"name": "openai", "implemented": True, "ready": True, "privacy": "cloud_provider"},
+                    {"name": "ollama", "implemented": True, "ready": True, "privacy": "local_runtime"},
                 ],
             )
-            selected = manager.create_selected_adapter()
+            selected = manager.create_selected_adapter(allow_cloud=True)
             self.assertFalse(selected.is_available())
             self.assertEqual(first.probes, 1)
             manager.select("ollama")
