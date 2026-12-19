@@ -92,7 +92,7 @@ class AccountErasureRuntimeCompositionTests(unittest.TestCase):
             )
             ledger = AccountErasureLedger(root / "erasure.sqlite3")
             conversations = ConversationStore(root / "conversations.sqlite3")
-            for worker_id in ("", " worker ", "bad\\nworker"):
+            for worker_id in ("", " worker ", "bad" + chr(10) + "worker"):
                 with self.subTest(worker_id=worker_id):
                     with self.assertRaisesRegex(
                         ValueError,
