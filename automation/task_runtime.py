@@ -135,6 +135,7 @@ class TaskRuntime:
         authorization_gateway: AuthorizationGateway | None = None,
         principal_for_actor: Callable[[str], Principal] | None = None,
         policy_revision: str | None = None,
+        learning_reconciliation_authorize: Callable[[str], bool] | None = None,
         handoff_placement_verifier: Callable[[str, str, dict[str, Any]], bool] | None = None,
         handoff_delivery_verifier: Callable[[str, dict[str, Any], str], bool] | None = None,
         handoff_recipient_verifier: Callable[[str, dict[str, Any], str, str], bool] | None = None,
@@ -143,6 +144,9 @@ class TaskRuntime:
             raise TypeError("store must be a WorkflowRunStore.")
         if authorize is not None and not callable(authorize):
             raise TypeError("authorize must be callable.")
+        if (learning_reconciliation_authorize is not None
+                and not callable(learning_reconciliation_authorize)):
+            raise TypeError("learning_reconciliation_authorize must be callable.")
         if handoff_placement_verifier is not None and not callable(handoff_placement_verifier):
             raise TypeError("handoff_placement_verifier must be callable.")
         if handoff_delivery_verifier is not None and not callable(handoff_delivery_verifier):
@@ -201,6 +205,8 @@ class TaskRuntime:
         self.principal_for_actor = principal_for_actor
         self.policy_revision = policy_revision
         self.learning_service = learning_service
+        # Trusted host-maintenance authority, separate from user task permissions.
+        self.learning_reconciliation_authorize = learning_reconciliation_authorize
         self.workload_credential_verifier = workload_credential_verifier
         self.workload_audience = workload_audience.strip() if workload_audience else None
         self.delegation_authority = delegation_authority
@@ -252,16 +258,64 @@ class TaskRuntime:
             actor_id=actor, task_id=task_id,
         )
 
-    def _record_experience(self, actor: str, outcome: str) -> None:
-        """Record only a minimal task outcome after the durable transition commits."""
+    def _record_experience(
+        self, actor: str, outcome: str, *, source_event_id: str | None = None,
+    ) -> None:
+        """Record a content-free, replay-idempotent signal after task commit."""
         if self.learning_service is None:
             return
         try:
-            self.learning_service.record_task_outcome(actor, outcome)
+            self.learning_service.record_task_outcome(
+                actor, outcome, source_event_id=source_event_id,
+            )
         except Exception:
-            # Learning is an optional side effect; it must never reverse or
-            # misreport an already committed task state transition.
+            # The durable workflow event is the recovery source of truth.
             return
+
+    def reconcile_learning_events(self, *, actor_id: str, limit: int = 100) -> dict[str, int]:
+        """Replay bounded terminal task events for one owner under host authorization."""
+        actor = self._actor(actor_id)
+        try:
+            allowed = (
+                self.learning_reconciliation_authorize is not None
+                and self.learning_reconciliation_authorize(actor) is True
+            )
+        except Exception:
+            allowed = False
+        if not allowed:
+            raise PermissionError("learning reconciliation is not authorized.")
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("limit must be an integer from 1 to 100.")
+        cursor = self.store.get_learning_reconciliation_cursor(actor)
+        if self.learning_service is None:
+            return {"scanned": 0, "recorded": 0, "skipped": 0}
+        events = self.store.list_owner_task_events(
+            actor, after_event_id=cursor, limit=limit,
+        )
+        recorded = skipped = 0
+        last_event_id = cursor
+        for event in events:
+            last_event_id = event.event_id
+            if event.kind not in {"task.completed", "task.failed"}:
+                skipped += 1
+                continue
+            version = event.payload.get("state_version")
+            if type(version) is not int or version < 1:
+                raise ValueError("terminal task event is missing a valid state version.")
+            outcome = "success" if event.kind == "task.completed" else "failure"
+            source_event_id = f"{event.task_id}:{event.kind.removeprefix('task.')}:v{version}"
+            if self.learning_service.record_task_outcome(
+                actor, outcome, source_event_id=source_event_id,
+            ) is True:
+                recorded += 1
+            else:
+                # Consent was off when this event was processed; do not backfill it later.
+                skipped += 1
+        if events:
+            self.store.advance_learning_reconciliation_cursor(
+                actor, expected_event_id=cursor, next_event_id=last_event_id,
+            )
+        return {"scanned": len(events), "recorded": recorded, "skipped": skipped}
 
     @staticmethod
     def _actor(actor_id: str) -> str:
@@ -799,7 +853,10 @@ class TaskRuntime:
             delegation_fence=delegation_fence,
         )
         if learning_owner is not None:
-            self._record_experience(learning_owner, "success")
+            self._record_experience(
+                learning_owner, "success",
+                source_event_id=f"{task_id}:completed:v{completed.version}",
+            )
         return self._record(completed)
 
     def fail(
@@ -839,7 +896,10 @@ class TaskRuntime:
             delegation_fence=delegation_fence,
         )
         if learning_owner is not None:
-            self._record_experience(learning_owner, "failure")
+            self._record_experience(
+                learning_owner, "failure",
+                source_event_id=f"{task_id}:failed:v{failed.version}",
+            )
         return self._record(failed)
 
 
