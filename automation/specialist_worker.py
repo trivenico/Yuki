@@ -278,7 +278,7 @@ def build_handlers_from_provider_manager(
                 # No explicit per-agent preference means follow the manager's
                 # live selection. Pinning the provider name observed at startup
                 # would silently defeat administrator-driven provider switches.
-                cache[cache_key] = selected_factory()
+                cache[cache_key] = selected_factory(allow_cloud=allow_cloud)
             if cache[cache_key] is None:
                 raise RuntimeError("no provider is available for a specialist agent.")
         role_handlers = build_provider_specialist_handlers(cache[cache_key])
