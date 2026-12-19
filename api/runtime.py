@@ -7,6 +7,7 @@ import json
 from typing import Any, Callable
 
 from api.conversations import YukiConversationAPI
+from api.account_erasure import AuthenticatedAccountErasureAPI
 from api.agents import AuthenticatedAgentRegistryAPI
 from api.specialist_tool_audit import AuthenticatedSpecialistToolAuditAPI
 from api.events import AuthenticatedEventInboxAPI
@@ -38,6 +39,7 @@ from core.conversation_application_runtime import (
 )
 from core.resource_lifecycle import ResourceLifecycle, ResourceShutdownError, rollback_resources
 from core.device_pairing import DevicePairingService
+from core.account_erasure_ledger import AccountErasureLedger
 from core.income_opportunities import SQLiteIncomeOpportunityStore
 from core.inference_jobs import InferenceJobService
 from core.http_rate_limit import SensitiveEndpointRateLimitMiddleware
@@ -137,6 +139,7 @@ def build_conversation_runtime(
     provider_catalog: Callable[[], list[dict[str, Any]]] | None = None,
     provider_selector: Callable[[str], dict[str, Any]] | None = None,
     device_pairing: DevicePairingService | None = None,
+    account_erasure_ledger: AccountErasureLedger | None = None,
     inference_jobs: InferenceJobService | None = None,
     income_opportunities: SQLiteIncomeOpportunityStore | None = None,
     oauth_connections: SQLiteOAuthConnectionRegistry | None = None,
@@ -164,6 +167,8 @@ def build_conversation_runtime(
     Provider/auth construction belongs to the caller. API owner identity is
     always derived by the authenticated API from its session, never from config.
     """
+    if account_erasure_ledger is not None and not isinstance(account_erasure_ledger, AccountErasureLedger):
+        raise TypeError("account_erasure_ledger must be an AccountErasureLedger.")
     if type(require_central_authorization) is not bool:
         raise TypeError("require_central_authorization must be a boolean")
     if authorization_gateway is not None and not isinstance(authorization_gateway, AuthorizationGateway):
@@ -359,6 +364,8 @@ def build_conversation_runtime(
             memory_service=memory_service,
             learning_service=learning_service,
         )
+        if account_erasure_ledger is not None:
+            app = AuthenticatedAccountErasureAPI(app, auth_service, account_erasure_ledger)
         if evaluation_service is not None:
             app = AuthenticatedEvaluationAPI(app, auth_service, evaluation_service)
         if device_pairing is not None:

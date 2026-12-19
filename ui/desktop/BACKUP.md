@@ -56,3 +56,48 @@ Backups created without the portable-memory option remain restorable. Their memo
 ## Profile-scoped memory keys
 
 Each desktop profile now has a stable, non-secret UUID in `.yuki/profile_identity.json`. Its encrypted-memory key is stored in the OS credential store under a profile-specific account derived from that UUID. Existing installations migrate the original `default` key into the profile-specific account without rewriting ciphertext; the legacy key is retained so other older profiles are not broken. The profile identity is included in the encrypted backup. New profiles receive independent keys. Existing installations migrate the original shared key without re-encrypting memory, so their original key material is preserved. The optional encrypted-backup export/import path described above enables cross-device restore when selected.
+
+
+## Account-owned backup privacy boundary
+
+Account-owned backup creation and restore must go through
+`core.account_backup_service.AccountBackupService`, constructed with the
+same durable `AccountErasureLedger` used by account deletion. The service
+takes the authenticated account owner ID from trusted session composition,
+embeds it in encrypted manifest schema version 3, rejects cross-owner restore,
+and checks the durable erasure tombstone before publishing restored files. The ledger holds an immediate write transaction throughout account backup/restore so a concurrent erasure request cannot race between the tombstone check and filesystem publication.
+Any erasure request permanently blocks new account backups and restore,
+including when the request is failed or partially blocked and needs operator
+recovery.
+
+The lower-level `ui.desktop.backup` functions remain available for legacy
+local-only schema 1/2 archives and low-level tests. They do not establish
+account ownership or prove that legacy archives are not copies of account
+data. The existing native Backup & Restore UI has not yet been migrated to
+`AccountBackupService`; until that integration is complete, do not describe
+its exports as account-erasure-aware or use it as the production account
+backup path. The service and low-level schema-v3 gate are implemented, but
+application composition and the native UI still need to inject the canonical
+ledger and authenticated session owner. Legacy unscoped archives require an explicit migration/ownership
+policy before they can be restored into an account-bound environment.
+
+
+## Native controller account-erasure enforcement
+
+The native desktop controller now routes account backup creation and restore
+through an injected `AccountBackupService`. It derives the owner from the
+live authenticated desktop session and cannot accept an owner ID from the UI.
+If the trusted service is not composed, both backup and restore fail closed;
+the controller no longer falls back to the lower-level unscoped archive
+functions.
+
+The current desktop launcher has not yet been given a canonical account
+erasure service backed by the OCI account control plane. Therefore backup and
+restore are intentionally unavailable in that launcher build until the
+authenticated cloud erasure authority can be injected and its offline/failure
+semantics are defined. Do not substitute a second local ledger and describe it
+as the cloud account-erasure authority: doing so would allow a cloud-side
+deletion to be invisible to an offline desktop restore.
+
+The lower-level schema 1/2 archive helpers remain for explicit local-only
+migration tooling and tests. They are not a supported account backup path.

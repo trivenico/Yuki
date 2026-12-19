@@ -738,6 +738,33 @@ class DesktopBackupTests(unittest.TestCase):
         second = _portable_archive_key(_safe_archive_path("config.json"))
         self.assertEqual(first, second)
 
+    def test_account_backup_restore_requires_live_erasure_check(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "data"
+            source.mkdir()
+            (source / "profile.json").write_text('{"profile": true}', encoding="utf-8")
+            backup = root / "account.yukibak"
+            create_encrypted_backup(
+                source, backup, "a sufficiently long passphrase", owner_id="owner-a",
+            )
+            with self.assertRaisesRegex(BackupError, "requires the trusted account-erasure"):
+                restore_encrypted_backup(
+                    backup, root / "restore-no-check", "a sufficiently long passphrase",
+                )
+            with self.assertRaisesRegex(BackupError, "account is erased"):
+                restore_encrypted_backup(
+                    backup, root / "restore-erased", "a sufficiently long passphrase",
+                    owner_erasure_check=lambda owner: owner == "owner-a",
+                )
+            self.assertFalse((root / "restore-erased").exists())
+            restored = restore_encrypted_backup(
+                backup, root / "restore-live", "a sufficiently long passphrase",
+                owner_erasure_check=lambda owner: False,
+            )
+            self.assertTrue((root / "restore-live" / ".yuki" / "profile.json").exists())
+            self.assertFalse(restored["memory_key_imported"])
+
     def test_rejects_symbolic_link_source(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

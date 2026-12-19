@@ -51,6 +51,86 @@ class BuiltInAuthServiceTests(unittest.TestCase):
         self.assertIsNone(self.auth.resolve_session(session.token))
         self.assertFalse(self.auth.revoke_session(session.token))
 
+    def test_erasure_disables_account_and_revokes_sessions_with_audit_evidence(self):
+        owner = self.auth.create_account("erase.owner", "A sufficiently long password 6!")
+        self.auth.create_account("keep.owner", "A sufficiently long password 7!")
+        sessions = [
+            self.auth.authenticate("erase.owner", "A sufficiently long password 6!"),
+            self.auth.authenticate("erase.owner", "A sufficiently long password 6!"),
+        ]
+        other_session = self.auth.authenticate("keep.owner", "A sufficiently long password 7!")
+
+        result = self.auth.disable_and_revoke_sessions_for_erasure(
+            owner.user_id, "erasure-request-001",
+        )
+        self.assertTrue(result["owner_found"])
+        self.assertTrue(result["disabled"])
+        self.assertEqual(result["revoked_sessions"], 2)
+        self.assertEqual(result["remaining_unrevoked_sessions"], 0)
+        self.assertTrue(result["verified"])
+        self.assertTrue(result["evidence_ref"].startswith("auth-session-revocation:"))
+        for session in sessions:
+            self.assertIsNone(self.auth.resolve_session(session.token))
+        self.assertIsNotNone(self.auth.resolve_session(other_session.token))
+        with self.assertRaises(AuthenticationError):
+            self.auth.authenticate("erase.owner", "A sufficiently long password 6!")
+
+        replay = self.auth.disable_and_revoke_sessions_for_erasure(
+            owner.user_id, "erasure-request-001",
+        )
+        self.assertTrue(replay["verified"])
+        self.assertEqual(replay["revoked_sessions"], 0)
+        self.assertEqual(replay["evidence_ref"], result["evidence_ref"])
+        self.assertIsNotNone(self.auth.resolve_session(other_session.token))
+
+        missing = self.auth.disable_and_revoke_sessions_for_erasure(
+            "unknown-owner", "erasure-request-002",
+        )
+        self.assertFalse(missing["owner_found"])
+        self.assertFalse(missing["verified"])
+        self.assertIsNone(missing["evidence_ref"])
+        self.assertIsNotNone(self.auth.resolve_session(other_session.token))
+
+    def test_private_single_owner_mode_allows_only_one_time_admin_bootstrap(self):
+        private_auth = BuiltInAuthService(
+            str(Path(self.tmp.name) / "private-auth.sqlite3"),
+            password_iterations=100_000,
+            single_owner_mode=True,
+        )
+        with self.assertRaisesRegex(PermissionError, "initial administrator bootstrap only"):
+            private_auth.create_account("blocked.user", "A sufficiently long password 8!")
+        owner = private_auth.bootstrap_admin(
+            "private.owner", "A sufficiently long password 9!",
+        )
+        self.assertEqual(private_auth.assert_single_owner(), 1)
+        with self.assertRaisesRegex(PermissionError, "initial administrator bootstrap only"):
+            private_auth.create_account("second.user", "A sufficiently long password 0!")
+        with self.assertRaises(PermissionError):
+            private_auth.bootstrap_admin(
+                "replacement.owner", "A sufficiently long password 1!",
+            )
+        self.assertEqual(private_auth.assert_single_owner(), 1)
+        self.assertEqual(owner.role, "admin")
+
+    def test_private_single_owner_mode_fails_closed_on_legacy_multi_account_database(self):
+        database = str(Path(self.tmp.name) / "legacy-auth.sqlite3")
+        legacy_auth = BuiltInAuthService(database, password_iterations=100_000)
+        legacy_auth.create_account("first.owner", "A sufficiently long password 2!")
+        legacy_auth.create_account("second.owner", "A sufficiently long password 3!")
+        private_auth = BuiltInAuthService(
+            database, password_iterations=100_000, single_owner_mode=True,
+        )
+        with self.assertRaisesRegex(RuntimeError, "single_owner_workspace_contains_multiple_accounts"):
+            private_auth.assert_single_owner()
+
+    def test_single_owner_mode_requires_an_actual_boolean(self):
+        with self.assertRaisesRegex(ValueError, "single_owner_mode must be a boolean"):
+            BuiltInAuthService(
+                str(Path(self.tmp.name) / "invalid-auth.sqlite3"),
+                password_iterations=100_000,
+                single_owner_mode=1,
+            )
+
     def test_invalid_credentials_are_generic_and_lock_account(self):
         self.auth.create_account("alice.user", "A sufficiently long password 3!")
         for _ in range(3):

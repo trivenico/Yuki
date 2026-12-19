@@ -173,6 +173,11 @@ class ConversationService:
             self.store.release_generation_lease(
                 owner_id=owner_id, conversation_id=conversation_id, lease_token=token
             )
+            if self.store.is_owner_work_fenced(owner_id=owner_id):
+                self.store.finish_generation(
+                    owner_id=owner_id, conversation_id=conversation_id,
+                    request_id=request_id, status="cancelled",
+                )
 
     def _reply_unleased(
         self, *, owner_id: str, conversation_id: str, user_text: str,

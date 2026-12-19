@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from core.conversation_store import ConversationStore
 from core.oauth_credential_vault import OAuthCredentialError, SQLiteOAuthCredentialVault
 
 
@@ -45,9 +46,11 @@ class OAuthCredentialVaultTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.path = str(Path(self.tmp.name) / "credentials.sqlite3")
         self.cipher = TestOnlyCipher()
+        self.fence = ConversationStore(str(Path(self.tmp.name) / "conversations.sqlite3"))
         self.vault = SQLiteOAuthCredentialVault(
             self.path, cipher=self.cipher, hmac_key=b"h" * 32, clock=lambda: 1000
         )
+        self.vault.bind_owner_work_fence_store(self.fence)
 
     def store(self, owner="owner-a", account="acct-1"):
         return self.vault.store(
@@ -141,6 +144,79 @@ class OAuthCredentialVaultTests(unittest.TestCase):
         with self.assertRaisesRegex(OAuthCredentialError, "access_token_decryption_failed"):
             self.vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-2")
 
+    def test_delete_owner_erases_only_local_credentials_for_that_owner(self):
+        self.store(owner="owner-a", account="acct-1")
+        self.store(owner="owner-a", account="acct-2")
+        self.store(owner="owner-b", account="acct-1")
+
+        self.vault.begin_owner_erasure(owner_id="owner-a", request_id="erase-a")
+        with self.assertRaises(ValueError):
+            self.vault.complete_owner_erasure(owner_id="owner-a", request_id="erase-a")
+        self.assertEqual(self.vault.delete_owner(owner_id="owner-a", request_id="erase-a"), 2)
+        self.assertEqual(self.vault.list_accounts(owner_id="owner-a"), [])
+        self.assertEqual(len(self.vault.list_accounts(owner_id="owner-b")), 1)
+        self.assertEqual(self.vault.delete_owner(owner_id="owner-a", request_id="erase-a"), 0)
+        self.vault.complete_owner_erasure(owner_id="owner-a", request_id="erase-a")
+
+    def test_delete_owner_rolls_back_when_sqlite_rejects_deletion(self):
+        self.store(owner="owner-a", account="acct-1")
+        self.store(owner="owner-a", account="acct-2")
+        self.store(owner="owner-b", account="acct-1")
+        with self.vault._connect() as db:
+            db.execute("""
+                CREATE TRIGGER reject_owner_a_erasure
+                BEFORE DELETE ON oauth_credentials
+                WHEN OLD.owner_id = 'owner-a'
+                BEGIN
+                    SELECT RAISE(ABORT, 'simulated erasure failure');
+                END
+            """)
+
+        self.vault.begin_owner_erasure(owner_id="owner-a", request_id="erase-a")
+        import sqlite3
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.vault.delete_owner(owner_id="owner-a", request_id="erase-a")
+
+        self.assertEqual(len(self.vault.list_accounts(owner_id="owner-a")), 2)
+        self.assertEqual(len(self.vault.list_accounts(owner_id="owner-b")), 1)
+
+    def test_owner_erasure_fence_blocks_store_and_refresh_rotation(self):
+        self.store()
+        self.vault.begin_owner_erasure(owner_id="owner-a", request_id="erase-a")
+        with self.assertRaises(PermissionError):
+            self.store(account="acct-2")
+        with self.assertRaises(PermissionError):
+            self.vault.rotate(
+                owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+                expected_version=1, expected_refresh_token="refresh.token-1",
+                access_token="access.token-2", refresh_token="refresh.token-2",
+                expires_at=3000, scopes=["jobs:read"],
+            )
+        # Reads remain available to the trusted revocation adapter until
+        # remote provider revocation has been confirmed.
+        self.assertEqual(
+            self.vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1").refresh_token,
+            "refresh.token-1",
+        )
+        with self.assertRaises(ValueError):
+            self.vault.complete_owner_erasure(owner_id="owner-a", request_id="erase-a")
+        self.vault.delete_owner(owner_id="owner-a", request_id="erase-a")
+        self.vault.complete_owner_erasure(owner_id="owner-a", request_id="erase-a")
+        with self.assertRaises(PermissionError):
+            self.store(account="acct-3")
+
+    def test_writes_fail_closed_until_shared_owner_fence_is_bound(self):
+        unbound = SQLiteOAuthCredentialVault(
+            str(Path(self.tmp.name) / "unbound.sqlite3"),
+            cipher=self.cipher, hmac_key=b"h" * 32, clock=lambda: 1000,
+        )
+        with self.assertRaisesRegex(RuntimeError, "owner_work_fence_store_not_bound"):
+            unbound.store(
+                owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+                access_token="access.token-1", refresh_token="refresh.token-1",
+                expires_at=2000, scopes=["profile:read"],
+            )
+
     def test_disconnect_deletes_credentials_and_is_idempotent(self):
         self.store()
         self.assertTrue(self.vault.disconnect(owner_id="owner-a", provider_id="upwork", account_id="acct-1"))
@@ -175,6 +251,90 @@ class OAuthCredentialVaultTests(unittest.TestCase):
             db.execute("UPDATE oauth_credentials SET access_ciphertext=? WHERE account_id='acct-1'", (b"tampered",))
         with self.assertRaisesRegex(OAuthCredentialError, "access_token_decryption_failed"):
             self.vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1")
+
+
+    def test_owner_key_inventory_survives_credential_deletion_and_requires_scoped_provider(self):
+        self.store(owner="owner-a", account="acct-1")
+        self.store(owner="owner-b", account="acct-1")
+        self.fence.fence_owner_work(owner_id="owner-a", request_id="erase-a")
+        self.vault.begin_owner_erasure(owner_id="owner-a", request_id="erase-a")
+        self.assertEqual(
+            self.vault.capture_owner_key_references(owner_id="owner-a", request_id="erase-a"),
+            1,
+        )
+        self.vault.delete_owner(owner_id="owner-a", request_id="erase-a")
+        self.vault.complete_owner_erasure(owner_id="owner-a", request_id="erase-a")
+
+        with self.assertRaisesRegex(OAuthCredentialError, "owner_scoped_key_destruction_unavailable"):
+            self.vault.destroy_owner_key_references(owner_id="owner-a", request_id="erase-a")
+        self.assertEqual(len(self.vault.list_accounts(owner_id="owner-b")), 1)
+
+    def test_shared_or_unverified_key_is_never_destroyed(self):
+        class SharedCipher(TestOnlyCipher):
+            def __init__(self):
+                super().__init__()
+                self.destroy_calls = 0
+
+            def is_owner_scoped_key(self, owner_id, key_id):
+                return False
+
+            def destroy_owner_key(self, owner_id, key_id, request_id):
+                self.destroy_calls += 1
+                return True
+
+            def is_owner_key_destroyed(self, owner_id, key_id, request_id):
+                return True
+
+        self.store()
+        cipher = SharedCipher()
+        vault = SQLiteOAuthCredentialVault(
+            self.path, cipher=cipher, hmac_key=b"h" * 32, clock=lambda: 1000,
+        )
+        vault.bind_owner_work_fence_store(self.fence)
+        self.fence.fence_owner_work(owner_id="owner-a", request_id="erase-a")
+        vault.begin_owner_erasure(owner_id="owner-a", request_id="erase-a")
+        vault.capture_owner_key_references(owner_id="owner-a", request_id="erase-a")
+        vault.delete_owner(owner_id="owner-a", request_id="erase-a")
+        vault.complete_owner_erasure(owner_id="owner-a", request_id="erase-a")
+        with self.assertRaisesRegex(OAuthCredentialError, "encryption_key_is_shared_or_scope_unverified"):
+            vault.destroy_owner_key_references(owner_id="owner-a", request_id="erase-a")
+        self.assertEqual(cipher.destroy_calls, 0)
+
+    def test_owner_key_destruction_requires_provider_confirmation(self):
+        class ScopedCipher(TestOnlyCipher):
+            def __init__(self):
+                super().__init__()
+                self.destroyed = set()
+                self.calls = []
+
+            def is_owner_scoped_key(self, owner_id, key_id):
+                return owner_id == "owner-a" and key_id == "test-key-v1"
+
+            def destroy_owner_key(self, owner_id, key_id, request_id):
+                self.calls.append((owner_id, key_id, request_id))
+                self.destroyed.add((owner_id, key_id, request_id))
+                return True
+
+            def is_owner_key_destroyed(self, owner_id, key_id, request_id):
+                return (owner_id, key_id, request_id) in self.destroyed
+
+        self.store()
+        cipher = ScopedCipher()
+        # Existing ciphertext is test-only; the captured key ID is the cipher's
+        # declared key identifier and the provider API receives the owner scope.
+        vault = SQLiteOAuthCredentialVault(
+            self.path, cipher=cipher, hmac_key=b"h" * 32, clock=lambda: 1000,
+        )
+        vault.bind_owner_work_fence_store(self.fence)
+        self.fence.fence_owner_work(owner_id="owner-a", request_id="erase-a")
+        vault.begin_owner_erasure(owner_id="owner-a", request_id="erase-a")
+        vault.capture_owner_key_references(owner_id="owner-a", request_id="erase-a")
+        vault.delete_owner(owner_id="owner-a", request_id="erase-a")
+        vault.complete_owner_erasure(owner_id="owner-a", request_id="erase-a")
+        result = vault.destroy_owner_key_references(owner_id="owner-a", request_id="erase-a")
+        self.assertEqual(result, {"verified": True, "keys_destroyed": 1, "keys_remaining": 0})
+        self.assertEqual(cipher.calls, [("owner-a", "test-key-v1", "erase-a")])
+
 
 
 if __name__ == "__main__":

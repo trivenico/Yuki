@@ -168,6 +168,16 @@ def _cleanup_failed_desktop_initialization(
     return None
 
 
+def _build_account_backup_service(data_root):
+    """Compose desktop backups with the durable account-erasure tombstone ledger."""
+    from pathlib import Path
+    from core.account_backup_service import AccountBackupService
+    from core.account_erasure_ledger import AccountErasureLedger
+
+    root = Path(data_root).expanduser()
+    return AccountBackupService(AccountErasureLedger(root / "account-erasure.sqlite3"))
+
+
 def _build_services():
     from core.auth import BuiltInAuthService, task_permission_authorizer
     from core.config import load_config
@@ -1275,10 +1285,16 @@ MIGRATION COMPLETE — verified manifest written to destination."
             )
             if context.identity != identity:
                 raise DesktopStartupError("The authenticated desktop session changed.")
+            # Backup/restore must use the same durable owner-erasure ledger
+            # across desktop restarts. The controller still derives owner_id
+            # from the live authenticated session; no UI value can override it.
+            from core.portable_paths import desktop_data_root
+            account_backup_service = _build_account_backup_service(desktop_data_root())
             specialist_controller = DesktopCompanionController(
                 context.application, context.identity, self.sessions,
                 workspace_path=Path(config["workspace"]),
                 worker_supervisor=self.worker_supervisor,
+                account_backup_service=account_backup_service,
             )
             # Durable chat uses the canonical owner-scoped conversation runtime.
             # The existing specialist controller remains the authority for task

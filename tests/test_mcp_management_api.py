@@ -11,6 +11,7 @@ from core.mcp_runtime import MCPProviderConnectionConfig, MCPRuntimeService, MCP
 from core.mcp_tool_policy import MCPToolPolicy, MCPToolRisk
 from core.mcp_tool_policy_store import SQLiteMCPToolPolicyStore
 from core.oauth_connection_registry import SQLiteOAuthConnectionRegistry
+from core.conversation_store import ConversationStore
 from core.oauth_mcp_connection import OAuthMCPConnectionManager
 
 
@@ -59,7 +60,9 @@ class MCPManagementAPITests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         root = Path(self.tmp.name)
+        self.work_fence_store = ConversationStore(root / "conversation-work-fence.sqlite3")
         self.oauth = SQLiteOAuthConnectionRegistry(str(root / "oauth.sqlite3"))
+        self.oauth.bind_owner_work_fence_store(self.work_fence_store)
         self.oauth.register(
             owner_id="owner", provider_id="provider", account_id="account",
             scopes=("profile:read",),

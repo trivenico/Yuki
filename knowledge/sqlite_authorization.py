@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import sqlite3
 
+from knowledge.erasure import KnowledgeErasureError, assert_owner_not_erased
+
 
 class KnowledgeAuthorizationRepository:
     def __init__(self, connection: sqlite3.Connection):
@@ -42,6 +44,7 @@ class KnowledgeAuthorizationRepository:
             source = self._text(source_id, "source_id")
             operation = self._text(action, "action", 64)
             revision = self._text(policy_revision, "policy_revision", 200)
+            assert_owner_not_erased(self._connection, user)
             if operation not in {"knowledge:read", "knowledge:ingest", "knowledge:manage"}:
                 return False
             row = self._connection.execute(
@@ -63,5 +66,5 @@ class KnowledgeAuthorizationRepository:
                 (user, workspace, source, operation, revision),
             ).fetchone()
             return row is not None
-        except (ValueError, sqlite3.Error, TypeError):
+        except (ValueError, sqlite3.Error, TypeError, KnowledgeErasureError):
             return False

@@ -12,9 +12,12 @@ from automation.specialist_catalog import build_specialist_agents
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
 from core.auth import BuiltInAuthService
+from core.account_backup_service import AccountBackupError, AccountBackupService
+from core.account_erasure_ledger import AccountErasureLedger
 from ui.desktop.auth import DesktopSessionManager
 from ui.desktop.bootstrap import AuthenticatedDesktopIdentity
 from ui.desktop.controller import DesktopCompanionController
+from ui.desktop.launch import _build_account_backup_service
 
 
 class FakeKeyring:
@@ -64,19 +67,91 @@ class ControllerTests(unittest.TestCase):
         )
         self.controller = DesktopCompanionController(self.app, self.identity, self.sessions)
 
+    def _account_backup_controller(self):
+        ledger = AccountErasureLedger(Path(self.temp.name) / "backup-erasure.sqlite3")
+        service = AccountBackupService(ledger)
+        return DesktopCompanionController(
+            self.app, self.identity, self.sessions,
+            account_backup_service=service,
+        )
+
+    def test_desktop_launch_composes_persistent_account_backup_service(self):
+        profile_root = Path(self.temp.name) / "desktop-profile"
+        profile_root.mkdir()
+        service = _build_account_backup_service(profile_root)
+        self.assertEqual(
+            Path(service.ledger.database_path),
+            profile_root / "account-erasure.sqlite3",
+        )
+        request = service.ledger.create_request(
+            owner_id=self.identity.actor_id,
+            idempotency_key="desktop-launch-erasure",
+            actor_id=self.identity.actor_id,
+            policy_version="privacy-v1",
+        )
+        restarted_service = _build_account_backup_service(profile_root)
+        self.assertEqual(
+            restarted_service.ledger.list_owner_requests(owner_id=self.identity.actor_id)[0]["request_id"],
+            request["request_id"],
+        )
+
+    def test_account_backup_operations_fail_closed_without_erasure_service(self):
+        with patch("ui.desktop.controller.desktop_data_root", return_value=Path(self.temp.name) / ".yuki"):
+            with self.assertRaisesRegex(RuntimeError, "backup is blocked"):
+                self.controller.create_backup(Path(self.temp.name) / "backup.yukibak", "a sufficiently long passphrase")
+            with self.assertRaisesRegex(RuntimeError, "restore is blocked"):
+                self.controller.restore_backup(
+                    Path(self.temp.name) / "backup.yukibak",
+                    Path(self.temp.name) / "restore",
+                    "a sufficiently long passphrase",
+                )
+
+    def test_native_backup_ui_uses_account_service_and_respects_erasure_tombstone(self):
+        profile = Path(self.temp.name) / ".yuki"
+        profile.mkdir()
+        (profile / "profile.json").write_text('{"owner": "desktop"}', encoding="utf-8")
+        ledger = AccountErasureLedger(Path(self.temp.name) / "erasure.sqlite3")
+        service = AccountBackupService(ledger)
+        controller = DesktopCompanionController(
+            self.app, self.identity, self.sessions,
+            account_backup_service=service,
+        )
+        backup = Path(self.temp.name) / "account.yukibak"
+        with patch("ui.desktop.controller.desktop_data_root", return_value=profile):
+            controller.create_backup(backup, "a sufficiently long passphrase")
+            restored = Path(self.temp.name) / "restored"
+            controller.restore_backup(backup, restored, "a sufficiently long passphrase")
+            self.assertTrue((restored / ".yuki" / "profile.json").exists())
+
+            ledger.create_request(
+                owner_id=self.identity.actor_id,
+                idempotency_key="desktop-delete",
+                actor_id=self.identity.actor_id,
+                policy_version="privacy-v1",
+            )
+            with self.assertRaisesRegex(AccountBackupError, "tombstone"):
+                controller.create_backup(
+                    Path(self.temp.name) / "after-delete.yukibak",
+                    "a sufficiently long passphrase",
+                )
+            with self.assertRaisesRegex(Exception, "account is erased"):
+                controller.restore_backup(
+                    backup, Path(self.temp.name) / "restore-after-delete",
+                    "a sufficiently long passphrase",
+                )
+            self.assertFalse((Path(self.temp.name) / "restore-after-delete").exists())
+
     def test_restore_rejects_active_workspace_as_destination(self):
         workspace = Path(self.temp.name) / "workspace"
         workspace.mkdir()
         self.controller.workspace_path = workspace
         with patch("ui.desktop.controller.desktop_data_root", return_value=Path(self.temp.name) / ".yuki"):
-            with patch("ui.desktop.controller.restore_encrypted_backup") as restore:
-                with self.assertRaisesRegex(ValueError, "active Yuki workspace"):
-                    self.controller.restore_backup(
-                        Path(self.temp.name) / "backup.yukibak",
-                        workspace,
-                        "a sufficiently long passphrase",
-                    )
-                restore.assert_not_called()
+            with self.assertRaisesRegex(ValueError, "active Yuki workspace"):
+                self.controller.restore_backup(
+                    Path(self.temp.name) / "backup.yukibak",
+                    workspace,
+                    "a sufficiently long passphrase",
+                )
 
     def test_chat_uses_shared_application_service(self):
         self.assertEqual(self.controller.respond("hello"), "Yuki reply")
@@ -285,10 +360,11 @@ class ControllerTests(unittest.TestCase):
         (profile / "settings.json").write_text('{"theme":"dark"}', encoding="utf-8")
         backup = Path(self.temp.name) / "profile.yukibak"
         restored = Path(self.temp.name) / "restored-profile"
+        controller = self._account_backup_controller()
         with patch("ui.desktop.controller.desktop_data_root", return_value=profile):
-            created = self.controller.create_backup(backup, "a secure backup passphrase")
+            created = controller.create_backup(backup, "a secure backup passphrase")
             self.assertEqual(created["file_count"], 1)
-            result = self.controller.restore_backup(
+            result = controller.restore_backup(
                 backup, restored, "a secure backup passphrase"
             )
         self.assertEqual(result["file_count"], 1)
@@ -327,8 +403,9 @@ class ControllerTests(unittest.TestCase):
         profile = Path(self.temp.name) / "empty-profile"
         profile.mkdir()
         backup = Path(self.temp.name) / "empty-profile.yukibak"
+        controller = self._account_backup_controller()
         with patch("ui.desktop.controller.desktop_data_root", return_value=profile):
-            result = self.controller.create_backup(
+            result = controller.create_backup(
                 backup, "a secure backup passphrase", include_memory_key=True,
             )
         self.assertFalse(result["memory_key_included"])
