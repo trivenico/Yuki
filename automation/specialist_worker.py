@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from time import monotonic
 from concurrent.futures import ThreadPoolExecutor
-from threading import BoundedSemaphore, Lock
+from threading import BoundedSemaphore, Event, Lock, Thread
 from typing import Callable, Mapping
 from uuid import uuid4
 
@@ -309,6 +309,7 @@ class SpecialistTaskWorker:
         handlers: Mapping[str, Callable[[str], str]],
         activation_registry: AgentActivationRegistry | None = None,
         lease_seconds: int = 60,
+        heartbeat_interval_seconds: float | None = None,
     ):
         if not isinstance(runtime, TaskRuntime):
             raise TypeError("runtime must be a TaskRuntime.")
@@ -322,6 +323,13 @@ class SpecialistTaskWorker:
             raise TypeError("activation_registry must be an AgentActivationRegistry")
         if type(lease_seconds) is not int or not 1 <= lease_seconds <= 3600:
             raise ValueError("lease_seconds must be an integer from 1 to 3600.")
+        if heartbeat_interval_seconds is None:
+            heartbeat_interval_seconds = lease_seconds / 3
+        if (isinstance(heartbeat_interval_seconds, bool)
+                or not isinstance(heartbeat_interval_seconds, (int, float))
+                or heartbeat_interval_seconds <= 0
+                or heartbeat_interval_seconds >= lease_seconds):
+            raise ValueError("heartbeat_interval_seconds must be positive and shorter than the lease.")
         validated = {}
         for agent_id, handler in handlers.items():
             if not isinstance(agent_id, str) or not _AGENT_ID.fullmatch(agent_id):
@@ -335,6 +343,7 @@ class SpecialistTaskWorker:
         self.handlers = validated
         self.activation_registry = activation_registry
         self.lease_seconds = lease_seconds
+        self.heartbeat_interval_seconds = float(heartbeat_interval_seconds)
 
     def run_concurrently(
         self, *, max_workers: int = 4, max_tasks: int = 20,
@@ -365,6 +374,7 @@ class SpecialistTaskWorker:
                 service_actor_id=self.service_actor_id, handlers=self.handlers,
                 activation_registry=self.activation_registry,
                 lease_seconds=self.lease_seconds,
+                heartbeat_interval_seconds=self.heartbeat_interval_seconds,
             )
             while permits.acquire(blocking=False):
                 result = worker.run_once()
@@ -404,7 +414,42 @@ class SpecialistTaskWorker:
             if len(claimed.definition) != 1 or claimed.definition[0].get("action") != "emit":
                 raise ValueError("unsupported specialist task definition.")
             argument = claimed.definition[0].get("argument", "")
-            output = handler(argument)
+            lease_state = {"version": claimed.version, "error": None}
+            lease_lock = Lock()
+            heartbeat_stop = Event()
+
+            def renew_lease_while_running() -> None:
+                while not heartbeat_stop.wait(self.heartbeat_interval_seconds):
+                    with lease_lock:
+                        expected_version = lease_state["version"]
+                    try:
+                        renewed = self.runtime.store.renew_lease(
+                            claimed.run_id, worker_id=self.worker_id,
+                            expected_version=expected_version,
+                            lease_seconds=self.lease_seconds,
+                        )
+                    except Exception as exc:
+                        with lease_lock:
+                            lease_state["error"] = exc
+                        return
+                    with lease_lock:
+                        lease_state["version"] = renewed.version
+
+            heartbeat = Thread(
+                target=renew_lease_while_running,
+                name="yuki-task-lease-heartbeat",
+                daemon=True,
+            )
+            heartbeat.start()
+            try:
+                output = handler(argument)
+            finally:
+                heartbeat_stop.set()
+                heartbeat.join()
+            with lease_lock:
+                heartbeat_error = lease_state["error"]
+            if heartbeat_error is not None:
+                raise RuntimeError("specialist task lease could not be renewed.") from heartbeat_error
             # A running handler may not be interruptible (for example, an in-flight
             # provider request). If an operator cancels while it runs, do not try to
             # complete the now-terminal task or turn cancellation into a pool error.
@@ -421,7 +466,7 @@ class SpecialistTaskWorker:
             envelope = SpecialistResult(specialist=agent_id, output=output).to_payload()
             return self.runtime.complete(
                 actor_id=self.service_actor_id, task_id=claimed.run_id,
-                expected_version=claimed.version, worker_id=self.worker_id,
+                expected_version=current.version, worker_id=self.worker_id,
                 result=envelope,
             )
         except Exception:
