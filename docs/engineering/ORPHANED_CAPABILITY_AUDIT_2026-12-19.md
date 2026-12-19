@@ -164,3 +164,13 @@ This finding was posted to PR #1610. Keep the PR draft until the trusted composi
 3. Complete shared-fence account erasure across memory, learning, Knowledge, OAuth, devices and artifacts.
 4. Reconcile #1498 and #1578 subsystem-by-subsystem for the usable desktop/Brain experience.
 5. Establish a clean-install path and first-run acceptance suite before claiming Yuki is ready for everyday use.
+
+### Follow-up verification — memory and OAuth erasure lineage
+
+A second source-level comparison was performed against #1599 and #1600 after the runtime lifecycle changes.
+
+- #1599 adds PostgreSQL-backed cross-process owner-operation fencing and PostgreSQL memory-consent storage, plus production bootstrap and dedicated erasure/fencing tests. These files are **not present** on the current #1606 branch. The existing OwnerMemoryService supports an injected work_fence_store, but the canonical launcher currently composes the process-local MemoryConsentStore / OwnerMemoryContextFactory only in non-strict mode and does not inject the PostgreSQL coordinator. Therefore multi-process production memory erasure is not complete. Do not copy the PostgreSQL files alone: first reconcile schema/migration ownership, database pool lifecycle, transaction/lock semantics, shared-fence identity, and strict production bootstrap; then port the focused cross-process tests with the runtime composition.
+- #1600's original owner-wide delete_owner adapters are superseded by the stronger current OAuth erasure state machine. Current registry and vault methods require the exact in-progress request_id, persist owner tombstones, verify no rows reappear, and are orchestrated by OAuthErasureService. The current OAuth tests already cover the base credential and registry behavior, but the historical PR's explicit owner-wide deletion/rollback tests are not present in their original form. Preserve the request-fenced contract; do not port the older unfenced signatures.
+- #1608 remains the missing host-composition layer for remote provider revocation. The local OAuth erasure service exists, but the canonical launcher/runtime does not yet accept and own the host-configured revoker service through the complete account-erasure adapter chain. Remote provider revocation must remain unavailable rather than silently treated as complete until that composition is reconciled and restart-recovery tests pass.
+
+These findings distinguish code presence from production reachability. They also prevent two unsafe recovery shortcuts: enabling local memory consent in a multi-worker deployment without a shared durable coordinator, and deleting OAuth credentials without a confirmed, request-bound remote revocation receipt.
