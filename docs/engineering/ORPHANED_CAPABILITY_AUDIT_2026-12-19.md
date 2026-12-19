@@ -693,3 +693,8 @@ The owner-context adapter now performs the optional semantic rerank on the actua
 The owner file lock is retained during local embedding so memory erasure cannot remove the encrypted namespace mid-read, while the SQLite owner-work guard is released immediately after the bounded candidate read. This avoids holding a database write transaction during model inference. It does not yet provide a durable context-use lease through the subsequent answer generation; that cross-resource lease remains a production gate and is not represented as solved.
 
 Runtime and launcher regression tests now assert provider-factory forwarding, explicit-consent requirements, and service composition. These tests are committed but have not been locally executed; exact-head GitHub CI remains the validation source.
+
+
+#### Semantic recall correction
+
+The semantic path now reads a bounded snapshot of up to the MemoryStore maximum (2,000 entries) after owner consent and erasure checks, rather than reranking only lexical matches. This permits recall when the query and memory share no lexical token. The lexical result set is still used as a relevance signal and as the fail-safe fallback. The snapshot is transient and vectors are not persisted. Provider construction, candidate validation, and ranking failures all fall back to lexical results. This is still opt-in and requires a trusted host-supplied provider declaring local-only and network-disabled behavior; provider declarations are a contract, not a sandbox or proof of non-networking. Production rollout still requires a concrete model, latency/memory benchmarks, quality evaluation, and a stronger execution boundary for untrusted model packages.
