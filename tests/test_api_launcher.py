@@ -515,5 +515,48 @@ class ApiLauncherTests(unittest.TestCase):
             self.assertEqual(loop.guarded_tool_runtime.principal, Principal("alice", "human"))
 
 
+    def test_create_app_configures_opt_in_erasure_worker(self):
+        import tempfile
+
+        provider_runtime = SimpleNamespace(
+            agent_loop=object(), catalog=lambda: [], select=lambda _name: {},
+            adapter=SimpleNamespace(provider=object()),
+            manager=object(), close=Mock(),
+        )
+        runtime = SimpleNamespace(
+            configure_account_erasure_supervision=Mock(),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(
+                launcher, "_strict_security_required", return_value=False
+            ), patch.object(
+                launcher, "load_config",
+                return_value={"workspace": directory, "storage_backend": "sqlite"},
+            ), patch.object(
+                launcher, "BuiltInAuthService", return_value=object()
+            ), patch.object(
+                launcher, "build_provider_application_runtime", return_value=provider_runtime
+            ), patch.object(
+                launcher, "DevicePairingService", return_value=object()
+            ), patch.object(
+                launcher, "build_inference_job_service", return_value=object()
+            ), patch.object(
+                launcher, "SQLiteIncomeOpportunityStore", return_value=object()
+            ), patch.object(
+                launcher, "build_hosted_specialist_runtime", return_value=_hosted_specialists()
+            ), patch.object(
+                launcher, "build_conversation_runtime", return_value=runtime
+            ):
+                result = launcher.create_app(
+                    account_erasure_worker_id="host-yuki-erasure",
+                    account_erasure_interval_seconds=12,
+                )
+
+        self.assertIs(result, runtime)
+        runtime.configure_account_erasure_supervision.assert_called_once_with(
+            worker_id="host-yuki-erasure",
+            interval_seconds=12,
+        )
+
 if __name__ == "__main__":
     unittest.main()
