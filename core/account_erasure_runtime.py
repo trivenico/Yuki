@@ -42,7 +42,7 @@ def build_account_erasure_scheduler(
     The scheduler uses the supervisor's service cycle: owners are enumerated
     from the private erasure ledger, never supplied by an HTTP caller. The
     worker ID and all adapters are deployment-owned inputs. Missing adapters
-    remain blocked by the coordinator; no unimplemented stage is marked done.
+    remain pending or fail closed at dispatch; no unimplemented stage is marked done.
     """
     if not isinstance(ledger, AccountErasureLedger):
         raise TypeError("ledger_must_be_account_erasure_ledger")
