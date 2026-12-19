@@ -66,7 +66,9 @@ The current integration branch now exposes
 `TaskRuntime.reconcile_learning_events` behind a separate trusted host
 authorization callback. The durable event query and cursor are owner-scoped,
 and experience writes are idempotent by source event ID. The worker, supervisor and lease modules are now present and their tests are
-registered in the learning CI workflow. They remain intentionally unstarted:
+registered in the learning CI workflow. The local specialist runtime also now
+injects an owner-scoped learning service into TaskRuntime; local learning
+remains disabled until explicit consent and does not imply model training. They remain intentionally unstarted:
 the canonical launcher does not yet inject a trusted owner enumerator and
 separate maintenance authorizer, and the learning service is not yet composed
 with the exact runtime-owned erasure fence. The safe next sequence is to
