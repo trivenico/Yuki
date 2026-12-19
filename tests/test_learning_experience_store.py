@@ -137,5 +137,28 @@ class ExperienceStoreTests(unittest.TestCase):
         self.assertEqual(len(saved["records"]), 2)
 
 
+    def test_strategy_performance_returns_only_aggregates_and_excludes_human_feedback(self):
+        for outcome in ("success", "success", "partial", "failure"):
+            self.store.record(
+                task_type="coding", outcome=outcome, strategy_id="plan_then_test",
+                allow_local_learning=True,
+            )
+        self.store.record(
+            task_type="coding", outcome="failure", strategy_id="user_feedback_v1",
+            allow_local_learning=True, user_rating=1,
+        )
+        result = self.store.strategy_performance("coding")
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0]["strategy_id"], "plan_then_test")
+        self.assertEqual(result[0]["sample_count"], 4)
+        self.assertEqual(result[0]["outcomes"]["success"], 2)
+        self.assertIn("conservative_score", result[0])
+        self.assertNotIn("records", result)
+
+    def test_strategy_performance_rejects_unknown_task_family(self):
+        with self.assertRaisesRegex(ExperienceStoreError, "unsupported task type"):
+            self.store.strategy_performance("unknown")
+
+
 if __name__ == "__main__":
     unittest.main()
