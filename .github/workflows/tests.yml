@@ -14,13 +14,25 @@ concurrency:
 
 jobs:
   test:
-    name: Python ${{ matrix.python-version }} / ${{ matrix.os }}
+    name: Full suite Python ${{ matrix.python-version }} / ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
+      # Exercise every supported Python minor on Linux, plus the primary
+      # supported interpreter on Windows and macOS. The installed-CLI job
+      # below continues to cover all three Python minors on all three OSes.
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-        python-version: ["3.11"]
+        include:
+          - os: ubuntu-latest
+            python-version: "3.10"
+          - os: ubuntu-latest
+            python-version: "3.11"
+          - os: ubuntu-latest
+            python-version: "3.12"
+          - os: windows-latest
+            python-version: "3.11"
+          - os: macos-latest
+            python-version: "3.11"
     runs-on: ${{ matrix.os }}
     steps:
       - name: Check out repository
