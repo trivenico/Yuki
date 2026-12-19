@@ -877,3 +877,36 @@ pin the supervisor to one host/volume with reliable SQLite locking or replace
 the lease backend with a reviewed distributed coordinator. Do not run one
 supervisor per web worker without that deployment-level decision.
 
+## 19 December — historical training-data capability restored selectively
+
+Historical PR #1498 contained a standalone, dependency-free training JSONL
+eligibility validator that was absent from the active integration branch.
+Restored these three files without importing the historical self-evolution
+registry or any training/execution runtime:
+
+- `knowledge/training_dataset.py`
+- `tests/test_training_dataset.py`
+- `docs/YUKI_AGENT_TRAINING_DATASET_V1.md`
+
+The validator bounds payload, line, record, and message sizes; rejects duplicate
+JSON keys, non-finite numbers, unknown fields, duplicate record IDs, unsupported
+roles, common credential patterns, and records lacking declared consent,
+provenance, license approval, sanitization, redaction, or human review. It
+normalizes records, hashes the normalized source and manifest, and deterministically
+assigns related leakage groups to the same train/validation/test split.
+
+This is an eligibility gate, not proof of legal consent, license rights, complete
+PII detection, or safe training data. Human review and source evidence remain
+mandatory. It does not export raw conversations, launch training, download
+models, alter weights, merge adapters, or deploy models. No foundation-model
+training is triggered by ordinary conversations.
+
+The historical `evaluation/evolution_candidates.py` and its tests remain
+unported. Inspection shows the registry performs SQLite schema creation in its
+constructor and treats caller-supplied owner/reviewer identifiers as labels,
+not authenticated principals. Its proposal/review/evaluation evidence model is
+potentially useful, but it must be redesigned around host-authenticated
+principal binding, the shared owner-operation fence, registered migrations,
+least-privilege runtime access, and immutable evaluation receipts before
+production integration. Do not copy the historical file wholesale.
+
