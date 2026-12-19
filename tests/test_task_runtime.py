@@ -280,7 +280,7 @@ class TaskRuntimeTests(unittest.TestCase):
         execution = self.runtime.issue_handoff_execution_lease(
             actor_id="alice", inbox_id=receipt["inbox_id"],
             recipient_device_id="windows-primary", claimant_id="specialist-worker-1",
-            activation_registry=registry, lease_seconds=5,
+            activation_registry=registry, lease_seconds=30,
         )
         self.assertIsNotNone(execution)
         self.assertEqual(len(execution["execution_token"]), 64)
