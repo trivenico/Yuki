@@ -558,5 +558,16 @@ class ApiLauncherTests(unittest.TestCase):
             interval_seconds=12,
         )
 
+    def test_create_app_rejects_uncomposed_production_erasure_worker(self):
+        with patch.object(
+            launcher, "_strict_security_required", return_value=True
+        ), patch.object(launcher, "load_config") as load_config:
+            with self.assertRaisesRegex(
+                ValueError,
+                "production_erasure_supervision_requires_host_composed_adapters",
+            ):
+                launcher.create_app(account_erasure_worker_id="host-yuki-erasure")
+        load_config.assert_not_called()
+
 if __name__ == "__main__":
     unittest.main()
