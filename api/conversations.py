@@ -318,6 +318,26 @@ class YukiConversationAPI:
                     return await self._respond(send, 503, {"error": "learning_unavailable"})
                 return await self._respond(send, 200, summary)
 
+            if method == "GET" and path.startswith("/v1/learning/strategy-recommendations/"):
+                if (self.learning_service is None
+                        or not callable(getattr(self.learning_service, "strategy_recommendation", None))):
+                    return await self._respond(send, 503, {"error": "learning_unavailable"})
+                match = re.fullmatch(
+                    r"/v1/learning/strategy-recommendations/([a-z][a-z0-9_]{0,39})", path,
+                )
+                if match is None:
+                    return await self._respond(send, 400, {"error": "invalid_task_type"})
+                try:
+                    recommendation = await asyncio.to_thread(
+                        self.learning_service.strategy_recommendation,
+                        user, task_type=match.group(1),
+                    )
+                except ValueError:
+                    return await self._respond(send, 400, {"error": "invalid_task_type"})
+                except Exception:
+                    return await self._respond(send, 503, {"error": "learning_unavailable"})
+                return await self._respond(send, 200, {"recommendation": recommendation})
+
             if method == "GET" and path.startswith("/v1/learning/recommendations/"):
                 if (self.learning_service is None
                         or not callable(getattr(self.learning_service, "preference_recommendation", None))):
