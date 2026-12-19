@@ -116,18 +116,25 @@ class FreshWorkspaceAuthorizer:
             })
             return context
         except WorkspaceAuthorizationError as exc:
-            self._audit({
-                "actor_id": actor_id,
-                "session_fingerprint": fingerprint,
-                "workspace_id": workspace,
-                "resource_id": resource,
-                "action": operation,
-                "policy_revision": revision,
-                "task_id": task_id,
-                "delegation_id": delegation_id,
-                "outcome": "denied",
-                "reason": type(exc).__name__,
-            })
+            try:
+                self._audit({
+                    "actor_id": actor_id,
+                    "session_fingerprint": fingerprint,
+                    "workspace_id": workspace,
+                    "resource_id": resource,
+                    "action": operation,
+                    "policy_revision": revision,
+                    "task_id": task_id,
+                    "delegation_id": delegation_id,
+                    "outcome": "denied",
+                    "reason": type(exc).__name__,
+                })
+            except Exception:
+                # A denial must not be replaced by an audit backend exception:
+                # keep the boundary fail-closed and expose only a generic error.
+                raise WorkspaceAuthorizationError(
+                    "workspace authorization unavailable"
+                ) from None
             raise
         except Exception as exc:
             # Audit failures also deny: do not return an authorization context.

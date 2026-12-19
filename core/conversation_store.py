@@ -7,8 +7,12 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+import hashlib
 import sqlite3
+import json
+import re
+import unicodedata
 
 from core.sqlite_file_security import prepare_private_sqlite_path
 import time
@@ -62,6 +66,7 @@ class ConversationStore:
                     sequence INTEGER NOT NULL CHECK(sequence > 0),
                     role TEXT NOT NULL CHECK(role IN ('user', 'assistant')),
                     content TEXT NOT NULL,
+                    citations_json TEXT NOT NULL DEFAULT '[]',
                     idempotency_key TEXT NOT NULL,
                     created_at TEXT NOT NULL,
                     UNIQUE(conversation_id, sequence),
@@ -93,6 +98,15 @@ class ConversationStore:
                 CREATE INDEX IF NOT EXISTS idx_generation_runs_owner_status
                     ON conversation_generation_runs(owner_id, status, updated_at);
             """)
+            # Additive migration for existing conversation databases.
+            message_columns = {
+                row["name"] for row in db.execute("PRAGMA table_info(conversation_messages)")
+            }
+            if "citations_json" not in message_columns:
+                db.execute(
+                    "ALTER TABLE conversation_messages "
+                    "ADD COLUMN citations_json TEXT NOT NULL DEFAULT '[]'"
+                )
 
     @staticmethod
     def _now() -> str:
@@ -124,6 +138,7 @@ class ConversationStore:
             "sequence": row["sequence"],
             "role": row["role"],
             "content": row["content"],
+            "citations": json.loads(row["citations_json"]) if "citations_json" in row.keys() else [],
             "created_at": row["created_at"],
         }
 
@@ -181,10 +196,81 @@ class ConversationStore:
             ).fetchall()
         return [self._conversation(row) for row in rows]
 
+    @staticmethod
+    def _encode_citations(role: str, citations: Any) -> str:
+        if citations is None:
+            citations = []
+        if role != "assistant" and citations:
+            raise ValueError("only assistant messages may contain citations.")
+        if not isinstance(citations, (list, tuple)) or len(citations) > 20:
+            raise ValueError("citations must be a list of at most 20 records.")
+        required = {
+            "reference", "citation_id", "source_id", "source", "generation_id",
+            "content_sha256", "chunk_id", "chunk_sha256", "chunk_ordinal",
+            "byte_start", "byte_end", "parser_id", "parser_version",
+            "chunker_id", "chunker_version",
+        }
+        checked = []
+        for index, item in enumerate(citations, start=1):
+            if not isinstance(item, dict) or set(item) != required:
+                raise ValueError("citation record schema is invalid.")
+            digest = item["citation_id"]
+            reference = item["reference"]
+            source = item["source"]
+            if (not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)
+                    or not isinstance(reference, str) or reference != f"[K{index}]"
+                    or not isinstance(source, str) or not source or len(source) > 1024
+                    or "\\" in source or source.startswith("/")
+                    or any(unicodedata.category(char) in {"Cc", "Cf"} for char in source)):
+                raise ValueError("citation record identity is invalid.")
+            source_path = PurePosixPath(source)
+            if (not source_path.parts or source_path.as_posix() != source
+                    or source.endswith("/")
+                    or any(part in {"", ".", ".."} for part in source_path.parts)):
+                raise ValueError("citation source path is not canonical.")
+            for field in ("source_id", "generation_id", "chunk_id", "parser_id",
+                          "parser_version", "chunker_id", "chunker_version"):
+                value = item[field]
+                if (not isinstance(value, str) or not value.strip() or len(value) > 512
+                        or any(unicodedata.category(char) in {"Cc", "Cf"} for char in value)):
+                    raise ValueError("citation provenance field is invalid.")
+            for field in ("content_sha256", "chunk_sha256"):
+                value = item[field]
+                if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
+                    raise ValueError("citation content digest is invalid.")
+            for field in ("chunk_ordinal", "byte_start", "byte_end"):
+                value = item[field]
+                if type(value) is not int or value < 0:
+                    raise ValueError("citation byte-range metadata is invalid.")
+            if item["byte_end"] <= item["byte_start"]:
+                raise ValueError("citation byte range is empty or reversed.")
+            identity = {
+                "format": "yuki-knowledge-citation-v1",
+                "source_id": item["source_id"],
+                "generation_id": item["generation_id"],
+                "content_sha256": item["content_sha256"],
+                "chunk_id": item["chunk_id"],
+                "chunk_sha256": item["chunk_sha256"],
+                "byte_start": item["byte_start"],
+                "byte_end": item["byte_end"],
+            }
+            expected = hashlib.sha256(json.dumps(
+                identity, sort_keys=True, separators=(",", ":"),
+                ensure_ascii=False, allow_nan=False,
+            ).encode("utf-8")).hexdigest()
+            if digest != expected:
+                raise ValueError("citation provenance digest does not match its metadata.")
+            checked.append(dict(item))
+        encoded = json.dumps(checked, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+        if len(encoded.encode("utf-8")) > 16_384:
+            raise ValueError("citation metadata exceeds the storage budget.")
+        return encoded
+
     def append_message(
         self, *, owner_id: str, conversation_id: str, role: str, content: str,
         idempotency_key: str, expected_version: int | None = None,
         generation_request_id: str | None = None, lease_token: str | None = None,
+        citations: Any = None,
     ) -> dict[str, Any]:
         owner = self._owner(owner_id)
         if not isinstance(role, str) or role not in {"user", "assistant"}:
@@ -200,6 +286,7 @@ class ConversationStore:
             raise ValueError("lease_token must be non-empty text for fenced assistant messages.")
         if expected_version is not None and (type(expected_version) is not int or expected_version < 0):
             raise ValueError("expected_version must be a non-negative integer.")
+        citations_json = self._encode_citations(role, citations)
         now, message_id = self._now(), str(uuid.uuid4())
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -226,8 +313,9 @@ class ConversationStore:
                     (conversation_id, idempotency_key.strip()),
                 ).fetchone()
                 if previous is not None:
-                    if previous["role"] != role or previous["content"] != content:
-                        raise ConversationConflict("idempotency key was reused with different message content.")
+                    if (previous["role"] != role or previous["content"] != content
+                            or previous["citations_json"] != citations_json):
+                        raise ConversationConflict("idempotency key was reused with different message content or citations.")
                     db.commit()
                     return {
                         "message": self._message(previous),
@@ -241,9 +329,9 @@ class ConversationStore:
                 sequence = conversation["version"] + 1
                 db.execute(
                     """INSERT INTO conversation_messages
-                       (message_id, conversation_id, sequence, role, content, idempotency_key, created_at)
-                       VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                    (message_id, conversation_id, sequence, role, content, idempotency_key.strip(), now),
+                       (message_id, conversation_id, sequence, role, content, citations_json, idempotency_key, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (message_id, conversation_id, sequence, role, content, citations_json, idempotency_key.strip(), now),
                 )
                 title = conversation["title"]
                 if role == "user" and sequence == 1 and title == "New conversation":

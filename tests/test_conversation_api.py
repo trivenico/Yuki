@@ -96,6 +96,26 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual(data["user"]["role"], "admin")
         self.assertEqual(data["user"]["username"], "admin-user")
 
+    def test_message_endpoints_reject_invalid_request_ids_and_versions(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        path = f"/v1/conversations/{conversation['conversation_id']}/messages"
+        invalid = (
+            {"content": "hello", "request_id": "", "expected_version": 0},
+            {"content": "hello", "request_id": "   ", "expected_version": 0},
+            {"content": "hello", "request_id": "x" * 161, "expected_version": 0},
+            {"content": "hello", "request_id": "bad\x00id", "expected_version": 0},
+            {"content": "hello", "request_id": "valid-id", "expected_version": -1},
+            {"content": "hello", "request_id": "valid-id", "expected_version": True},
+        )
+        for payload in invalid:
+            with self.subTest(payload=payload):
+                status, data, _ = self.request(
+                    "POST", path, payload, self.issued.token,
+                )
+                self.assertEqual(status, 400)
+                self.assertEqual(data, {"error": "invalid_request"})
+
+
     def test_provider_selection_requires_admin_and_explicit_scope_confirmation(self):
         calls = []
         self.app.provider_catalog = lambda: [
@@ -196,6 +216,73 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual(status, 200)
         status, _, _ = self.request("GET", "/v1/conversations", token=token)
         self.assertEqual(status, 401)
+
+    def test_history_pagination_rejects_noncanonical_or_out_of_range_sequences(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        conversation_id = conversation["conversation_id"]
+        invalid_queries = (
+            b"after_sequence=-1", b"after_sequence=+1",
+            b"after_sequence=1.0", b"after_sequence=9223372036854775808",
+            b"after_sequence=99999999999999999999",
+            b"after_sequence=" + "１２".encode("utf-8"),
+            b"after_sequence=1&after_sequence=2",
+            b"after_sequence=%FF",
+            b"after_sequence=1&" + (b"x" * 2048),
+        )
+        for query in invalid_queries:
+            with self.subTest(query=query[:80]):
+                status, data, _ = self.request(
+                    "GET", f"/v1/conversations/{conversation_id}/messages",
+                    token=self.issued.token, query=query,
+                )
+                self.assertEqual(status, 400)
+                self.assertEqual(data["error"], "invalid_pagination")
+
+    def test_authenticated_history_returns_persisted_knowledge_citations(self):
+        import hashlib
+
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        conversation_id = conversation["conversation_id"]
+        self.app.conversations.store.append_message(
+            owner_id=self.user.user_id, conversation_id=conversation_id,
+            role="user", content="Find the deployment notes",
+            idempotency_key="history-citation-user", expected_version=0,
+        )
+        citation = {
+            "reference": "[K1]", "citation_id": "",
+            "source_id": "source-1", "source": "docs/deployment.md",
+            "generation_id": "generation-1", "content_sha256": "b" * 64,
+            "chunk_id": "chunk-1", "chunk_sha256": "c" * 64,
+            "chunk_ordinal": 0, "byte_start": 0, "byte_end": 10,
+            "parser_id": "markdown", "parser_version": "1",
+            "chunker_id": "paragraph", "chunker_version": "1",
+        }
+        identity = {
+            "format": "yuki-knowledge-citation-v1",
+            "source_id": citation["source_id"],
+            "generation_id": citation["generation_id"],
+            "content_sha256": citation["content_sha256"],
+            "chunk_id": citation["chunk_id"],
+            "chunk_sha256": citation["chunk_sha256"],
+            "byte_start": citation["byte_start"],
+            "byte_end": citation["byte_end"],
+        }
+        citation["citation_id"] = hashlib.sha256(json.dumps(
+            identity, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+        ).encode("utf-8")).hexdigest()
+        self.app.conversations.store.append_message(
+            owner_id=self.user.user_id, conversation_id=conversation_id,
+            role="assistant", content="See the deployment notes [K1].",
+            idempotency_key="history-citation-assistant", expected_version=1,
+            citations=[citation],
+        )
+
+        status, history, _ = self.request(
+            "GET", f"/v1/conversations/{conversation_id}/messages",
+            token=self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(history["messages"][-1]["citations"], [citation])
 
     def test_authenticated_request_context_reaches_context_aware_tool(self):
         observed = []
@@ -343,6 +430,49 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual([item["role"] for item in history], ["user", "assistant"])
         self.assertEqual(history[-1]["content"], "Hello from Yuki")
 
+
+
+    def test_stream_completion_includes_persisted_structured_citations(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        cid = conversation["conversation_id"]
+        citation = {"reference": "[K1]", "citation_id": "a" * 64,
+                    "source_id": "source-1", "source": "docs/guide.md"}
+        original_reply = self.app.conversations.reply
+        def reply(**kwargs):
+            return {
+                "conversation_id": cid, "status": "completed",
+                "answer": "See [K1].", "citations": [citation],
+                "version": 2, "model_turns": 1, "tool_calls": 1,
+                "replayed": False,
+            }
+        self.app.conversations.reply = reply
+        async def run():
+            body = json.dumps({
+                "content": "Find guide", "request_id": "stream-citation",
+                "expected_version": 0,
+            }).encode()
+            events = [{"type": "http.request", "body": body, "more_body": False}]
+            sent = []
+            async def receive():
+                if events:
+                    return events.pop(0)
+                await asyncio.Future()
+            async def send(message):
+                sent.append(message)
+            await self.app(
+                {"type": "http", "method": "POST",
+                 "path": f"/v1/conversations/{cid}/messages/stream",
+                 "headers": [(b"authorization", f"Bearer {self.issued.token}".encode())],
+                 "query_string": b""},
+                receive, send,
+            )
+            return sent
+        try:
+            sent = asyncio.run(run())
+        finally:
+            self.app.conversations.reply = original_reply
+        stream = b"".join(item.get("body", b"") for item in sent[1:]).decode()
+        self.assertIn('"citations":[{"reference":"[K1]"', stream)
 
     def test_authenticated_cancel_endpoint_only_cancels_active_owned_generation(self):
         conversation = self.app.conversations.create(owner_id=self.user.user_id)
