@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+from contextlib import nullcontext
 import os
 import stat
 from pathlib import Path
@@ -34,6 +35,16 @@ class OwnerLearningService:
         if work_fence_store is not None and not callable(getattr(work_fence_store, "is_owner_work_fenced", None)):
             raise TypeError("work_fence_store_must_verify_durable_owner_fences")
         self.work_fence_store = work_fence_store
+
+    def _owner_work_guard(self, owner_id: str):
+        """Serialize bounded learning operations against the canonical erasure fence."""
+        store = self.work_fence_store
+        if store is None:
+            return nullcontext()
+        guard = getattr(store, "owner_work_write_guard", None)
+        if not callable(guard):
+            raise RuntimeError("learning_work_fence_guard_unavailable")
+        return guard(owner_id=self._owner_id(owner_id))
 
     @staticmethod
     def _owner_id(owner: Any) -> str:
@@ -98,8 +109,9 @@ class OwnerLearningService:
     def get_consent(self, owner: Any) -> dict[str, bool]:
         owner_id = self._owner_id(owner)
         with file_lock(self._owner_namespace(owner_id) / ".lifecycle"):
-            local, training = self.consent_for_owner(owner_id)
-            return {"local_learning": local, "model_training": training}
+            with self._owner_work_guard(owner_id):
+                local, training = self.consent_for_owner(owner_id)
+                return {"local_learning": local, "model_training": training}
 
     def set_consent(
         self, owner: Any, *, local_learning: bool,
@@ -110,17 +122,18 @@ class OwnerLearningService:
         # Without this lifecycle lock, a writer could pass its consent check,
         # race with revocation + erasure, and recreate a signal after deletion.
         with file_lock(self._owner_namespace(owner_id) / ".lifecycle"):
-            self._assert_not_erased(owner_id)
-            previous = self.consent_store.get(owner_id)
-            local, training = self.consent_store.set(
-                owner_id, local_learning=local_learning,
-                model_training=model_training, confirm=confirm,
-            )
-            if ((previous[0] and not local_learning)
-                    or (previous[1] and not model_training)):
-                # Revoke first so subsequent writes are denied even if erasure fails.
-                self._delete_all_unlocked(owner_id)
-        return {"local_learning": local, "model_training": training}
+            with self._owner_work_guard(owner_id):
+                self._assert_not_erased(owner_id)
+                previous = self.consent_store.get(owner_id)
+                local, training = self.consent_store.set(
+                    owner_id, local_learning=local_learning,
+                    model_training=model_training, confirm=confirm,
+                )
+                if ((previous[0] and not local_learning)
+                        or (previous[1] and not model_training)):
+                    # Revoke first so subsequent writes are denied even if erasure fails.
+                    self._delete_all_unlocked(owner_id)
+            return {"local_learning": local, "model_training": training}
 
     def _owner_namespace(self, owner_id: str) -> Path:
         key = hashlib.sha256(self._owner_id(owner_id).encode("utf-8")).hexdigest()
@@ -143,16 +156,17 @@ class OwnerLearningService:
     def record_task_outcome(self, owner_id: str, outcome: str) -> bool:
         owner_id = self._owner_id(owner_id)
         with file_lock(self._owner_namespace(owner_id) / ".lifecycle"):
-            self._assert_not_erased(owner_id)
-            local, training = self.consent_store.get(owner_id)
-            if not local:
-                return False
-            return self._experience_store_for_owner(owner_id).record(
-                task_type="workflow", outcome=outcome,
-                strategy_id="task_runtime_v1",
-                allow_local_learning=local,
-                allow_model_training=training,
-            )
+            with self._owner_work_guard(owner_id):
+                self._assert_not_erased(owner_id)
+                local, training = self.consent_store.get(owner_id)
+                if not local:
+                    return False
+                return self._experience_store_for_owner(owner_id).record(
+                    task_type="workflow", outcome=outcome,
+                    strategy_id="task_runtime_v1",
+                    allow_local_learning=local,
+                    allow_model_training=training,
+                )
 
     def record_user_feedback(
         self, owner: Any, *, task_type: str, outcome: str, rating: int,
@@ -160,31 +174,33 @@ class OwnerLearningService:
         """Record an explicit, content-free human rating under owner consent."""
         owner_id = self._owner_id(owner)
         with file_lock(self._owner_namespace(owner_id) / ".lifecycle"):
-            self._assert_not_erased(owner_id)
-            local, training = self.consent_for_owner(owner_id)
-            if not local:
-                return False
-            return self._experience_store_for_owner(owner_id).record(
-                task_type=task_type, outcome=outcome,
-                strategy_id="user_feedback_v1",
-                allow_local_learning=True,
-                allow_model_training=training,
-                user_rating=rating,
-            )
+            with self._owner_work_guard(owner_id):
+                self._assert_not_erased(owner_id)
+                local, training = self.consent_for_owner(owner_id)
+                if not local:
+                    return False
+                return self._experience_store_for_owner(owner_id).record(
+                    task_type=task_type, outcome=outcome,
+                    strategy_id="user_feedback_v1",
+                    allow_local_learning=True,
+                    allow_model_training=training,
+                    user_rating=rating,
+                )
 
     def summary(self, owner: Any) -> dict[str, Any]:
         owner_id = self._owner_id(owner)
         # Make aggregate reads linearizable with consent revocation and erasure.
         with file_lock(self._owner_namespace(owner_id) / ".lifecycle"):
-            if self._is_erased(owner_id) or not self.consent_store.get(owner_id)[0]:
-                return {
-                    "total": 0,
-                    "by_outcome": {"failure": 0, "partial": 0, "success": 0, "user_corrected": 0},
-                    "by_task_type": {},
-                    "training_eligible_signals": 0,
-                    "contains_conversation_content": False,
-                }
-            return self._experience_store_for_owner(owner_id).summary()
+            with self._owner_work_guard(owner_id):
+                if self._is_erased(owner_id) or not self.consent_store.get(owner_id)[0]:
+                    return {
+                        "total": 0,
+                        "by_outcome": {"failure": 0, "partial": 0, "success": 0, "user_corrected": 0},
+                        "by_task_type": {},
+                        "training_eligible_signals": 0,
+                        "contains_conversation_content": False,
+                    }
+                return self._experience_store_for_owner(owner_id).summary()
 
     def record_preference(
         self, owner_id: str, *, task_type: str, preferred_strategy: str,
@@ -192,30 +208,32 @@ class OwnerLearningService:
     ) -> bool:
         owner_id = self._owner_id(owner_id)
         with file_lock(self._owner_namespace(owner_id) / ".lifecycle"):
-            self._assert_not_erased(owner_id)
-            local, training = self.consent_for_owner(owner_id)
-            if not local:
-                return False
-            return self._preference_store_for_owner(owner_id).record(
-                task_type=task_type, preferred_strategy=preferred_strategy,
-                rejected_strategy=rejected_strategy, criterion=criterion,
-                allow_local_learning=local, allow_model_training=training,
-            )
+            with self._owner_work_guard(owner_id):
+                self._assert_not_erased(owner_id)
+                local, training = self.consent_for_owner(owner_id)
+                if not local:
+                    return False
+                return self._preference_store_for_owner(owner_id).record(
+                    task_type=task_type, preferred_strategy=preferred_strategy,
+                    rejected_strategy=rejected_strategy, criterion=criterion,
+                    allow_local_learning=local, allow_model_training=training,
+                )
 
     def preference_summary(self, owner: Any) -> dict[str, Any]:
         owner_id = self._owner_id(owner)
         # Do not expose stale aggregate counts after a concurrent revocation.
         with file_lock(self._owner_namespace(owner_id) / ".lifecycle"):
-            if self._is_erased(owner_id) or not self.consent_store.get(owner_id)[0]:
-                return {
-                    "total_comparisons": 0,
-                    "by_task_type": {},
-                    "preferred_strategy_counts": {},
-                    "training_eligible_comparisons": 0,
-                    "contains_conversation_content": False,
-                    "trains_models": False,
-                }
-            return self._preference_store_for_owner(owner_id).summary()
+            with self._owner_work_guard(owner_id):
+                if self._is_erased(owner_id) or not self.consent_store.get(owner_id)[0]:
+                    return {
+                        "total_comparisons": 0,
+                        "by_task_type": {},
+                        "preferred_strategy_counts": {},
+                        "training_eligible_comparisons": 0,
+                        "contains_conversation_content": False,
+                        "trains_models": False,
+                    }
+                return self._preference_store_for_owner(owner_id).summary()
 
     def insights(
         self, owner: Any, *, min_samples: int = 5,
@@ -243,16 +261,18 @@ class OwnerLearningService:
     def delete_all(self, owner: Any) -> None:
         owner_id = self._owner_id(owner)
         with file_lock(self._owner_namespace(owner_id) / ".lifecycle"):
-            self._assert_not_erased(owner_id)
-            self._delete_all_unlocked(owner_id)
+            with self._owner_work_guard(owner_id):
+                self._assert_not_erased(owner_id)
+                self._delete_all_unlocked(owner_id)
 
     def delete_owner(self, owner: Any) -> None:
         """Erase one owner's learning signals and consent; not account-wide deletion."""
         owner_id = self._owner_id(owner)
         with file_lock(self._owner_namespace(owner_id) / ".lifecycle"):
-            self._assert_not_erased(owner_id)
-            self._delete_all_unlocked(owner_id)
-            self.consent_store.delete(owner_id)
+            with self._owner_work_guard(owner_id):
+                self._assert_not_erased(owner_id)
+                self._delete_all_unlocked(owner_id)
+                self.consent_store.delete(owner_id)
 
 
     def erase_owner(self, owner: Any, *, request_id: str) -> dict[str, Any]:
