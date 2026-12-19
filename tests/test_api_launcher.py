@@ -8,6 +8,7 @@ from unittest.mock import Mock, patch
 from api import launcher
 from automation.event_inbox import EventInboxStore
 from core.account_erasure_scheduler import AccountErasureScheduler
+from core.account_erasure_ledger import AccountErasureLedger
 from core.account_erasure_supervisor import AccountErasureSupervisor
 
 
@@ -30,40 +31,48 @@ class ApiLauncherTests(unittest.TestCase):
             adapter=SimpleNamespace(provider=object()),
             manager=object(), close=Mock(),
         )
-        supervisor = Mock(spec=AccountErasureSupervisor)
-        scheduler = AccountErasureScheduler(supervisor)
         captured = {}
+        with tempfile.TemporaryDirectory() as directory:
+            ledger = AccountErasureLedger(str(Path(directory) / "account-erasure.sqlite3"))
+            supervisor = Mock(spec=AccountErasureSupervisor)
+            supervisor.ledger = ledger
+            scheduler = AccountErasureScheduler(supervisor)
 
-        def capture_runtime(*args, **kwargs):
-            captured.update(kwargs)
-            return object()
+            def capture_runtime(*args, **kwargs):
+                captured.update(kwargs)
+                return object()
 
-        with tempfile.TemporaryDirectory() as directory, patch.object(
-            launcher, "_strict_security_required", return_value=False
-        ), patch.object(
-            launcher, "load_config",
-            return_value={"workspace": directory, "storage_backend": "sqlite"},
-        ), patch.object(
-            launcher, "BuiltInAuthService", return_value=object()
-        ), patch.object(
-            launcher, "build_provider_application_runtime", return_value=provider_runtime
-        ), patch.object(
-            launcher, "DevicePairingService", return_value=object()
-        ), patch.object(
-            launcher, "build_inference_job_service", return_value=object()
-        ), patch.object(
-            launcher, "SQLiteIncomeOpportunityStore", return_value=object()
-        ), patch.object(
-            launcher, "build_hosted_specialist_runtime", return_value=_hosted_specialists()
-        ), patch.object(
-            launcher, "build_conversation_runtime", side_effect=capture_runtime
-        ):
-            launcher.create_app(account_erasure_scheduler=scheduler)
+            with patch.object(
+                launcher, "_strict_security_required", return_value=False
+            ), patch.object(
+                launcher, "load_config",
+                return_value={"workspace": directory, "storage_backend": "sqlite"},
+            ), patch.object(
+                launcher, "BuiltInAuthService", return_value=object()
+            ), patch.object(
+                launcher, "build_provider_application_runtime", return_value=provider_runtime
+            ), patch.object(
+                launcher, "DevicePairingService", return_value=object()
+            ), patch.object(
+                launcher, "build_inference_job_service", return_value=object()
+            ), patch.object(
+                launcher, "SQLiteIncomeOpportunityStore", return_value=object()
+            ), patch.object(
+                launcher, "build_hosted_specialist_runtime", return_value=_hosted_specialists()
+            ), patch.object(
+                launcher, "build_conversation_runtime", side_effect=capture_runtime
+            ):
+                launcher.create_app(
+                    account_erasure_scheduler=scheduler,
+                    account_erasure_ledger=ledger,
+                )
 
-        self.assertIs(captured["account_erasure_scheduler"], scheduler)
-        self.assertFalse(scheduler.running)
-        asyncio.run(scheduler.close())
-        supervisor.close.assert_called_once_with()
+            self.assertIs(captured["account_erasure_scheduler"], scheduler)
+            self.assertIs(captured["account_erasure_ledger"], ledger)
+            self.assertFalse(scheduler.running)
+            asyncio.run(scheduler.close())
+            supervisor.close.assert_called_once_with()
+            ledger.close()
 
     def test_create_app_rejects_untrusted_erasure_scheduler_before_startup(self):
         with patch.object(launcher, "load_config") as load_config:
@@ -72,6 +81,37 @@ class ApiLauncherTests(unittest.TestCase):
             ):
                 launcher.create_app(account_erasure_scheduler=object())
         load_config.assert_not_called()
+
+
+    def test_create_app_rejects_erasure_scheduler_without_ledger_before_startup(self):
+        with patch.object(launcher, "load_config") as load_config:
+            with self.assertRaisesRegex(
+                ValueError, "account_erasure_scheduler_requires_explicit_shared_ledger"
+            ):
+                launcher.create_app(account_erasure_scheduler=object())
+        load_config.assert_not_called()
+
+    def test_create_app_rejects_erasure_scheduler_with_foreign_ledger_before_startup(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as directory:
+            runtime_ledger = AccountErasureLedger(str(Path(directory) / "runtime.sqlite3"))
+            foreign_ledger = AccountErasureLedger(str(Path(directory) / "foreign.sqlite3"))
+            supervisor = Mock(spec=AccountErasureSupervisor)
+            supervisor.ledger = foreign_ledger
+            scheduler = AccountErasureScheduler(supervisor)
+            with patch.object(launcher, "load_config") as load_config:
+                with self.assertRaisesRegex(
+                    ValueError, "account_erasure_scheduler_must_share_runtime_ledger"
+                ):
+                    launcher.create_app(
+                        account_erasure_scheduler=scheduler,
+                        account_erasure_ledger=runtime_ledger,
+                    )
+            load_config.assert_not_called()
+            asyncio.run(scheduler.close())
+            runtime_ledger.close()
+            foreign_ledger.close()
 
     def test_create_app_creates_missing_workspace_components_as_private(self):
         import tempfile
