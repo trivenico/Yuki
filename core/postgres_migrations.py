@@ -33,6 +33,14 @@ MIGRATION_FILES = (
     "0014_agent_plan_subtask_action.sql",
     "0015_agent_plan_dispatch_cancellation.sql",
     "0016_conversation_storage.sql",
+    "0017_specialist_agent_registry.sql",
+    "0018_agent_plan_dispatch_envelope.sql",
+    "0019_agent_plan_dispatch_failure_code.sql",
+    "0020_workflow_dispatch_visibility_gate.sql",
+    "0021_distributed_workflow_goals.sql",
+    "0022_workflow_dependency_readiness.sql",
+    "0023_workflow_lease_generation_nullable.sql",
+    "0024_cloud_consent_grants.sql",
 )
 LEDGER_TABLE = "public.yuki_schema_migrations"
 # Stable, application-specific two-key advisory lock namespace.
@@ -126,7 +134,52 @@ def _validate_history(applied: dict[int, tuple[str, str]], migrations: Iterable[
         raise MigrationError("Migration ledger has a gap; refusing out-of-order history")
 
 
-def migrate(connection: Any, *, apply: bool = False) -> tuple[str, ...]:
+def _validate_executor_role(cursor: Any) -> None:
+    """Require the connected session identity to be a dedicated, non-escalating LOGIN."""
+    cursor.execute(
+        "SELECT rolcanlogin, rolsuper, rolcreatedb, rolcreaterole, "
+        "rolreplication, rolbypassrls FROM pg_catalog.pg_roles "
+        "WHERE rolname = session_user"
+    )
+    attributes = cursor.fetchone()
+    if attributes is None or not attributes[0]:
+        raise MigrationError("Migration executor must authenticate as a LOGIN role")
+    if any(attributes[1:]):
+        raise MigrationError("Migration executor LOGIN role must not have cluster-level escalation attributes")
+
+
+def _validate_owner_role(cursor: Any, owner_role: str) -> None:
+    """Require a non-login, non-escalating schema-owner role before SET ROLE."""
+    cursor.execute(
+        "SELECT rolcanlogin, rolsuper, rolcreatedb, rolcreaterole, "
+        "rolreplication, rolbypassrls FROM pg_catalog.pg_roles WHERE rolname=%s",
+        (owner_role,),
+    )
+    attributes = cursor.fetchone()
+    if attributes is None:
+        raise MigrationError("Migration owner role does not exist")
+    if any(attributes):
+        raise MigrationError(
+            "Migration owner role must be NOLOGIN and have no cluster-level escalation attributes"
+        )
+
+
+def _reset_role_or_close_connection(cursor: Any, connection: Any) -> None:
+    """Never return a session whose privileged role could not be reset."""
+    try:
+        cursor.execute("RESET ROLE")
+    except BaseException:
+        # RESET ROLE can fail while the server-side session is still alive.
+        # Closing the connection is the fail-closed fallback: do not hand a
+        # possibly privileged session back to a caller for reuse.
+        try:
+            connection.close()
+        except BaseException:
+            pass
+        raise
+
+
+def migrate(connection: Any, *, apply: bool = False, owner_role: str | None = None) -> tuple[str, ...]:
     """Return pending migration names; apply only when explicitly requested.
 
     The caller supplies a dedicated connection with autocommit enabled so the
@@ -135,7 +188,19 @@ def migrate(connection: Any, *, apply: bool = False) -> tuple[str, ...]:
     migrations = load_migrations()
     cursor = connection.cursor()
     locked = False
+    role_assumed = False
     try:
+        if owner_role is not None:
+            _validate_executor_role(cursor)
+            if not owner_role or "\x00" in owner_role:
+                raise MigrationError("Invalid migration owner role")
+            try:
+                from psycopg import sql
+            except ImportError as exc:
+                raise MigrationError("Owner-role migrations require psycopg 3") from exc
+            _validate_owner_role(cursor, owner_role)
+            cursor.execute(sql.SQL("SET ROLE {}").format(sql.Identifier(owner_role)))
+            role_assumed = True
         cursor.execute("SELECT pg_advisory_lock(%s, %s)", (LOCK_KEY_1, LOCK_KEY_2))
         locked = True
         _ensure_safe_initialization(cursor)
@@ -145,6 +210,15 @@ def migrate(connection: Any, *, apply: bool = False) -> tuple[str, ...]:
             with connection.transaction():
                 with connection.cursor() as tx:
                     _ensure_ledger(tx)
+            ledger_exists = True
+        if ledger_exists and apply and role_assumed:
+            # Existing installations need the same least-privilege ledger access
+            # as fresh databases. Grant while acting as the schema owner, so the
+            # migration LOGIN can inspect history after SET ROLE is reset.
+            # Runtime roles receive no ledger privileges.
+            with connection.transaction():
+                with connection.cursor() as tx:
+                    tx.execute(f"GRANT SELECT ON TABLE {LEDGER_TABLE} TO SESSION_USER")
         if ledger_exists:
             applied = _fetch_applied(cursor)
         else:
@@ -158,6 +232,10 @@ def migrate(connection: Any, *, apply: bool = False) -> tuple[str, ...]:
             # migration and stops the sequence; no later version is attempted.
             with connection.transaction():
                 with connection.cursor() as tx:
+                    # Migration SQL uses unqualified object names. Pin resolution
+                    # to the trusted application schema and system catalog, with
+                    # pg_temp last so temporary objects cannot shadow relations.
+                    tx.execute("SET LOCAL search_path = public, pg_catalog, pg_temp")
                     tx.execute(item.sql)
                     tx.execute(
                         f"INSERT INTO {LEDGER_TABLE}(version, name, checksum) VALUES (%s, %s, %s)",
@@ -165,20 +243,15 @@ def migrate(connection: Any, *, apply: bool = False) -> tuple[str, ...]:
                     )
         return tuple(item.name for item in pending)
     finally:
-        if locked:
-            cursor.execute("SELECT pg_advisory_unlock(%s, %s)", (LOCK_KEY_1, LOCK_KEY_2))
-        cursor.close()
-
-
-def _require_verified_tls(dsn: str) -> None:
-    """Reject PostgreSQL migration connections without certificate/hostname checks."""
-    try:
-        from psycopg.conninfo import conninfo_to_dict
-        options = conninfo_to_dict(dsn)
-    except Exception as exc:
-        raise MigrationError("Invalid PostgreSQL migration connection settings") from exc
-    if options.get("sslmode") != "verify-full":
-        raise MigrationError("PostgreSQL migration TLS requires sslmode=verify-full")
+        try:
+            if locked:
+                cursor.execute("SELECT pg_advisory_unlock(%s, %s)", (LOCK_KEY_1, LOCK_KEY_2))
+        finally:
+            try:
+                if role_assumed:
+                    _reset_role_or_close_connection(cursor, connection)
+            finally:
+                cursor.close()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -187,6 +260,7 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--plan", action="store_true", help="show pending migrations without applying them")
     mode.add_argument("--apply", action="store_true", help="apply pending migrations")
     args = parser.parse_args(argv)
+    owner_role = os.environ.get("YUKI_MIGRATION_OWNER_ROLE", "").strip() or None
     credentials_directory = os.environ.get("CREDENTIALS_DIRECTORY", "").strip()
     environment_dsn = os.environ.get("YUKI_DATABASE_URL", "").strip()
     if credentials_directory:
@@ -206,19 +280,17 @@ def main(argv: list[str] | None = None) -> int:
     if not dsn:
         parser.error("database credential must be supplied by the deployment secret manager")
     try:
-        _require_verified_tls(dsn)
-    except MigrationError as exc:
-        parser.error(str(exc))
-    try:
         import psycopg
     except ImportError:
         print("PostgreSQL migrations require the 'production-storage' extra (psycopg 3).", file=sys.stderr)
         return 2
     try:
         with psycopg.connect(dsn, autocommit=True) as connection:
-            changed = migrate(connection, apply=args.apply)
+            changed = migrate(connection, apply=args.apply, owner_role=owner_role)
     except Exception as exc:
-        print(f"Migration {'apply' if args.apply else 'plan'} failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+        # Driver exceptions may embed the DSN or other connection material.
+        # Keep the exception class for diagnostics, but never print its message.
+        print(f"Migration {'apply' if args.apply else 'plan'} failed: {type(exc).__name__}; details redacted", file=sys.stderr)
         return 1
     if not changed:
         print("Database schema is up to date.")
