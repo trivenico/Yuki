@@ -49,4 +49,4 @@ jobs:
       - name: Run real PostgreSQL migration integration tests
         run: python -m unittest discover -s tests -p "test_postgres_migrations_integration.py" -v
       - name: Verify packaged migration SQL
-        run: python -c "from importlib.resources import files; root=files('migrations').joinpath('security'); assert len([p for p in root.iterdir() if p.name.endswith('.sql')]) == 16"
+        run: python -c "from importlib.resources import files; root=files('migrations').joinpath('security'); assert len([p for p in root.iterdir() if p.name.endswith('.sql')]) == 24"
