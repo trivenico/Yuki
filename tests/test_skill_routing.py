@@ -24,6 +24,18 @@ class SkillRouterTests(unittest.TestCase):
         )
         self.assertEqual(results[0]["skills"], ("knowledge",))
 
+    def test_available_skill_names_must_be_a_valid_collection(self):
+        for invalid in ("knowledge", b"knowledge", None):
+            if invalid is None:
+                continue
+            with self.subTest(value=invalid):
+                with self.assertRaises(ValueError):
+                    self.router.recommend("Research this topic on the web", available_skills=invalid)
+        for invalid in ([None], ["Bad Name"], ["x"]):
+            with self.subTest(value=invalid):
+                with self.assertRaises(ValueError):
+                    self.router.recommend("Research this topic on the web", available_skills=invalid)
+
     def test_no_match_returns_empty(self):
         self.assertEqual(self.router.recommend("hello there"), ())
 
