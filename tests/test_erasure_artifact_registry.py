@@ -1,5 +1,6 @@
 import sqlite3
 import tempfile
+from contextlib import closing
 import unittest
 from pathlib import Path
 
@@ -363,7 +364,7 @@ class ErasureArtifactRegistryTests(unittest.TestCase):
 
     def test_legacy_destination_table_migrates_writer_fence_digest(self):
         database = Path(self.temp.name) / "legacy-artifacts.sqlite3"
-        with sqlite3.connect(database) as db:
+        with closing(sqlite3.connect(database)) as db:
             db.execute("""
                 CREATE TABLE erasure_artifact_destinations (
                     owner_id TEXT NOT NULL,
@@ -376,6 +377,7 @@ class ErasureArtifactRegistryTests(unittest.TestCase):
                     PRIMARY KEY(owner_id, request_id, destination_id)
                 )
             """)
+            db.commit()
         ErasureArtifactRegistry(
             database,
             work_fence_store=self.fence,
