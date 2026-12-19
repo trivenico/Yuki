@@ -62,6 +62,7 @@ class ApprovedSkillRuntime:
         unregister = getattr(self.registry, "unregister", None)
         if callable(unregister):
             unregister(skill_name, expected_instance=instance)
+
     def wire_approved(self, candidates: tuple[SkillCandidate, ...], trusted_instances: dict[str, Any]) -> tuple[str, ...]:
         # Re-discover from disk: a caller-supplied/stale dataclass is not proof
         # that the currently present manifest still matches the reviewed digest.
