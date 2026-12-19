@@ -642,9 +642,11 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
                 session_token="user-a-token", workspace_id="workspace-a", user_id="user-a",
                 source_id="source-a", action="knowledge:read",
             )
+        # Audit timestamps may share the platform clock's resolution;
+        # rowid preserves the actual append order for this single-connection test.
         event = self.db.execute(
             "SELECT action,outcome FROM knowledge_authorization_audit "
-            "ORDER BY occurred_at DESC,event_id DESC LIMIT 1"
+            "ORDER BY rowid DESC LIMIT 1"
         ).fetchone()
         self.assertEqual(event, ("source_grant.set", "denied"))
         self.assertEqual(self.db.execute(

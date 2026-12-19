@@ -4,6 +4,7 @@ import tempfile
 import unittest
 import asyncio
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 from api.runtime import build_conversation_runtime
@@ -65,9 +66,14 @@ def make_security(root):
     return gateway, actor, security
 
 
-def make_loop(gateway, principal, *, tool_revision="revision-1", provider_revision="revision-1"):
+def make_loop(gateway, principal, *, tool_revision="revision-1", provider_revision="revision-1",
+              knowledge_handler=None, knowledge_context_required=True):
+    tools = {"knowledge_search": knowledge_handler} if knowledge_handler is not None else {}
+    protected = (frozenset({"knowledge_search"}) if knowledge_handler is not None and knowledge_context_required else frozenset())
+    legacy = frozenset() if knowledge_context_required else frozenset({"knowledge_search"})
     guarded = GuardedToolRuntime(
-        {}, gateway, principal=principal, policy_revision=tool_revision,
+        tools, gateway, principal=principal, policy_revision=tool_revision,
+        context_required_tools=protected, legacy_tools=legacy,
     )
     provider = Provider()
     adapter = AuthorizedProviderAgentAdapter(
@@ -105,6 +111,83 @@ class StrictConversationRuntimeSecurityTests(unittest.TestCase):
             _, _, security = make_security(root)
             with self.assertRaisesRegex(ValueError, "production_runtime_requires_owner_scoped_authorized_agent_loops"):
                 self._base(root, production_security=security, require_central_authorization=True)
+
+    def test_knowledge_search_is_exposed_only_when_owner_loop_registers_guarded_handler(self):
+        class KnowledgeHandler:
+            def __call__(self, argument):
+                raise PermissionError("context required")
+            def invoke_with_context(self, argument, context):
+                return '{"trust":"untrusted_retrieval_evidence"}'
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            gateway, principal, security = make_security(root)
+            runtime = self._base(
+                root, production_security=security, require_central_authorization=True,
+                knowledge_search_enabled=True,
+                agent_loop_for_owner=lambda owner: make_loop(
+                    gateway, principal, knowledge_handler=KnowledgeHandler(),
+                )[0],
+            )
+            try:
+                definitions = runtime.app.tools_for_user(type("Owner", (), {"user_id": "alice"})())
+                self.assertEqual(len(definitions), 1)
+                function = definitions[0]["function"]
+                self.assertEqual(function["name"], "knowledge_search")
+                self.assertEqual(function["parameters"]["required"], ["query"])
+                self.assertEqual(function["parameters"]["properties"]["query"]["maxLength"], 2000)
+                self.assertEqual(function["parameters"]["properties"]["limit"]["maximum"], 5)
+                self.assertFalse(function["parameters"]["additionalProperties"])
+                self.assertIs(
+                    runtime.application.conversations.agent_loop_for_owner("alice").guarded_tool_runtime
+                    .authorization_gateway,
+                    gateway,
+                )
+            finally:
+                runtime.close()
+
+    def test_knowledge_search_enabled_rejects_loop_without_registered_handler(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            gateway, principal, security = make_security(root)
+            runtime = self._base(
+                root, production_security=security, require_central_authorization=True,
+                knowledge_search_enabled=True,
+                agent_loop_for_owner=lambda owner: make_loop(gateway, principal)[0],
+            )
+            try:
+                with self.assertRaisesRegex(ValueError, "missing_context_required_knowledge_search"):
+                    runtime.application.conversations.agent_loop_for_owner("alice")
+            finally:
+                runtime.close()
+
+    def test_knowledge_search_rejects_legacy_non_context_handler(self):
+        class LegacyKnowledgeHandler:
+            def __call__(self, argument):
+                return '{"trust":"untrusted_retrieval_evidence"}'
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            gateway, principal, security = make_security(root)
+            runtime = self._base(
+                root, production_security=security, require_central_authorization=True,
+                knowledge_search_enabled=True,
+                agent_loop_for_owner=lambda owner: make_loop(
+                    gateway, principal, knowledge_handler=LegacyKnowledgeHandler(),
+                    knowledge_context_required=False,
+                )[0],
+            )
+            try:
+                with self.assertRaisesRegex(ValueError, "missing_context_required_knowledge_search"):
+                    runtime.application.conversations.agent_loop_for_owner("alice")
+            finally:
+                runtime.close()
+
+    def test_knowledge_search_cannot_be_enabled_outside_strict_mode(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with self.assertRaisesRegex(ValueError, "knowledge_search_requires_central_authorization"):
+                self._base(root, knowledge_search_enabled=True)
 
     def test_stale_tool_policy_revision_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -178,7 +261,7 @@ class StrictConversationRuntimeSecurityTests(unittest.TestCase):
             request = AuthorizationRequest(Principal("alice", "human"), "task:read", "task:one")
             gateway.authorize(request)
             audit_path = gateway.audit_writer.database_path
-            with sqlite3.connect(audit_path) as db:
+            with closing(sqlite3.connect(audit_path)) as db, db:
                 db.execute("UPDATE authorization_audit_events SET reason_code='tampered'")
             events = []
             async def receive():

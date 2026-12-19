@@ -1,4 +1,5 @@
 import sqlite3
+from contextlib import closing
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -23,7 +24,7 @@ class SQLiteAuthorizationAuditLogTests(unittest.TestCase):
             second = SQLiteAuthorizationAuditLog(path)
             self.assertEqual(second.head_hash(), first.head_hash())
             self.assertTrue(second.verify_chain())
-            with sqlite3.connect(path) as db:
+            with closing(sqlite3.connect(path)) as db, db:
                 row = db.execute(
                     "SELECT principal_hash, resource_hash, decision_hash, allowed FROM authorization_audit_events"
                 ).fetchone()
@@ -46,7 +47,7 @@ class SQLiteAuthorizationAuditLogTests(unittest.TestCase):
                 AuthorizationDecision(False, "decision-1", "revision-1", "denied"),
             )
             self.assertTrue(audit.verify_chain())
-            with sqlite3.connect(path) as db:
+            with closing(sqlite3.connect(path)) as db, db:
                 db.execute("UPDATE authorization_audit_events SET reason_code='tampered'")
             self.assertFalse(audit.verify_chain())
 
@@ -74,7 +75,7 @@ class SQLiteAuthorizationAuditLogTests(unittest.TestCase):
             self.assertTrue(audit.verify_anchor(anchor))
             audit(request, AuthorizationDecision(False, "decision-2", "revision-1", "denied"))
             self.assertTrue(audit.verify_anchor(anchor))
-            with sqlite3.connect(path) as db:
+            with closing(sqlite3.connect(path)) as db, db:
                 db.execute("DELETE FROM authorization_audit_events WHERE event_id=1")
             self.assertFalse(audit.verify_anchor(anchor))
 
