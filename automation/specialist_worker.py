@@ -446,10 +446,6 @@ class SpecialistTaskWorker:
             finally:
                 heartbeat_stop.set()
                 heartbeat.join()
-            with lease_lock:
-                heartbeat_error = lease_state["error"]
-            if heartbeat_error is not None:
-                raise RuntimeError("specialist task lease could not be renewed.") from heartbeat_error
             # A running handler may not be interruptible (for example, an in-flight
             # provider request). If an operator cancels while it runs, do not try to
             # complete the now-terminal task or turn cancellation into a pool error.
@@ -460,6 +456,10 @@ class SpecialistTaskWorker:
                 return self.runtime._record(current)
             if current.state != "running" or current.lease_owner != self.worker_id:
                 raise RuntimeError("task is no longer owned by this worker.")
+            with lease_lock:
+                heartbeat_error = lease_state["error"]
+            if heartbeat_error is not None:
+                raise RuntimeError("specialist task lease could not be renewed.") from heartbeat_error
             if not isinstance(output, str) or not output.strip():
                 raise ValueError("specialist returned an empty result.")
             output = output[:_MAX_OUTPUT_CHARS]
