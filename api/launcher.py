@@ -41,7 +41,9 @@ def _strict_security_required() -> bool:
 def create_app(*, production_security: ProductionSecurityContext | None = None,
                knowledge_tool_runtime_for_owner=None,
                account_erasure_scheduler: AccountErasureScheduler | None = None,
-               account_erasure_ledger: AccountErasureLedger | None = None):
+               account_erasure_ledger: AccountErasureLedger | None = None,
+               account_erasure_worker_id: str | None = None,
+               account_erasure_interval_seconds: float = 30.0):
     """Build the ASGI application; public/production mode requires trusted host security.
 
     Strict mode currently exposes owner-scoped chat and provider selection only.
@@ -57,6 +59,8 @@ def create_app(*, production_security: ProductionSecurityContext | None = None,
         account_erasure_ledger, AccountErasureLedger
     ):
         raise TypeError("account_erasure_ledger_must_be_trusted_ledger")
+    if account_erasure_worker_id is not None and account_erasure_scheduler is not None:
+        raise ValueError("account_erasure_worker_id_conflicts_with_injected_scheduler")
     if account_erasure_scheduler is not None and account_erasure_ledger is None:
         raise ValueError("account_erasure_scheduler_requires_explicit_shared_ledger")
     if account_erasure_scheduler is not None and (
@@ -160,7 +164,7 @@ def create_app(*, production_security: ProductionSecurityContext | None = None,
         # Ownership of provider_runtime transfers to build_conversation_runtime
         # at this call. That builder marks exceptions after its rollback attempt;
         # pre-validation failures remain the launcher's responsibility.
-        return build_conversation_runtime(
+        runtime = build_conversation_runtime(
             config,
             auth_service=auth,
             agent_loop=provider_runtime.agent_loop,
@@ -187,6 +191,19 @@ def create_app(*, production_security: ProductionSecurityContext | None = None,
             account_erasure_scheduler=account_erasure_scheduler,
             account_erasure_ledger=account_erasure_ledger,
         )
+        # The runtime now owns the provider resources. If optional host
+        # supervision cannot be composed, close the complete runtime once.
+        startup_resources.clear()
+        if account_erasure_worker_id is not None:
+            try:
+                runtime.configure_account_erasure_supervision(
+                    worker_id=account_erasure_worker_id,
+                    interval_seconds=account_erasure_interval_seconds,
+                )
+            except Exception as startup_error:
+                rollback_resources(startup_error, (runtime,))
+                raise
+        return runtime
     except Exception as startup_error:
         # The API runtime owns and rolls back transferred resources once its
         # validation/composition boundary is entered. Avoid double-closing them.
