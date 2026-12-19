@@ -104,23 +104,23 @@ class OwnerMemoryContextAdapter:
                     return []
                 if not self._service.consent.is_enabled(self._owner_id):
                     return []
-                lexical = self._service._store(self._owner_id).context_entries(
-                    query=query, limit=limit,
-                )
-            provider_factory = self._service.semantic_embedder_for_owner
-            if not lexical or provider_factory is None:
-                return lexical
-            try:
-                embedder = provider_factory(self._owner_id)
-                if embedder is None:
+                store = self._service._store(self._owner_id)
+                lexical = store.context_entries(query=query, limit=limit)
+                provider_factory = self._service.semantic_embedder_for_owner
+                if provider_factory is None:
                     return lexical
-                lexical_scores = {
-                    item["id"]: float(len(lexical) - position)
-                    for position, item in enumerate(lexical)
-                    if isinstance(item.get("id"), str)
-                }
+                candidates = store.semantic_candidates()
+            provider = provider_factory(self._owner_id)
+            if provider is None:
+                return lexical
+            lexical_scores = {
+                item["id"]: float(len(lexical) - position)
+                for position, item in enumerate(lexical)
+                if isinstance(item.get("id"), str)
+            }
+            try:
                 return rank_semantic_memories(
-                    query, lexical, embedder=embedder,
+                    query, candidates, embedder=provider,
                     lexical_scores=lexical_scores, limit=limit,
                 )
             except Exception:
