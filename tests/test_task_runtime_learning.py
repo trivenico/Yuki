@@ -275,6 +275,35 @@ class TaskRuntimeLearningTests(unittest.TestCase):
                 learning_task_type="coding", learning_strategy_id="direct_edit",
             )
 
+    def test_feedback_uses_persisted_task_family(self):
+        from unittest.mock import patch
+        self.learning.set_consent(
+            "alice", local_learning=True, model_training=False, confirm=True,
+        )
+        task = self.runtime.enqueue(
+            actor_id="alice", idempotency_key="strategy-feedback-family",
+            name="coding workflow", steps=self.steps,
+            learning_task_type="coding", learning_strategy_id="plan_then_test",
+        )
+        claimed = self.store.claim_next(worker_id="worker-feedback", owner_id="alice")
+        completed = self.runtime.complete(
+            actor_id="alice", task_id=task.task_id,
+            expected_version=claimed.version,
+            expected_lease_generation=claimed.lease_generation,
+            worker_id="worker-feedback", result={"ok": True},
+            learning_owner_id="alice",
+        )
+        with patch.object(
+            self.learning, "record_user_feedback", wraps=self.learning.record_user_feedback,
+        ) as record:
+            result = self.runtime.submit_feedback(
+                actor_id="alice", task_id=task.task_id, rating=5,
+            )
+        self.assertEqual(completed.state, "succeeded")
+        self.assertTrue(result["learning_recorded"])
+        self.assertEqual(record.call_args.kwargs["task_type"], "coding")
+        self.assertEqual(result["strategy_id"], "plan_then_test")
+
     def test_strategy_outcome_replay_uses_persisted_task_labels(self):
         from unittest.mock import patch
         self.learning.set_consent(
