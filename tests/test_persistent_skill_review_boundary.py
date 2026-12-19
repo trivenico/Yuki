@@ -9,6 +9,7 @@ import unittest
 from core.approved_skill_runtime import ApprovedSkillRuntime
 from core.approved_skill_wiring import SkillApprovalStore
 from core.guarded_skill_runtime import OneShotSkillApprovals
+from skills.registry import SkillRegistry
 from dataclasses import replace
 
 
@@ -122,6 +123,26 @@ class PersistentReviewBoundaryTests(unittest.TestCase):
         result = self.runtime.invoke("weather", "run")
         self.assertTrue(result.ok)
         self.assertEqual(self.skill.calls, 1)
+
+
+    def test_registry_unregister_is_identity_fenced_and_preserves_bootstrap_builtins(self):
+        class SimpleSkill:
+            def __init__(self, name):
+                self.name = name
+                self.description = name
+                self.risk = "low"
+            def execute(self, argument=""):
+                return argument
+
+        builtin = SimpleSkill("builtin")
+        dynamic = SimpleSkill("dynamic")
+        registry = SkillRegistry((builtin,))
+        registry.register(dynamic)
+        self.assertFalse(registry.unregister("builtin", expected_instance=builtin))
+        self.assertFalse(registry.unregister("dynamic", expected_instance=SimpleSkill("dynamic")))
+        self.assertTrue(registry.unregister("dynamic", expected_instance=dynamic))
+        self.assertIs(registry.get("builtin"), builtin)
+        self.assertIsNone(registry.get("dynamic"))
 
 
 if __name__ == "__main__":
