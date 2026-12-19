@@ -1,9 +1,15 @@
 """Security contract tests for the request-scoped Knowledge search adapter."""
 import json
+import tempfile
 import unittest
+from pathlib import Path
 
+from core.authorization import AuthorizationDecision, Principal
+from core.authorization_audit import AuthorizationAuditCheckpoint, SQLiteAuthorizationAuditLog
+from core.authorization_gateway import AuthorizationGateway
+from core.production_security import ProductionSecurityContext
 from core.tool_execution_context import ToolExecutionContext
-from knowledge.tool_adapter import KnowledgeSearchToolHandler
+from knowledge.tool_adapter import KnowledgeSearchToolHandler, build_production_knowledge_tool_runtime
 
 
 class _Principal:
@@ -29,6 +35,37 @@ class _Repository:
         self.calls.append(kwargs)
         return []
 
+
+
+
+class _Anchor:
+    def __init__(self):
+        self.checkpoint = None
+
+    def publish(self, checkpoint):
+        self.checkpoint = checkpoint
+
+    def latest(self):
+        return self.checkpoint
+
+
+class _AllowPolicy:
+    def authorize(self, request):
+        return AuthorizationDecision(True, "decision-1", "policy-1", "allowed")
+
+
+def _production_security(tmp_path, principal_kind="human", principal_id="owner-1"):
+    audit_log = SQLiteAuthorizationAuditLog(str(tmp_path / "authorization-audit.sqlite3"))
+    anchor = _Anchor()
+    anchor.publish(audit_log.checkpoint())
+    gateway = AuthorizationGateway(_AllowPolicy(), audit=audit_log)
+    return ProductionSecurityContext(
+        authorization_gateway=gateway,
+        principal_for_actor=lambda actor: Principal(actor, principal_kind),
+        principal_for_worker=lambda worker: Principal(worker, "workload", tenant_id="owner-1", agent_id="worker"),
+        policy_revision="policy-1",
+        audit_anchor=anchor,
+    )
 
 class KnowledgeSearchToolHandlerTests(unittest.TestCase):
     def setUp(self):
@@ -408,3 +445,44 @@ class KnowledgeSearchToolHandlerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class ProductionKnowledgeToolRuntimeTests(unittest.TestCase):
+    def test_factory_builds_owner_bound_context_required_runtime(self):
+        with tempfile.TemporaryDirectory() as directory:
+            security = _production_security(Path(directory))
+            auth = _Auth(_Principal())
+            repository = _Repository()
+            runtime = build_production_knowledge_tool_runtime(
+                actor_id="owner-1", auth_service=auth, production_security=security,
+                workspace_resolver=lambda principal: "workspace-1",
+                repository_for_workspace=lambda workspace: repository,
+            )
+            self.assertEqual(runtime.principal, Principal("owner-1", "human"))
+            self.assertEqual(runtime.policy_revision, "policy-1")
+            missing_context = runtime.invoke("knowledge_search", '{"query":"notes"}')
+            self.assertIn("trusted execution context is required", missing_context)
+            context = ToolExecutionContext(
+                actor_id="owner-1", session_token="opaque-session-token", request_id="request-1",
+            )
+            output = runtime.invoke("knowledge_search", '{"query":"notes"}', execution_context=context)
+            payload = json.loads(output)
+            self.assertEqual(payload["trust"], "untrusted_retrieval_evidence")
+            self.assertEqual(len(repository.calls), 1)
+
+    def test_factory_rejects_workload_principal(self):
+        with tempfile.TemporaryDirectory() as directory:
+            security = _production_security(Path(directory), principal_kind="workload")
+            with self.assertRaises(PermissionError):
+                build_production_knowledge_tool_runtime(
+                    actor_id="owner-1", auth_service=_Auth(_Principal()),
+                    production_security=security, workspace_resolver=lambda principal: "workspace-1",
+                    repository_for_workspace=lambda workspace: _Repository(),
+                )
+
+    def test_factory_requires_production_security_context(self):
+        with self.assertRaises(TypeError):
+            build_production_knowledge_tool_runtime(
+                actor_id="owner-1", auth_service=_Auth(_Principal()),
+                production_security=object(), workspace_resolver=lambda principal: "workspace-1",
+                repository_for_workspace=lambda workspace: _Repository(),
+            )
