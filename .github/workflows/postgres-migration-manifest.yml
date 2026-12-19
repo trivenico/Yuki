@@ -1,0 +1,33 @@
+name: PostgreSQL migration manifest
+
+on:
+  pull_request:
+    paths:
+      - "core/postgres_migrations.py"
+      - "migrations/**"
+      - "tests/test_postgres_migrations.py"
+      - "pyproject.toml"
+      - ".github/workflows/postgres-migration-manifest.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  migration-manifest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Install production storage dependencies
+        run: python -m pip install ".[production-storage]"
+      - name: Validate dependency environment
+        run: python -m pip check
+      - name: Compile migration runner and tests
+        run: python -m py_compile core/postgres_migrations.py tests/test_postgres_migrations.py
+      - name: Validate ordered migration manifest
+        run: python -m unittest discover -s tests -p "test_postgres_migrations.py" -v
+      - name: Verify packaged migration SQL
+        run: python -c "from importlib.resources import files; root=files('migrations').joinpath('security'); assert len([p for p in root.iterdir() if p.name.endswith('.sql')]) == 16"
