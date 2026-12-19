@@ -21,6 +21,11 @@ from core.portable_paths import ensure_private_directory
 from core.semantic_memory import rank_semantic_memories
 
 
+# Keep per-turn embedding work bounded until a measured batch-embedding backend
+# and retrieval-latency budget are selected.
+_SEMANTIC_CANDIDATE_LIMIT = 128
+
+
 class OwnerMemoryStoreAdapter:
     """Lazy owner-bound memory facade for explicit CLI note operations."""
 
@@ -109,7 +114,7 @@ class OwnerMemoryContextAdapter:
                 provider_factory = self._service.semantic_embedder_for_owner
                 if provider_factory is None:
                     return lexical
-                candidates = store.semantic_candidates()
+                candidates = store.semantic_candidates(limit=_SEMANTIC_CANDIDATE_LIMIT)
             try:
                 provider = provider_factory(self._owner_id)
                 if provider is None:
