@@ -2456,3 +2456,9 @@ The latest Knowledge runtime helper is still a host-composition seam. It does no
 - #1590 was synced to #1585's lazy skills registry import fix and focused workflow path-filter update via two-parent merge `96acf8a5ed9513b19999b177583d12059cac5b44` (parents: #1585 `d6f52ed32b4b1e07b1d2792c9c30bb75edeff5c3`, previous Knowledge head `3bf183f9ff78162a9426b0d8f9ede9b127211cd6`). Compare reports 112 ahead / 0 behind and mergeable=true. Exact-head PR workflows queued/pending.
 
 - Focused external-skill catalog file-boundary security workflow passed all three platforms (Ubuntu, Windows, macOS; Python 3.11) in run `50435686926`, validating the lazy registry import and symlink/reparse-point tests. The broader 29-job quality gate remains queued/pending and is not yet green.
+
+
+### 2026-12-19 — Account erasure branch ancestry reconciled
+
+- #1598 was 297 commits ahead / 187 behind the moving #1585 base. A file overlap audit identified only three shared changed files. Created two-parent merge commit `64c79c215e61c1ec3d03036505ef6d63ace4703d` with current #1585 head `d6f52ed32b4b1e07b1d2792c9c30bb75edeff5c3` and prior #1598 head `baa4353857531b5f006a5c8631218f61ff5527dc` as parents. The three overlapping fixtures were resolved: API launcher test merges both provider/Knowledge setup and erasure wiring; Knowledge source verifier accepts the explicit ingest/search action while preserving parser-byte validation; legacy v2 migration restores the exact canonical trigger SQL before the activation-state test. All 59 changed paths remain in the merged tree. Compare now reports 298 ahead / 0 behind and GitHub `mergeable=true`.
+- Exact-head CI is queued. #1598 remains draft. The account-erasure supervisor still does not establish provider-side revocation, signed process identity/receipts, cloud deletion transport, restore-time tombstone replay, or verified signed completion; do not claim account deletion complete.
