@@ -58,34 +58,36 @@ class OwnerMemoryStoreAdapter:
                 return self._service._store(self._owner_id).clear()
 
     def context_entries(self, *, query: str, limit: int = 10) -> list[dict]:
+        # Keep the cross-process owner lock through local embedding, but release
+        # the SQLite owner-work transaction before invoking an inference backend.
         with self._service._owner_lock(self._owner_id):
             with self._service._owner_work_guard(self._owner_id):
                 self._service._assert_not_erased(self._owner_id)
                 if not self._service.consent.is_enabled(self._owner_id):
                     return []
-                lexical = self._service._store(self._owner_id).context_entries(
-                    query=query, limit=limit,
-                )
+                store = self._service._store(self._owner_id)
+                lexical = store.context_entries(query=query, limit=limit)
                 provider_factory = self._service.semantic_embedder_for_owner
-                if not lexical or provider_factory is None:
+                if provider_factory is None:
                     return lexical
-                try:
-                    embedder = provider_factory(self._owner_id)
-                    if embedder is None:
-                        return lexical
-                    lexical_scores = {
-                        item["id"]: float(len(lexical) - position)
-                        for position, item in enumerate(lexical)
-                        if isinstance(item.get("id"), str)
-                    }
-                    return rank_semantic_memories(
-                        query, lexical, embedder=embedder,
-                        lexical_scores=lexical_scores, limit=limit,
-                    )
-                except Exception:
-                    # Semantic ranking is an optional reranker, never a reason
-                    # to lose otherwise valid consented lexical results.
+                candidates = store.semantic_candidates(limit=_SEMANTIC_CANDIDATE_LIMIT)
+            try:
+                embedder = provider_factory(self._owner_id)
+                if embedder is None:
                     return lexical
+                lexical_scores = {
+                    item["id"]: float(len(lexical) - position)
+                    for position, item in enumerate(lexical)
+                    if isinstance(item.get("id"), str)
+                }
+                return rank_semantic_memories(
+                    query, candidates, embedder=embedder,
+                    lexical_scores=lexical_scores, limit=limit,
+                )
+            except Exception:
+                # Semantic ranking is optional; preserve consented lexical
+                # results if the local embedding provider is unavailable.
+                return lexical
 
 
 class OwnerMemoryContextAdapter:
