@@ -1,20 +1,58 @@
-"""Regression tests for the lightweight canonical launcher."""
+import json
 import unittest
-from unittest.mock import patch
 
-import main
+from yuki_cli import run_cli
 
 
-class CanonicalLauncherTests(unittest.TestCase):
-    def test_explicit_command_is_delegated_to_cli(self):
-        with patch("yuki_cli.run_cli", return_value=7) as dispatch:
-            self.assertEqual(main.main(["doctor"]), 7)
-        dispatch.assert_called_once_with(["doctor"])
+class FakeReadinessReport:
+    def to_dict(self):
+        return {
+            "python": "3.11.9",
+            "implementation": "CPython",
+            "operating_system": "Linux",
+            "architecture": "x86_64",
+            "capabilities": {
+                "ollama_server": {
+                    "status": "verified",
+                    "detail": "tags endpoint responded; inference not tested",
+                }
+            },
+        }
 
-    def test_no_arguments_start_the_integrated_terminal(self):
-        with patch("integrated_terminal.main") as terminal:
-            self.assertEqual(main.main([]), 0)
-        terminal.assert_called_once_with()
+
+class ReadinessCommandTests(unittest.TestCase):
+    def test_doctor_reports_platform_and_capabilities(self):
+        output = []
+        code = run_cli(
+            ["doctor"],
+            config_loader=lambda: {"provider": "openai"},
+            readiness_builder=FakeReadinessReport,
+            provider_readiness_builder=lambda _config: {
+                "provider": "openai",
+                "status": "configured",
+                "verified": True,
+                "detail": "provider configured",
+            },
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 0)
+        report = json.loads(output[0])
+        self.assertEqual(report["python"], "3.11.9")
+        self.assertEqual(report["capabilities"]["ollama_server"]["status"], "verified")
+        self.assertIn("inference not tested", report["capabilities"]["ollama_server"]["detail"])
+
+    def test_doctor_sanitizes_provider_configuration_failure(self):
+        output = []
+        code = run_cli(
+            ["doctor"],
+            config_loader=lambda: (_ for _ in ()).throw(RuntimeError("private config details")),
+            readiness_builder=FakeReadinessReport,
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 2)
+        report = json.loads(output[0])
+        self.assertEqual(report["provider"]["status"], "configuration_error")
+        self.assertNotIn("private config details", output[0])
 
 
 if __name__ == "__main__":
