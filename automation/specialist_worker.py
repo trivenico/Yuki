@@ -308,6 +308,7 @@ class SpecialistTaskWorker:
         service_actor_id: str,
         handlers: Mapping[str, Callable[[str], str]],
         activation_registry: AgentActivationRegistry | None = None,
+        lease_seconds: int = 60,
     ):
         if not isinstance(runtime, TaskRuntime):
             raise TypeError("runtime must be a TaskRuntime.")
@@ -319,6 +320,8 @@ class SpecialistTaskWorker:
             raise ValueError("at least one explicit specialist handler is required.")
         if activation_registry is not None and not isinstance(activation_registry, AgentActivationRegistry):
             raise TypeError("activation_registry must be an AgentActivationRegistry")
+        if type(lease_seconds) is not int or not 1 <= lease_seconds <= 3600:
+            raise ValueError("lease_seconds must be an integer from 1 to 3600.")
         validated = {}
         for agent_id, handler in handlers.items():
             if not isinstance(agent_id, str) or not _AGENT_ID.fullmatch(agent_id):
@@ -331,6 +334,7 @@ class SpecialistTaskWorker:
         self.service_actor_id = service_actor_id.strip()
         self.handlers = validated
         self.activation_registry = activation_registry
+        self.lease_seconds = lease_seconds
 
     def run_concurrently(
         self, *, max_workers: int = 4, max_tasks: int = 20,
@@ -360,6 +364,7 @@ class SpecialistTaskWorker:
                 self.runtime, worker_id=worker_id,
                 service_actor_id=self.service_actor_id, handlers=self.handlers,
                 activation_registry=self.activation_registry,
+                lease_seconds=self.lease_seconds,
             )
             while permits.acquire(blocking=False):
                 result = worker.run_once()
@@ -377,7 +382,9 @@ class SpecialistTaskWorker:
 
     def run_once(self) -> TaskRecord | None:
         """Claim and execute at most one task; returns None if no approved task is ready."""
-        claimed = self.runtime.store.claim_next(worker_id=self.worker_id)
+        claimed = self.runtime.store.claim_next(
+            worker_id=self.worker_id, lease_seconds=self.lease_seconds,
+        )
         if claimed is None:
             return None
 
