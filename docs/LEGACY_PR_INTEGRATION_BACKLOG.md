@@ -2333,3 +2333,11 @@ Exact-head CI has not yet appeared in the push-run lookup; no pass is claimed.
 - #1598: nine jobs succeeded, Ubuntu Python 3.10 runner-shutdown failure, eight cancelled jobs and one Ubuntu Python 3.12 job running; no complete matrix.
 
 The latest Knowledge runtime helper is still a host-composition seam. It does not count as deployed production integration until the host uses it per owner, wires the resulting loop into the API and passes end-to-end tests. No branch is being merged on partial CI.
+
+
+### 2026-12-19 — handoff CI regression repair
+
+- Exact-head CI on PR #1585 exposed the same recipient handoff regressions across specialist worker, task runtime, authorized retry, learning, and cross-platform integration jobs.
+- Root causes were: claimed outbox rows read `expires_at` although the projection omitted that column; an expired-started-inbox test fixture omitted `started_by` and therefore correctly failed the identity fence before expiry handling; and a terminal-cancellation fixture referenced nonexistent `TaskRecord.owner_hash` rather than deriving the owner digest from the store.
+- Repairs pushed to PR #1585: `48ef6647a53c7518c37fcda9b960679e6071eb20` (include expiry in claimed dispatch projection) and `ad2e523863ed6feee1f4449f653b83224f662698` (repair owner/recipient test fixtures).
+- New exact-head push checks are queued/pending; do not mark this integration green until the relevant focused jobs and full quality gate complete successfully. The execution receipt path still does not execute a specialist handler or deliver its output artifact.
