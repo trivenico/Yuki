@@ -39,6 +39,7 @@ on:
       - "api/launcher.py"
       - "tests/test_memory_consent_api.py"
       - "tests/test_owner_memory_work_fence.py"
+      - "tests/test_owner_memory_work_fence.py"
       - "tests/test_memory_context.py"
       - "tests/test_desktop_memory.py"
       - "tests/test_api_runtime.py"
