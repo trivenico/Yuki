@@ -106,9 +106,19 @@ class SkillRouter:
             raise ValueError("limit_out_of_range")
         available = None
         if available_skills is not None:
-            available = frozenset(available_skills)
-            if any(not isinstance(name, str) for name in available):
+            if isinstance(available_skills, (str, bytes)):
                 raise ValueError("available_skill_names_invalid")
+            try:
+                names = tuple(available_skills)
+            except TypeError as exc:
+                raise ValueError("available_skill_names_invalid") from exc
+            if any(
+                not isinstance(name, str)
+                or not re.fullmatch(r"[a-z][a-z0-9_-]{1,63}", name)
+                for name in names
+            ):
+                raise ValueError("available_skill_names_invalid")
+            available = frozenset(names)
         normalized = _normalize(task)
         matches = []
         for route in self._routes:
