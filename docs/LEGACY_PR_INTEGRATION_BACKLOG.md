@@ -990,3 +990,14 @@ Remaining limitations: issuer identity authentication, signing-key custody/rotat
 ### Guarded evolution lifecycle recovery — PR #1381 — 2026-12-15
 
 Restored automation/evolution_manager.py, tests/test_evolution_manager.py and docs/AUTONOMOUS_EVOLUTION_ARCHITECTURE.md from the historical draft after reviewing the implementation. This is an immutable-value state machine requiring test and evaluation digests, a human approver, distinct staged and rollback references, and explicit activation/rollback operator identities. It cannot execute generated code, install skills, modify model weights, run training, merge code or deploy. It is a governance primitive only; durable candidate storage, isolated validation/training jobs, evaluation orchestration, model/skill/code artifact registries and dashboard integration remain separate work.
+
+## Privacy-aware provider routing recovery — 2026-12-16
+
+- Selectively ported deterministic provider routing from stale PR #1589 onto the current integration base as clean-base PR #1594.
+- Default `HybridProvider.generate()` and compatibility `generate_for()` remain local-only; a task allowlist alone never authorizes cloud transmission.
+- The new `generate_classified()` entry point requires explicit data classification, task-level cloud consent, allowlist membership, provider availability, and caller-supplied verified capability coverage.
+- Internal, confidential, restricted, and unspecified data remain local-only. If no qualified local provider is available, routing fails closed. An authorized public task may use cloud only when the cloud provider is available and covers every required capability.
+- The route policy is pure and does not inspect prompts, perform network I/O, create providers, or execute tools.
+- Added routing-policy and HybridProvider regression tests plus policy documentation.
+- The interactive terminal `/ask-cloud` path now uses a public-only confirmation helper and `generate_classified()`; cancellation sends no data, and non-allowlisted tasks are rejected before prompting. This is explicit user-declared classification, not automatic content classification. Other application call sites still need trusted classification/consent integration. Provider capability measurement and adapter attestation remain separate requirements. Provider catalog readiness is not proof of runtime capability.
+- PR #1594 is draft; exact-head CI and independent review are required. No local test execution has been performed in this environment.

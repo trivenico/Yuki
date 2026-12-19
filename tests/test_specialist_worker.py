@@ -324,10 +324,13 @@ class SpecialistWorkerTests(unittest.TestCase):
         hybrid = HybridProvider(local, cloud, cloud_tasks=("research",))
         handlers = build_provider_specialist_handlers(hybrid)
 
-        self.assertEqual(handlers["research"]("Research this"), "cloud result")
+        # An allowlist is not a data-classification or consent assertion.
+        # Specialist handlers use the compatibility entry point, which is
+        # intentionally local-only until a trusted classified call site exists.
+        self.assertEqual(handlers["research"]("Research this"), "local result")
         self.assertEqual(handlers["coding"]("Review this"), "local result")
-        self.assertEqual(len(cloud.prompts), 1)
-        self.assertEqual(len(local.prompts), 1)
+        self.assertEqual(len(cloud.prompts), 0)
+        self.assertEqual(len(local.prompts), 2)
 
     def test_provider_unavailable_fails_closed(self):
         handlers = build_provider_specialist_handlers(FakeProvider(available=False))

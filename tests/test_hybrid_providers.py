@@ -37,13 +37,20 @@ class Response:
 
 
 class HybridProviderTests(unittest.TestCase):
-    def test_defaults_to_local_and_only_named_tasks_route_to_cloud(self):
+    def test_legacy_task_entry_point_is_local_only_even_when_allowlisted(self):
         local, cloud = FakeProvider("local"), FakeProvider("cloud")
         router = HybridProvider(local, cloud, cloud_tasks={"summarize_public_page"})
         self.assertEqual(router.generate("private notes"), "local")
-        self.assertEqual(router.generate_for("summarize_public_page", "public text"), "cloud")
-        self.assertEqual(local.calls, ["private notes"])
-        self.assertEqual(cloud.calls, ["public text"])
+        self.assertEqual(router.generate_for("summarize_public_page", "possibly private text"), "local")
+        self.assertEqual(local.calls, ["private notes", "possibly private text"])
+        self.assertEqual(cloud.calls, [])
+
+    def test_default_generate_stays_local_even_when_general_is_cloud_allowlisted(self):
+        local, cloud = FakeProvider("local"), FakeProvider("cloud")
+        router = HybridProvider(local, cloud, cloud_tasks={"general"})
+        self.assertEqual(router.generate("owner data"), "local")
+        self.assertEqual(local.calls, ["owner data"])
+        self.assertEqual(cloud.calls, [])
 
     def test_never_falls_back_to_cloud_when_local_is_unavailable(self):
         local, cloud = FakeProvider(available=False), FakeProvider()
@@ -52,10 +59,23 @@ class HybridProviderTests(unittest.TestCase):
             router.generate_for("private_task", "private")
         self.assertEqual(cloud.calls, [])
 
-    def test_cloud_task_requires_configured_available_provider(self):
+    def test_legacy_task_allowlist_does_not_authorize_cloud_without_consent(self):
+        local, cloud = FakeProvider("local"), FakeProvider("cloud")
+        router = HybridProvider(local, cloud, cloud_tasks={"cloud_task"})
+        self.assertEqual(router.generate_for("cloud_task", "text"), "local")
+        self.assertEqual(local.calls, ["text"])
+        self.assertEqual(cloud.calls, [])
+
+    def test_classified_cloud_route_requires_available_configured_provider(self):
         router = HybridProvider(FakeProvider(), None, cloud_tasks={"cloud_task"})
-        with self.assertRaisesRegex(RuntimeError, "no cloud provider"):
-            router.generate_for("cloud_task", "text")
+        # An unavailable cloud provider must not block a capable local route.
+        self.assertEqual(
+            router.generate_classified(
+                "cloud_task", "public text", data_classification="public",
+                cloud_consent=True,
+            ),
+            "ok",
+        )
 
     def test_rejects_insecure_cloud_endpoint_and_remote_plain_http_local_endpoint(self):
         with self.assertRaises(ValueError):
