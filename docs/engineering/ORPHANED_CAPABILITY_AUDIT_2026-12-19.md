@@ -15,6 +15,11 @@ ready.
 - Account-erasure HTTP intake persists an owner-bound request and revokes
   sessions. A trusted deployment supervisor and complete erasure-adapter
   composition are not automatically created by the generic launcher.
+- Learning reconciliation primitives have now been selectively ported:
+  owner-filtered durable task-event pages, compare-and-swap per-owner cursors,
+  schema-v2 experience records with source-event idempotency, and a separately
+  host-authorized bounded replay method on TaskRuntime. The background worker,
+  lease and lifecycle composition remain disabled pending integration.
 - The optional account-erasure scheduler is host-injected and remains off by
   default. This is intentional: the public API must not choose worker identity,
   adapters, or deletion targets.
@@ -55,11 +60,14 @@ which itself depends on additions to:
    consent revocation races, authorization failure, lease takeover, restart and
    shutdown.
 
-The current integration branch does not expose the required
-`TaskRuntime.reconcile_learning_events` method. Therefore the historical
-worker/supervisor cannot be enabled yet. The safe sequence is to reconcile the
-durable event and cursor primitives first, then the worker, then host lifecycle
-composition. Never start a background learning thread from import or generic
+The current integration branch now exposes
+`TaskRuntime.reconcile_learning_events` behind a separate trusted host
+authorization callback. The durable event query and cursor are owner-scoped,
+and experience writes are idempotent by source event ID. The historical
+worker/supervisor still cannot be enabled because its lease, bounded owner
+enumeration and host lifecycle composition have not yet been reconciled. The
+safe next sequence is to validate the replay primitives, then port the worker,
+then the lease and host lifecycle composition. Never start a background learning thread from import or generic
 launcher construction.
 
 ## Integration rules
@@ -78,15 +86,14 @@ launcher construction.
 
 ## Next engineering sequence
 
-1. Reconcile #1595's durable task-feedback event and owner-scoped replay cursor
-   into the current TaskRuntime/WorkflowRunStore without importing its
-   unverified background supervisor.
-2. Add focused replay/idempotency/owner-isolation tests and run the relevant
-   learning, workflow-store and task-runtime workflows.
-3. Add the authenticated API routes only after the service and event contracts
-   are stable.
-4. Compose the bounded worker with explicit trusted host identity, lease
-   semantics and lifecycle ownership.
+1. Complete #1595's terminal-task feedback submission and authenticated API
+   contracts, including duplicate-feedback and task-owner checks.
+2. Port the bounded reconciliation worker with strict owner enumeration and
+   authorization; keep it disabled by default.
+3. Reconcile the SQLite maintenance lease, cancellation and graceful-shutdown
+   lifecycle under explicit host ownership.
+4. Wire the trusted maintenance authorizer to the host runtime only after the
+   deployment identity and exact shared owner-erasure fence are validated.
 5. Continue account-erasure adapter integration independently; the learning
-   reconciliation worker must refuse to process owners whose erasure fence is
-   active.
+   reconciler must stop on an active erasure fence and must not advance its
+   cursor when a ledger write fails.
