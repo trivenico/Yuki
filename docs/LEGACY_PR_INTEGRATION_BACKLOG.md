@@ -2358,3 +2358,10 @@ The latest Knowledge runtime helper is still a host-composition seam. It does no
 - `TaskRuntime.deliver_handoff_dispatch` now requires the recipient-device placement verifier and active specialist activation pin, while the dispatcher is separately authorized for `task:handoff:deliver`. It no longer pretends to authenticate the future recipient worker before delivery. The existing recipient verifier remains mandatory at inbox claim, start, execution lease renewal and receipt.
 - Regression coverage now proves delivery succeeds with device placement verification alone and that denied device placement leaves the outbox reservation undelivered. The terminal cancellation fixture now derives owner digests through the store rather than a nonexistent `TaskRecord.owner_hash` field.
 - Commits on PR #1585: `ac40bfded13ddde6cf57c1059fb2b7f3757fb344` and `d85ad753e02acbd386297936ea79a024333efcbe`. Earlier CI logs refer to a pre-fix commit; exact-head verification is required before calling the lifecycle green.
+
+
+### 2026-12-19 — recipient identity read projection regression
+
+- Follow-up handoff CI showed `TaskRuntime.renew_handoff_execution_lease` could not compare the authenticated claimant with the acknowledged starter because `WorkflowRunStore.get_handoff_inbox_item` omitted `started_by` from its returned projection even though the database row persisted it.
+- Added `started_by` to the owner/device-scoped inbox item projection and a regression assertion that the acknowledged specialist identity survives the store read. Commits on #1585: `a59e224912cac4e12c89af7e21ff398aaf4b5ed9`, `7793a72a52adbf30b0768f48ad12b6e39acbe845`.
+- Earlier #1585 learning-matrix failures also contained an obsolete terminal fixture reference; the current branch already uses `store.owner_digest("alice")` in both claim and follow-up query. New exact-head CI is needed to verify the complete set of corrections.
