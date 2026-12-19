@@ -158,6 +158,7 @@ class ProviderRuntimeManager:
                 with manager._lock:
                     if manager._closed:
                         raise RuntimeError("provider_runtime_closed")
+                    require_route_permission()
                     name = manager.config.get("provider")
                     if not isinstance(name, str) or not name.strip():
                         raise RuntimeError("selected_provider_unavailable")
