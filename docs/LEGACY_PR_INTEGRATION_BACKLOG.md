@@ -2264,3 +2264,15 @@ Execution-lease claimant binding hardening on #1585: commit `058c863669d591ffe74
 - #1598 head `baa4353857531b5f006a5c8631218f61ff5527dc`: seven jobs succeeded; Ubuntu Python 3.10 and 3.12 jobs both received runner shutdown signals during otherwise passing test output; four platform jobs cancelled and six queued. Treat the two failures as runner interruptions, not confirmed product-test defects, and do not call the suite green.
 
 No merge/release decision should be made from partial matrix results. Obtain clean exact-head quality-gate completion, then separately verify the required deployment/database integration tests.
+
+
+### 2026-12-19 — bounded recipient execution renewal and terminal receipts (#1585)
+
+- Added a separate `task:handoff:execute:renew` authorization action. The runtime revalidates owner, device placement, worker identity, the original start claimant and exact active specialist activation pin before renewal.
+- The store renews only a still-live active execution lease with the same one-time token hash and claimant, verifies the source task remains non-terminal and the source handoff deadline remains valid, and caps the new expiry at that deadline. Expired leases become `uncertain` and cannot be revived.
+- Added completion/failure receipt handling behind distinct `task:handoff:complete` and `task:handoff:fail` grants. A receipt is accepted only once for the active token/claimant/device, with the original start identity, valid handoff and lease deadlines, non-terminal source task, current placement/worker verifier and exact active activation pin. Only a caller-supplied SHA-256 result digest is stored; raw output and exception text are not copied to the control-plane inbox. The token hash is cleared at terminal receipt, preventing replay.
+- Regression coverage now exercises wrong-token rejection, bounded renewal, one-time successful completion receipt and replay denial, plus expiry and starter identity fences.
+
+Commits on #1585: `56224d81573bead70a453915a9e0b6a36984dad5`, `514c32b5da10e8c3e486de4f327292d0615073d0`, `39d63bd2cd6281703694583abcf47a7c6ebb9af2`, `ff4fd8b3fe42478559de9a26cddd7999280835b9`, `204fb8a0a7f1fbd189cb5449da8ba3fc0657556e`, `03828bea8a13dc0443dbecf6d360292df4477dc7`, `cc2f2dec9031a972a86a33748ff22231613c8384`, `6aecf4e8c75cf6ac1be023a0af44467f8a75452c`, `64e98873f7c4fa02474ce55f69810096a024c305`, `2cde5a9b567e98124e5fef095f8568ffff56a70c`, `e14939dd63478d147d3a571b7f2b127aabd157a4`, `9ca6d008feb8fa9230783d24d5abc13905842809`, `490a9462b41928ca578321f4ca68d32d38aaefee`.
+
+Remaining gaps: no recipient specialist handler execution is wired to this protocol; no signed device/workload credential adapter is provided by the current verifier callbacks; no end-to-end Windows/OCI acceptance tests, result artifact retrieval/verification, or crash reconciliation process exists. A lost token or uncertain side effect must not be retried automatically. These receipts are authenticated application-level state transitions, not cryptographic signed receipts or proof of external side effects.
