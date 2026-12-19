@@ -656,3 +656,44 @@ class AccountErasureLedger:
             except Exception:
                 db.rollback()
                 raise
+
+    def list_dispatchable_requests(self, *, limit: int = 20,
+                                   include_failed: bool = False) -> list[dict]:
+        """List the next eligible stage for the trusted internal erasure scheduler.
+
+        This is an internal service-identity boundary, not an owner-facing API.
+        It returns only requests whose first incomplete stage is claimable;
+        blocked or running stages are never skipped or reclaimed here.
+        Failed requests are included only under an explicit retry policy.
+        """
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ErasureValidationError("request_limit_invalid")
+        if type(include_failed) is not bool:
+            raise ErasureValidationError("include_failed_must_be_boolean")
+        with self._connect() as db:
+            rows = db.execute(
+                """SELECT r.owner_id, r.request_id, r.status AS request_status,
+                          s.stage_name, s.status AS stage_status
+                   FROM account_erasure_requests r
+                   JOIN account_erasure_stages s ON s.request_id=r.request_id
+                   WHERE r.status IN ('accepted','in_progress','partially_blocked','failed')
+                     AND (r.status!='failed' OR ?=1)
+                     AND s.ordinal=(
+                         SELECT MIN(next_stage.ordinal)
+                         FROM account_erasure_stages next_stage
+                         WHERE next_stage.request_id=r.request_id
+                           AND next_stage.status!='completed'
+                     )
+                     AND s.status IN ('pending','failed')
+                   ORDER BY r.created_at ASC, r.request_id ASC
+                   LIMIT ?""",
+                (1 if include_failed else 0, limit),
+            ).fetchall()
+        return [{
+            "owner_id": row["owner_id"],
+            "request_id": row["request_id"],
+            "request_status": row["request_status"],
+            "stage_name": row["stage_name"],
+            "stage_status": row["stage_status"],
+        } for row in rows]
+
