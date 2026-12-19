@@ -4,32 +4,30 @@ Yuki migrations are deployment operations, never API or worker startup work.
 
 ## Commands
 
-Install the production storage extra and provision the migration DSN as a root-owned systemd credential source (mode `0600`) at the path configured by `LoadCredential=database-url:` in `yuki-migrate.service.example`. The one-shot service reads it from systemd's runtime credential directory. Do not inject it through `YUKI_DATABASE_URL`, `DATABASE_URL`, `PGPASSWORD`, a command-line argument, or the unit environment. For a read-only plan, invoke the CLI through a transient systemd unit so the same credential is delivered without exporting it:
+Install the production storage extra, provide the database DSN through the deployment secret manager as `YUKI_DATABASE_URL`, then run:
 
 ```bash
-sudo systemd-run --wait --pipe --collect \
-  --unit=yuki-migrate-plan \
-  --property=User=yuki-migrate \
-  --property=Group=yuki-migrate \
-  --property=WorkingDirectory=/opt/yuki/current \
-  --property=LoadCredential=database-url:/etc/yuki/credentials/migrate-database-url \
-  /opt/yuki/venv/bin/yuki-db-migrate --plan
+yuki-db-migrate --plan
+yuki-db-migrate --apply
 ```
 
-After reviewing and approving the plan, run the installed one-shot service:
+The command requires an explicit mode. Planning acquires the same PostgreSQL advisory lock as apply, validates the migration history and reports pending files without creating the ledger or applying SQL. Apply is intended for one controlled release/deployment job, using a dedicated migration LOGIN that can temporarily `SET ROLE` to a dedicated `NOLOGIN` schema-owner role. The systemd example uses `YUKI_MIGRATION_OWNER_ROLE`; membership provisioning and revocation remain deployment-controller responsibilities. Do not place the DSN in command-line arguments, systemd unit files, notebooks, CI logs, or source control.
 
-```bash
-sudo systemctl start yuki-migrate.service
-sudo systemctl status yuki-migrate.service --no-pager
-```
+## Trusted schema boundary
 
-The CLI requires exactly one explicit mode. Planning acquires the same PostgreSQL advisory lock as apply, validates the migration history and reports pending files without creating the ledger or applying SQL. Apply is intended for one controlled release/deployment job, using a dedicated migration database role. Do not place the DSN in command-line arguments, environment variables, systemd unit files, notebooks, CI logs, or source control.
-
-Production migration connections must set `sslmode=verify-full`; the runner rejects libpq defaults and weaker modes before opening a connection. Provision the database CA bundle through the host's managed trust store and verify that the DNS name in the DSN matches the PostgreSQL server certificate. Rotate the CA/certificate and the systemd `LoadCredential` source independently, then repeat `--plan` before an approved apply. The CI-only integration service may use a local test connection through the direct migration API; do not copy its transport configuration into production.
+Every migration transaction pins `search_path` to `pg_catalog, public, pg_temp`
+before executing its SQL. The public schema must be treated as a trusted
+deployment-owned namespace: revoke CREATE from PUBLIC and all runtime LOGIN
+principals, and grant schema/object creation only to the short-lived migration
+identity (or its tightly controlled NOLOGIN migration role). Do not allow
+untrusted users or application roles to create objects in public. The runner's
+fixed path prevents session-level search-path drift and places the temporary
+schema last so temporary relations cannot shadow migration objects; it does
+not compensate for an untrusted public schema.
 
 ## Safety properties
 
-- The checked-in manifest contains the ordered security migrations 0001–0016 under `migrations/security/`; SQL is packaged into the wheel.
+- The checked-in manifest contains the ordered security migrations 0001–0024 under `migrations/security/`; SQL is packaged into the wheel.
 - Each migration is SHA-256 pinned in the durable `public.yuki_schema_migrations` ledger. Renamed, edited, unknown, or gapped history fails closed.
 - A session-level advisory lock serializes concurrent migration processes.
 - Each SQL file and its ledger insert execute in one transaction. A failed migration rolls back and stops the sequence.
