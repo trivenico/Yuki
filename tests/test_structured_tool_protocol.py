@@ -128,8 +128,15 @@ class StructuredToolProtocolTests(unittest.TestCase):
             StructuredToolProtocol(object())
 
     def test_runtime_exposes_immutable_capability_metadata(self):
+        class ContextAwareHandler:
+            def __call__(self, argument):
+                raise AssertionError("context-required handler must not use legacy dispatch")
+
+            def invoke_with_context(self, argument, context):
+                return "ok"
+
         runtime = GuardedToolRuntime(
-            {"knowledge_search": lambda argument: "ok"},
+            {"knowledge_search": ContextAwareHandler()},
             self.policy,
             context_required_tools={"knowledge_search"},
         )
