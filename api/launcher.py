@@ -59,6 +59,8 @@ def create_app(*, production_security: ProductionSecurityContext | None = None,
         account_erasure_ledger, AccountErasureLedger
     ):
         raise TypeError("account_erasure_ledger_must_be_trusted_ledger")
+    if strict_mode and account_erasure_worker_id is not None:
+        raise ValueError("production_erasure_supervision_requires_host_composed_adapters")
     if account_erasure_worker_id is not None and account_erasure_scheduler is not None:
         raise ValueError("account_erasure_worker_id_conflicts_with_injected_scheduler")
     if account_erasure_scheduler is not None and account_erasure_ledger is None:
