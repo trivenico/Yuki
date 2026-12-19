@@ -129,7 +129,7 @@ class ConversationRuntimeTests(unittest.TestCase):
                 auth_service=auth, agent_loop=_loop(),
                 sandbox_execution_runtime=sandbox_runtime,
             )
-            self.assertIsInstance(runtime.app, AuthenticatedSandboxExecutionAPI)
+            self.assertIsInstance(runtime.app.app, AuthenticatedSandboxExecutionAPI)
             runtime.close()
             self.assertTrue(sandbox_runtime._closed)
 
@@ -246,9 +246,9 @@ class ConversationRuntimeTests(unittest.TestCase):
                 oauth_authorization_service_for_provider=authorization_resolver,
                 oauth_provider_catalog=catalog,
             )
-            self.assertIsInstance(runtime.app, AuthenticatedOAuthAuthorizationAPI)
-            self.assertIsInstance(runtime.app.app, AuthenticatedOAuthConnectionAPI)
-            self.assertIs(runtime.app._provider_catalog, catalog)
+            self.assertIsInstance(runtime.app.app, AuthenticatedOAuthAuthorizationAPI)
+            self.assertIsInstance(runtime.app.app.app, AuthenticatedOAuthConnectionAPI)
+            self.assertIs(runtime.app.app._provider_catalog, catalog)
             runtime.close()
 
     def test_runtime_wires_prepared_registry_resolver_and_safe_catalog(self):
@@ -275,8 +275,8 @@ class ConversationRuntimeTests(unittest.TestCase):
                 oauth_disconnect_service_for_provider=lambda provider: None,
                 prepared_oauth_provider_registry=providers,
             )
-            self.assertIs(runtime.app._service_for_provider("example"), service)
-            self.assertEqual(runtime.app._provider_catalog(), ({
+            self.assertIs(runtime.app.app._service_for_provider("example"), service)
+            self.assertEqual(runtime.app.app._provider_catalog(), ({
                 "provider_id": "example", "display_name": "Example",
                 "description": "Trusted integration", "available": True,
             },))
@@ -414,7 +414,7 @@ class ConversationRuntimeTests(unittest.TestCase):
                 auth_service=auth, agent_loop=_loop(),
                 agent_coordinator=coordinator, agent_manifest_store=catalog,
             )
-            self.assertIsInstance(runtime.app, AuthenticatedAgentRegistryAPI)
+            self.assertIsInstance(runtime.app.app, AuthenticatedAgentRegistryAPI)
             self.assertIs(runtime.app.agent_manifest_store, catalog)
             self.assertIs(runtime.app.coordinator, coordinator)
             runtime.close()
@@ -445,7 +445,7 @@ class ConversationRuntimeTests(unittest.TestCase):
                 agent_manifest_store=catalog,
                 agent_activation_registry=activations,
             )
-            self.assertIsInstance(runtime.app, AuthenticatedAgentRegistryAPI)
+            self.assertIsInstance(runtime.app.app, AuthenticatedAgentRegistryAPI)
             self.assertIs(runtime.app.agent_activation_registry, activations)
             self.assertIs(runtime.app.agent_manifest_store, catalog)
             runtime.close()
@@ -484,7 +484,7 @@ class ConversationRuntimeTests(unittest.TestCase):
                 auth_service=auth, agent_loop=_loop(),
                 event_inbox_store=event_store,
             )
-            self.assertIsInstance(runtime.app, AuthenticatedEventInboxAPI)
+            self.assertIsInstance(runtime.app.app, AuthenticatedEventInboxAPI)
             self.assertIs(runtime.app.store, event_store)
             runtime.close()
 
@@ -509,7 +509,7 @@ class ConversationRuntimeTests(unittest.TestCase):
                 auth_service=auth, agent_loop=_loop(),
                 specialist_tool_audit_store=audit,
             )
-            self.assertIsInstance(runtime.app, AuthenticatedSpecialistToolAuditAPI)
+            self.assertIsInstance(runtime.app.app, AuthenticatedSpecialistToolAuditAPI)
             self.assertIs(runtime.app.audit_store, audit)
             runtime.close()
 
@@ -556,7 +556,7 @@ class ConversationRuntimeTests(unittest.TestCase):
                 agent_health_store=health,
                 agent_deployment_supervisor=deployment,
             )
-            self.assertIsInstance(runtime.app, AuthenticatedAgentRegistryAPI)
+            self.assertIsInstance(runtime.app.app, AuthenticatedAgentRegistryAPI)
             self.assertIs(runtime.app.agent_deployment_supervisor, deployment)
             runtime.close()
 
