@@ -260,6 +260,11 @@ class TaskRuntimeTests(unittest.TestCase):
             recipient_device_id="windows-primary", claimant_id="specialist-worker-1",
             claim_token=recipient_claim["claim_token"], activation_registry=registry,
         ))
+        started_item = self.store.get_handoff_inbox_item(
+            owner_hash=self.store.owner_digest("alice"), inbox_id=receipt["inbox_id"],
+            recipient_device_id="windows-primary",
+        )
+        self.assertEqual(started_item["started_by"], "specialist-worker-1")
         self.assertIsNone(self.runtime.issue_handoff_execution_lease(
             actor_id="alice", inbox_id=receipt["inbox_id"],
             recipient_device_id="windows-primary", claimant_id="specialist-worker-2",
