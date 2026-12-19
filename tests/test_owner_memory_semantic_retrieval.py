@@ -149,6 +149,32 @@ class OwnerMemorySemanticRetrievalTests(unittest.TestCase):
                 ["middle memory", "newest memory"],
             )
 
+    def test_semantic_candidates_remain_owner_isolated(self):
+        with tempfile.TemporaryDirectory() as directory:
+            service = OwnerMemoryService(
+                Path(directory) / "memory", Consent(enabled=True),
+                keyring_module=FakeKeyring(),
+            )
+            service.store_for_owner("alice").add("Alice private preference")
+            service.store_for_owner("bob").add("Bob private preference")
+
+            alice = service.store_for_owner("alice").semantic_candidates()
+            bob = service.store_for_owner("bob").semantic_candidates()
+            self.assertEqual([item["text"] for item in alice], ["Alice private preference"])
+            self.assertEqual([item["text"] for item in bob], ["Bob private preference"])
+
+    def test_semantic_candidate_limit_rejects_bool_and_out_of_range(self):
+        with tempfile.TemporaryDirectory() as directory:
+            service = OwnerMemoryService(
+                Path(directory) / "memory", Consent(enabled=True),
+                keyring_module=FakeKeyring(),
+            )
+            store = service.store_for_owner("alice")
+            for invalid in (True, False, 0, -1, store.MAX_ENTRIES + 1):
+                with self.subTest(limit=invalid):
+                    with self.assertRaises(ValueError):
+                        store.semantic_candidates(limit=invalid)
+
     def test_semantic_provider_factory_must_be_callable(self):
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaisesRegex(TypeError, "callable"):
