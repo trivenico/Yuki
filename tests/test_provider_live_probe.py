@@ -25,15 +25,19 @@ class ProviderLiveProbeTests(unittest.TestCase):
         provider = OpenAICompatibleProvider(
             "gpt-4.1-mini", environ={"OPENAI_API_KEY": "test-secret"}, timeout=45,
         )
-        with patch("urllib.request.OpenerDirector.open", return_value=_Response(
-            json.dumps({"data": [{"id": "gpt-4.1-mini"}]}).encode()
-        )) as opened:
+        with patch("urllib.request.build_opener") as build_opener:
+            opener = build_opener.return_value
+            opener.open.return_value = _Response(
+                json.dumps({"data": [{"id": "gpt-4.1-mini"}]}).encode()
+            )
             self.assertTrue(provider.probe())
-        request = opened.call_args.args[0]
-        timeout = opened.call_args.kwargs["timeout"]
+        build_opener.assert_called_once()
+        request = opener.open.call_args.args[0]
+        timeout = opener.open.call_args.kwargs.get("timeout")
         self.assertEqual(request.full_url, "https://api.openai.com/v1/models")
         self.assertEqual(request.get_method(), "GET")
         self.assertEqual(request.get_header("Authorization"), "Bearer test-secret")
+        self.assertIsNotNone(timeout)
         self.assertLessEqual(timeout, 5)
 
     def test_openai_probe_fails_closed_without_credentials_or_valid_payload(self):
@@ -45,7 +49,8 @@ class ProviderLiveProbeTests(unittest.TestCase):
         provider = OpenAICompatibleProvider(
             "gpt-4.1-mini", environ={"OPENAI_API_KEY": "test-secret"},
         )
-        with patch("urllib.request.OpenerDirector.open", return_value=_Response(b'{"unexpected":[]}')):
+        with patch("urllib.request.build_opener") as build_opener:
+            build_opener.return_value.open.return_value = _Response(b'{"unexpected":[]}')
             self.assertFalse(provider.probe())
 
     def test_selected_adapter_requires_live_probe_and_tracks_switches(self):
