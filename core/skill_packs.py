@@ -103,23 +103,44 @@ def validate_skill_pack(value: Any) -> dict[str, Any]:
         metadata = value["upstream_metadata"]
         if not isinstance(metadata, dict) or len(metadata) > 32:
             raise ValueError("Skill pack upstream metadata must be a bounded mapping.")
+        def clean_metadata_value(item: Any, *, depth: int = 0) -> Any:
+            if isinstance(item, str):
+                if len(item) > 500:
+                    raise ValueError("Skill pack upstream metadata value is too long.")
+                return item
+            if isinstance(item, bool) or (isinstance(item, int) and not isinstance(item, bool)):
+                return item
+            if isinstance(item, float) and math.isfinite(item):
+                return item
+            if isinstance(item, list) and len(item) <= 20 and all(
+                isinstance(value, str) and len(value) <= 120 for value in item
+            ):
+                return list(item)
+            # AgentSkills commonly nests vendor metadata (for example
+            # metadata.hermes.tags). Preserve only a shallow, bounded mapping;
+            # never accept arbitrary YAML objects or recursive structures.
+            if isinstance(item, dict) and depth < 2 and len(item) <= 16:
+                nested = {}
+                for nested_key, nested_value in item.items():
+                    if not isinstance(nested_key, str) or not re.fullmatch(
+                        r"[A-Za-z0-9_.-]{1,64}", nested_key
+                    ):
+                        raise ValueError("Skill pack upstream metadata key is invalid.")
+                    nested[nested_key] = clean_metadata_value(
+                        nested_value, depth=depth + 1
+                    )
+                return nested
+            raise ValueError(
+                "Skill pack upstream metadata values must be bounded scalars, string lists, or shallow mappings."
+            )
+
         clean_metadata = {}
         for meta_key, meta_value in metadata.items():
             if not isinstance(meta_key, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", meta_key):
                 raise ValueError("Skill pack upstream metadata key is invalid.")
-            if isinstance(meta_value, str):
-                if len(meta_value) > 500:
-                    raise ValueError("Skill pack upstream metadata value is too long.")
-                clean_metadata[meta_key] = meta_value
-            elif isinstance(meta_value, (int, bool)):
-                clean_metadata[meta_key] = meta_value
-            elif isinstance(meta_value, float) and math.isfinite(meta_value):
-                clean_metadata[meta_key] = meta_value
-            elif (isinstance(meta_value, list) and len(meta_value) <= 20
-                  and all(isinstance(item, str) and len(item) <= 120 for item in meta_value)):
-                clean_metadata[meta_key] = list(meta_value)
-            else:
-                raise ValueError("Skill pack upstream metadata values must be bounded scalars or string lists.")
+            clean_metadata[meta_key] = clean_metadata_value(meta_value)
+        if len(json.dumps(clean_metadata, ensure_ascii=False).encode("utf-8")) > 8192:
+            raise ValueError("Skill pack upstream metadata exceeds its encoded size limit.")
         result["upstream_metadata"] = clean_metadata
     return result
 
