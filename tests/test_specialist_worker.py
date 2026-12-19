@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from time import sleep
 from threading import Barrier, Event, Lock, Thread
 from pathlib import Path
 
@@ -577,6 +578,20 @@ class SpecialistWorkerTests(unittest.TestCase):
                 provider_ids={"other-agent": "provider-a"},
             )
 
+
+    def test_long_running_handler_renews_its_task_lease(self):
+        task_id = self.create_task()
+        def slow_handler(_request):
+            sleep(0.25)
+            return "finished after heartbeat"
+        result = self.worker(
+            {"code-review": slow_handler},
+            lease_seconds=1,
+            heartbeat_interval_seconds=0.05,
+        ).run_once()
+        self.assertEqual(result.task_id, task_id)
+        self.assertEqual(result.state, "succeeded")
+        self.assertEqual(result.result["output"], "finished after heartbeat")
 
 if __name__ == "__main__":
     unittest.main()
