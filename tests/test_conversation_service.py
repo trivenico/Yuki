@@ -1,3 +1,5 @@
+import hashlib
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -515,9 +517,22 @@ class ConversationServiceTests(unittest.TestCase):
     def test_completed_answer_persists_and_returns_structured_citations(self):
         from core.agent_execution_loop import AgentExecutionResult
 
+        citation_identity = {
+            "format": "yuki-knowledge-citation-v1",
+            "source_id": "source-1",
+            "generation_id": "generation-1",
+            "content_sha256": "e" * 64,
+            "chunk_id": "chunk-1",
+            "chunk_sha256": "f" * 64,
+            "byte_start": 0,
+            "byte_end": 12,
+        }
         citation = {
             "reference": "[K1]",
-            "citation_id": "d" * 64,
+            "citation_id": hashlib.sha256(json.dumps(
+                citation_identity, sort_keys=True, separators=(",", ":"),
+                ensure_ascii=False, allow_nan=False,
+            ).encode("utf-8")).hexdigest(),
             "source_id": "source-1",
             "source": "docs/architecture.md",
             "generation_id": "generation-1",
