@@ -344,5 +344,22 @@ class AccountErasureSupervisorTests(unittest.TestCase):
         self.factory.assert_not_called()
 
 
+    def test_service_cycle_rejects_coordinator_bound_to_another_ledger(self):
+        self.ledger.list_dispatchable_requests.return_value = [{
+            "owner_id": "owner-a", "request_id": "request-a",
+            "request_status": "accepted", "stage_name": ERASURE_STAGES[0],
+            "stage_status": "pending",
+        }]
+        foreign_coordinator = FakeCoordinator(Mock(spec=AccountErasureLedger))
+        self.factory.return_value = foreign_coordinator
+
+        with self.assertRaisesRegex(
+            TypeError, "trusted_owner_scoped_coordinator_required"
+        ):
+            self.supervisor.run_service_cycle()
+
+        foreign_coordinator.run_session_revocation_stage.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
