@@ -302,6 +302,12 @@ class TaskRuntimeTests(unittest.TestCase):
             recipient_device_id="windows-primary", claimant_id="specialist-worker-1",
             activation_registry=registry,
         ))
+        self.assertFalse(self.runtime.record_handoff_execution_receipt(
+            actor_id="alice", inbox_id=receipt["inbox_id"],
+            recipient_device_id="windows-primary", claimant_id="specialist-worker-1",
+            execution_token="x" * 64, outcome="succeeded",
+            result_sha256="b" * 64, activation_registry=registry,
+        ))
         self.assertTrue(self.runtime.record_handoff_execution_receipt(
             actor_id="alice", inbox_id=receipt["inbox_id"],
             recipient_device_id="windows-primary", claimant_id="specialist-worker-1",
