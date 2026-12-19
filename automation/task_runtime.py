@@ -328,7 +328,7 @@ class TaskRuntime:
         if self.learning_service is not None:
             try:
                 recorded = self.learning_service.record_user_feedback(
-                    actor, task_type="workflow", outcome=outcome, rating=rating,
+                    actor, task_type=task_type, outcome=outcome, rating=rating,
                     source_event_id=f"{task_id}:feedback:{event.sequence}",
                 ) is True
             except Exception:
