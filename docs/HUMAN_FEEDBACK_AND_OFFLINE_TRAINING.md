@@ -44,8 +44,10 @@ the owner from the authenticated session, never from a caller-supplied owner ID.
 - `POST /v1/learning/preferences`: record a pairwise strategy comparison.
   Requires `confirm: true`, local-learning consent and bounded strategy IDs.
 - `GET /v1/learning/recommendations/{task_type}`: aggregate, recommendation-
-  only strategy suggestion. It never dispatches a strategy or changes task
-  permissions.
+  only pairwise-preference suggestion.
+- `GET /v1/learning/strategy-recommendations/{task_type}`: outcome-based
+  strategy ranking from consented task-family/strategy signals. Both endpoints
+  are advisory only; neither dispatches a strategy or changes task permissions.
 - `GET /v1/learning/summary` and `GET /v1/learning/insights`: owner-scoped
   aggregate experience summaries.
 - `DELETE /v1/learning`: delete the authenticated owner's collected learning
