@@ -110,15 +110,15 @@ class OwnerMemoryContextAdapter:
                 if provider_factory is None:
                     return lexical
                 candidates = store.semantic_candidates()
-            provider = provider_factory(self._owner_id)
-            if provider is None:
-                return lexical
-            lexical_scores = {
-                item["id"]: float(len(lexical) - position)
-                for position, item in enumerate(lexical)
-                if isinstance(item.get("id"), str)
-            }
             try:
+                provider = provider_factory(self._owner_id)
+                if provider is None:
+                    return lexical
+                lexical_scores = {
+                    item["id"]: float(len(lexical) - position)
+                    for position, item in enumerate(lexical)
+                    if isinstance(item.get("id"), str)
+                }
                 return rank_semantic_memories(
                     query, candidates, embedder=provider,
                     lexical_scores=lexical_scores, limit=limit,
