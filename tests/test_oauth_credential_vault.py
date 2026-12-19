@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 
 from core.oauth_credential_vault import OAuthCredentialError, SQLiteOAuthCredentialVault
+from core.conversation_store import ConversationStore
 
 
 class TestOnlyCipher:
@@ -45,9 +46,11 @@ class OAuthCredentialVaultTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.path = str(Path(self.tmp.name) / "credentials.sqlite3")
         self.cipher = TestOnlyCipher()
+        self.fence = ConversationStore(str(Path(self.tmp.name) / "conversations.sqlite3"))
         self.vault = SQLiteOAuthCredentialVault(
             self.path, cipher=self.cipher, hmac_key=b"h" * 32, clock=lambda: 1000
         )
+        self.vault.bind_owner_work_fence_store(self.fence)
 
     def store(self, owner="owner-a", account="acct-1"):
         return self.vault.store(
@@ -64,6 +67,7 @@ class OAuthCredentialVaultTests(unittest.TestCase):
         restarted = SQLiteOAuthCredentialVault(
             self.path, cipher=self.cipher, hmac_key=b"h" * 32, clock=lambda: 1000
         )
+        restarted.bind_owner_work_fence_store(self.fence)
         record = restarted.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1")
         self.assertEqual(record.access_token, "access.token-1")
         self.assertEqual(record.refresh_token, "refresh.token-1")

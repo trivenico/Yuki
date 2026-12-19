@@ -2,6 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from api.account_erasure import AuthenticatedAccountErasureAPI
 from api.income import AuthenticatedIncomeOpportunityAPI
 from api.runtime import build_conversation_runtime
 from core.agent_execution_loop import AgentExecutionLoop
@@ -34,8 +35,14 @@ class IncomeRuntimeTests(unittest.TestCase):
                 {"storage_backend": "sqlite", "workspace": directory},
                 auth_service=auth, agent_loop=_loop(), income_opportunities=income,
             )
-            self.assertIsInstance(runtime.app, AuthenticatedIncomeOpportunityAPI)
-            self.assertIs(runtime.app.opportunities, income)
+            # Account erasure is the outermost authenticated route wrapper;
+            # the income API must remain reachable inside the composed stack.
+            self.assertIsInstance(runtime.app, AuthenticatedAccountErasureAPI)
+            api = runtime.app
+            while api is not None and not isinstance(api, AuthenticatedIncomeOpportunityAPI):
+                api = getattr(api, "app", None)
+            self.assertIsInstance(api, AuthenticatedIncomeOpportunityAPI)
+            self.assertIs(api.opportunities, income)
             runtime.close()
 
     def test_runtime_rejects_wrong_income_store_type(self):

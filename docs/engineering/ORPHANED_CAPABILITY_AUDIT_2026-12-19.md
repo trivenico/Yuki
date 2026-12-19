@@ -1,0 +1,945 @@
+# Yuki orphaned capability audit — 19 December 2026
+
+This audit compares selected open historical pull requests with the current
+`integration/conversation-erasure-knowledge-dec19` branch. It records capability
+presence, missing integration dependencies, and safe next actions. A file being
+present does not prove that its feature is reachable, authorized, or production
+ready.
+
+## Current integration baseline
+
+- Active PR: #1606 — owner erasure fences and citation-aware conversation runtime.
+- The runtime creates one `ConversationStore` and binds the authenticated
+  `OwnerMemoryService`, learning service, and OAuth connection registry to that
+  exact owner-work fence where those services are supplied.
+- Account-erasure HTTP intake persists an owner-bound request and revokes
+  sessions. A trusted deployment supervisor and complete erasure-adapter
+  composition are not automatically created by the generic launcher.
+- Learning reconciliation primitives have now been selectively ported:
+  owner-filtered durable task-event pages, compare-and-swap per-owner cursors,
+  schema-v2 experience records with source-event idempotency, and a separately
+  host-authorized bounded replay method on TaskRuntime. The background worker,
+  lease and lifecycle composition remain disabled pending integration.
+- The optional account-erasure scheduler is host-injected and remains off by
+  default. This is intentional: the public API must not choose worker identity,
+  adapters, or deletion targets.
+- Strict production mode currently rejects optional features that have not yet
+  been composed with the same central authorization boundary. Do not relax
+  those checks to make the UI appear more complete.
+
+## Historical capability reconciliation
+
+| Source PR | Capability | Present on current branch | Remaining work |
+|---|---|---|---|
+| #1595 | Owner-scoped consent, experience and preference stores, insight analysis, preference recommendations | Core learning service, preference store, insight engine and CLI learning commands are present | Reconcile durable task-event feedback, replay cursor, authenticated feedback/preference API routes, and supervised reconciliation as one tested unit |
+| #1595 | Learning reconciliation worker and supervisor | `automation/learning_reconciliation.py`, `automation/learning_reconciliation_supervisor.py`, and `automation/maintenance_lease.py` are present on this branch, with focused regression suites and CI registration | Keep workers disabled by default until the canonical launcher supplies a trusted owner enumerator, separate maintenance authorizer, shared erasure-fence identity, lease lifecycle, restart/recovery and outage evidence |
+| #1600 | Owner-scoped OAuth registry, credential vault and erasure service | OAuth erasure service and local registry/vault files are present | Compose the same runtime-owned fence, trusted provider revoker, evidence receipts, and lifecycle adapter; local token deletion alone is not remote revocation |
+| #1603 / #1605 | Knowledge Core, guarded tool protocol, citation validation | Knowledge runtime and protocol foundations are present in the integration lineage | Keep host-owned database/workspace trust anchors and central authorization; complete owner-erasure adapter composition and recovery tests |
+| #1585 | Approval-bound sandbox execution and evidence staging | Sandbox runtime and supporting foundations are present | Require real isolation backend, host attestation, approval-bound identity, durable evidence and independent security review; host execution is not a sandbox |
+| #1578 / #1555 | Provider health, specialist manifests, activation, hosted control plane and audit | Provider health and specialist runtime components are present | Reconcile desktop/API parity, dependency lineage, bounded worker lifecycle, and exact-head full quality gates |
+| #1607 | Measurable agentic-intelligence and safe-learning roadmap | Roadmap PR exists separately | Keep research claims evidence-based; do not claim AGI/ASI or continual foundation-model weight updates |
+
+## #1595 learning reconciliation dependency chain
+
+The missing background reconciliation modules are not safe to copy in isolation.
+The historical PR's worker calls `TaskRuntime.reconcile_learning_events()`,
+which itself depends on additions to:
+
+1. `automation/task_runtime.py`: task feedback validation, a separate trusted
+   maintenance authorization callback, content-free event replay and idempotent
+   learning writes.
+2. `automation/workflow_store.py`: atomic terminal-task feedback, owner-hashed
+   event listing, per-owner replay cursors and compare-and-swap cursor advance.
+3. `learning/service.py` and the experience/preference stores: source-event
+   idempotency and consent/lifecycle serialization.
+4. `api/conversations.py`: authenticated feedback and pairwise-preference
+   routes with strict payload validation, rating/outcome consistency, replay
+   IDs and recommendation-only reads. TaskRuntime now also accepts one
+   owner-bound feedback event for terminal tasks, persists it atomically and
+   replays it through the durable cursor if the learning write fails. API and
+   task-runtime regression tests are in place; exact-head CI remains pending.
+5. `automation/maintenance_lease.py` and the supervisor: explicit host startup,
+   single-leader lease, bounded batches, cancellation and graceful shutdown.
+6. Regression tests for cursor replay, owner isolation, duplicate events,
+   consent revocation races, authorization failure, lease takeover, restart and
+   shutdown.
+
+The current integration branch now exposes
+`TaskRuntime.reconcile_learning_events` behind a separate trusted host
+authorization callback. The durable event query and cursor are owner-scoped,
+and experience/preference writes are idempotent by source event ID.
+Terminal-task feedback is atomically appended to the workflow journal, is
+owner-bound and single-submission, and is replayed after learning-ledger
+outages. Task creation can persist validated task-family/strategy labels;
+completion/failure records strategy-specific outcomes and the owner-scoped
+service exposes evidence-thresholded advisory recommendations. Authenticated
+preference/feedback and recommendation endpoints are restored. The worker,
+supervisor and lease modules are present and their tests are registered in the
+learning CI workflow. The local specialist runtime also now
+injects an owner-scoped learning service into TaskRuntime; local learning
+remains disabled until explicit consent and does not imply model training. They remain intentionally unstarted:
+the canonical launcher does not yet inject a trusted owner enumerator and
+separate maintenance authorizer, and the learning service is not yet composed
+with the exact runtime-owned erasure fence. The safe next sequence is to
+validate the isolated worker tests, then wire trusted host lifecycle ownership
+only after shared-fence identity is proven. Never start a background learning thread from import or generic
+launcher construction.
+
+## Integration rules
+
+- Treat old PRs as capability sources, not merge instructions.
+- Inspect the exact changed-file diff and parent/base lineage before porting.
+- Never overwrite a newer integration file with a historical branch version.
+- Keep local preference capture consent separate from offline training/export
+  consent. Neither consent setting trains model weights.
+- Conversation adaptation should use explicit memory, retrieval, feedback and
+  measured evaluation. Any future offline training/export requires provenance,
+  privacy screening, immutable data splits, human promotion approval and
+  rollback.
+- Merge only after exact-head CI, security checks, migrations, clean install,
+  recovery and acceptance tests are terminal and green.
+
+## Next engineering sequence
+
+1. Validate the preference/feedback routes and terminal-task feedback replay
+   on exact-head CI; the current TaskRuntime entry point is owner-authorized,
+   while a hosted task HTTP surface remains a separate integration task.
+2. Run the bounded worker, supervisor and maintenance lease regression suites;
+   keep the background worker disabled by default.
+3. Wire the supervisor into ASGI startup/shutdown only with explicit host
+   owner enumeration, a separate maintenance authorizer and a bounded lease.
+4. Wire the trusted maintenance authorizer only after the deployment identity
+   and exact shared owner-erasure fence are validated.
+5. Continue account-erasure adapter integration independently; the learning
+   reconciler must stop on an active erasure fence and must not advance its
+   cursor when a ledger write fails.
+
+
+### Audit correction — learning worker files are already ported
+
+The historical-capability table above now reflects the current tree: the learning reconciliation worker, supervisor and maintenance lease modules are present, not absent. Their isolated implementation and regression tests have been ported. The remaining gap is trusted host composition and lifecycle ownership; do not re-port these modules or start them from generic launcher construction.
+
+## Follow-up engineering review — 19 December 2026
+
+### Exact-head integration snapshot
+
+The following open draft PR heads were rechecked against GitHub Actions. These are independent commits and their workflow results must not be combined into a single release-green claim.
+
+| PR | Head | Observed state at review |
+|---|---|---|
+| #1606 | `f30ad538f42a9034bd31d121bc1e9fbd26d7bc7b` | New workflow matrix queued; no terminal full-matrix result established |
+| #1608 | `3899f18947b2b2ae3db086df75f6a53d1ec1270b` | Most observed jobs succeeded; quality gates queued, unified task runtime queued, learning regressions in progress |
+| #1609 | `67cb308158c6b11dad07613c28dbe214573e78ad` | Several jobs succeeded; quality and learning regression workflows queued, other jobs still running |
+| #1610 | `77af48dda753355d86f23ae5e031ed495b815a37` | Most jobs queued; a small subset had completed successfully |
+
+All four remain open draft PRs. #1608, #1609 and #1610 are based on the previous #1606 base SHA (`e83a9836884b8741116210f100b0d4520dcfe399`), while #1606 has since advanced to `f30ad53`. Reconcile each branch deliberately and rerun its full workflow matrix on the resulting exact head before considering integration.
+
+### Classified cloud-consent composition finding
+
+PR #1610 contains the durable consent-grant store, one-shot authorization policy, grant issue/revoke service and HybridProvider authorization checks. Review of the canonical launcher and runtime composition on that branch found no injection of a host-owned `CloudConsentGrantService`, consent store, authenticated approval verifier or audit writer into the application composition root. The grant service therefore is not yet demonstrated as an owner-facing end-to-end capability.
+
+Required follow-up:
+- Construct and own the consent store through trusted deployment configuration; include schema readiness and close behavior in the application lifecycle.
+- Bind grant issuance to authenticated session evidence and the exact owner, task, classification, prompt digest and destination/provider identity.
+- Expose only narrow authenticated approval and revocation routes; never accept a caller-supplied boolean as approval evidence.
+- Ensure the exact same authenticated principal, authorization gateway, policy revision and durable audit writer guard each cloud dispatch.
+- Prove one-shot consumption, replay denial, owner isolation, expiry, audit outage, process restart and provider identity stability through the canonical launcher/API.
+- Revalidate or snapshot provider/model/endpoint identity at the actual dispatch boundary to prevent a mutable provider configuration from changing after authorization.
+
+This finding was posted to PR #1610. Keep the PR draft until the trusted composition and end-to-end evidence exist.
+
+### Historical capability recovery priorities
+
+- #1498 is a broad 301-file shared-runtime lineage. Do not cherry-pick it wholesale. Inventory its Brain, desktop, persistent chat, provider health, skill and specialist subsystems against the current canonical composition, then port only independently testable capabilities with their dependency and security boundaries.
+- #1578 is a smaller provider-health/desktop-specialist integration on a separate hosted-control-plane lineage. Compare it with #1555 and current #1606 runtime ownership before porting.
+- #1594 is only partially reconciled by #1610; the durable grant service is not production-integrated until the composition requirements above are met.
+- #1595's historical learning worker, supervisor and lease files are already present. The remaining work is trusted host enumeration, maintenance authorization, shared erasure-fence identity and supervised lifecycle—not copying those files again.
+- #1600's local OAuth credential erasure and #1608's remote provider revocation are distinct responsibilities. Both require evidence receipts and host-owned lifecycle composition.
+- #1603/#1605 Knowledge foundations are present in the integration lineage; continue to prioritize canonical runtime injection, owner isolation, migration/recovery and erasure rather than duplicate historical implementations.
+
+### Next engineering batch
+
+1. Reconcile the three stacked PRs to the latest #1606 head without dropping their unique commits.
+2. Complete and test cloud-consent host composition before enabling cloud routing in production.
+3. Complete shared-fence account erasure across memory, learning, Knowledge, OAuth, devices and artifacts.
+4. Reconcile #1498 and #1578 subsystem-by-subsystem for the usable desktop/Brain experience.
+5. Establish a clean-install path and first-run acceptance suite before claiming Yuki is ready for everyday use.
+
+### Follow-up verification — memory and OAuth erasure lineage
+
+A second source-level comparison was performed against #1599 and #1600 after the runtime lifecycle changes.
+
+- #1599 adds PostgreSQL-backed cross-process owner-operation fencing and PostgreSQL memory-consent storage, plus production bootstrap and dedicated erasure/fencing tests. These files are **not present** on the current #1606 branch. The existing OwnerMemoryService supports an injected work_fence_store, but the canonical launcher currently composes the process-local MemoryConsentStore / OwnerMemoryContextFactory only in non-strict mode and does not inject the PostgreSQL coordinator. Therefore multi-process production memory erasure is not complete. Do not copy the PostgreSQL files alone: first reconcile schema/migration ownership, database pool lifecycle, transaction/lock semantics, shared-fence identity, and strict production bootstrap; then port the focused cross-process tests with the runtime composition.
+- #1600's original owner-wide delete_owner adapters are superseded by the stronger current OAuth erasure state machine. Current registry and vault methods require the exact in-progress request_id, persist owner tombstones, verify no rows reappear, and are orchestrated by OAuthErasureService. The current OAuth tests already cover the base credential and registry behavior, but the historical PR's explicit owner-wide deletion/rollback tests are not present in their original form. Preserve the request-fenced contract; do not port the older unfenced signatures.
+- #1608 remains the missing host-composition layer for remote provider revocation. The local OAuth erasure service exists, but the canonical launcher/runtime does not yet accept and own the host-configured revoker service through the complete account-erasure adapter chain. Remote provider revocation must remain unavailable rather than silently treated as complete until that composition is reconciled and restart-recovery tests pass.
+
+These findings distinguish code presence from production reachability. They also prevent two unsafe recovery shortcuts: enabling local memory consent in a multi-worker deployment without a shared durable coordinator, and deleting OAuth credentials without a confirmed, request-bound remote revocation receipt.
+
+
+### Live branch refresh — 19 December 2026 (latest observed)
+
+The integration head has advanced to `8a30a541d9a2e456bf0c99f828a6415aa1c669c1`
+(the documentation-only commit recording memory/OAuth erasure gaps). Recompare
+stacked branches against this exact head before any cherry-pick or merge:
+
+| PR | Head branch | Ahead | Behind | Current disposition |
+|---|---|---:|---:|---|
+| #1608 | `fix/host-owned-oauth-erasure-composition-dec19` | 6 | 14 | Diverged; preserve unique OAuth composition and recovery tests, reconcile launcher/runtime and lifecycle changes deliberately |
+| #1609 | `test/learning-strategy-recommendations-dec19` | 1 | 14 | Diverged; its learning advisor regression test file was already selectively ported to #1606; verify exact content before closing or retaining the draft |
+| #1610 | `integration/classified-cloud-consent-dec19` | 7 | 14 | Diverged; preserve cloud-consent store/policy work, but do not enable cloud dispatch until trusted canonical host composition and end-to-end tests exist |
+
+For exact #1606 head `8a30a541d9a2e456bf0c99f828a6415aa1c669c1`,
+the latest observed push workflow set contains eight queued/pending workflows:
+Yuki quality gates, consent-aware learning regressions, durable workflow store,
+workflow engine safety, dependency manifest audit, inference payload encryption,
+execution evidence staging, and authentication/login abuse regressions. Their
+jobs were still queued when inspected. The earlier runs on commit
+`200240784e19b3b10da5711139023f67712cc5a4` were cancelled; cancellation is
+not a test failure, but it is also not a pass. No exact-head green CI claim is
+established by this snapshot.
+
+The current PR metadata reports #1606 open/draft and mergeable; the three
+stacked PRs are also open/draft. GitHub's mergeability flag is not a substitute
+for reconciliation, exact-head CI, security review or release acceptance.
+
+
+### OAuth erasure composition port — 19 December 2026
+
+The host-owned OAuth erasure composition from historical PR #1608 has now
+been selectively ported onto the current integration branch:
+
+- `api/launcher.py` accepts an explicitly host-supplied
+  `OAuthErasureService` and forwards it into the canonical runtime.
+- `api/runtime.py` validates the service type and requires its
+  `work_fence_store` to be the exact conversation store owned by the runtime.
+  The service is retained by `ConversationRuntime` and supplied to the
+  account-erasure scheduler unless a separately host-supplied service is
+  explicitly passed at supervision configuration.
+- Launcher and runtime tests cover host forwarding, exact-fence acceptance,
+  and rejection of a service bound to a foreign fence.
+- The restart-recovery regression from #1608 was ported to reconstruct the
+  OAuth registry, credential vault and conversation store after interruption,
+  verifying that confirmed provider revocation is not repeated while local
+  cleanup completes.
+- Added `docs/security/OAUTH_ERASURE_RECOVERY.md` documenting ambiguous
+  journal handling and operator recovery boundaries.
+
+This is a selective integration, not proof that remote revocation is enabled
+in production. The host must still construct the registry, vault, trusted
+provider revoker and OAuthErasureService with deployment-owned secrets and
+configuration, then pass the service to `create_app`. The erasure supervisor
+remains opt-in and requires the host to supply the complete adapter set.
+No default revoker is synthesized, and no ambiguous provider outcome is
+automatically retried.
+
+The code/test changes were pushed as commits
+`186279027f5dfb8b153ce57e2770db2791e6b8ba`,
+`4576334254f7d5402ab15909cb3e177c55ea42f1`,
+`e747cea9d42e966290b601bb3094b71d6b5b09a2`,
+`022e3556b7166520794d359122eefe10515da700` and
+`dfd05ea42673335a7c1c3886186dc29521c3694c`; the recovery runbook is
+`33268e2073c78443ede17d9ac5bdb72f3d67e3d8`. The latest PR #1606 head is
+`33268e2073c78443ede17d9ac5bdb72f3d67e3d8`. Its pull-request workflow
+matrix was observed queued/pending at the time of this update; no test pass
+is claimed until the jobs reach terminal states.
+
+
+### Classified cloud-consent security review — 19 December 2026
+
+Historical PR #1610 retains valuable primitives: SQLite/PostgreSQL one-shot
+grant stores, a grant issuance service that requires a trusted approval
+verifier and audit callback, a policy adapter that consumes a bound grant,
+and local-first classified routing. The work is **not yet production-enabled**.
+
+The review comment on PR #1610 (GitHub issue comment 7867210458) records these
+integration blockers:
+
+1. The #1610 changed-file set does not compose
+   `CloudConsentGrantService`, its store, authenticated approval verifier and
+   durable audit writer into the canonical `api/launcher.py` /
+   `api/runtime.py` application path. No authenticated owner-facing grant
+   issue/revoke flow is integrated there.
+2. Cloud provider destination identity is derived before authorization and
+   dispatch, but the provider's model or endpoint may be mutable. The exact
+   authorized destination must be immutable or revalidated immediately at
+   dispatch to prevent a time-of-check/time-of-use redirect.
+3. Canonical end-to-end tests are still required for grant issue, explicit
+   approval denial, revocation, replay, expiry, owner mismatch, audit outage
+   and restart recovery.
+4. PostgreSQL schema creation/privileges must remain on the registered
+   migration path; runtime roles must not silently gain schema-owner rights.
+5. Cloud routing remains disabled unless the complete trusted host composition
+   exists. Local-only defaults and no implicit cloud fallback are invariants.
+
+The #1610 branch remains 14 commits behind and diverged from the current
+integration line in the last comparison. Preserve its useful store/policy
+work selectively; do not wholesale merge it. A failed audit after grant
+consumption may require the owner to approve again; that is acceptable only
+if it remains fail-closed and is documented.
+
+The latest observed PR #1606 workflow snapshot for head
+`cbe904d6a4b6158aa183a425fde4abbd984ae8ec` was still queued/pending. No
+exact-head green CI result is established by this review.
+
+
+### Owner-memory production composition review — 19 December 2026
+
+A deeper patch-level review of historical PR #1599 found that its useful durable
+PostgreSQL coordinator is not sufficient to enable memory in strict production:
+
+- The proposed launcher constructs the coordinator only under
+  `if not strict_mode`; strict production leaves the consent store and
+  coordinator unset.
+- The proposed API runtime rejects memory context, consent, coordinator and
+  learning dependencies whenever `require_central_authorization=True`. Thus
+  the PR's own strict-mode branch still cannot use durable memory.
+- The coordinator constructor runs `_migrate()` and issues DDL. Production
+  schema changes must be separated from runtime pool construction and applied
+  through the registered, owner-controlled migration path with least-privilege
+  application roles.
+- The owner-memory coordinator is a separate fencing domain from the canonical
+  conversation store. A memory lease alone is not proof of atomic exclusion
+  with conversation writes or account erasure. The cross-resource admission
+  contract must be explicit and tested before composition.
+- Windows destructive cleanup currently fails closed for existing namespaces;
+  same-UID namespace mutation also remains an explicit threat-model boundary.
+
+A detailed review was posted to PR #1599 (comment 7867256762). The PR remains
+draft. Required sequence: migration/bootstrap separation; strict-mode
+authenticated memory adapters bound to the same principal/gateway/policy;
+cross-resource erasure/fence proof; cross-platform cleanup; exact-head CI.
+No wholesale port is authorized by this review.
+
+The latest queried #1606 push workflow snapshot for head
+`ea806463c651fc59ddc4bb8f02a304c4add690eb` showed successful workflow-engine
+safety, durable workflow-store, and authentication/login-abuse checks. The
+quality matrix, execution-evidence staging, dependency audit, consent-aware
+learning and inference-payload encryption workflows remained queued/pending.
+This is partial evidence only, not a full green release gate.
+
+
+### Exact-head CI and memory-lineage refresh — 19 December 2026, 16:45 UTC+4
+
+Reviewed push-triggered workflows for integration commit
+`ea806463c651fc59ddc4bb8f02a304c4add690eb`.
+
+- Successful workflows: workflow engine safety (`50488605215`), durable
+  workflow store (`50488605198`), authentication/login-abuse regressions
+  (`50488605180`).
+- Cancelled workflows: Yuki quality gates (`50488605266`), execution evidence
+  staging (`50488605172`), dependency manifest audit (`50488605179`),
+  consent-aware learning (`50488605164`), inference payload encryption
+  (`50488605171`). The quality-gate job listing shows only a subset completed;
+  most platform/unit-test matrix jobs were cancelled. Cancellation is neither
+  a pass nor a demonstrated test failure. Exact-head full CI is not green.
+
+A patch-level re-review of #1599's proposed memory integration found a second
+reason not to cherry-pick it wholesale:
+
+- Its launcher constructs the PostgreSQL owner coordinator only in non-strict
+  mode, and only when a separate coordinator DSN is present. It removes the
+  local JSON consent fallback, which is safer for multi-worker web use, but
+  leaves strict production with memory consent/context unset.
+- Its runtime patch explicitly rejects memory context, consent store, owner
+  coordinator and learning service whenever central authorization is enabled.
+  Therefore the proposed branch does not deliver authenticated production
+  memory even after its launcher changes.
+- The coordinator currently performs schema DDL from its constructor. This
+  conflicts with the current explicit operator-controlled migration design
+  unless schema provisioning is split from runtime pool creation and all
+  required tables/indexes are added to the registered migration manifest.
+- Its coordinator uses a separate owner-operation state/fence domain. The
+  current conversation store's exact shared fence is already required for
+  OAuth erasure. A memory-only lease is not proof of atomic exclusion across
+  conversation writes, memory files, learning events and account erasure.
+- The current `OwnerMemoryService` exposes a `work_fence_store` seam, but
+  does not yet receive it from the canonical launcher. The implementation
+  must use the same durable owner-operation admission contract across every
+  resource-owning boundary, with the erasure path holding the fence through
+  destructive cleanup.
+
+Next implementation gate: define one host-owned durable owner-operation
+contract and its migration/role model first; then compose authenticated
+memory consent and CRUD/context APIs against the authenticated principal and
+that exact fence. Add canonical launcher/API tests for cross-process owner
+isolation, consent revocation, context-read races, erasure races, restart
+recovery, pool shutdown and migration privilege separation. Until those pass,
+strict production memory remains unavailable rather than silently falling
+back to process-local consent. No historical PR is merged by this update.
+
+
+### Provider-health and OAuth-local-erasure reconciliation — 19 December 2026
+
+A second patch-level pass over historical #1578 and #1600 compared their
+candidate changes with the current integration branch.
+
+**#1578 provider-health/specialist capabilities already present in integration:**
+
+- `automation/provider_health.py` already uses a connection context manager,
+  applies SQLite busy timeout and FULL synchronous mode, and closes each
+  connection deterministically.
+- `providers/runtime_manager.py` already exposes a selected-provider adapter
+  that follows administrator provider switches rather than pinning a provider
+  snapshot at worker startup.
+- `automation/specialist_worker.py` already contains the dynamic provider
+  observation hooks and bounded worker lifecycle primitives from the newer
+  specialist lineage.
+- Therefore these portions should not be cherry-picked again. Remaining #1578
+  work must be compared by exact file/blob and host composition, especially
+  provider-health supervisor startup/stop ordering, deployment lifecycle,
+  health API exposure, and integration tests. The branch remains too divergent
+  for wholesale merge.
+
+**#1600 local OAuth cleanup remains distinct from remote revocation:**
+
+- #1600 adds owner-scoped transactional `delete_owner` methods to the OAuth
+  metadata registry and encrypted credential vault, plus rollback and
+  cross-owner isolation tests.
+- The current integration already has `OAuthErasureService` for remote
+  revocation receipts, fencing and local cleanup orchestration, but the
+  candidate owner-wide deletion methods are not present as the same API
+  surface. They must not be added as unguarded convenience deletes: the final
+  API must be callable only inside the matching durable owner-erasure fence,
+  preserve retry/recovery semantics, and ensure local deletion cannot run
+  before required remote revocation outcomes are resolved.
+- The vault stores encrypted tokens through a host-supplied AEAD cipher and a
+  distinct HMAC key; key inventory/cryptographic destruction evidence is a
+  separate concern from deleting ciphertext rows. Tests must cover both
+  local row deletion and key lifecycle semantics without claiming remote
+  grants were revoked by local deletion.
+
+Exact-head workflow refresh for documentation commit
+`f4439165b05ee28214b0a29ee536b8db38888533`: workflow engine safety and
+dependency manifest audit completed successfully. The other six workflows
+were queued at the time of inspection; no complete quality-gate result was
+available. No merge was performed.
+
+
+### Correction — OAuth owner-wide deletion API already integrated
+
+A deeper read of the current `core/oauth_erasure_service.py` and its callers
+corrects the preliminary #1600 comparison above: the current integration
+already calls request-bound `vault.delete_owner(owner_id, request_id)` and
+`registry.delete_owner(owner_id, request_id)` methods. These are stronger than
+the simpler historical #1600 patch, which proposed unbound owner-wide deletes.
+The current service first requires the matching conversation-store work fence,
+persists request-specific tombstones in both stores, captures key references,
+requires confirmed remote revocation receipts for every known account, deletes
+local credentials and metadata, verifies both stores are empty, and completes
+both tombstones. The restart-recovery test reconstructs the stores and verifies
+the confirmed provider revocation is not repeated. Therefore #1600's basic
+`delete_owner` methods and tests are superseded by the request-bound
+implementation already on this integration branch; do not cherry-pick them.
+
+The remaining #1600 review is limited to any unique key-destruction evidence,
+registry/vault hardening or tests not covered by current request-bound erasure
+and recovery contracts. The local OAuth path is not a substitute for the
+separate owner-memory durable consent/fence integration gap.
+
+
+### Strict-mode memory wiring and exact-head validation — 19 December 2026
+
+The canonical runtime path was re-read at the implementation boundary:
+
+- `build_conversation_runtime` constructs `OwnerMemoryService` only when a
+  consent store is explicitly supplied, then binds that service to the exact
+  `application.store` owner-work fence. The memory context factory is wired
+  into the conversation application and the authenticated memory API receives
+  the same service/consent object.
+- The canonical `create_app` launcher intentionally creates the JSON
+  `MemoryConsentStore`, encrypted owner memory context and local learning
+  service only when strict mode is off. Strict mode passes none of them.
+  Thus the immediate gap is not a missing memory CRUD API: it is the absence
+  of a trusted production consent adapter, secure key-management composition,
+  and an owner-operation fence with semantics proven across all participating
+  resources.
+- `PostgresMemoryConsentStore` from #1599 delegates consent transitions to a
+  separate PostgreSQL owner coordinator. It cannot be enabled by simply
+  passing it into the current runtime: its coordinator is not the exact
+  `application.store` used by conversation writes, and its constructor
+  performs schema DDL outside the registered migration runner. Do not enable
+  strict memory until the shared-fence contract and migration ownership are
+  reconciled.
+- Memory CRUD and model-context reads already use the `OwnerMemoryService`
+  work guard when one is injected; the service is bound to the conversation
+  store after application construction. Erasure additionally requires the
+  matching request ID and durable owner fence, and writes a tombstone before
+  key/file cleanup. The host composition must preserve this order and provide
+  a cross-process guard, not merely a local mutex.
+
+**Required implementation sequence:** (1) define the durable owner-operation
+protocol and its linearization boundary; (2) move all schema DDL into numbered,
+checksummed migrations and separate migration-owner/runtime DB roles; (3)
+provide a production consent adapter whose transition and context-read gate
+share the same owner generation; (4) inject the trusted adapter and key
+provider through `create_app` and runtime with strict type/identity checks;
+(5) ensure account erasure fences/drains memory and learning operations before
+deleting memory keys/files and recording tombstones; (6) add canonical ASGI
+tests for authenticated owner isolation, consent-off/on/revoke races,
+cross-process admission, concurrent erasure, restart recovery, audit failure,
+and resource shutdown. Keep strict production memory disabled until this
+sequence passes.
+
+For commit `584bd40db3b58e5597f75352d101c7b1226c45eb`, current push workflow
+observations: dependency manifest audit succeeded; workflow-engine safety
+succeeded; durable workflow-store test was in progress; one Python 3.12
+installed-CLI matrix job succeeded; one authentication job succeeded while
+its Windows matrix sibling remained queued. The quality-gate matrix was
+mostly queued, with the macOS Python 3.12 installed-CLI job successful.
+Consent-aware learning, inference payload security and execution-evidence
+workflows were queued. This is partial evidence only, not a complete green
+CI run.
+
+
+### Owner-operation contract implementation slice — 19 December 2026
+
+The integration branch now contains a typed contract layer:
+
+- `core/owner_operation_protocol.py` defines immutable `OwnerOperationLease`
+  and `OwnerErasureFence` values plus a runtime-checkable
+  `OwnerOperationCoordinator` protocol.
+- Lease construction rejects blank identities/purposes, Boolean or negative
+  generations, non-positive/non-finite expiries, NaN, and Infinity.
+- Fence construction accepts only positive generations and the explicit
+  `fencing` or `erased` states.
+- `tests/test_owner_operation_protocol.py` covers valid values and malformed
+  metadata, including Boolean-as-integer and non-finite expiry edge cases.
+- `docs/engineering/OWNER_OPERATION_PROTOCOL.md` defines the required
+  linearization, resource commit-boundary validation, consent/context lease,
+  erasure drain, restart, migration-role, and acceptance-test contract.
+
+This is deliberately a **contract-only implementation slice**. No concrete
+durable coordinator is present in this branch yet, and the current
+`ConversationStore.owner_work_fences` remains its own SQLite transaction
+boundary. Do not describe the protocol as a completed shared-fence runtime,
+and do not enable strict production memory from this interface alone.
+
+Commits: `97c636d` (protocol types), `6898a35` (lease validation hardening),
+`5dd4907` (contract tests).
+
+At commit `5dd49070b223fbe9b4afe21cd6a665d920281e54`, CI was still queued or
+pending: durable workflow-store tests, workflow-engine safety tests, quality
+gate matrix, dependency audit, authentication matrix, and inference-payload
+security matrix. One macOS inference-security job was in progress. No complete
+green result was available at audit time.
+
+
+### Expanded historical PR inventory — 19 December 2026
+
+A fresh changed-file inventory was taken for #1599, #1498, #1578, #1600 and
+#1609. These are capability inventories, not a recommendation to merge the
+branches wholesale.
+
+**#1498 — broad application/specialist capability lineage.** Its changed-file
+set includes substantial subsystems that need per-file lineage checks:
+- Agent orchestration, plan/result validation, specialist catalog and
+  deployment/activation/health.
+- Worker fleet/process management, task ownership, local and desktop workers,
+  event inbox/dispatch and workflow persistence.
+- Approval-gated skill catalogs/routing, external skill discovery and
+  authenticated tool gateways.
+- Brain/provider setup, provider health/readiness, remote inference supervisors,
+  model registry and desktop/web interfaces.
+- Knowledge repository/retrieval/source verification and training-dataset
+  evaluation receipts.
+- Memory, consent, learning experience/insight, and evolution-candidate
+  evaluation.
+
+This branch is highly divergent and contains many files that have since been
+reworked on newer branches. Treat each capability as a candidate only after
+checking current file/blob identity, dependency contracts, security gates and
+tests. The existing integration already includes selected shared-runtime,
+resource-lifecycle, specialist, workflow and learning pieces; do not duplicate
+them.
+
+**#1578 — provider health and specialist hosted control plane.** Its unique
+inventory includes provider health, specialist tool audit, local worker
+runtime, provider adapters, auth and desktop wiring. Prior patch review found
+some core connection-lifecycle and dynamic-provider-selection fixes already
+present. Remaining work is to compare supervisor startup/shutdown ordering,
+deployment lifecycle, API exposure and cross-platform tests at exact file
+level. No wholesale cherry-pick.
+
+**#1599 — production memory/security and storage operations.** Beyond the
+PostgreSQL owner coordinator, this PR contains memory conflict/correction,
+semantic retrieval metrics, storage composition/routing/health, authorization
+audit maintenance, worker supervision and strict production bootstrap. The
+coordinator and consent store cannot be enabled independently of the canonical
+runtime's SQLite fence. Each other subsystem requires a separate integration
+review and production-role/migration analysis.
+
+**#1600 — OAuth erasure.** Basic owner-wide deletion adapters are superseded by
+the request-bound vault/registry deletion already integrated. Review only
+unique key-destruction evidence and additional hardening/tests.
+
+**#1609 — learning strategy advisor.** Its unique changed-file inventory is
+the historical advisor regression suite; eight relevant tests have already
+been selectively ported into the integration branch. Keep the old branch
+unmerged.
+
+**Next review order:** (1) #1599 storage-health and authorization-audit
+maintenance, (2) #1578 hosted specialist supervisor/deployment composition,
+(3) #1498 event/worker fleet and knowledge repository capability lineage,
+(4) #1599 memory conflict/correction and semantic retrieval, (5) #1498
+evaluation/evolution candidates. Each port needs canonical runtime wiring,
+owner isolation, explicit approvals, bounded resource use, restart behavior,
+and CI evidence—not just copied source files.
+
+## 2026-12-19 follow-up: selective memory conflict primitives
+
+Historical PR #1599's pure structured-memory conflict utilities have now been
+selectively ported to the integration branch:
+
+- `core/memory_conflicts.py` and `tests/test_memory_conflicts.py`: bounded,
+  deterministic, Unicode-normalized contradiction detection. It never selects
+  a winning claim or mutates source claims.
+- `core/memory_conflict_resolution.py` and
+  `tests/test_memory_conflict_resolution.py`: builds a resolution record only
+  after explicit owner confirmation and exact reviewed claim-pair validation.
+
+These are **not yet a production memory feature**. They are not wired to
+`OwnerMemoryService`, authenticated memory APIs, durable append-only
+resolution storage, or the shared owner-operation fence. Do not expose
+resolution writes or claim the conflict workflow is complete until those
+integrations and cross-process erasure/consent race tests are implemented.
+
+The authorization-audit maintenance hardening was also selectively ported:
+unchanged heads are not republished, same-position hash mismatches fail closed,
+and post-publish verification requires the exact persisted event ID/hash.
+
+## 2026-12-19 follow-up: local semantic memory retrieval
+
+Selective capability recovery from historical PR #1599:
+
+- `core/semantic_memory.py` provides bounded hybrid lexical/semantic reranking
+  behind an injected embedding-provider protocol. It rejects providers that
+  are not explicitly local and network-disabled, validates finite normalized
+  vectors and dimensions, rejects duplicate candidate IDs, and preserves
+  provenance metadata.
+- `evaluation/memory_retrieval_metrics.py` provides deterministic
+  precision@k, recall@k, reciprocal-rank and binary nDCG@k metrics.
+- Regression tests cover local-provider enforcement, invalid vectors,
+  deterministic ties, provenance preservation and metric edge cases.
+
+This is a retrieval primitive, **not yet wired into OwnerMemoryService or the
+canonical runtime**. No embeddings are persisted and no model is bundled.
+Production enablement still requires a trusted local embedding implementation,
+owner-consent gating, bounded resource budgets, erasure-aware vector lifecycle,
+and evaluation against synthetic/non-sensitive fixtures. Lexical retrieval
+must remain the fallback when no approved local provider is configured.
+
+## Historical PR #1578 reconciliation
+
+A fresh comparison of the historical provider-health and specialist-worker
+changes against this integration head found that the key lifecycle improvements
+are already present; they should not be cherry-picked a second time:
+
+- `automation/provider_health.py` already uses a connection context manager,
+  applies SQLite busy timeout and FULL synchronous mode, and closes each
+  connection deterministically.
+- `automation/specialist_worker.py` already includes live probe hooks,
+  selected-provider identity resolution, per-attempt provider attribution,
+  provider-context reset hooks and fail-closed telemetry handling.
+- `automation/local_worker_runtime.py` already composes provider health
+  storage with provider-backed specialist handlers.
+
+The remaining #1578 reconciliation is not a missing-file port. It is a
+canonical-runtime/deployment audit: prove provider-health store ownership and
+shutdown ordering across the worker host, verify live probe identity cannot
+drift between probe and generation, and add end-to-end lifecycle coverage to
+the canonical launcher. Keep any provider-health/specialist activation disabled
+where those trusted host dependencies are absent.
+
+
+### Semantic memory integration — 19 December 2026
+
+The optional semantic reranker is now connected to the encrypted owner-memory
+context adapter on this branch. `OwnerMemoryService` accepts an optional
+owner-scoped embedding-provider factory. It resolves that provider only after
+the owner memory-context consent check succeeds, and only after bounded lexical
+retrieval has produced candidates. Semantic ranking can reorder or filter those
+candidates; it cannot introduce records outside the lexical candidate set.
+Provider errors preserve the lexical results. The provider contract still
+requires explicit local-only and network-disabled declarations, and vectors
+remain transient.
+
+A focused regression file covers semantic ranking on the encrypted owner path,
+provider non-resolution while consent is disabled, lexical fallback on provider
+failure, and provider-factory validation. The source and test commits are on
+the current integration PR; exact-head CI is queued/pending at the time of this
+entry. This is not a claim that a local embedding model has been selected,
+licensed, benchmarked, or enabled in a production deployment.
+
+The #1599 source branch was rechecked. Its PostgreSQL coordinator, PostgreSQL
+consent adapter, operation/context lease APIs, and context-use scope are not
+present as a complete canonical host composition on #1606. The coordinator
+currently performs schema creation from its constructor and uses a separate
+generation/lease authority from the conversation store's SQLite owner-work
+fence. Do not copy or activate those files independently. The next safe design
+step is a migration-managed, single authoritative cross-process owner-operation
+contract whose identity and commit validation are enforced by memory, learning,
+Knowledge, OAuth and artifact resource adapters. A model-context lease must
+remain valid through the complete model use, not just the initial memory read.
+
+The historical #1599 storage-health modules and tests also remain candidates
+for subsystem-by-subsystem review; their presence on an old branch does not
+establish that they fit the current runtime lifecycle or database ownership.
+
+
+#### Canonical runtime wiring follow-up
+
+The owner-context adapter now performs the optional semantic rerank on the actual OwnerMemoryService.context_for_owner() path. The host can inject the owner-scoped local embedder factory through api.launcher.create_app(); the canonical runtime forwards it into OwnerMemoryService. Runtime composition rejects the factory unless an explicit owner consent store is also supplied. No embedding model is selected, downloaded, or enabled by default, and strict production mode continues to reject the current memory surface until its shared owner-operation and authenticated consent contracts are complete.
+
+The owner file lock is retained during local embedding so memory erasure cannot remove the encrypted namespace mid-read, while the SQLite owner-work guard is released immediately after the bounded candidate read. This avoids holding a database write transaction during model inference. It does not yet provide a durable context-use lease through the subsequent answer generation; that cross-resource lease remains a production gate and is not represented as solved.
+
+Runtime and launcher regression tests now assert provider-factory forwarding, explicit-consent requirements, and service composition. These tests are committed but have not been locally executed; exact-head GitHub CI remains the validation source.
+
+
+#### Semantic recall correction
+
+The semantic path now reads a bounded snapshot of up to 128 recent entries after owner consent and erasure checks, rather than reranking only lexical matches. This permits recall when the query and memory share no lexical token. The lexical result set is still used as a relevance signal and as the fail-safe fallback. The snapshot is transient and vectors are not persisted. Provider construction, candidate validation, and ranking failures all fall back to lexical results. This is still opt-in and requires a trusted host-supplied provider declaring local-only and network-disabled behavior; provider declarations are a contract, not a sandbox or proof of non-networking. Production rollout still requires a concrete model, latency/memory benchmarks, quality evaluation, and a stronger execution boundary for untrusted model packages.
+
+The initial semantic candidate cap is 128 recent memories per context request to bound sequential embedding work. It is a conservative engineering default, not a measured optimum; tune it only after benchmarking local provider latency and retrieval recall, or after adding a validated batch-embedding interface.
+
+
+#### Historical PR reconciliation update — specialist and memory lineages
+
+- PR #1578 was re-compared file-by-file against the active integration branch. Its provider-health store, live provider probes, selected-provider adapter, dynamic provider attribution, and specialist worker lease-heartbeat concepts are substantially represented in the current branch. The current worker implementation has additional owner identity, workload credential, activation-generation, and lease-generation checks, so the historical worker file must not replace it wholesale. Remaining #1578 work is limited to any exact missing regression or operational wiring demonstrated by a focused comparison; no wholesale merge is justified.
+- PR #1599 remains a source of useful owner-operation and context-drain primitives, but its PostgreSQL coordinator is not yet the canonical owner authority for the conversation store, encrypted memory files, and learning/event stores. It currently owns schema initialization in its constructor and exposes separate operation/context lease domains. Do not inject it as a parallel authority or enable production memory until migrations are separated from runtime roles and all resource boundaries validate the same owner generation.
+- The active #1606 semantic retrieval path now evaluates a bounded set of up to 128 recent owner-approved memory records, not only lexical matches. New regression coverage checks lexical fallback on embedding failure and bounded candidate snapshots. Exact-head CI remains the acceptance gate; no local execution or green CI is claimed.
+
+The semantic snapshot regression suite was extended to assert owner isolation (Alice's candidate snapshot does not include Bob's records) and strict candidate-limit validation, including rejection of booleans and out-of-range values. These tests are committed but remain subject to exact-head CI.
+
+A further semantic-memory regression now asserts that the candidate snapshot returns only the explicit metadata allowlist (`id`, category/provenance, timestamps, confidence/correction history, and text when present). Synthetic secret/token fields are excluded. This guards against accidental expansion of the model-facing retrieval payload when storage records gain internal fields. The test is committed but not locally executed; CI remains the validation gate.
+
+
+#### PR #1498 focused capability recovery — skill routing
+
+A fresh three-way comparison confirms PR #1498 is heavily divergent (828 commits ahead and 1,711 behind the active integration branch at the comparison point); wholesale merge is unsafe. The audit identified a genuinely absent, low-risk capability: deterministic advisory skill routing (skills/routing.py, skills/routes.json, and tests/test_skill_routing.py). These files were selectively restored. The router validates a bounded versioned JSON route map, rejects duplicate keys/non-finite values and malformed entries, filters against caller-supplied available skill names, and returns deterministic suggestions only. It never invokes a skill or grants authorization. pyproject.toml now includes skills/routes.json as package data so the default router also works from an installed distribution.
+
+Other PR #1498 capabilities such as core/external_skill_catalog.py, core/execution_gate_docker_lifecycle.py, automation/worker_process_manager.py, automation/evolution_manager.py, voice/desktop_wakeword.py, and learning/experience_store.py are already present on the active branch; they were not duplicated. The historical evaluation/evolution_candidates.py registry remains absent. It is intentionally not copied in this batch: its constructor performs schema DDL and its owner/reviewer IDs are caller-supplied labels rather than authenticated principals. It needs migration-runner separation and authenticated owner-operation fencing before canonical runtime integration.
+
+The restored advisory router received an additional input-hardening pass: `available_skills` must now be a non-string iterable of valid skill identifiers. Strings/bytes, malformed names, and non-iterable inputs fail with a stable `ValueError` instead of being interpreted as character sets or leaking an incidental `TypeError`. Regression tests cover malformed collections. Routing remains suggestion-only; the authoritative registry and guarded invocation runtime retain execution control.
+
+The advisory router's availability input is now bounded during iteration (maximum 256 identifiers) rather than materialized without limit. This also handles iterators that fail partway through and normalizes their exceptions without leaking iterator-specific error details. Regression coverage includes oversized generators and failing iterators. This is a resource-exhaustion hardening measure for callers that provide dynamic skill registries.
+
+
+### PR #1599 owner-operation coordinator re-audit
+
+A focused source review confirms PR #1599 contains useful PostgreSQL owner-generation leases, protected-operation row locks, a separate context-use gate and renewable context leases, consent transitions with an audit-chain append, and concurrency/restart tests. It is still not safe to transplant wholesale: the coordinator constructor opens a pool and performs schema DDL/migrations, while the active integration branch's `ConversationStore` remains the fence used by conversation and selected resource adapters. The PostgreSQL coordinator would create a second owner authority unless all resource boundaries move together. Its context lease-loss signal must also be enforced by the generation caller through response delivery; lease renewal alone does not cancel a model response. See `docs/engineering/OWNER_MEMORY_PRODUCTION_COMPOSITION.md` for the required lifecycle and acceptance gates. Strict production memory remains disabled until a single authority, migration-role separation and end-to-end context lease enforcement are implemented.
+
+### Historical PR status refresh
+
+As checked during this audit, PRs #1498, #1578, #1599, #1600, #1608, #1609 and #1610 are all still open draft PRs and none is merged. Their changed files remain capability sources only; integration continues selectively after dependency, authorization, lifecycle and exact-head CI review.
+
+
+### Owner-memory facade semantic retrieval alignment
+
+The explicit owner-bound memory facade (`OwnerMemoryStoreAdapter.context_entries`) previously reranked only lexical hits and invoked the optional embedding provider while holding the SQLite owner-work guard. That differed from the conversation context adapter and meant callers through the facade could not recall semantically relevant memories without keyword overlap. It now snapshots the bounded approved candidate set (128 records) under the owner-work guard, releases that transaction before local embedding, retains the cross-process owner lock for the read lifecycle, and falls back to lexical results on provider failure. Added a regression test for semantic recall through the facade. This does not solve the separately documented need for a durable context-use lease held through generation and response delivery.
+
+## 19 December — generation-bound memory context audit
+
+A focused source trace across `core/conversation_service.py`,
+`core/owner_memory_service.py`, `api/conversations.py`, and
+`core/owner_operation_protocol.py` confirms a remaining lifecycle gap:
+
+- The conversation service obtains an owner memory adapter and calls
+  `build_memory_context_system_text()` before appending the user message.
+- The adapter's `context_entries()` method holds the owner file lock while it
+  reads and optionally semantically ranks memory, then returns a plain list.
+- That lock is released before `agent_loop.run()` starts. The generated
+  `system_text` can therefore continue influencing a model request after the
+  memory adapter's read critical section has ended.
+- The conversation-generation lease is a different lease: it protects
+  conversation generation ownership, not memory consent or memory erasure.
+  Its loss check prevents persisting a stale generation result, but it is not
+  a context-use lease and does not prove that consent remained valid throughout
+  generation.
+- The owner-operation protocol already defines a coordinator lease contract,
+  but the canonical conversation composition does not yet acquire and hold a
+  context-purpose lease through model execution and response delivery.
+
+This is a source-verified integration blocker, not a claim that an exploit has
+been demonstrated. Until the shared authority is composed, strict production
+memory must remain disabled.
+
+### Required implementation sequence
+
+1. Extend the memory-context boundary to return a context-use handle alongside
+   the bounded context snapshot. The handle must be bound to the authenticated
+   owner, generation and purpose; callers must not be able to forge one.
+2. Acquire the handle only after the conversation authorization, replay and
+   idempotency checks. Recheck consent after admission.
+3. Hold/renew it through the complete model execution and until the response
+   is either safely delivered or discarded. A read-only context snapshot is
+   still sensitive after it leaves the memory store.
+4. On lease loss, consent withdrawal or erasure fencing, cancel generation and
+   discard any result that may have been influenced by the protected context.
+   Do not persist or stream a context-bearing answer after the lease is lost.
+5. Release on every success, provider error, exception, cancellation, client
+   disconnect and shutdown path. Make cleanup idempotent.
+6. Add deterministic concurrency tests with barriers: withdrawal before
+   admission, withdrawal during generation, erasure during generation, lease
+   renewal failure, disconnect, provider failure, and restart with an expired
+   lease. Assert that no protected response is delivered after invalidation.
+
+### Parallel audit disposition
+
+The same source inspection confirms that the current implementation has two
+distinct coordination concepts—conversation-generation leases and
+owner-memory file/SQLite guards. They must not be described as interchangeable.
+The next code change should introduce the context-use handle at the memory /
+conversation service seam, then wire cancellation and output suppression in
+the API streaming path. A documentation-only adapter or a process-local lock
+would not close this lifecycle gap.
+
+## 19 December — PR #1595 consent-aware learning reconciliation
+
+Compared PR #1595 against the active integration branch. The historical PR is
+still open/draft and is substantially divergent (186 commits ahead, 591 behind
+in the GitHub compare result). Its changed-file inventory contains 41 paths,
+including:
+
+- `learning/preference_store.py` and preference API/integration tests;
+- `automation/learning_reconciliation.py` and its supervisor;
+- `automation/maintenance_lease.py`;
+- changes to `learning/service.py`, `learning/experience_store.py`,
+  `learning/consent.py` and the authenticated learning API;
+- task-runtime/workflow-store integration and specialist/local-worker changes;
+- lifecycle and offline-training documentation.
+
+Disposition: do not merge or cherry-pick the PR as a unit. It changes shared
+runtime and API files that have continued evolving on the integration branch.
+The feature areas should be reconciled independently against the active
+implementations, with particular attention to schema migration ownership,
+consent revocation races, authenticated principal binding, replay/idempotency,
+and whether reconciliation workers can mutate preferences after consent is
+withdrawn.
+
+The PR's learning model is a useful path toward adaptive behavior without
+foundation-model retraining: explicit feedback and preference records can
+change recommendations and task strategy selection. Such records are not
+evidence that model weights are trained or that the system has AGI/ASI.
+Preserve the distinction between observed task outcomes, user-confirmed
+preferences, inferred insights and model-training datasets. Dataset export or
+offline training must remain a separate, explicit consent and evaluation path.
+
+### Generation/context boundary re-confirmation
+
+The current conversation service passes the assembled memory context as
+`system_text` into `agent_loop.run()`. The agent loop supports cooperative
+cancellation between model turns and before guarded tool dispatch, but the
+conversation service's current memory callback returns a plain context object;
+there is no context-use lease object propagated into the generation lifecycle.
+The API response path is synchronous at the conversation-service boundary.
+Therefore a future context lease must cover both generation and any text-delta
+streaming callback, not merely memory retrieval or final persistence. If the
+lease is invalidated, already-emitted deltas cannot be recalled; the API must
+either buffer context-dependent output until authorization is revalidated or
+define a safe streaming revocation protocol that prevents further disclosure.
+
+This is an implementation requirement derived from the current call chain,
+not a claim that a complete streaming revocation protocol already exists.
+
+## 19 December — PR #1595 reconciliation capability verification
+
+Verified the active integration branch against historical PR #1595 by blob
+SHA, not filename alone. The following five files are byte-identical on both
+branches and therefore already integrated; no cherry-pick is needed:
+
+- `automation/learning_reconciliation.py`
+- `automation/learning_reconciliation_supervisor.py`
+- `automation/maintenance_lease.py`
+- `tests/test_learning_reconciliation_worker.py`
+- `tests/test_learning_reconciliation_supervisor.py`
+
+The active `automation/task_runtime.py` also contains
+`reconcile_learning_events`. It authorizes each owner through the configured
+reconciliation callback, reads a bounded per-owner event cursor, uses stable
+source event IDs for idempotent learning writes, and advances the cursor only
+after processing the selected event batch. The learning service independently
+checks owner consent when recording signals. Consent-off events are skipped
+rather than backfilled later.
+
+Operational limitation: `SQLiteMaintenanceLeaseStore` currently creates its
+`maintenance_leases` table in its constructor. That is convenient for local
+composition but does not satisfy a production migration-runner / least-privilege
+deployment model by itself. Before enabling the supervisor in a production
+host, move schema creation into the registered migration process, give the
+runtime role only the required DML permissions, and test lease acquisition,
+renewal, expiry, fencing-generation monotonicity, multi-process contention,
+and shutdown/restart behavior on the actual deployment filesystem.
+
+The supervisor is explicitly started and its lease is SQLite-local; the module
+documentation correctly warns that this is not distributed consensus and
+must not be treated as a multi-host lock. Production deployment must either
+pin the supervisor to one host/volume with reliable SQLite locking or replace
+the lease backend with a reviewed distributed coordinator. Do not run one
+supervisor per web worker without that deployment-level decision.
+
+## 19 December — historical training-data capability restored selectively
+
+Historical PR #1498 contained a standalone, dependency-free training JSONL
+eligibility validator that was absent from the active integration branch.
+Restored these three files without importing the historical self-evolution
+registry or any training/execution runtime:
+
+- `knowledge/training_dataset.py`
+- `tests/test_training_dataset.py`
+- `docs/YUKI_AGENT_TRAINING_DATASET_V1.md`
+
+The validator bounds payload, line, record, and message sizes; rejects duplicate
+JSON keys, non-finite numbers, unknown fields, duplicate record IDs, unsupported
+roles, common credential patterns, and records lacking declared consent,
+provenance, license approval, sanitization, redaction, or human review. It
+normalizes records, hashes the normalized source and manifest, and deterministically
+assigns related leakage groups to the same train/validation/test split.
+
+This is an eligibility gate, not proof of legal consent, license rights, complete
+PII detection, or safe training data. Human review and source evidence remain
+mandatory. It does not export raw conversations, launch training, download
+models, alter weights, merge adapters, or deploy models. No foundation-model
+training is triggered by ordinary conversations.
+
+The historical `evaluation/evolution_candidates.py` and its tests remain
+unported. Inspection shows the registry performs SQLite schema creation in its
+constructor and treats caller-supplied owner/reviewer identifiers as labels,
+not authenticated principals. Its proposal/review/evaluation evidence model is
+potentially useful, but it must be redesigned around host-authenticated
+principal binding, the shared owner-operation fence, registered migrations,
+least-privilege runtime access, and immutable evaluation receipts before
+production integration. Do not copy the historical file wholesale.
+
+
+
+## Specialist worker lease renewal reconciliation — 2026-12-19
+
+Historical issue #558 was checked against the current integration source rather than treated as wholly missing. The bounded specialist worker already renews its task lease during synchronous handler execution through `TaskRuntime.renew_lease()`, binding renewal to the worker identity, compare-and-swap version, and exact lease generation. It serializes heartbeat state updates, stops and joins the heartbeat before completion, and refuses to publish output when renewal or ownership validation fails. Existing tests cover a long-running handler renewal and cancellation during a non-interruptible handler.
+
+A missing negative-path regression was added in `tests/test_specialist_worker.py`: renewal is forced to fail while the handler is still executing; the handler's late output must not be recorded as a successful result, and the task must terminate as failed. This test was pushed on the existing #1606 integration branch in commit `c76ce9ed07047876097b6845641ef259c3fdd6b4`. Exact-head push workflow runs were queued at audit time; no test pass is claimed.
+
+Issue #558 remains open pending exact-head CI and broader shutdown/expiry/recovery race evidence. Do not confuse this specialist-task heartbeat with the separate local-inference job issues #560, #561, and #562. Those concern a different claim protocol and require per-claim fencing, no automatic replay after expiry, and a monotonic wall-clock deadline; the specialist worker implementation is not evidence that the inference job path is fixed.
+
+
+## Distributed inference worker PR lineage reconciliation — 2026-12-19
+
+The historical inference stack was checked by dependency and API contract, not by PR title alone:
+
+- #535 (persistent device job protocol) is merged into the historical `feature/distributed-model-placement` branch.
+- #582 (bounded local Ollama worker with claim fencing), #581 (per-claim generation/token fencing), #583 (authenticated owner/device job API), #600 (local-worker claim credential forwarding), and #602 (fenced local-worker lease renewal) are also merged into that historical placement branch.
+- #584 (remote transport fencing) is closed but unmerged. Its focused contract work must be checked before any remote worker is enabled.
+- #538 remains open/draft and is not safe to merge wholesale. Its current branch contains an older `core/inference_jobs.py`/remote-client contract that does not consistently match the later fenced claim generation/token and renewal API. Earlier review comments already document the mismatch. Its 29-file scope also combines remote transport, GPU inventory, specialist memory, and evaluation capabilities; reconcile those independently.
+- #560 (no automatic replay after lease expiry) and #561 (stale claim fencing) are addressed in the #581 historical implementation contract: expired claims are terminal/non-replayable, and renew/complete require the exact current claim credentials. This is not proof that the entire placement branch is integrated into the current conversation/application release line.
+- #562 remains a separate acceptance gap: the local inference worker's provider/socket timeout is not by itself a strict monotonic end-to-end wall-clock deadline. The specialist-task heartbeat in #558 and the local-inference lease renewal in #602 are distinct mechanisms. Add an independently enforced execution deadline and deterministic deadline/renewal/cancellation tests before calling inference production-safe.
+- #576 still requires a durable reservation-to-job saga/fence across placement, job claim, renewal, completion, cancellation and recovery. The historical resource reservation PR #574 is closed unmerged and explicitly not integrated with the inference lifecycle.
+
+No historical inference branch was merged into this conversation integration branch during this audit. The correct next step is to reconcile the smallest compatible inference protocol slice onto the active release line, then layer local worker and API transport against the same exact fenced contract. Do not revive #538 wholesale or assume its historical merged ancestors are present in the current release branch.
+
+
+## Inference lease expiry replay policy — 2026-12-19
+
+Issue #560 exposed a concrete mismatch in the active inference job store: `claim_next()` previously returned expired running jobs to `queued` while their attempt count remained below a retry limit. This could silently execute a prompt again after the original provider call had an ambiguous outcome.
+
+The current integration now makes the first expired running claim terminal with error code `worker_lease_expired_no_replay`, clears the lease expiry and token hash, and does not return that job to the claim queue. Tests were changed to assert terminal expiry, stale-token rejection, and repeated claim attempts cannot replay the job. Changes are in `core/inference_jobs.py` and `tests/test_inference_jobs.py` (commits `c39a834193025240eaadceac9d4cb85de34da3b9` and `6c310b59fdd89f595699c1112ee235d9e9858df4`).
+
+This closes the automatic-replay defect only. It does not implement the separate monotonic end-to-end execution deadline or active claim renewal from #562, nor resource reservation coupling from #576. Explicit retry must create a new auditable job; no automatic retry is implied.

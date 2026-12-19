@@ -1,5 +1,13 @@
 # Legacy PR integration backlog
 
+> **Current integration status — 2026-12-19:** This historical backlog is
+> superseded for current branch/PR status by
+> [the current orphaned-capability audit](engineering/ORPHANED_CAPABILITY_AUDIT_2026-12-19.md).
+> That audit tracks PRs #1595–#1607, the selective learning reconciliation
+> ports, remaining owner-erasure composition, and exact-head CI gates. Treat
+> the historical branch names and status snapshots below as archival context,
+> not current merge instructions.
+
 **Audit snapshot:** 2026-12-13  
 **Purpose:** Preserve the existing Yuki capability backlog, identify dependency order, and prevent duplicate implementations while the local MVP is integrated through `main.py`.
 

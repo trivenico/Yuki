@@ -64,8 +64,10 @@ class MCPRuntimeWiringTests(unittest.TestCase):
                 oauth_disconnect_service_for_provider=lambda _provider: None,
                 mcp_runtime=self._mcp_runtime(root),
             )
-            self.assertIsInstance(runtime.app, AuthenticatedMCPManagementAPI)
-            self.assertIs(runtime.app.oauth_registry, oauth)
+            # Account-erasure intake is the outermost authenticated wrapper;
+            # MCP management remains nested beneath it.
+            self.assertIsInstance(runtime.app.app, AuthenticatedMCPManagementAPI)
+            self.assertIs(runtime.app.app.oauth_registry, oauth)
             runtime.close()
 
     def test_runtime_rejects_mcp_management_without_oauth_registry(self):

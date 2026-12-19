@@ -50,7 +50,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         with self.assertRaisesRegex(PermissionError, "invalid_device_credential"):
             self.jobs.claim_next(self.device.token)
 
-    def test_reclaim_rotates_secret_and_fences_stale_completion(self):
+    def test_expired_claim_is_terminal_and_never_automatically_replayed(self):
         first = self.jobs.claim_next(self.device.token)
         self.assertIsNotNone(first.lease_token)
         self.assertNotIn("lease_token", first.public_dict())
@@ -65,21 +65,20 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         self.assertNotEqual(stored, first.lease_token)
         self._expire()
 
-        second = self.jobs.claim_next(self.device.token)
-        self.assertNotEqual(first.lease_token, second.lease_token)
+        self.assertIsNone(self.jobs.claim_next(self.device.token))
+        expired = self.jobs.get_job("owner", self.job.job_id)
+        self.assertEqual(expired.status, "failed")
+        self.assertEqual(expired.error_code, "worker_lease_expired_no_replay")
+        self.assertIsNone(expired.lease_token)
+        self.assertIsNone(expired.lease_expires_at)
+
         with self.assertRaisesRegex(ValueError, "not_owned"):
             self.jobs.complete_job(
                 self.device.token, self.job.job_id,
                 lease_token=first.lease_token, result_text="stale",
             )
-        self.assertEqual(self.jobs.get_job("owner", self.job.job_id).status, "running")
-
-        completed = self.jobs.complete_job(
-            self.device.token, self.job.job_id,
-            lease_token=second.lease_token, result_text="current",
-        )
-        self.assertEqual(completed.status, "succeeded")
-        self.assertEqual(self.jobs.get_job("owner", self.job.job_id).result_text, "current")
+        self.assertIsNone(self.jobs.claim_next(self.device.token))
+        self.assertEqual(self.jobs.get_job("owner", self.job.job_id).status, "failed")
 
     def test_cancel_revokes_inflight_lease_token(self):
         claimed = self.jobs.claim_next(self.device.token)
@@ -100,18 +99,14 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
             )
         self.assertEqual(self.jobs.get_job("owner", self.job.job_id).status, "running")
 
-    def test_expired_worker_lease_retries_are_bounded(self):
-        for attempt in range(self.jobs.MAX_ATTEMPTS):
-            claimed = self.jobs.claim_next(self.device.token)
-            self.assertIsNotNone(claimed)
-            with closing(sqlite3.connect(self.database)) as db:
-                db.execute("UPDATE inference_jobs SET lease_expires_at=? WHERE job_id=?",
-                           ("2000-01-01T00:00:00+00:00", self.job.job_id))
-                db.commit()
+    def test_first_expired_worker_lease_is_terminal_without_retry_budget(self):
+        claimed = self.jobs.claim_next(self.device.token)
+        self.assertIsNotNone(claimed)
+        self._expire()
         self.assertIsNone(self.jobs.claim_next(self.device.token))
         stored = self.jobs.get_job("owner", self.job.job_id)
         self.assertEqual(stored.status, "failed")
-        self.assertEqual(stored.error_code, "worker_lease_attempts_exhausted")
+        self.assertEqual(stored.error_code, "worker_lease_expired_no_replay")
 
 
 class _MemoryKeyProvider:

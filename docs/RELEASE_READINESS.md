@@ -140,3 +140,34 @@ The owner-memory workflow has passed on Ubuntu, while its macOS job is queued an
 The active branch already contains the provider-health integration lineage represented by PR #1578; that PR was inspected as an older capability source rather than merged wholesale. Its provider-specific live probes, provider attribution and health accounting remain distinct from the llama.cpp adapter's configuration-only readiness. Do not conflate one with the other.
 
 The production decision remains **NOT READY**. Remaining Gate A blockers include a completed exact-head quality/security matrix, real-provider inference acceptance, CLI/desktop/API lifecycle and task parity, fresh-install acceptance, and backup/restore validation. Gate B additionally requires trusted sandbox attestation and independent isolation validation. No percentage-complete estimate is asserted by this checkpoint.
+
+## Integration branch update: 2026-12-19
+
+The draft integration branch `integration/conversation-erasure-knowledge-dec19`
+now includes additional selective ports from historical PR #1599:
+
+- Bounded local-only semantic memory reranking (`core/semantic_memory.py`).
+- Deterministic retrieval metrics (`evaluation/memory_retrieval_metrics.py`).
+- Structured memory contradiction detection and owner-confirmed resolution
+  record construction.
+- Authorization audit checkpoint persistence verification.
+- An owner-operation protocol contract.
+
+These are capability foundations, not a release-readiness change. In particular,
+semantic retrieval is not wired into `OwnerMemoryService` or the canonical
+launcher, has no production embedding backend, and must not be enabled until
+consent, cross-process owner fencing, erasure-aware vector lifecycle and
+resource budgets are enforced at the owning boundaries.
+
+The canonical launcher currently deliberately omits owner memory in strict
+production mode. Do not weaken that restriction by injecting a separate
+PostgreSQL coordinator or consent store: the historical coordinator performs
+schema setup in its constructor and represents a separate lease/generation
+domain from the SQLite conversation fence. A production integration needs one
+migration-managed authority and commit-time enforcement at every resource
+boundary, not two loosely coupled locks.
+
+The integration PR remains draft. Its latest recorded CI runs are queued or
+pending; no full green exact-head matrix, clean-install acceptance, upgrade,
+backup/restore, erasure drill or independent security review has been
+established. Release decision remains **NOT READY**.

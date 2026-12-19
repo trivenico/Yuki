@@ -92,5 +92,73 @@ class ExperienceStoreTests(unittest.TestCase):
         self.assertEqual(self.store.summary()["total"], 0)
 
 
+    def test_source_event_id_makes_replay_idempotent(self):
+        kwargs = dict(
+            task_type="coding", outcome="success", strategy_id="plan_then_test",
+            allow_local_learning=True, allow_model_training=False,
+            source_event_id="task-123:completed:2",
+        )
+        self.assertTrue(self.store.record(**kwargs))
+        self.assertTrue(self.store.record(**kwargs))
+        self.assertEqual(self.store.summary()["total"], 1)
+
+    def test_source_event_id_rejects_conflicting_replay(self):
+        base = dict(
+            task_type="coding", outcome="success", strategy_id="plan_then_test",
+            allow_local_learning=True, allow_model_training=False,
+            source_event_id="task-123:completed:2",
+        )
+        self.store.record(**base)
+        changed = dict(base, outcome="failure")
+        with self.assertRaisesRegex(ExperienceStoreError, "source_event_id_conflicts"):
+            self.store.record(**changed)
+        self.assertEqual(self.store.summary()["total"], 1)
+
+    def test_legacy_schema_is_migrated_in_memory_for_summary_and_next_write(self):
+        import json
+        legacy = {
+            "schema_version": 1,
+            "records": [{
+                "task_type": "coding", "outcome": "success",
+                "strategy_id": "plan_then_test", "user_rating": None,
+                "model_training_eligible": False,
+                "created_at": "2026-12-19T00:00:00+00:00",
+            }],
+        }
+        self.store.path.write_text(json.dumps(legacy), encoding="utf-8")
+        self.assertEqual(self.store.summary()["total"], 1)
+        self.store.record(
+            task_type="coding", outcome="partial", strategy_id="plan_then_test",
+            allow_local_learning=True,
+        )
+        saved = json.loads(self.store.path.read_text(encoding="utf-8"))
+        self.assertEqual(saved["schema_version"], 2)
+        self.assertIsNone(saved["records"][0]["source_event_id"])
+        self.assertEqual(len(saved["records"]), 2)
+
+
+    def test_strategy_performance_returns_only_aggregates_and_excludes_human_feedback(self):
+        for outcome in ("success", "success", "partial", "failure"):
+            self.store.record(
+                task_type="coding", outcome=outcome, strategy_id="plan_then_test",
+                allow_local_learning=True,
+            )
+        self.store.record(
+            task_type="coding", outcome="failure", strategy_id="user_feedback_v1",
+            allow_local_learning=True, user_rating=1,
+        )
+        result = self.store.strategy_performance("coding")
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0]["strategy_id"], "plan_then_test")
+        self.assertEqual(result[0]["sample_count"], 4)
+        self.assertEqual(result[0]["outcomes"]["success"], 2)
+        self.assertIn("conservative_score", result[0])
+        self.assertNotIn("records", result)
+
+    def test_strategy_performance_rejects_unknown_task_family(self):
+        with self.assertRaisesRegex(ExperienceStoreError, "unsupported task type"):
+            self.store.strategy_performance("unknown")
+
+
 if __name__ == "__main__":
     unittest.main()

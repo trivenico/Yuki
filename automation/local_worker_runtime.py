@@ -24,11 +24,15 @@ from automation.workflow_store import WorkflowRunStore
 from automation.provider_health import ProviderHealthStore
 from automation.specialist_catalog import build_specialist_agents, build_specialist_handlers
 from core.portable_paths import ensure_private_directory
+from learning.service import OwnerLearningService
 
 LOCAL_OPERATOR_ACTOR = "local-operator"
 WORKER_SERVICE_ACTOR = "yuki-worker-service"
 
-_OPERATOR_ACTIONS = frozenset({"task:create", "task:list", "task:read", "task:approve", "task:cancel"})
+_OPERATOR_ACTIONS = frozenset({
+    "task:create", "task:list", "task:read", "task:approve",
+    "task:cancel", "task:feedback",
+})
 _WORKER_ACTIONS = frozenset({"task:complete", "task:fail", "task:recover"})
 
 
@@ -39,6 +43,7 @@ class LocalWorkerRuntime:
     coordinator: SpecialistAgentCoordinator
     operator_actor_id: str
     approval_session_id: str
+    learning_service: OwnerLearningService
     activation_registry: AgentActivationRegistry | None = None
     agent_health_store: AgentHealthStore | None = None
     provider_health_store: ProviderHealthStore | None = None
@@ -92,9 +97,11 @@ def build_local_worker_runtime(
         return False
 
     database_path = str(root / "yuki_tasks.sqlite3")
+    learning_service = OwnerLearningService(root / "learning")
     runtime = TaskRuntime(
         WorkflowRunStore(database_path),
         authorize=authorize,
+        learning_service=learning_service,
     )
     role_names = ("research", "coding", "testing", "reporting")
     base_agents = [
@@ -159,6 +166,7 @@ def build_local_worker_runtime(
         coordinator=coordinator,
         operator_actor_id=LOCAL_OPERATOR_ACTOR,
         approval_session_id=token_urlsafe(32),
+        learning_service=learning_service,
         activation_registry=activation_registry,
         agent_health_store=agent_health_store,
         provider_health_store=provider_health_store,

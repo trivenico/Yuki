@@ -52,19 +52,29 @@ class AuthorizationAuditMaintenance:
             raise RuntimeError("authorization_audit_anchor_mismatch")
 
         local = self.audit_log.checkpoint()
-        # published_at is an anchor receipt timestamp, not checkpoint
-        # identity. A fresh local snapshot of the same event/hash is current.
-        published = (
-            local.event_id != current.event_id
-            or local.event_hash != current.event_hash
-        )
+        # published_at changes on every local snapshot. Compare the monotonic
+        # chain position, not dataclass equality, to avoid needless republishes.
+        published = local.event_id > current.event_id
+        if local.event_id == current.event_id and local.event_hash != current.event_hash:
+            raise RuntimeError("authorization_audit_anchor_head_mismatch")
         if published:
             try:
                 self.anchor.publish(local)
             except Exception as exc:
                 raise RuntimeError("authorization_audit_checkpoint_publish_failed") from exc
 
-        if not self.audit_log.verify_anchor(self.anchor):
+        # A backend may acknowledge a write without persisting it. Verify the
+        # exact head we attempted to publish, not merely an older anchored prefix.
+        try:
+            confirmed = self.anchor.latest()
+        except Exception as exc:
+            raise RuntimeError("authorization_audit_checkpoint_verification_failed") from exc
+        if (
+            not isinstance(confirmed, AuthorizationAuditCheckpoint)
+            or confirmed.event_id != local.event_id
+            or confirmed.event_hash != local.event_hash
+            or not self.audit_log.verify_anchor(self.anchor)
+        ):
             raise RuntimeError("authorization_audit_checkpoint_verification_failed")
         return AuthorizationAuditMaintenanceReport(
             checkpoint=local,

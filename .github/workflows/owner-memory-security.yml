@@ -16,6 +16,7 @@ on:
       - "api/runtime.py"
       - "api/launcher.py"
       - "tests/test_memory_consent_api.py"
+      - "tests/test_owner_memory_work_fence.py"
       - "tests/test_memory_context.py"
       - "tests/test_desktop_memory.py"
       - "tests/test_api_runtime.py"
@@ -37,6 +38,7 @@ on:
       - "api/runtime.py"
       - "api/launcher.py"
       - "tests/test_memory_consent_api.py"
+      - "tests/test_owner_memory_work_fence.py"
       - "tests/test_memory_context.py"
       - "tests/test_desktop_memory.py"
       - "tests/test_api_runtime.py"
@@ -71,11 +73,13 @@ jobs:
       - name: Validate dependency consistency
         run: python -m pip check
       - name: Compile memory and API runtime
-        run: python -m compileall -q core/owner_memory_service.py companion/memory.py companion/secure_memory.py core/memory_context.py core/yuki_application_runtime.py core/vector_memory.py integrated_terminal.py api/conversations.py api/runtime.py
+        run: python -m compileall -q core/owner_memory_service.py companion/memory.py companion/secure_memory.py core/memory_context.py core/yuki_application_runtime.py core/vector_memory.py integrated_terminal.py api/conversations.py api/runtime.py api/launcher.py
       - name: Test consent, owner isolation, CRUD and path defenses
         run: python -m unittest discover -s tests -p "test_memory_consent_api.py" -v
       - name: Test model context validation and consent gate
         run: python -m unittest discover -s tests -p "test_memory_context.py" -v
+      - name: Test shared durable erasure fence for owner memory
+        run: python -m unittest discover -s tests -p "test_owner_memory_work_fence.py" -v
       - name: Test encrypted OS-keyring memory storage
         run: python -m unittest discover -s tests -p "test_desktop_memory.py" -v
       - name: Test hosted runtime composition

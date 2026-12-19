@@ -23,6 +23,10 @@ from core.authorization import AuthorizationRequest, Principal
 from core.authorization_gateway import AuthorizationGateway
 from core.production_security import ProductionSecurityContext
 from core.auth import BuiltInAuthService
+from api.account_erasure import AuthenticatedAccountErasureAPI
+from core.account_erasure_ledger import AccountErasureLedger
+from core.account_erasure_scheduler import AccountErasureScheduler
+from core.account_erasure_runtime import build_account_erasure_scheduler
 from core.owner_memory_service import OwnerMemoryService
 from automation.sandbox_execution_runtime import SandboxExecutionRuntime
 from automation.agent_coordinator import SpecialistAgentCoordinator
@@ -42,6 +46,7 @@ from core.income_opportunities import SQLiteIncomeOpportunityStore
 from core.inference_jobs import InferenceJobService
 from core.http_rate_limit import SensitiveEndpointRateLimitMiddleware
 from core.oauth_connection_registry import SQLiteOAuthConnectionRegistry
+from core.oauth_erasure_service import OAuthErasureService
 from core.oauth_provider_registry import PreparedOAuthProviderRegistry
 from core.mcp_runtime import MCPRuntimeService
 from evaluation.service import EvaluationService
@@ -57,6 +62,12 @@ class ConversationRuntime:
         rate_limit_bucket_hasher: Callable[[str, str], str],
         owned_resources: tuple[Any, ...] = (),
         production_security: ProductionSecurityContext | None = None,
+        account_erasure_scheduler: AccountErasureScheduler | None = None,
+        auth_service: BuiltInAuthService | None = None,
+        account_erasure_ledger: AccountErasureLedger | None = None,
+        owner_memory_service: OwnerMemoryService | None = None,
+        learning_service: Any | None = None,
+        oauth_erasure_service: OAuthErasureService | None = None,
     ):
         self.app = app
         limited_app = SensitiveEndpointRateLimitMiddleware(
@@ -65,10 +76,74 @@ class ConversationRuntime:
         self.web = YukiWebApplication(limited_app)
         self.application = application
         self.production_security = production_security
+        if account_erasure_scheduler is not None and not isinstance(
+            account_erasure_scheduler, AccountErasureScheduler
+        ):
+            raise TypeError("account_erasure_scheduler_must_be_trusted_scheduler")
+        self.account_erasure_scheduler = account_erasure_scheduler
+        self._background_services_closed = account_erasure_scheduler is None
+        self._started = False
+        self.auth_service = auth_service
+        self.account_erasure_ledger = account_erasure_ledger
+        self.owner_memory_service = owner_memory_service
+        self.learning_service = learning_service
+        if oauth_erasure_service is not None and not isinstance(oauth_erasure_service, OAuthErasureService):
+            raise TypeError("oauth_erasure_service_must_be_oauth_erasure_service")
+        if oauth_erasure_service is not None and oauth_erasure_service.work_fence_store is not application.store:
+            raise ValueError("oauth_erasure_requires_same_trusted_conversation_fence_store")
+        self.oauth_erasure_service = oauth_erasure_service
         self.store = application.store
         # Close the application first, then API-owned dependencies in reverse
         # construction order. The shared owner retains failed closes for retry.
-        self._lifecycle = ResourceLifecycle((*owned_resources, application))
+        self._lifecycle = ResourceLifecycle(
+            (*owned_resources, application), stop_on_error=True,
+        )
+
+    def configure_account_erasure_supervision(
+        self,
+        *,
+        worker_id: str,
+        interval_seconds: float = 30.0,
+        request_limit: int = 20,
+        retry_failed_requests: bool = False,
+        knowledge_service: Any | None = None,
+        oauth_erasure_service: OAuthErasureService | None = None,
+        device_pairing_service: Any | None = None,
+        artifact_registry: Any | None = None,
+    ) -> AccountErasureScheduler:
+        """Opt in to host-owned erasure processing before ASGI startup.
+
+        The host supplies a stable workload identity and any optional adapters.
+        The factory rejects mismatched owner-work fences before a scheduler is
+        attached. Unavailable downstream stages remain blocked, never complete.
+        """
+        if self._started:
+            raise RuntimeError("account_erasure_supervision_must_be_configured_before_startup")
+        if self.account_erasure_scheduler is not None:
+            raise RuntimeError("account_erasure_supervision_already_configured")
+        if self.auth_service is None or self.account_erasure_ledger is None:
+            raise RuntimeError("account_erasure_runtime_dependencies_unavailable")
+        scheduler = build_account_erasure_scheduler(
+            ledger=self.account_erasure_ledger,
+            auth_service=self.auth_service,
+            conversation_store=self.application.store,
+            worker_id=worker_id,
+            owner_memory_service=self.owner_memory_service,
+            learning_service=self.learning_service,
+            knowledge_service=knowledge_service,
+            oauth_erasure_service=(
+                self.oauth_erasure_service if oauth_erasure_service is None
+                else oauth_erasure_service
+            ),
+            device_pairing_service=device_pairing_service,
+            artifact_registry=artifact_registry,
+            interval_seconds=interval_seconds,
+            request_limit=request_limit,
+            retry_failed_requests=retry_failed_requests,
+        )
+        self.account_erasure_scheduler = scheduler
+        self._background_services_closed = False
+        return scheduler
 
     async def __call__(self, scope, receive, send):
         if scope.get("type") == "http":
@@ -103,9 +178,23 @@ class ConversationRuntime:
         while True:
             message = await receive()
             if message["type"] == "lifespan.startup":
-                await send({"type": "lifespan.startup.complete"})
+                try:
+                    if self.account_erasure_scheduler is not None:
+                        await self.account_erasure_scheduler.start()
+                    self._started = True
+                    await send({"type": "lifespan.startup.complete"})
+                except Exception:
+                    try:
+                        await self.aclose()
+                    except Exception:
+                        pass
+                    await send({
+                        "type": "lifespan.startup.failed",
+                        "message": "trusted_background_service_startup_failed",
+                    })
+                    return
             elif message["type"] == "lifespan.shutdown":
-                self.close()
+                await self.aclose()
                 await send({"type": "lifespan.shutdown.complete"})
                 return
 
@@ -114,8 +203,29 @@ class ConversationRuntime:
         """Backward-compatible read-only shutdown state."""
         return self._lifecycle.closed
 
+    async def aclose(self) -> None:
+        """Drain async host services before closing application-owned resources."""
+        scheduler_error = None
+        if not self._background_services_closed:
+            try:
+                await self.account_erasure_scheduler.close()
+            except Exception as exc:
+                scheduler_error = exc
+            finally:
+                self._background_services_closed = True
+        try:
+            self.close()
+        except Exception:
+            if scheduler_error is not None:
+                raise RuntimeError("API and background service shutdown failed") from scheduler_error
+            raise
+        if scheduler_error is not None:
+            raise RuntimeError("trusted background service shutdown failed") from scheduler_error
+
     def close(self) -> None:
-        """Close the application and API-owned resources; retry failed cleanup."""
+        """Close sync resources; async host services require aclose()/ASGI lifespan."""
+        if not self._background_services_closed:
+            raise RuntimeError("async_runtime_shutdown_required_for_background_services")
         try:
             self._lifecycle.close()
         except ResourceShutdownError as exc:
@@ -159,12 +269,28 @@ def build_conversation_runtime(
     require_central_authorization: bool = False,
     knowledge_search_enabled: bool = False,
     owned_resources: tuple[Any, ...] = (),
+    account_erasure_scheduler: AccountErasureScheduler | None = None,
+    account_erasure_ledger: AccountErasureLedger | None = None,
+    oauth_erasure_service: OAuthErasureService | None = None,
+    semantic_embedder_for_owner: Callable[[str], Any | None] | None = None,
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
 
     Provider/auth construction belongs to the caller. API owner identity is
     always derived by the authenticated API from its session, never from config.
     """
+    if account_erasure_scheduler is not None and not isinstance(
+        account_erasure_scheduler, AccountErasureScheduler
+    ):
+        raise TypeError("account_erasure_scheduler_must_be_trusted_scheduler")
+    if account_erasure_ledger is not None and not isinstance(
+        account_erasure_ledger, AccountErasureLedger
+    ):
+        raise TypeError("account_erasure_ledger_must_be_trusted_ledger")
+    if semantic_embedder_for_owner is not None and not callable(semantic_embedder_for_owner):
+        raise TypeError("semantic_embedder_for_owner_must_be_callable")
+    if semantic_embedder_for_owner is not None and memory_consent_store is None:
+        raise ValueError("semantic_memory_requires_explicit_owner_consent_store")
     if type(require_central_authorization) is not bool:
         raise TypeError("require_central_authorization must be a boolean")
     if type(knowledge_search_enabled) is not bool:
@@ -359,6 +485,7 @@ def build_conversation_runtime(
             memory_service = OwnerMemoryService(
                 Path(workspace_value).expanduser() / "owner-memory",
                 memory_consent_store,
+                semantic_embedder_for_owner=semantic_embedder_for_owner,
             )
             # CRUD and model context share one owner-isolated store and consent.
             memory_for_owner = memory_service.context_for_owner
@@ -367,6 +494,24 @@ def build_conversation_runtime(
             config, agent_loop=agent_loop, agent_loop_for_owner=agent_loop_for_owner,
             memory_for_owner=memory_for_owner,
         )
+        if oauth_connections is not None:
+            # OAuth metadata writes share the same durable owner fence as
+            # conversations; reject a separately-bound fence domain.
+            oauth_connections.bind_owner_work_fence_store(application.store)
+        # Erasure adapters must consult the exact durable owner-work fence
+        # used by conversation writes. Bind the runtime-owned store here,
+        # after it exists, and reject conflicting pre-bound stores rather
+        # than allowing independently fenced data domains.
+        for service_name, service in (
+            ("owner_memory_service", memory_service),
+            ("learning_service", learning_service),
+        ):
+            if service is None or not hasattr(service, "work_fence_store"):
+                continue
+            configured_fence_store = service.work_fence_store
+            if configured_fence_store is not None and configured_fence_store is not application.store:
+                raise ValueError(f"{service_name}_must_share_conversation_owner_work_fence")
+            service.work_fence_store = application.store
         provider_selection_authorizer = None
         if require_central_authorization and provider_selector is not None:
             def provider_selection_authorizer(user, provider_name: str) -> None:
@@ -428,16 +573,42 @@ def build_conversation_runtime(
             )
         if event_inbox_store is not None:
             app = AuthenticatedEventInboxAPI(app, auth_service, event_inbox_store)
+        workspace_value = config.get("workspace")
+        if not isinstance(workspace_value, (str, Path)) or not str(workspace_value).strip():
+            raise ValueError("workspace is required for the account-erasure ledger")
+        if account_erasure_ledger is None:
+            if account_erasure_scheduler is not None:
+                raise ValueError("account_erasure_scheduler_requires_explicit_shared_ledger")
+            erasure_ledger = AccountErasureLedger(
+                Path(workspace_value).expanduser() / "account-erasure.sqlite3"
+            )
+        else:
+            erasure_ledger = account_erasure_ledger
+        if account_erasure_scheduler is not None and (
+            getattr(account_erasure_scheduler.supervisor, "ledger", None) is not erasure_ledger
+        ):
+            raise ValueError("account_erasure_scheduler_must_share_runtime_ledger")
+        # The intake is mounted only after authenticated conversation APIs have
+        # been composed. It records owner-bound requests and revokes local
+        # sessions; later stages remain the responsibility of the trusted
+        # service-identity supervisor, never a public HTTP dispatch route.
+        app = AuthenticatedAccountErasureAPI(app, auth_service, erasure_ledger)
         return ConversationRuntime(
             app, application,
             rate_limit_database_path=auth_service.database_path,
             rate_limit_bucket_hasher=auth_service.rate_limit_bucket_hash,
             owned_resources=tuple(owned_resources),
             production_security=(production_security if require_central_authorization else None),
+            account_erasure_scheduler=account_erasure_scheduler,
+            auth_service=auth_service,
+            account_erasure_ledger=erasure_ledger,
+            owner_memory_service=memory_service,
+            learning_service=learning_service,
+            oauth_erasure_service=oauth_erasure_service,
         )
     except Exception as startup_error:
         resources = tuple(owned_resources) + ((application,) if application is not None else ())
-        rollback_resources(startup_error, resources)
+        rollback_resources(startup_error, resources, stop_on_error=True)
         # Tell the outer launcher that ownership was accepted and rollback was
         # attempted here, including when cleanup had to be retained for retry.
         try:

@@ -84,6 +84,38 @@ class SpecialistWorkerTests(unittest.TestCase):
         # durable compare-and-swap version.
         self.assertGreaterEqual(result.version, before + 3)
 
+    def test_lease_renewal_failure_discards_late_handler_output(self):
+        task_id = self.create_task()
+        renewal_attempted = Event()
+        handler_started = Event()
+
+        def fail_renewal(**_kwargs):
+            renewal_attempted.set()
+            raise RuntimeError("simulated lease ownership loss")
+
+        def slow_handler(argument):
+            handler_started.set()
+            if not renewal_attempted.wait(timeout=3):
+                raise TimeoutError("heartbeat did not attempt renewal")
+            return "must never be published: " + argument
+
+        # Simulate a lease coordinator rejecting renewal while inference is
+        # still in flight. The worker may finish its non-interruptible handler,
+        # but it must not publish that output as a successful task result.
+        self.runtime.renew_lease = fail_renewal
+        worker = self.worker(
+            {"code-review": slow_handler},
+            lease_seconds=5, heartbeat_interval_seconds=0.05,
+        )
+        result = worker.run_once()
+
+        self.assertTrue(handler_started.is_set())
+        self.assertTrue(renewal_attempted.is_set())
+        self.assertEqual(result.task_id, task_id)
+        self.assertEqual(result.state, "failed")
+        self.assertNotIn("output", result.result or {})
+        self.assertEqual(self.store.list_task_events(task_id)[-1].kind, "task.failed")
+
     def test_worker_records_learning_for_verified_task_owner_not_service_actor(self):
         from learning.service import OwnerLearningService
 

@@ -50,6 +50,72 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
             self.assertIsNone(built.provider_health_store)
 
 
+    def test_local_task_learning_is_owner_scoped_and_disabled_until_consent(self):
+        with tempfile.TemporaryDirectory() as directory:
+            built = build_local_worker_runtime(directory, FakeProvider())
+            self.assertIs(built.runtime.learning_service, built.learning_service)
+            consent = built.learning_service.get_consent(LOCAL_OPERATOR_ACTOR)
+            self.assertEqual(consent, {
+                "local_learning": False, "model_training": False,
+            })
+            self.assertFalse(
+                built.learning_service.record_task_outcome(
+                    LOCAL_OPERATOR_ACTOR, "success",
+                    source_event_id="local-task:complete:v1",
+                )
+            )
+            built.learning_service.set_consent(
+                LOCAL_OPERATOR_ACTOR,
+                local_learning=True, model_training=False, confirm=True,
+            )
+            self.assertTrue(
+                built.learning_service.record_task_outcome(
+                    LOCAL_OPERATOR_ACTOR, "success",
+                    source_event_id="local-task:complete:v1",
+                )
+            )
+            self.assertEqual(
+                built.learning_service.summary(LOCAL_OPERATOR_ACTOR)["total"], 1,
+            )
+            built.supervisor.close()
+
+
+    def test_local_operator_can_submit_feedback_for_owned_terminal_task(self):
+        with tempfile.TemporaryDirectory() as directory:
+            built = build_local_worker_runtime(directory, FakeProvider())
+            built.learning_service.set_consent(
+                LOCAL_OPERATOR_ACTOR,
+                local_learning=True, model_training=False, confirm=True,
+            )
+            task = built.runtime.enqueue(
+                actor_id=LOCAL_OPERATOR_ACTOR,
+                idempotency_key="local-terminal-feedback",
+                name="local task", steps=[{
+                    "name": "review", "action": "emit",
+                    "argument": "bounded result", "requires_approval": False,
+                }],
+            )
+            claimed = built.runtime.store.claim_next(
+                worker_id="yuki-local-worker", owner_id=LOCAL_OPERATOR_ACTOR,
+            )
+            completed = built.runtime.complete(
+                actor_id=WORKER_SERVICE_ACTOR, task_id=task.task_id,
+                expected_version=claimed.version,
+                expected_lease_generation=claimed.lease_generation,
+                worker_id="yuki-local-worker", result={"ok": True},
+                learning_owner_id=LOCAL_OPERATOR_ACTOR,
+            )
+            self.assertEqual(completed.state, "succeeded")
+            feedback = built.runtime.submit_feedback(
+                actor_id=LOCAL_OPERATOR_ACTOR, task_id=task.task_id, rating=5,
+            )
+            self.assertTrue(feedback["learning_recorded"])
+            self.assertEqual(
+                built.learning_service.summary(LOCAL_OPERATOR_ACTOR)["total"], 2,
+            )
+            built.supervisor.close()
+
+
     def test_worker_uses_shared_approved_activation_and_health_stores(self):
         class Manager:
             def create_selected_adapter(self, *, allow_cloud=False):

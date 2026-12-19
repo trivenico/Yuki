@@ -65,6 +65,85 @@ class ConversationAPITests(unittest.TestCase):
             return status, data, response_headers
         return asyncio.run(run())
 
+    def test_authenticated_conversation_delete_removes_owned_history(self):
+        status, created, _ = self.request(
+            "POST", "/v1/conversations", {"title": "Delete me"}, self.issued.token,
+        )
+        self.assertEqual(status, 201)
+        conversation_id = created["conversation_id"]
+        status, _, _ = self.request(
+            "POST", f"/v1/conversations/{conversation_id}/messages",
+            {"content": "private", "request_id": "delete-api-request", "expected_version": 0},
+            self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        status, data, _ = self.request("DELETE", f"/v1/conversations/{conversation_id}")
+        self.assertEqual(status, 401)
+        status, data, _ = self.request(
+            "DELETE", f"/v1/conversations/{conversation_id}", token=self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(data, {"deleted": True})
+        # Repeated deletion is safe and does not disclose whether a foreign
+        # owner's resource exists; a missing owned conversation is a 404.
+        status, data, _ = self.request(
+            "DELETE", f"/v1/conversations/{conversation_id}", token=self.issued.token,
+        )
+        self.assertEqual(status, 404)
+        self.assertEqual(data, {"error": "not_found"})
+        status, data, _ = self.request(
+            "GET", f"/v1/conversations/{conversation_id}/messages", token=self.issued.token,
+        )
+        self.assertEqual(status, 404)
+
+    def test_conversation_delete_does_not_disclose_another_owner(self):
+        other = self.app.conversations.create(owner_id="another-owner")
+        conversation_id = other["conversation_id"]
+        status, data, _ = self.request(
+            "DELETE", f"/v1/conversations/{conversation_id}", token=self.issued.token,
+        )
+        self.assertEqual(status, 404)
+        self.assertIsNotNone(self.app.conversations.store.get_conversation(
+            owner_id="another-owner", conversation_id=conversation_id,
+        ))
+
+    def test_conversation_delete_respects_account_erasure_fence(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        conversation_id = conversation["conversation_id"]
+        with self.app.conversations.store._connect() as db:
+            db.execute(
+                "INSERT INTO owner_work_fences(owner_id, request_id, fenced_at) VALUES (?, ?, ?)",
+                (self.user.user_id, "erasure-api-request", "2026-12-19T00:00:00+00:00"),
+            )
+        status, data, _ = self.request(
+            "DELETE", f"/v1/conversations/{conversation_id}", token=self.issued.token,
+        )
+        self.assertEqual(status, 409)
+        self.assertEqual(data, {"error": "account_erasure_in_progress"})
+        self.assertIsNotNone(self.app.conversations.store.get_conversation(
+            owner_id=self.user.user_id, conversation_id=conversation_id,
+        ))
+
+    def test_conversation_delete_refuses_active_api_generation(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        conversation_id = conversation["conversation_id"]
+        key = (self.user.user_id, conversation_id, "active-delete")
+        cancellation = threading.Event()
+        with self.app._active_lock:
+            self.app._active_generations[key] = cancellation
+        try:
+            status, data, _ = self.request(
+                "DELETE", f"/v1/conversations/{conversation_id}", token=self.issued.token,
+            )
+            self.assertEqual(status, 409)
+            self.assertEqual(data, {"error": "generation_active"})
+            self.assertIsNotNone(self.app.conversations.store.get_conversation(
+                owner_id=self.user.user_id, conversation_id=conversation_id,
+            ))
+        finally:
+            with self.app._active_lock:
+                self.app._active_generations.pop(key, None)
+
     def test_provider_catalog_requires_authentication_and_projects_safe_fields(self):
         self.app.provider_catalog = lambda: [{
             "name": "openai", "label": "OpenAI", "implemented": True,

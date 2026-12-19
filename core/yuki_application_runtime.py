@@ -72,7 +72,9 @@ class YukiApplicationRuntime:
         self.external_skill_catalog = external_skill_catalog
         # Constructed in this order; close conversation storage before releasing
         # the provider borrowed by its model adapter.
-        self._lifecycle = ResourceLifecycle((brain_runtime, conversation_runtime))
+        self._lifecycle = ResourceLifecycle(
+            (brain_runtime, conversation_runtime), stop_on_error=True,
+        )
 
     def _ensure_open(self) -> None:
         if self.closed:
@@ -232,5 +234,5 @@ def build_yuki_application_runtime(
         resources = (brain_runtime,) + (
             (conversation_runtime,) if conversation_runtime is not None else ()
         )
-        rollback_resources(startup_error, resources)
+        rollback_resources(startup_error, resources, stop_on_error=True)
         raise

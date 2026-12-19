@@ -17,8 +17,11 @@ class ResourceShutdownError(RuntimeError):
 class ResourceLifecycle:
     """Own closeable resources with deterministic, retryable teardown."""
 
-    def __init__(self, resources: Iterable[Any]) -> None:
+    def __init__(self, resources: Iterable[Any], *, stop_on_error: bool = False) -> None:
+        if type(stop_on_error) is not bool:
+            raise TypeError("stop_on_error must be a boolean.")
         self._resources = tuple(resources)
+        self._stop_on_error = stop_on_error
         self._closed_resources: set[int] = set()
         self._before_close_complete = False
         self._closed = False
@@ -62,6 +65,11 @@ class ResourceLifecycle:
                     self._closed_resources.add(id(resource))
                 except Exception as exc:
                     errors.append(exc)
+                    # Some resources borrow earlier resources in construction
+                    # order. In that mode, never release dependencies after a
+                    # borrower fails to close; retain them for a later retry.
+                    if self._stop_on_error:
+                        break
 
             expected = {id(resource) for resource in self._resources if resource is not None}
             self._closed = self._before_close_complete and expected.issubset(
@@ -72,7 +80,12 @@ class ResourceLifecycle:
                     f"{len(errors)} resource shutdown operation(s) failed; "
                     "successful cleanup is retained and failed resources can be retried."
                 ) from errors[0]
-def rollback_resources(original_error: BaseException, resources: Iterable[Any]) -> ResourceLifecycle:
+def rollback_resources(
+    original_error: BaseException,
+    resources: Iterable[Any],
+    *,
+    stop_on_error: bool = False,
+) -> ResourceLifecycle:
     """Close partially constructed resources without losing failed handles.
 
     A failed startup must preserve its original exception. If cleanup itself
@@ -80,7 +93,7 @@ def rollback_resources(original_error: BaseException, resources: Iterable[Any]) 
     supervisor can retry teardown instead of silently leaking the resource.
     Resources are supplied in construction order and closed in reverse order.
     """
-    lifecycle = ResourceLifecycle(resources)
+    lifecycle = ResourceLifecycle(resources, stop_on_error=stop_on_error)
     try:
         lifecycle.close()
     except Exception as cleanup_error:

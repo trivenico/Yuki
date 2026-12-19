@@ -1,0 +1,219 @@
+{
+  "schema_version": 1,
+  "routes": [
+    {
+      "id": "web-research",
+      "label": "Web research and source review",
+      "priority": 90,
+      "keywords": [
+        "research",
+        "search the web",
+        "look up",
+        "fact check",
+        "sources",
+        "investigate",
+        "compare sources"
+      ],
+      "skills": [
+        "web_fetch",
+        "web_deep_read",
+        "knowledge"
+      ]
+    },
+    {
+      "id": "knowledge-files",
+      "label": "Personal knowledge and workspace files",
+      "priority": 80,
+      "keywords": [
+        "my notes",
+        "knowledge base",
+        "workspace files",
+        "find in my files",
+        "organize files",
+        "personal knowledge"
+      ],
+      "skills": [
+        "knowledge",
+        "files",
+        "project"
+      ]
+    },
+    {
+      "id": "software-engineering",
+      "label": "Software engineering and project planning",
+      "priority": 85,
+      "keywords": [
+        "code",
+        "debug",
+        "refactor",
+        "implement",
+        "python",
+        "software",
+        "build an app",
+        "fix a bug"
+      ],
+      "skills": [
+        "vibe_coder",
+        "project",
+        "files"
+      ]
+    },
+    {
+      "id": "github-workflow",
+      "label": "GitHub repository and delivery workflow",
+      "priority": 95,
+      "keywords": [
+        "github",
+        "pull request",
+        "pull requests",
+        "repository",
+        "commit",
+        "ci workflow",
+        "github issue"
+      ],
+      "skills": [
+        "github_lifecycle",
+        "github_push",
+        "project"
+      ]
+    },
+    {
+      "id": "security-review",
+      "label": "Security review and defensive analysis",
+      "priority": 95,
+      "keywords": [
+        "security audit",
+        "code audit",
+        "vulnerability review",
+        "threat model",
+        "security review",
+        "defensive security"
+      ],
+      "skills": [
+        "vibe_coder",
+        "project",
+        "knowledge"
+      ]
+    },
+    {
+      "id": "content-creation",
+      "label": "Content and marketing",
+      "priority": 75,
+      "keywords": [
+        "content marketing",
+        "blog post",
+        "social media",
+        "marketing campaign",
+        "seo",
+        "write content"
+      ],
+      "skills": [
+        "content_marketer",
+        "seo_audit",
+        "seo_geo_optimizer"
+      ]
+    },
+    {
+      "id": "video-media",
+      "label": "Video and image production",
+      "priority": 70,
+      "keywords": [
+        "youtube",
+        "video",
+        "shorts",
+        "thumbnail",
+        "image generation",
+        "generate an image"
+      ],
+      "skills": [
+        "youtube_transcript",
+        "youtube_shorts",
+        "video_generator",
+        "long_video_generator",
+        "image_generate"
+      ]
+    },
+    {
+      "id": "finance-ledger",
+      "label": "Personal finance recordkeeping",
+      "priority": 70,
+      "keywords": [
+        "budget",
+        "expense tracking",
+        "personal ledger",
+        "financial summary",
+        "cash flow"
+      ],
+      "skills": [
+        "financial_manager"
+      ]
+    },
+    {
+      "id": "health-information",
+      "label": "Health information organization",
+      "priority": 70,
+      "keywords": [
+        "health records",
+        "health information",
+        "wellness",
+        "health summary"
+      ],
+      "skills": [
+        "health_log",
+        "health_agent"
+      ]
+    },
+    {
+      "id": "browser-automation",
+      "label": "Browser and web workflow",
+      "priority": 65,
+      "keywords": [
+        "browser automation",
+        "website workflow",
+        "web page",
+        "browser"
+      ],
+      "skills": [
+        "browser_read",
+        "web_fetch",
+        "web_deep_read"
+      ]
+    },
+    {
+      "id": "communication",
+      "label": "Email and communication",
+      "priority": 65,
+      "keywords": [
+        "email",
+        "gmail",
+        "message",
+        "communication",
+        "draft a reply"
+      ],
+      "skills": [
+        "gmail_search",
+        "messaging_expanded",
+        "content_marketer"
+      ]
+    },
+    {
+      "id": "personal-productivity",
+      "label": "Planning and personal productivity",
+      "priority": 60,
+      "keywords": [
+        "plan my project",
+        "organize my tasks",
+        "productivity",
+        "daily plan",
+        "personalize",
+        "conversation summary"
+      ],
+      "skills": [
+        "project",
+        "chat_organizer",
+        "auto_personalizer",
+        "conversation_analyzer"
+      ]
+    }
+  ]
+}
