@@ -36,6 +36,25 @@ class SkillRouterTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.router.recommend("Research this topic on the web", available_skills=invalid)
 
+    def test_available_skill_names_are_bounded_before_materialization(self):
+        values = (f"skill_{index}" for index in range(257))
+        with self.assertRaisesRegex(ValueError, "available_skill_names_too_large"):
+            self.router.recommend(
+                "Research this topic on the web",
+                available_skills=values,
+            )
+
+    def test_available_skill_iterator_failure_is_normalized(self):
+        def broken():
+            yield "knowledge"
+            raise RuntimeError("private iterator failure")
+
+        with self.assertRaisesRegex(ValueError, "available_skill_names_invalid"):
+            self.router.recommend(
+                "Research this topic on the web",
+                available_skills=broken(),
+            )
+
     def test_no_match_returns_empty(self):
         self.assertEqual(self.router.recommend("hello there"), ())
 
