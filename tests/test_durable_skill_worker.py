@@ -19,6 +19,9 @@ class Registry:
     def get(self, name):
         return self.skills.get(name)
 
+    def register(self, skill):
+        self.skills[skill.name] = skill
+
 
 class ReadSkill:
     name = "read_demo"
