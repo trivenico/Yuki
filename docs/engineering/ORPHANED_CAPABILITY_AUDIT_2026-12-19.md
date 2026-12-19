@@ -649,3 +649,38 @@ shutdown ordering across the worker host, verify live probe identity cannot
 drift between probe and generation, and add end-to-end lifecycle coverage to
 the canonical launcher. Keep any provider-health/specialist activation disabled
 where those trusted host dependencies are absent.
+
+
+### Semantic memory integration — 19 December 2026
+
+The optional semantic reranker is now connected to the encrypted owner-memory
+context adapter on this branch. `OwnerMemoryService` accepts an optional
+owner-scoped embedding-provider factory. It resolves that provider only after
+the owner memory-context consent check succeeds, and only after bounded lexical
+retrieval has produced candidates. Semantic ranking can reorder or filter those
+candidates; it cannot introduce records outside the lexical candidate set.
+Provider errors preserve the lexical results. The provider contract still
+requires explicit local-only and network-disabled declarations, and vectors
+remain transient.
+
+A focused regression file covers semantic ranking on the encrypted owner path,
+provider non-resolution while consent is disabled, lexical fallback on provider
+failure, and provider-factory validation. The source and test commits are on
+the current integration PR; exact-head CI is queued/pending at the time of this
+entry. This is not a claim that a local embedding model has been selected,
+licensed, benchmarked, or enabled in a production deployment.
+
+The #1599 source branch was rechecked. Its PostgreSQL coordinator, PostgreSQL
+consent adapter, operation/context lease APIs, and context-use scope are not
+present as a complete canonical host composition on #1606. The coordinator
+currently performs schema creation from its constructor and uses a separate
+generation/lease authority from the conversation store's SQLite owner-work
+fence. Do not copy or activate those files independently. The next safe design
+step is a migration-managed, single authoritative cross-process owner-operation
+contract whose identity and commit validation are enforced by memory, learning,
+Knowledge, OAuth and artifact resource adapters. A model-context lease must
+remain valid through the complete model use, not just the initial memory read.
+
+The historical #1599 storage-health modules and tests also remain candidates
+for subsystem-by-subsystem review; their presence on an old branch does not
+establish that they fit the current runtime lifecycle or database ownership.
