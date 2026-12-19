@@ -360,7 +360,10 @@ class ApiLauncherTests(unittest.TestCase):
                 adapter=Provider(),
                 agent_loop=AgentExecutionLoop(
                     lambda **kwargs: {"text": "unused", "tool_calls": {"tool_calls": []}},
-                    StructuredToolProtocol(GuardedToolRuntime({}, gateway)),
+                    StructuredToolProtocol(GuardedToolRuntime(
+                        {}, gateway, principal=Principal("owner", "human"),
+                        policy_revision="policy-1",
+                    )),
                 ),
                 catalog=lambda: [],
                 select=lambda name: {"name": name},
