@@ -2350,3 +2350,11 @@ The latest Knowledge runtime helper is still a host-composition seam. It does no
 - The strict owner-loop wrapper verifies that the loop's guarded runtime actually registers `knowledge_search`, in addition to existing gateway, human-principal, policy-revision, and authorized-provider checks. `GuardedToolRuntime.tool_names` exposes names only, not handlers.
 - Regression coverage verifies schema exposure with a guarded context-required handler, rejection when the owner loop omits that handler, and refusal to enable Knowledge search outside strict mode.
 - This closes the API-schema/strict-composition blocker but still requires the deployment-owned `agent_loop_for_owner` factory to construct the per-owner runtime with `build_production_knowledge_tool_runtime`, the trusted workspace resolver, and request-safe repository provider. No live deployed wiring or end-to-end API request has yet been verified.
+
+
+### 2026-12-19 — handoff dispatcher identity boundary correction
+
+- A historical exact-head CI run exposed a conceptual test/contract error: the dispatcher claimant ID was being passed to the recipient-worker identity verifier during delivery. The dispatcher is not the specialist worker; recipient identity can only be authenticated when the device worker claims its inbox item and again at start/receipt.
+- `TaskRuntime.deliver_handoff_dispatch` now requires the recipient-device placement verifier and active specialist activation pin, while the dispatcher is separately authorized for `task:handoff:deliver`. It no longer pretends to authenticate the future recipient worker before delivery. The existing recipient verifier remains mandatory at inbox claim, start, execution lease renewal and receipt.
+- Regression coverage now proves delivery succeeds with device placement verification alone and that denied device placement leaves the outbox reservation undelivered. The terminal cancellation fixture now derives owner digests through the store rather than a nonexistent `TaskRecord.owner_hash` field.
+- Commits on PR #1585: `ac40bfded13ddde6cf57c1059fb2b7f3757fb344` and `d85ad753e02acbd386297936ea79a024333efcbe`. Earlier CI logs refer to a pre-fix commit; exact-head verification is required before calling the lifecycle green.
