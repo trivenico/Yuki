@@ -89,8 +89,11 @@ def build_local_brain_application_runtime(
     config: dict[str, Any] | None = None,
     *,
     workspace: str | Path | None = None,
+    allow_cloud: bool = False,
 ) -> LocalBrainApplicationRuntime:
     """Compose local provider, durable workers and Brain with startup rollback."""
+    if type(allow_cloud) is not bool:
+        raise ValueError("allow_cloud must be a boolean")
     resolved_config = load_config() if config is None else config
     if not isinstance(resolved_config, dict):
         raise TypeError("config must be a dictionary")
@@ -118,6 +121,7 @@ def build_local_brain_application_runtime(
             activation_registry=hosted_specialists.activation_registry,
             agent_health_store=hosted_specialists.health_store,
             provider_health_store=hosted_specialists.provider_health_store,
+            allow_cloud=allow_cloud,
         )
         planner = SpecialistIntentPlanner(Planner(max_steps=max_steps))
         brain = BrainRuntime(planner, workers)
