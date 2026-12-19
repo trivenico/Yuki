@@ -2321,3 +2321,15 @@ The old PR stack remains a recovery map, not proof of integrated production capa
 Commits: `52b2a20689cf8bdf0712360f41a0ca2fe1d732c1`, `1f84662707b2e6b91fdc68d196fa7373816b284b`, `d424e62d5d2ed1ccceb5faa45632bd0e13b37541`, `866e239e327e9828b7d7cb9621a9d950f1aefcd9`, `63ec225d1467a3d0173fbe68be5a82a947bd1411`.
 
 Exact-head CI has not yet appeared in the push-run lookup; no pass is claimed.
+
+
+### 2026-12-19 — latest parallel CI poll
+
+- #1585 head `1b99f1699e4617deedfae259b8695d2770f646d0`: four exact-head focused workflows succeeded (workflow-engine safety, durable workflow store, execution-evidence staging and dependency audit); authentication, inference encryption, consent-learning and the 29-job quality gate remain pending/queued.
+- #1590 head `63ec225d1467a3d0173fbe68be5a82a947bd1411`: exact-head workflows were queued at the latest poll after the strict owner-bound Knowledge runtime factory and tests; no validation result yet.
+- #1308: ten jobs succeeded, one Ubuntu Python 3.11 job running and two platform jobs cancelled; the full matrix is not green.
+- #1309: ten jobs succeeded, Windows Python 3.11 running, Ubuntu Python 3.11 still failed due runner shutdown in Linux sandbox evidence tests; full matrix incomplete.
+- #1595: eight jobs succeeded, Ubuntu Python 3.11 runner-shutdown failure, ten cancelled jobs; no complete matrix.
+- #1598: nine jobs succeeded, Ubuntu Python 3.10 runner-shutdown failure, eight cancelled jobs and one Ubuntu Python 3.12 job running; no complete matrix.
+
+The latest Knowledge runtime helper is still a host-composition seam. It does not count as deployed production integration until the host uses it per owner, wires the resulting loop into the API and passes end-to-end tests. No branch is being merged on partial CI.
