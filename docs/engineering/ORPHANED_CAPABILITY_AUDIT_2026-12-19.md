@@ -174,3 +174,30 @@ A second source-level comparison was performed against #1599 and #1600 after the
 - #1608 remains the missing host-composition layer for remote provider revocation. The local OAuth erasure service exists, but the canonical launcher/runtime does not yet accept and own the host-configured revoker service through the complete account-erasure adapter chain. Remote provider revocation must remain unavailable rather than silently treated as complete until that composition is reconciled and restart-recovery tests pass.
 
 These findings distinguish code presence from production reachability. They also prevent two unsafe recovery shortcuts: enabling local memory consent in a multi-worker deployment without a shared durable coordinator, and deleting OAuth credentials without a confirmed, request-bound remote revocation receipt.
+
+
+### Live branch refresh — 19 December 2026 (latest observed)
+
+The integration head has advanced to `8a30a541d9a2e456bf0c99f828a6415aa1c669c1`
+(the documentation-only commit recording memory/OAuth erasure gaps). Recompare
+stacked branches against this exact head before any cherry-pick or merge:
+
+| PR | Head branch | Ahead | Behind | Current disposition |
+|---|---|---:|---:|---|
+| #1608 | `fix/host-owned-oauth-erasure-composition-dec19` | 6 | 14 | Diverged; preserve unique OAuth composition and recovery tests, reconcile launcher/runtime and lifecycle changes deliberately |
+| #1609 | `test/learning-strategy-recommendations-dec19` | 1 | 14 | Diverged; its learning advisor regression test file was already selectively ported to #1606; verify exact content before closing or retaining the draft |
+| #1610 | `integration/classified-cloud-consent-dec19` | 7 | 14 | Diverged; preserve cloud-consent store/policy work, but do not enable cloud dispatch until trusted canonical host composition and end-to-end tests exist |
+
+For exact #1606 head `8a30a541d9a2e456bf0c99f828a6415aa1c669c1`,
+the latest observed push workflow set contains eight queued/pending workflows:
+Yuki quality gates, consent-aware learning regressions, durable workflow store,
+workflow engine safety, dependency manifest audit, inference payload encryption,
+execution evidence staging, and authentication/login abuse regressions. Their
+jobs were still queued when inspected. The earlier runs on commit
+`200240784e19b3b10da5711139023f67712cc5a4` were cancelled; cancellation is
+not a test failure, but it is also not a pass. No exact-head green CI claim is
+established by this snapshot.
+
+The current PR metadata reports #1606 open/draft and mergeable; the three
+stacked PRs are also open/draft. GitHub's mergeability flag is not a substitute
+for reconciliation, exact-head CI, security review or release acceptance.
