@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 
 from api.runtime import build_conversation_runtime
+from api.account_erasure import AuthenticatedAccountErasureAPI
 from api.sandbox_execution import AuthenticatedSandboxExecutionAPI
 from automation.sandbox_execution_runtime import build_sandbox_execution_runtime
 from api.agents import AuthenticatedAgentRegistryAPI
@@ -556,6 +557,24 @@ class ConversationRuntimeTests(unittest.TestCase):
             )
             self.assertIsInstance(runtime.app, AuthenticatedAgentRegistryAPI)
             self.assertIs(runtime.app.agent_deployment_supervisor, deployment)
+            runtime.close()
+
+    def test_runtime_mounts_authenticated_account_erasure_intake(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+            )
+            self.assertIsInstance(runtime.app, AuthenticatedAccountErasureAPI)
+            self.assertEqual(
+                Path(runtime.app.ledger.database_path),
+                root / "account-erasure.sqlite3",
+            )
+            # The public ASGI surface exposes request/status intake only; the
+            # trusted supervisor is not mounted as a user-selectable route.
+            self.assertFalse(hasattr(runtime.app, "supervisor"))
             runtime.close()
 
 if __name__ == "__main__":
