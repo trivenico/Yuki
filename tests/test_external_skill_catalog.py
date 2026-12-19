@@ -119,6 +119,24 @@ class ExternalSkillCatalogTests(unittest.TestCase):
 
 
 
+    def test_stage_rejects_symlinked_source_on_all_platforms(self):
+        import os
+        if not hasattr(os, "symlink"):
+            self.skipTest("symlinks are unavailable")
+        linked = self.root / "linked-skill.md"
+        try:
+            linked.symlink_to(self.source)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlink creation is not permitted")
+        with self.assertRaisesRegex(ValueError, "regular_non_symlink|reparse_point"):
+            self.catalog.stage(
+                linked, skill_id="google.linked-research",
+                repository="google/skills",
+                source_path="skills/research/linked/SKILL.md",
+                commit="b" * 40, license_id="Apache-2.0",
+            )
+        self.assertEqual(self.catalog.list(), [])
+
     def test_catalog_rejects_symlinked_record(self):
         import os
         if not hasattr(os, "symlink"):
