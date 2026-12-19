@@ -2,11 +2,11 @@ import unittest
 from providers.hybrid import HybridProvider
 from providers.mock import MockProvider
 from providers.ollama import OllamaProvider
-from yuki_providers import ProviderManager
+from yuki_providers import ProviderInfo, ProviderManager
 
 class ProviderRegistryRuntimeTests(unittest.TestCase):
     def test_registry_reports_only_factory_supported_integrations(self):
-        manager = ProviderManager(environ={})
+        manager = ProviderManager({"provider": "openai"}, environ={})
         entries = {item["name"]: item for item in manager.list_providers()}
         self.assertNotIn("mock", entries)
         self.assertTrue(entries["ollama"]["implemented"])
@@ -15,14 +15,19 @@ class ProviderRegistryRuntimeTests(unittest.TestCase):
         self.assertFalse(entries["anthropic"]["implemented"])
         self.assertTrue(entries["gemini"]["implemented"])
 
-    def test_default_openai_adapter_is_constructible_without_credentials(self):
+    def test_explicitly_selected_openai_adapter_is_constructible_without_credentials(self):
         from providers.openai_compatible import OpenAICompatibleProvider
-        adapter = ProviderManager(environ={}).create_selected_adapter()
+        adapter = ProviderManager({"provider": "openai"}, environ={}).create_selected_adapter()
         self.assertIsInstance(adapter, OpenAICompatibleProvider)
         self.assertFalse(adapter.is_available())
 
-    def test_ollama_requires_configuration_and_failed_selection_is_atomic(self):
+    def test_unconfigured_manager_stays_native_only(self):
         manager = ProviderManager(environ={})
+        self.assertIsNone(manager.current())
+        self.assertIsNone(manager.create_selected_adapter())
+
+    def test_ollama_requires_configuration_and_failed_selection_is_atomic(self):
+        manager = ProviderManager({"provider": "openai"}, environ={})
         message = manager.select("ollama")
         self.assertIn("Cannot select ollama", message)
         self.assertEqual(manager.current().name, "openai")
@@ -36,7 +41,9 @@ class ProviderRegistryRuntimeTests(unittest.TestCase):
 
     def test_selected_openai_provider_exposes_bounded_agent_model(self):
         from providers.agent_adapter import ProviderAgentAdapter
-        manager = ProviderManager(environ={"OPENAI_API_KEY": "test-key"})
+        manager = ProviderManager(
+            {"provider": "openai"}, environ={"OPENAI_API_KEY": "test-key"}
+        )
         model = manager.create_selected_agent_model()
         self.assertIsInstance(model, ProviderAgentAdapter)
 
@@ -56,14 +63,14 @@ class ProviderRegistryRuntimeTests(unittest.TestCase):
             manager.create_selected_agent_model()
 
     def test_unimplemented_provider_does_not_change_selection(self):
-        manager = ProviderManager(environ={})
+        manager = ProviderManager({"provider": "openai"}, environ={})
         message = manager.select("anthropic")
         self.assertIn("not implemented", message)
         self.assertEqual(manager.current().name, "openai")
 
     def test_custom_factory_must_return_provider_contract(self):
-        manager = ProviderManager(environ={})
-        manager.register(type(manager.current())("custom", (), True), factory=lambda: object())
+        manager = ProviderManager({"provider": "openai"}, environ={})
+        manager.register(ProviderInfo("custom", (), True), factory=lambda: object())
         with self.assertRaisesRegex(TypeError, "generate"):
             manager._build_adapter("custom")
 
