@@ -243,6 +243,35 @@ class LocalBrainApplicationRuntimeTests(unittest.TestCase):
         workers.supervisor.close.assert_called_once_with()
         provider_runtime.close.assert_called_once_with()
 
+    def test_factory_passes_trusted_cloud_authorization_context_to_provider_runtime(self):
+        gateway, principal, revision = object(), object(), "policy-v1"
+        with tempfile.TemporaryDirectory() as directory, patch(
+            "core.local_brain_application_runtime.build_provider_application_runtime",
+        ) as build_provider, patch(
+            "core.local_brain_application_runtime.build_local_worker_runtime",
+            return_value=self._workers(),
+        ), patch(
+            "core.local_brain_application_runtime.build_hosted_specialist_runtime",
+            return_value=SimpleNamespace(
+                activation_registry=object(), health_store=object(),
+                provider_health_store=object(),
+            ),
+        ), patch("core.local_brain_application_runtime.Planner", return_value=Mock()):
+            provider_runtime = Mock()
+            provider_runtime.adapter.provider = Mock()
+            provider_runtime.manager = Mock()
+            build_provider.return_value = provider_runtime
+            build_local_brain_application_runtime(
+                {"workspace": directory, "max_agent_steps": 4},
+                cloud_authorization_gateway=gateway,
+                cloud_principal=principal,
+                cloud_policy_revision=revision,
+            )
+        kwargs = build_provider.call_args.kwargs
+        self.assertIs(kwargs["cloud_authorization_gateway"], gateway)
+        self.assertIs(kwargs["cloud_principal"], principal)
+        self.assertEqual(kwargs["cloud_policy_revision"], revision)
+
 
 if __name__ == "__main__":
     unittest.main()
