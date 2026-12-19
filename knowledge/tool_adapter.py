@@ -11,6 +11,7 @@ from typing import Any, Callable
 
 from core.authorization import AuthorizationRequest, Principal
 from core.production_security import ProductionSecurityContext
+from core.guarded_tool_runtime import GuardedToolRuntime
 from core.tool_execution_context import ToolExecutionContext
 from knowledge.citations import build_knowledge_citation_context
 
@@ -185,3 +186,48 @@ class KnowledgeSearchToolHandler:
             return encoded
         except Exception:
             return "Protected Knowledge access denied."
+
+def build_production_knowledge_tool_runtime(
+    *,
+    actor_id: str,
+    auth_service: Any,
+    production_security: ProductionSecurityContext,
+    workspace_resolver: Callable[[Any], str | None],
+    repository_for_workspace: Callable[[str], Any],
+    audit: Callable[[str, str], None] | None = None,
+    max_argument_chars: int = 4000,
+    max_result_chars: int = 3500,
+) -> GuardedToolRuntime:
+    """Build one owner-bound strict runtime for the protected Knowledge tool.
+
+    Call once per authenticated human owner from the host's trusted
+    ``agent_loop_for_owner`` composition. Never share this runtime between
+    owners: GuardedToolRuntime binds a concrete principal and policy revision.
+    The tool itself re-resolves the live session and checks the central gateway
+    immediately around repository access.
+    """
+    if not isinstance(production_security, ProductionSecurityContext):
+        raise TypeError("production_security must be a ProductionSecurityContext")
+    principal = production_security.require_actor(actor_id)
+    if principal.kind != "human":
+        raise PermissionError("protected Knowledge runtime requires a human owner")
+    if principal.principal_id != actor_id:
+        raise PermissionError("protected Knowledge owner identity mismatch")
+    handler = KnowledgeSearchToolHandler(
+        auth_service,
+        workspace_resolver=workspace_resolver,
+        repository_for_workspace=repository_for_workspace,
+        production_security=production_security,
+        max_output_chars=max_result_chars,
+    )
+    return GuardedToolRuntime(
+        {"knowledge_search": handler},
+        production_security.authorization_gateway,
+        audit=audit,
+        max_argument_chars=max_argument_chars,
+        max_result_chars=max_result_chars,
+        context_required_tools=frozenset({"knowledge_search"}),
+        legacy_tools=frozenset(),
+        principal=principal,
+        policy_revision=production_security.policy_revision,
+    )
