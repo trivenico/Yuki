@@ -242,3 +242,41 @@ The code/test changes were pushed as commits
 `33268e2073c78443ede17d9ac5bdb72f3d67e3d8`. Its pull-request workflow
 matrix was observed queued/pending at the time of this update; no test pass
 is claimed until the jobs reach terminal states.
+
+
+### Classified cloud-consent security review — 19 December 2026
+
+Historical PR #1610 retains valuable primitives: SQLite/PostgreSQL one-shot
+grant stores, a grant issuance service that requires a trusted approval
+verifier and audit callback, a policy adapter that consumes a bound grant,
+and local-first classified routing. The work is **not yet production-enabled**.
+
+The review comment on PR #1610 (GitHub issue comment 7867210458) records these
+integration blockers:
+
+1. The #1610 changed-file set does not compose
+   `CloudConsentGrantService`, its store, authenticated approval verifier and
+   durable audit writer into the canonical `api/launcher.py` /
+   `api/runtime.py` application path. No authenticated owner-facing grant
+   issue/revoke flow is integrated there.
+2. Cloud provider destination identity is derived before authorization and
+   dispatch, but the provider's model or endpoint may be mutable. The exact
+   authorized destination must be immutable or revalidated immediately at
+   dispatch to prevent a time-of-check/time-of-use redirect.
+3. Canonical end-to-end tests are still required for grant issue, explicit
+   approval denial, revocation, replay, expiry, owner mismatch, audit outage
+   and restart recovery.
+4. PostgreSQL schema creation/privileges must remain on the registered
+   migration path; runtime roles must not silently gain schema-owner rights.
+5. Cloud routing remains disabled unless the complete trusted host composition
+   exists. Local-only defaults and no implicit cloud fallback are invariants.
+
+The #1610 branch remains 14 commits behind and diverged from the current
+integration line in the last comparison. Preserve its useful store/policy
+work selectively; do not wholesale merge it. A failed audit after grant
+consumption may require the owner to approve again; that is acceptable only
+if it remains fail-closed and is documented.
+
+The latest observed PR #1606 workflow snapshot for head
+`cbe904d6a4b6158aa183a425fde4abbd984ae8ec` was still queued/pending. No
+exact-head green CI result is established by this review.
