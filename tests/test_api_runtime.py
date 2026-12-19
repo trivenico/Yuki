@@ -603,8 +603,8 @@ class ConversationRuntimeTests(unittest.TestCase):
             )
             self.assertIsInstance(runtime.app, AuthenticatedAccountErasureAPI)
             self.assertEqual(
-                Path(runtime.app.ledger.database_path),
-                root / "account-erasure.sqlite3",
+                Path(runtime.app.ledger.database_path).resolve(),
+                (root / "account-erasure.sqlite3").resolve(),
             )
             # The public ASGI surface exposes request/status intake only; the
             # trusted supervisor is not mounted as a user-selectable route.
