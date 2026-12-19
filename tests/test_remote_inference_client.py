@@ -4,6 +4,8 @@ import unittest
 from unittest.mock import patch
 from automation.remote_inference_client import RemoteInferenceJobClient
 from automation.local_inference_worker import LocalInferenceWorker
+from core.authorization import AuthorizationDecision
+from core.authorization_gateway import AuthorizationGateway
 
 class FakeResponse:
     def __init__(self,body): self.body=body
@@ -41,20 +43,22 @@ class RemoteClientTests(unittest.TestCase):
         with patch("urllib.request.build_opener",return_value=FakeOpener(b"x"*1025)):
             with self.assertRaises(RuntimeError): client.claim_next()
     def test_worker_accepts_transport_protocol(self):
-        class Pairing:
-            def authenticate_device(self, token): return None
         class Transport:
             lease_seconds=120
-            pairing=Pairing()
+            pairing = type("Pairing", (), {"authenticate_device": lambda self, token: object()})()
             def claim_next(self,token): return None
             def complete_job(self,*args,**kwargs): pass
+        class Policy:
+            def authorize(self, request):
+                return AuthorizationDecision(True, "decision-1", "test-policy-v1", "allowed")
+        gateway = AuthorizationGateway(Policy(), audit=lambda request, decision: None)
         class Provider:
             timeout=45
         with self.assertRaisesRegex(TypeError,"OllamaProvider"):
             LocalInferenceWorker(
                 Transport(), "x"*32, {"model":Provider()},
-                authorization_gateway=object(),
-                principal_for_device=lambda _device: None,
+                authorization_gateway=gateway,
+                principal_for_device=lambda device: None,
                 policy_revision="test-policy-v1",
             )
 
