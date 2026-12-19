@@ -1563,7 +1563,10 @@ class WorkflowRunStore:
                     (owner_hash, inbox_id),
                 )
                 return None
-            new_expiry = min(now_dt + timedelta(seconds=lease_seconds), expiry.astimezone(timezone.utc)).isoformat()
+            new_expiry = min(
+                max(current_lease.astimezone(timezone.utc), now_dt + timedelta(seconds=lease_seconds)),
+                expiry.astimezone(timezone.utc),
+            ).isoformat()
             updated = db.execute(
                 "UPDATE task_handoff_inbox SET execution_lease_expires_at=? "
                 "WHERE owner_hash=? AND inbox_id=? AND recipient_device_id=? AND recipient_state='started' "
