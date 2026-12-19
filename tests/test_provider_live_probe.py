@@ -25,11 +25,14 @@ class ProviderLiveProbeTests(unittest.TestCase):
         provider = OpenAICompatibleProvider(
             "gpt-4.1-mini", environ={"OPENAI_API_KEY": "test-secret"}, timeout=45,
         )
-        with patch("urllib.request.OpenerDirector.open", return_value=_Response(
-            json.dumps({"data": [{"id": "gpt-4.1-mini"}]}).encode()
-        )) as opened:
+        with patch("urllib.request.build_opener") as build_opener:
+            opener = build_opener.return_value
+            opener.open.return_value = _Response(
+                json.dumps({"data": [{"id": "gpt-4.1-mini"}]}).encode()
+            )
             self.assertTrue(provider.probe())
-        request, timeout = opened.call_args.args
+        build_opener.assert_called_once()
+        request, timeout = opener.open.call_args.args
         self.assertEqual(request.full_url, "https://api.openai.com/v1/models")
         self.assertEqual(request.get_method(), "GET")
         self.assertEqual(request.get_header("Authorization"), "Bearer test-secret")
@@ -44,7 +47,8 @@ class ProviderLiveProbeTests(unittest.TestCase):
         provider = OpenAICompatibleProvider(
             "gpt-4.1-mini", environ={"OPENAI_API_KEY": "test-secret"},
         )
-        with patch("urllib.request.OpenerDirector.open", return_value=_Response(b'{"unexpected":[]}')):
+        with patch("urllib.request.build_opener") as build_opener:
+            build_opener.return_value.open.return_value = _Response(b'{"unexpected":[]}')
             self.assertFalse(provider.probe())
 
     def test_selected_adapter_requires_live_probe_and_tracks_switches(self):
@@ -68,11 +72,11 @@ class ProviderLiveProbeTests(unittest.TestCase):
                 environ={"YUKI_OLLAMA_MODEL": "qwen3"},
                 provider_factory=lambda cfg, environ: second,
                 catalog_factory=lambda **_kwargs: [
-                    {"name": "openai", "implemented": True, "ready": True},
-                    {"name": "ollama", "implemented": True, "ready": True},
+                    {"name": "openai", "implemented": True, "ready": True, "privacy": "cloud_provider"},
+                    {"name": "ollama", "implemented": True, "ready": True, "privacy": "local_runtime"},
                 ],
             )
-            selected = manager.create_selected_adapter()
+            selected = manager.create_selected_adapter(allow_cloud=True)
             self.assertFalse(selected.is_available())
             self.assertEqual(first.probes, 1)
             manager.select("ollama")
