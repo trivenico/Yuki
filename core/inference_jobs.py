@@ -215,17 +215,15 @@ class InferenceJobService:
             device = self.pairing.authenticate_device_in_transaction(db, device_token)
             if device is None:
                 raise PermissionError("invalid_device_credential")
+            # An expired inference claim is terminal. The provider may have
+            # completed work before the worker lost its lease, so automatic
+            # requeue would silently duplicate expensive/non-idempotent work.
+            # A user or scheduler must create a new, auditable job explicitly.
             db.execute("""UPDATE inference_jobs SET status='failed',
-                error_code='worker_lease_attempts_exhausted',lease_expires_at=NULL,
+                error_code='worker_lease_expired_no_replay',lease_expires_at=NULL,
                 lease_token_hash=NULL,updated_at=?
-                WHERE device_id=? AND status='running' AND lease_expires_at<=?
-                  AND attempt_count>=?""",
-                (stamp, device.device_id, stamp, self.MAX_ATTEMPTS))
-            db.execute("""UPDATE inference_jobs SET status='queued',lease_expires_at=NULL,
-                lease_token_hash=NULL,updated_at=?
-                WHERE device_id=? AND status='running' AND lease_expires_at<=?
-                  AND attempt_count<?""",
-                (stamp, device.device_id, stamp, self.MAX_ATTEMPTS))
+                WHERE device_id=? AND status='running' AND lease_expires_at<=?""",
+                (stamp, device.device_id, stamp))
             row = db.execute("""SELECT * FROM inference_jobs WHERE device_id=?
                 AND status='queued' ORDER BY created_at,job_id LIMIT 1""",
                 (device.device_id,)).fetchone()
