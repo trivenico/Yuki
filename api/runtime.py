@@ -204,6 +204,7 @@ def build_conversation_runtime(
     knowledge_search_enabled: bool = False,
     owned_resources: tuple[Any, ...] = (),
     account_erasure_scheduler: AccountErasureScheduler | None = None,
+    account_erasure_ledger: AccountErasureLedger | None = None,
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
 
@@ -214,6 +215,10 @@ def build_conversation_runtime(
         account_erasure_scheduler, AccountErasureScheduler
     ):
         raise TypeError("account_erasure_scheduler_must_be_trusted_scheduler")
+    if account_erasure_ledger is not None and not isinstance(
+        account_erasure_ledger, AccountErasureLedger
+    ):
+        raise TypeError("account_erasure_ledger_must_be_trusted_ledger")
     if type(require_central_authorization) is not bool:
         raise TypeError("require_central_authorization must be a boolean")
     if type(knowledge_search_enabled) is not bool:
@@ -498,9 +503,18 @@ def build_conversation_runtime(
         workspace_value = config.get("workspace")
         if not isinstance(workspace_value, (str, Path)) or not str(workspace_value).strip():
             raise ValueError("workspace is required for the account-erasure ledger")
-        erasure_ledger = AccountErasureLedger(
-            Path(workspace_value).expanduser() / "account-erasure.sqlite3"
-        )
+        if account_erasure_ledger is None:
+            if account_erasure_scheduler is not None:
+                raise ValueError("account_erasure_scheduler_requires_explicit_shared_ledger")
+            erasure_ledger = AccountErasureLedger(
+                Path(workspace_value).expanduser() / "account-erasure.sqlite3"
+            )
+        else:
+            erasure_ledger = account_erasure_ledger
+        if account_erasure_scheduler is not None and (
+            getattr(account_erasure_scheduler.supervisor, "ledger", None) is not erasure_ledger
+        ):
+            raise ValueError("account_erasure_scheduler_must_share_runtime_ledger")
         # The intake is mounted only after authenticated conversation APIs have
         # been composed. It records owner-bound requests and revokes local
         # sessions; later stages remain the responsibility of the trusted
