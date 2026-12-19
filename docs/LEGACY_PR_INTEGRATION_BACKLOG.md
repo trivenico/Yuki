@@ -2306,3 +2306,6 @@ The old PR stack remains a recovery map, not proof of integrated production capa
 
 
 #1585 additional regression: commit `e9706be5fc9a4493ec4dd06e25cb78f088082625` adds direct coverage for a terminal `failed` recipient execution receipt, asserting that only the result digest is persisted and the execution token hash is cleared. Latest #1585 head is `e9706be5fc9a4493ec4dd06e25cb78f088082625`; GitHub currently reports mergeability as false while recalculating branch integration. Exact-head workflow runs have not yet appeared in the push-run lookup, so this latest test change remains unvalidated by CI.
+
+
+#1585 lease-renewal monotonicity correction: commits `51bd610574a8f0d4ede9cc85df19744b7f1eacf1` and `1b99f1699e4617deedfae259b8695d2770f646d0` ensure a renewal never shortens an already-live execution lease when a smaller renewal interval is requested; it can only extend up to the immutable source handoff expiry. A regression verifies a short follow-up renewal preserves the existing later deadline. Exact-head CI lookup is pending.
