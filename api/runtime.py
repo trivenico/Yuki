@@ -202,6 +202,24 @@ def build_conversation_runtime(
         )):
             raise ValueError("production_runtime_feature_requires_shared_central_authorization")
         trusted_loop_factory = agent_loop_for_owner
+        if knowledge_search_enabled:
+            # This fixed schema exposes no owner, workspace, source or scope selector.
+            tools_for_user = lambda _user: [{
+                "type": "function",
+                "function": {
+                    "name": "knowledge_search",
+                    "description": "Search published Knowledge sources available to the authenticated owner.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "query": {"type": "string", "minLength": 1, "maxLength": 1000},
+                            "limit": {"type": "integer", "minimum": 1, "maximum": 10},
+                        },
+                        "required": ["query"],
+                        "additionalProperties": False,
+                    },
+                },
+            }]
 
         def agent_loop_for_owner(owner_id: str) -> AgentExecutionLoop:
             loop = trusted_loop_factory(owner_id)
