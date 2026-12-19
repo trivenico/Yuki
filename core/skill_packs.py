@@ -62,6 +62,48 @@ def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return result
 
 
+def _clean_upstream_metadata_value(value: Any, *, depth: int = 0, budget: list[int] | None = None) -> Any:
+    """Validate nested upstream metadata without accepting unbounded YAML objects."""
+    if budget is None:
+        budget = [256]
+    budget[0] -= 1
+    if budget[0] < 0 or depth > 4:
+        raise ValueError("Skill pack upstream metadata exceeds its structural budget.")
+    if isinstance(value, str):
+        if len(value) > 500:
+            raise ValueError("Skill pack upstream metadata value is too long.")
+        return value
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        if value.bit_length() > 63:
+            raise ValueError("Skill pack upstream metadata integer is out of range.")
+        return value
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError("Skill pack upstream metadata number must be finite.")
+        return value
+    if isinstance(value, list):
+        if len(value) > 20:
+            raise ValueError("Skill pack upstream metadata list is too long.")
+        return [
+            _clean_upstream_metadata_value(item, depth=depth + 1, budget=budget)
+            for item in value
+        ]
+    if isinstance(value, dict):
+        if len(value) > 32:
+            raise ValueError("Skill pack upstream metadata mapping is too large.")
+        cleaned = {}
+        for key, item in value.items():
+            if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", key):
+                raise ValueError("Skill pack upstream metadata key is invalid.")
+            cleaned[key] = _clean_upstream_metadata_value(
+                item, depth=depth + 1, budget=budget,
+            )
+        return cleaned
+    raise ValueError("Skill pack upstream metadata contains an unsupported value.")
+
+
 def validate_skill_pack(value: Any) -> dict[str, Any]:
     if (
         not isinstance(value, dict)
@@ -103,23 +145,7 @@ def validate_skill_pack(value: Any) -> dict[str, Any]:
         metadata = value["upstream_metadata"]
         if not isinstance(metadata, dict) or len(metadata) > 32:
             raise ValueError("Skill pack upstream metadata must be a bounded mapping.")
-        clean_metadata = {}
-        for meta_key, meta_value in metadata.items():
-            if not isinstance(meta_key, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", meta_key):
-                raise ValueError("Skill pack upstream metadata key is invalid.")
-            if isinstance(meta_value, str):
-                if len(meta_value) > 500:
-                    raise ValueError("Skill pack upstream metadata value is too long.")
-                clean_metadata[meta_key] = meta_value
-            elif isinstance(meta_value, (int, bool)):
-                clean_metadata[meta_key] = meta_value
-            elif isinstance(meta_value, float) and math.isfinite(meta_value):
-                clean_metadata[meta_key] = meta_value
-            elif (isinstance(meta_value, list) and len(meta_value) <= 20
-                  and all(isinstance(item, str) and len(item) <= 120 for item in meta_value)):
-                clean_metadata[meta_key] = list(meta_value)
-            else:
-                raise ValueError("Skill pack upstream metadata values must be bounded scalars or string lists.")
+        clean_metadata = _clean_upstream_metadata_value(metadata)
         result["upstream_metadata"] = clean_metadata
     return result
 
