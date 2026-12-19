@@ -294,9 +294,11 @@ class KnowledgeSearchToolHandlerTests(unittest.TestCase):
             })
 
         self.repository.search_published = lambda **kwargs: results
-        payload = json.loads(self.handler.invoke_with_context(
+        output = self.handler.invoke_with_context(
             '{"query":"deployment","limit":5}', self.context
-        ))
+        )
+        self.assertLessEqual(len(output), self.handler._max_output_chars)
+        payload = json.loads(output)
 
         # The 2,200-character excerpt budget releases only four of five
         # results. The fifth result must not leave a dangling citation.
