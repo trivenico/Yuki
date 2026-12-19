@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import stat
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -27,31 +28,36 @@ class OwnerMemoryStoreAdapter:
         self._owner_id = service._validate_owner_id(owner_id)
 
     def add(self, text: str, *, category: str = "note") -> dict:
-        with self._service._owner_lock(self._owner_id):
-            self._service._assert_not_erased(self._owner_id)
-            return self._service._store(self._owner_id).add(text, category=category)
+        with self._service._owner_work_guard(self._owner_id):
+            with self._service._owner_lock(self._owner_id):
+                self._service._assert_not_erased(self._owner_id)
+                return self._service._store(self._owner_id).add(text, category=category)
 
     def list(self, limit: int = 50) -> list[dict]:
-        with self._service._owner_lock(self._owner_id):
-            self._service._assert_not_erased(self._owner_id)
-            return self._service._store(self._owner_id).list(limit=limit)
+        with self._service._owner_work_guard(self._owner_id):
+            with self._service._owner_lock(self._owner_id):
+                self._service._assert_not_erased(self._owner_id)
+                return self._service._store(self._owner_id).list(limit=limit)
 
     def delete(self, memory_id: str) -> bool:
-        with self._service._owner_lock(self._owner_id):
-            self._service._assert_not_erased(self._owner_id)
-            return self._service._store(self._owner_id).delete(memory_id)
+        with self._service._owner_work_guard(self._owner_id):
+            with self._service._owner_lock(self._owner_id):
+                self._service._assert_not_erased(self._owner_id)
+                return self._service._store(self._owner_id).delete(memory_id)
 
     def clear(self) -> int:
-        with self._service._owner_lock(self._owner_id):
-            self._service._assert_not_erased(self._owner_id)
-            return self._service._store(self._owner_id).clear()
+        with self._service._owner_work_guard(self._owner_id):
+            with self._service._owner_lock(self._owner_id):
+                self._service._assert_not_erased(self._owner_id)
+                return self._service._store(self._owner_id).clear()
 
     def context_entries(self, *, query: str, limit: int = 10) -> list[dict]:
-        with self._service._owner_lock(self._owner_id):
-            self._service._assert_not_erased(self._owner_id)
-            if not self._service.consent.is_enabled(self._owner_id):
-                return []
-            return self._service._store(self._owner_id).context_entries(query=query, limit=limit)
+        with self._service._owner_work_guard(self._owner_id):
+            with self._service._owner_lock(self._owner_id):
+                self._service._assert_not_erased(self._owner_id)
+                if not self._service.consent.is_enabled(self._owner_id):
+                    return []
+                return self._service._store(self._owner_id).context_entries(query=query, limit=limit)
 
 
 class OwnerMemoryContextAdapter:
@@ -66,12 +72,13 @@ class OwnerMemoryContextAdapter:
         )
 
     def context_entries(self, *, query: str, limit: int = 10) -> list[dict]:
-        with self._service._owner_lock(self._owner_id):
-            if self._service._is_erased(self._owner_id):
-                return []
-            if not self._service.consent.is_enabled(self._owner_id):
-                return []
-            return self._service._store(self._owner_id).context_entries(query=query, limit=limit)
+        with self._service._owner_work_guard(self._owner_id):
+            with self._service._owner_lock(self._owner_id):
+                if self._service._is_erased(self._owner_id):
+                    return []
+                if not self._service.consent.is_enabled(self._owner_id):
+                    return []
+                return self._service._store(self._owner_id).context_entries(query=query, limit=limit)
 
 
 class OwnerMemoryService:
@@ -106,6 +113,16 @@ class OwnerMemoryService:
         ):
             raise TypeError("work_fence_store must verify durable owner work fences.")
         self.work_fence_store = work_fence_store
+
+    def _owner_work_guard(self, owner_id: str):
+        """Serialize memory operations with the canonical durable owner fence."""
+        store = self.work_fence_store
+        if store is None:
+            return nullcontext()
+        guard = getattr(store, "owner_work_write_guard", None)
+        if not callable(guard):
+            raise RuntimeError("owner_memory_work_fence_guard_unavailable")
+        return guard(owner_id=self._validate_owner_id(owner_id))
 
     def _owner_key(self, owner_id: str) -> str:
         owner = self._validate_owner_id(owner_id)
@@ -265,16 +282,18 @@ class OwnerMemoryService:
 
     def status(self, user: Any) -> dict[str, bool]:
         owner = self._owner_id(user)
-        with self._owner_lock(owner):
-            return {"enabled": False if self._is_erased(owner) else bool(self.consent.is_enabled(owner))}
+        with self._owner_work_guard(owner):
+            with self._owner_lock(owner):
+                return {"enabled": False if self._is_erased(owner) else bool(self.consent.is_enabled(owner))}
 
     def set_enabled(self, user: Any, enabled: bool) -> dict[str, bool]:
         if type(enabled) is not bool:
             raise ValueError("memory_consent_must_be_boolean")
         owner = self._owner_id(user)
-        with self._owner_lock(owner):
-            self._assert_not_erased(owner)
-            self.consent.set_enabled(owner, enabled)
+        with self._owner_work_guard(owner):
+            with self._owner_lock(owner):
+                self._assert_not_erased(owner)
+                self.consent.set_enabled(owner, enabled)
         return {"enabled": enabled}
 
     def remember(self, user: Any, text: str, *, category: str = "note") -> dict:
