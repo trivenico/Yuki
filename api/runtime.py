@@ -25,6 +25,7 @@ from core.production_security import ProductionSecurityContext
 from core.auth import BuiltInAuthService
 from api.account_erasure import AuthenticatedAccountErasureAPI
 from core.account_erasure_ledger import AccountErasureLedger
+from core.account_erasure_scheduler import AccountErasureScheduler
 from core.owner_memory_service import OwnerMemoryService
 from automation.sandbox_execution_runtime import SandboxExecutionRuntime
 from automation.agent_coordinator import SpecialistAgentCoordinator
@@ -59,6 +60,7 @@ class ConversationRuntime:
         rate_limit_bucket_hasher: Callable[[str, str], str],
         owned_resources: tuple[Any, ...] = (),
         production_security: ProductionSecurityContext | None = None,
+        account_erasure_scheduler: AccountErasureScheduler | None = None,
     ):
         self.app = app
         limited_app = SensitiveEndpointRateLimitMiddleware(
@@ -67,6 +69,12 @@ class ConversationRuntime:
         self.web = YukiWebApplication(limited_app)
         self.application = application
         self.production_security = production_security
+        if account_erasure_scheduler is not None and not isinstance(
+            account_erasure_scheduler, AccountErasureScheduler
+        ):
+            raise TypeError("account_erasure_scheduler_must_be_trusted_scheduler")
+        self.account_erasure_scheduler = account_erasure_scheduler
+        self._background_services_closed = account_erasure_scheduler is None
         self.store = application.store
         # Close the application first, then API-owned dependencies in reverse
         # construction order. The shared owner retains failed closes for retry.
@@ -105,9 +113,22 @@ class ConversationRuntime:
         while True:
             message = await receive()
             if message["type"] == "lifespan.startup":
-                await send({"type": "lifespan.startup.complete"})
+                try:
+                    if self.account_erasure_scheduler is not None:
+                        await self.account_erasure_scheduler.start()
+                    await send({"type": "lifespan.startup.complete"})
+                except Exception:
+                    try:
+                        await self.aclose()
+                    except Exception:
+                        pass
+                    await send({
+                        "type": "lifespan.startup.failed",
+                        "message": "trusted_background_service_startup_failed",
+                    })
+                    return
             elif message["type"] == "lifespan.shutdown":
-                self.close()
+                await self.aclose()
                 await send({"type": "lifespan.shutdown.complete"})
                 return
 
@@ -116,8 +137,29 @@ class ConversationRuntime:
         """Backward-compatible read-only shutdown state."""
         return self._lifecycle.closed
 
+    async def aclose(self) -> None:
+        """Drain async host services before closing application-owned resources."""
+        scheduler_error = None
+        if not self._background_services_closed:
+            try:
+                await self.account_erasure_scheduler.close()
+            except Exception as exc:
+                scheduler_error = exc
+            finally:
+                self._background_services_closed = True
+        try:
+            self.close()
+        except Exception:
+            if scheduler_error is not None:
+                raise RuntimeError("API and background service shutdown failed") from scheduler_error
+            raise
+        if scheduler_error is not None:
+            raise RuntimeError("trusted background service shutdown failed") from scheduler_error
+
     def close(self) -> None:
-        """Close the application and API-owned resources; retry failed cleanup."""
+        """Close sync resources; async host services require aclose()/ASGI lifespan."""
+        if not self._background_services_closed:
+            raise RuntimeError("async_runtime_shutdown_required_for_background_services")
         try:
             self._lifecycle.close()
         except ResourceShutdownError as exc:
@@ -161,12 +203,17 @@ def build_conversation_runtime(
     require_central_authorization: bool = False,
     knowledge_search_enabled: bool = False,
     owned_resources: tuple[Any, ...] = (),
+    account_erasure_scheduler: AccountErasureScheduler | None = None,
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
 
     Provider/auth construction belongs to the caller. API owner identity is
     always derived by the authenticated API from its session, never from config.
     """
+    if account_erasure_scheduler is not None and not isinstance(
+        account_erasure_scheduler, AccountErasureScheduler
+    ):
+        raise TypeError("account_erasure_scheduler_must_be_trusted_scheduler")
     if type(require_central_authorization) is not bool:
         raise TypeError("require_central_authorization must be a boolean")
     if type(knowledge_search_enabled) is not bool:
@@ -465,6 +512,7 @@ def build_conversation_runtime(
             rate_limit_bucket_hasher=auth_service.rate_limit_bucket_hash,
             owned_resources=tuple(owned_resources),
             production_security=(production_security if require_central_authorization else None),
+            account_erasure_scheduler=account_erasure_scheduler,
         )
     except Exception as startup_error:
         resources = tuple(owned_resources) + ((application,) if application is not None else ())
