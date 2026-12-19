@@ -107,11 +107,11 @@ The current #1606 head at the time of this checkpoint is `e9b18194e857b4cfd9e26e
 
 A focused source review of `api/launcher.py`, `api/runtime.py`, `api/account_erasure.py`, `core/account_erasure_supervisor.py`, and `core/account_erasure_scheduler.py` confirms:
 
-- The runtime creates its own `AccountErasureLedger` and mounts authenticated request/status intake.
+- The runtime mounts authenticated request/status intake and now accepts an optional host-owned `AccountErasureLedger`.
 - The HTTP intake itself performs only the local session-revocation stage. Its response explicitly leaves all remaining deletion stages pending.
-- The scheduler is optional and injected by the host. The canonical launcher does not construct an `AccountErasureSupervisor`, trusted service identity, or scheduler.
-- The scheduler requires a supervisor, and the supervisor requires a ledger plus a trusted owner-scoped coordinator factory. The current runtime creates its ledger internally after receiving the optional scheduler and does not validate that an injected scheduler's supervisor uses the exact ledger mounted by the API.
-- Consequently, enabling the HTTP intake without a correctly composed host supervisor can leave deletion requests permanently pending after session revocation. A separately created scheduler/ledger would be an invalid split-brain composition.
+- The scheduler is optional and injected by the host. The canonical launcher accepts and forwards a host-owned ledger plus scheduler, but still does not construct an `AccountErasureSupervisor`, trusted service identity, or complete adapter inventory.
+- When a scheduler is injected, runtime startup now requires an explicit ledger and validates that `scheduler.supervisor.ledger` is the exact same object mounted by the API. Mismatched or independently-created ledger composition fails closed.
+- The supervisor still requires a trusted owner-scoped coordinator factory. Missing coordinator/adapter composition can leave later deletion stages pending or blocked; the new identity check closes the split-ledger wiring gap but does not complete production erasure.
 
 This is a release-blocking correctness and privacy issue, not a reason to enable a background worker with guessed dependencies.
 
@@ -129,3 +129,10 @@ Until this contract is implemented and its integration tests pass, the safe beha
 ### AI/runtime implementation discipline
 
 Do not expand the number of specialist profiles or add accelerator-language code as a proxy for intelligence. First make the authenticated conversation, durable memory, owner-scoped retrieval, feedback loop, bounded tool execution and lifecycle controls work end to end. Python remains the control plane; TypeScript the UI. Add Rust/CUDA/C++/Triton/JAX/Mojo/MAX only behind measured interfaces and benchmarks. AGI/ASI remain research aspirations; report validated capabilities and limits.
+
+
+### Follow-up implementation — shared erasure-ledger identity enforced
+
+On the current integration branch, `api/runtime.py` now accepts a host-owned `AccountErasureLedger`. Supplying an erasure scheduler without that explicit ledger is rejected. When both are supplied, runtime verifies `scheduler.supervisor.ledger is erasure_ledger` before mounting the API; the exact same ledger object is passed to `AuthenticatedAccountErasureAPI`. `api/launcher.py` accepts and forwards both dependencies for deployment-owned composition.
+
+Regression coverage in `tests/test_api_runtime.py` verifies scheduler injection requires the explicit shared ledger, a supervisor bound to another ledger is rejected, and the API receives the same ledger instance. This is a narrow integration correction; it does not enable scheduling by default or claim that the remaining erasure adapters are production-complete.
