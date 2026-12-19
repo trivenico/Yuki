@@ -70,8 +70,8 @@ class ProviderTests(unittest.TestCase):
 
 
 class ProviderManagerTests(unittest.TestCase):
-    def test_real_provider_is_default_and_unimplemented_provider_is_rejected(self):
-        manager = ProviderManager(environ={})
+    def test_explicit_provider_selection_and_unimplemented_provider_rejection(self):
+        manager = ProviderManager({"provider": "openai"}, environ={})
         self.assertEqual(manager.current().name, "openai")
         self.assertEqual(manager.select("openai"), "Selected provider: openai")
         result = manager.select("anthropic")
@@ -80,13 +80,13 @@ class ProviderManagerTests(unittest.TestCase):
 
     def test_selected_adapter_is_created(self):
         from providers.openai_compatible import OpenAICompatibleProvider
-        manager = ProviderManager(environ={})
+        manager = ProviderManager({"provider": "openai"}, environ={})
         adapter = manager.create_selected_adapter()
         self.assertIsInstance(adapter, OpenAICompatibleProvider)
         self.assertFalse(adapter.is_available())
 
     def test_provider_selection_constructs_adapter_once_and_commits_atomically(self):
-        manager = ProviderManager()
+        manager = ProviderManager({"provider": "openai"})
         created = []
 
         class FlakyProvider(MockProvider):
@@ -110,7 +110,7 @@ class ProviderManagerTests(unittest.TestCase):
         self.assertIs(manager.create_selected_adapter(), created[0])
 
     def test_terminal_provider_selection_does_not_claim_unimplemented_provider(self):
-        manager = ProviderManager()
+        manager = ProviderManager({"provider": "openai"})
         agent = YukiAgent(provider=manager.create_selected_adapter())
         result = handle_command("/provider select anthropic", [], [], agent, manager,
                                 SecurityPolicy(allowed_tools=TOOLS.keys()))
@@ -119,7 +119,7 @@ class ProviderManagerTests(unittest.TestCase):
         self.assertIsInstance(agent.provider, OpenAICompatibleProvider)
 
     def test_dashboard_reports_core_status(self):
-        manager = ProviderManager()
+        manager = ProviderManager({"provider": "openai"})
         agent = YukiAgent(provider=manager.create_selected_adapter())
         result = handle_command("/dashboard", [], [], agent, manager,
                                 SecurityPolicy(allowed_tools=TOOLS.keys()))
@@ -178,12 +178,15 @@ class TaskTests(unittest.TestCase):
                 self.assertEqual(yuki_tasks.complete_task(tasks, 1), "Task completed.")
                 self.assertTrue(yuki_tasks.load_tasks()[0]["completed"])
 
-    def test_corrupt_task_file_returns_empty_list(self):
+    def test_corrupt_task_file_fails_closed_without_overwrite(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "tasks.json"
-            path.write_text("{broken", encoding="utf-8")
+            original = "{broken"
+            path.write_text(original, encoding="utf-8")
             with patch.object(yuki_tasks, "TASKS_FILE", path):
-                self.assertEqual(yuki_tasks.load_tasks(), [])
+                with self.assertRaisesRegex(RuntimeError, "unreadable"):
+                    yuki_tasks.load_tasks()
+            self.assertEqual(path.read_text(encoding="utf-8"), original)
 
 
 class LearningTests(unittest.TestCase):
@@ -209,7 +212,7 @@ class LearningTests(unittest.TestCase):
 
 
     def test_dashboard_uses_real_line_breaks(self):
-        manager = ProviderManager()
+        manager = ProviderManager({"provider": "openai"})
         agent = YukiAgent(provider=manager.create_selected_adapter())
         result = handle_command("/dashboard", [], [], agent, manager,
                                 SecurityPolicy(allowed_tools=TOOLS.keys()))
@@ -217,7 +220,7 @@ class LearningTests(unittest.TestCase):
         self.assertNotIn("\\nProvider: openai", result)
 
     def test_skill_list_uses_real_line_breaks(self):
-        manager = ProviderManager()
+        manager = ProviderManager({"provider": "openai"})
         agent = YukiAgent(provider=manager.create_selected_adapter())
         with patch("yuki.SkillRegistry.defaults") as defaults:
             registry = defaults.return_value
