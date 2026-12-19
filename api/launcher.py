@@ -45,7 +45,8 @@ def create_app(*, production_security: ProductionSecurityContext | None = None,
                account_erasure_ledger: AccountErasureLedger | None = None,
                oauth_erasure_service: OAuthErasureService | None = None,
                account_erasure_worker_id: str | None = None,
-               account_erasure_interval_seconds: float = 30.0):
+               account_erasure_interval_seconds: float = 30.0,
+               semantic_embedder_for_owner=None):
     """Build the ASGI application; public/production mode requires trusted host security.
 
     Strict mode currently exposes owner-scoped chat and provider selection only.
@@ -195,6 +196,7 @@ def create_app(*, production_security: ProductionSecurityContext | None = None,
             account_erasure_scheduler=account_erasure_scheduler,
             account_erasure_ledger=account_erasure_ledger,
             oauth_erasure_service=oauth_erasure_service,
+            semantic_embedder_for_owner=semantic_embedder_for_owner,
         )
         # The runtime now owns the provider resources. If optional host
         # supervision cannot be composed, close the complete runtime once.
