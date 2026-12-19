@@ -315,11 +315,11 @@ class WorkflowRunStoreTests(unittest.TestCase):
             definition=self.definition, owner_hash=self.store.owner_digest("bob"),
         )
         alice_event = self.store.append_task_event(
-            alice.run_id, kind="task.completed", actor_id="worker",
+            alice.run_id, kind="task.progress", actor_id="worker",
             payload={"state_version": 1}, expected_version=alice.version,
         )
         bob_event = self.store.append_task_event(
-            bob.run_id, kind="task.completed", actor_id="worker",
+            bob.run_id, kind="task.progress", actor_id="worker",
             payload={"state_version": 1}, expected_version=bob.version,
         )
 
