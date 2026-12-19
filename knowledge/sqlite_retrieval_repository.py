@@ -14,6 +14,9 @@ import sqlite3
 from typing import Any, Callable
 
 
+from knowledge.erasure import assert_owner_not_erased
+
+
 class KnowledgeRetrievalError(RuntimeError):
     """A retrieval request was invalid or its trust boundary failed."""
 
@@ -112,6 +115,10 @@ class KnowledgeRetrievalRepository:
                 or getattr(context, "resource_id", None) != source
                 or getattr(context, "action", None) != "knowledge:read"
                 or getattr(context, "policy_revision", None) != revision):
+            return None
+        try:
+            assert_owner_not_erased(self._db, actor)
+        except Exception:
             return None
         return actor, revision
 
