@@ -141,6 +141,18 @@ class KnowledgeGenerationRepository:
             raise KnowledgeGenerationError(f"invalid_{name}")
         return value
 
+    @classmethod
+    def _timestamp(cls, value: str, name: str) -> str:
+        """Require an explicit timezone and persist a canonical UTC timestamp."""
+        text = cls._text(value, name, 64)
+        try:
+            parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError:
+            raise KnowledgeGenerationError(f"invalid_{name}") from None
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            raise KnowledgeGenerationError(f"invalid_{name}")
+        return parsed.astimezone(timezone.utc).isoformat()
+
     def _authorization(self, session_token: str, workspace_id: str,
                         source_id: str, action: str) -> tuple[str, str]:
         token = self._text(session_token, "session_token", 512)
@@ -290,7 +302,7 @@ class KnowledgeGenerationRepository:
         parser_ver = self._text(parser_version, "parser_version", 100)
         chunker = self._text(chunker_id, "chunker_id", 100)
         chunker_ver = self._text(chunker_version, "chunker_version", 100)
-        timestamp = self._text(created_at, "created_at", 64)
+        timestamp = self._timestamp(created_at, "created_at")
         prepared: list[dict[str, Any]] = []
         total_bytes = 0
         for ordinal, item in enumerate(chunks):
@@ -473,7 +485,7 @@ class KnowledgeGenerationRepository:
         if (verified_actor, verified_revision) != (actor, revision):
             raise KnowledgeGenerationError("authorization_context_changed_during_source_verification")
         actor, revision = verified_actor, verified_revision
-        timestamp = self._text(activated_at, "activated_at", 64)
+        timestamp = self._timestamp(activated_at, "activated_at")
         try:
             self._db.execute("BEGIN IMMEDIATE")
             if not self._local_authorized(actor, workspace_id, source_id, "knowledge:ingest", revision):
@@ -554,8 +566,9 @@ class KnowledgeGenerationRepository:
             candidates = self._db.execute(
                 f"""SELECT c.chunk_id,c.source_id,c.scope_id,c.generation_id,
                            c.ordinal,c.text,c.text_sha256,c.byte_start,c.byte_end,
-                           s.relative_path,s.file_identity,g.content_sha256,
-                           SUM(t.frequency) AS score
+                           s.relative_path,s.file_identity,g.content_sha256,g.created_at,
+                           a.activated_at,g.parser_id,g.parser_version,
+                           g.chunker_id,g.chunker_version,SUM(t.frequency) AS score
                     FROM knowledge_terms AS t
                     JOIN knowledge_chunks AS c ON c.chunk_id=t.chunk_id
                     JOIN knowledge_source_activation AS a
@@ -639,14 +652,35 @@ class KnowledgeGenerationRepository:
                 encoded = row["text"].encode("utf-8")
                 if _sha256(encoded) != row["text_sha256"]:
                     raise KnowledgeGenerationError("published_chunk_integrity_mismatch")
-                results.append({
+                citation_id = _sha256(_canonical_json({
+                    "format": "yuki-knowledge-citation-v1",
                     "source_id": source_id,
-                    "relative_path": row["relative_path"],
                     "generation_id": generation_id,
                     "content_sha256": row["content_sha256"],
+                    "chunk_id": row["chunk_id"],
+                    "chunk_sha256": row["text_sha256"],
+                    "byte_start": row["byte_start"],
+                    "byte_end": row["byte_end"],
+                }))
+                results.append({
+                    "citation_format": "yuki-knowledge-citation-v1",
+                    "citation_id": citation_id,
+                    "source_id": source_id,
+                    "scope_id": row["scope_id"],
+                    "relative_path": row["relative_path"],
+                    "generation_id": generation_id,
+                    "generation_created_at": row["created_at"],
+                    "generation_activated_at": row["activated_at"],
+                    "content_sha256": row["content_sha256"],
+                    "chunk_id": row["chunk_id"],
+                    "chunk_sha256": row["text_sha256"],
                     "chunk_ordinal": row["ordinal"],
                     "byte_start": row["byte_start"],
                     "byte_end": row["byte_end"],
+                    "parser_id": row["parser_id"],
+                    "parser_version": row["parser_version"],
+                    "chunker_id": row["chunker_id"],
+                    "chunker_version": row["chunker_version"],
                     "text": row["text"],
                     "score": row["score"],
                 })
