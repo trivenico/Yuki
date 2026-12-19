@@ -89,7 +89,7 @@ class KnowledgeSearchToolHandlerTests(unittest.TestCase):
         self.assertEqual(payload["trust"], "untrusted_retrieval_evidence")
         self.assertEqual(payload["results"], [])
         self.assertEqual(payload["citation_context"]["citations"], [])
-        self.assertEqual(len(self.auth.calls), 2)
+        self.assertEqual(self.auth.calls, 2)
         self.assertEqual(self.workspaces, [self.auth.principal])
         self.assertEqual(self.repository.calls, [{
             "session_token": "opaque-session-token",
@@ -177,7 +177,7 @@ class KnowledgeSearchToolHandlerTests(unittest.TestCase):
         payload = json.loads(output)
         self.assertEqual(payload["results"][0]["citation_id"], citation_id)
         self.assertEqual(payload["citation_context"]["citations"][0]["reference"], "[K1]")
-        self.assertIn("notes/deployment.md", payload["citation_context"]["footnotes"])
+        self.assertIn(r"notes/deployment\\.md", payload["citation_context"]["footnotes"])
 
     def test_session_revocation_during_retrieval_prevents_output_release(self):
         class RevokedAfterRead:
