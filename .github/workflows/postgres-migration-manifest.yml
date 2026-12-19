@@ -9,6 +9,14 @@ on:
       - "tests/test_postgres_migrations_integration.py"
       - "pyproject.toml"
       - ".github/workflows/postgres-migration-manifest.yml"
+  push:
+    paths:
+      - "core/postgres_migrations.py"
+      - "migrations/**"
+      - "tests/test_postgres_migrations.py"
+      - "tests/test_postgres_migrations_integration.py"
+      - "pyproject.toml"
+      - ".github/workflows/postgres-migration-manifest.yml"
 
 permissions:
   contents: read
