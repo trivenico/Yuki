@@ -2309,3 +2309,15 @@ The old PR stack remains a recovery map, not proof of integrated production capa
 
 
 #1585 lease-renewal monotonicity correction: commits `51bd610574a8f0d4ede9cc85df19744b7f1eacf1` and `1b99f1699e4617deedfae259b8695d2770f646d0` ensure a renewal never shortens an already-live execution lease when a smaller renewal interval is requested; it can only extend up to the immutable source handoff expiry. A regression verifies a short follow-up renewal preserves the existing later deadline. Exact-head CI lookup is pending.
+
+
+### 2026-12-19 — strict owner-bound Knowledge tool runtime factory (#1590)
+
+- Added `build_production_knowledge_tool_runtime` in `knowledge/tool_adapter.py`. It resolves the owner through `ProductionSecurityContext.require_actor`, rejects non-human principals, binds the runtime to that exact principal and current policy revision, and registers `knowledge_search` only as a context-required tool through the central `AuthorizationGateway`.
+- The adapter still derives workspace from the trusted resolver, uses the request session for live authorization, and rechecks both principal authorization version and central policy revision after repository access.
+- Tests cover the per-owner guarded runtime, missing request context, real central-gateway path, workload-principal rejection and mandatory production-security context.
+- This is a safe host-composition factory, not yet proof that the deployed production app calls it. The host must invoke it per owner from the trusted `ConversationService.agent_loop_for_owner` composition and provide a request-safe workspace repository. PR #1590 remains unmergeable until that integration is wired and end-to-end API tests pass.
+
+Commits: `52b2a20689cf8bdf0712360f41a0ca2fe1d732c1`, `1f84662707b2e6b91fdc68d196fa7373816b284b`, `d424e62d5d2ed1ccceb5faa45632bd0e13b37541`, `866e239e327e9828b7d7cb9621a9d950f1aefcd9`, `63ec225d1467a3d0173fbe68be5a82a947bd1411`.
+
+Exact-head CI has not yet appeared in the push-run lookup; no pass is claimed.
