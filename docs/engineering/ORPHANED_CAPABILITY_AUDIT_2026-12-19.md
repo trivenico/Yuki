@@ -934,3 +934,12 @@ The historical inference stack was checked by dependency and API contract, not b
 - #576 still requires a durable reservation-to-job saga/fence across placement, job claim, renewal, completion, cancellation and recovery. The historical resource reservation PR #574 is closed unmerged and explicitly not integrated with the inference lifecycle.
 
 No historical inference branch was merged into this conversation integration branch during this audit. The correct next step is to reconcile the smallest compatible inference protocol slice onto the active release line, then layer local worker and API transport against the same exact fenced contract. Do not revive #538 wholesale or assume its historical merged ancestors are present in the current release branch.
+
+
+## Inference lease expiry replay policy — 2026-12-19
+
+Issue #560 exposed a concrete mismatch in the active inference job store: `claim_next()` previously returned expired running jobs to `queued` while their attempt count remained below a retry limit. This could silently execute a prompt again after the original provider call had an ambiguous outcome.
+
+The current integration now makes the first expired running claim terminal with error code `worker_lease_expired_no_replay`, clears the lease expiry and token hash, and does not return that job to the claim queue. Tests were changed to assert terminal expiry, stale-token rejection, and repeated claim attempts cannot replay the job. Changes are in `core/inference_jobs.py` and `tests/test_inference_jobs.py` (commits `c39a834193025240eaadceac9d4cb85de34da3b9` and `6c310b59fdd89f595699c1112ee235d9e9858df4`).
+
+This closes the automatic-replay defect only. It does not implement the separate monotonic end-to-end execution deadline or active claim renewal from #562, nor resource reservation coupling from #576. Explicit retry must create a new auditable job; no automatic retry is implied.
