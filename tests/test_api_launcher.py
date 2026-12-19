@@ -210,7 +210,7 @@ class ApiLauncherTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             class ProviderManager:
-                def create_selected_adapter(self):
+                def create_selected_adapter(self, *, allow_cloud=False):
                     return Provider()
 
             provider_runtime = SimpleNamespace(
