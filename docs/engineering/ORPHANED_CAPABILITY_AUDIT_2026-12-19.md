@@ -793,3 +793,51 @@ conversation service seam, then wire cancellation and output suppression in
 the API streaming path. A documentation-only adapter or a process-local lock
 would not close this lifecycle gap.
 
+## 19 December — PR #1595 consent-aware learning reconciliation
+
+Compared PR #1595 against the active integration branch. The historical PR is
+still open/draft and is substantially divergent (186 commits ahead, 591 behind
+in the GitHub compare result). Its changed-file inventory contains 41 paths,
+including:
+
+- `learning/preference_store.py` and preference API/integration tests;
+- `automation/learning_reconciliation.py` and its supervisor;
+- `automation/maintenance_lease.py`;
+- changes to `learning/service.py`, `learning/experience_store.py`,
+  `learning/consent.py` and the authenticated learning API;
+- task-runtime/workflow-store integration and specialist/local-worker changes;
+- lifecycle and offline-training documentation.
+
+Disposition: do not merge or cherry-pick the PR as a unit. It changes shared
+runtime and API files that have continued evolving on the integration branch.
+The feature areas should be reconciled independently against the active
+implementations, with particular attention to schema migration ownership,
+consent revocation races, authenticated principal binding, replay/idempotency,
+and whether reconciliation workers can mutate preferences after consent is
+withdrawn.
+
+The PR's learning model is a useful path toward adaptive behavior without
+foundation-model retraining: explicit feedback and preference records can
+change recommendations and task strategy selection. Such records are not
+evidence that model weights are trained or that the system has AGI/ASI.
+Preserve the distinction between observed task outcomes, user-confirmed
+preferences, inferred insights and model-training datasets. Dataset export or
+offline training must remain a separate, explicit consent and evaluation path.
+
+### Generation/context boundary re-confirmation
+
+The current conversation service passes the assembled memory context as
+`system_text` into `agent_loop.run()`. The agent loop supports cooperative
+cancellation between model turns and before guarded tool dispatch, but the
+conversation service's current memory callback returns a plain context object;
+there is no context-use lease object propagated into the generation lifecycle.
+The API response path is synchronous at the conversation-service boundary.
+Therefore a future context lease must cover both generation and any text-delta
+streaming callback, not merely memory retrieval or final persistence. If the
+lease is invalidated, already-emitted deltas cannot be recalled; the API must
+either buffer context-dependent output until authorization is revalidated or
+define a safe streaming revocation protocol that prevents further disclosure.
+
+This is an implementation requirement derived from the current call chain,
+not a claim that a complete streaming revocation protocol already exists.
+
