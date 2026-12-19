@@ -684,3 +684,12 @@ remain valid through the complete model use, not just the initial memory read.
 The historical #1599 storage-health modules and tests also remain candidates
 for subsystem-by-subsystem review; their presence on an old branch does not
 establish that they fit the current runtime lifecycle or database ownership.
+
+
+#### Canonical runtime wiring follow-up
+
+The owner-context adapter now performs the optional semantic rerank on the actual OwnerMemoryService.context_for_owner() path. The host can inject the owner-scoped local embedder factory through api.launcher.create_app(); the canonical runtime forwards it into OwnerMemoryService. Runtime composition rejects the factory unless an explicit owner consent store is also supplied. No embedding model is selected, downloaded, or enabled by default, and strict production mode continues to reject the current memory surface until its shared owner-operation and authenticated consent contracts are complete.
+
+The owner file lock is retained during local embedding so memory erasure cannot remove the encrypted namespace mid-read, while the SQLite owner-work guard is released immediately after the bounded candidate read. This avoids holding a database write transaction during model inference. It does not yet provide a durable context-use lease through the subsequent answer generation; that cross-resource lease remains a production gate and is not represented as solved.
+
+Runtime and launcher regression tests now assert provider-factory forwarding, explicit-consent requirements, and service composition. These tests are committed but have not been locally executed; exact-head GitHub CI remains the validation source.
