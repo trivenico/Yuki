@@ -144,5 +144,27 @@ class OwnerLearningWorkFenceTests(unittest.TestCase):
         self.assertEqual(self.service.summary("alice")["total"], 1)
 
 
-if __name__ == "__main__":
+    def test_strategy_outcome_requires_consent_and_recommendation_is_advisory(self):
+        self.assertFalse(self.service.record_strategy_outcome(
+            "alice", task_type="coding", strategy_id="plan_then_test",
+            outcome="success", source_event_id="strategy-event:1",
+        ))
+        self.service.set_consent(
+            "alice", local_learning=True, model_training=False, confirm=True,
+        )
+        for index, outcome in enumerate(("success", "success", "partial", "failure", "success")):
+            self.assertTrue(self.service.record_strategy_outcome(
+                "alice", task_type="coding", strategy_id="plan_then_test",
+                outcome=outcome, source_event_id=f"strategy-event:{index}",
+            ))
+        recommendation = self.service.strategy_recommendation(
+            "alice", task_type="coding", min_samples=5,
+        )
+        self.assertEqual(recommendation["strategy_id"], "plan_then_test")
+        self.assertTrue(recommendation["recommendation_only"])
+        self.assertFalse(recommendation["auto_applied"])
+        self.assertFalse(recommendation["model_weights_changed"])
+        self.assertIsNone(self.service.strategy_recommendation(
+            "bob", task_type="coding", min_samples=2,
+        ))
     unittest.main()
