@@ -218,6 +218,7 @@ def migrate(connection: Any, *, apply: bool = False, owner_role: str | None = No
             # Runtime roles receive no ledger privileges.
             with connection.transaction():
                 with connection.cursor() as tx:
+                    tx.execute("GRANT USAGE ON SCHEMA public TO SESSION_USER")
                     tx.execute(f"GRANT SELECT ON TABLE {LEDGER_TABLE} TO SESSION_USER")
         if ledger_exists:
             applied = _fetch_applied(cursor)
