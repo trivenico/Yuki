@@ -5,7 +5,10 @@ fencing/deletion, owner memory and learning, local Knowledge Core, guarded
 OAuth credentials, paired-device credentials, and provider-confirmed
 owner-scoped OAuth encryption-key destruction. Unavailable key-provider
 capabilities block the encryption_keys stage; shared keys are never destroyed.
-No user-facing API or automatic multi-stage runner is provided.
+The authenticated HTTP intake is implemented separately in api.account_erasure.
+It records the request and revokes local sessions; the trusted supervisor
+dispatches at most one eligible stage per cycle. It is not an unrestricted
+background loop, and unavailable adapters leave stages pending or blocked.
 """
 from __future__ import annotations
 
