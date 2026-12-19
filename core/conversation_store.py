@@ -153,15 +153,26 @@ class ConversationStore:
             raise ValueError("title must be non-empty text of at most 160 characters.")
         now, conversation_id = self._now(), str(uuid.uuid4())
         with self._connect() as db:
-            db.execute(
-                """INSERT INTO conversations
-                   (conversation_id, owner_id, title, created_at, updated_at, version, archived)
-                   VALUES (?, ?, ?, ?, ?, 0, 0)""",
-                (conversation_id, owner, title.strip(), now, now),
-            )
-            row = db.execute(
-                "SELECT * FROM conversations WHERE conversation_id=?", (conversation_id,)
-            ).fetchone()
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                fenced = db.execute(
+                    "SELECT 1 FROM owner_work_fences WHERE owner_id=?", (owner,)
+                ).fetchone()
+                if fenced is not None:
+                    raise ConversationConflict("owner work is fenced for account erasure.")
+                db.execute(
+                    """INSERT INTO conversations
+                       (conversation_id, owner_id, title, created_at, updated_at, version, archived)
+                       VALUES (?, ?, ?, ?, ?, 0, 0)""",
+                    (conversation_id, owner, title.strip(), now, now),
+                )
+                row = db.execute(
+                    "SELECT * FROM conversations WHERE conversation_id=?", (conversation_id,)
+                ).fetchone()
+                db.commit()
+            except Exception:
+                db.rollback()
+                raise
         return self._conversation(row)
 
     def get_conversation(self, *, owner_id: str, conversation_id: str) -> dict[str, Any]:
@@ -213,6 +224,11 @@ class ConversationStore:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
+                fenced = db.execute(
+                    "SELECT 1 FROM owner_work_fences WHERE owner_id=?", (owner,)
+                ).fetchone()
+                if fenced is not None:
+                    raise ConversationConflict("owner work is fenced for account erasure.")
                 conversation = db.execute(
                     "SELECT * FROM conversations WHERE conversation_id=? AND owner_id=?",
                     (conversation_id, owner),
@@ -313,6 +329,152 @@ class ConversationStore:
         return [self._message(row) for row in rows]
 
 
+    def fence_owner_work(self, *, owner_id: str, request_id: str) -> dict[str, Any]:
+        """Durably reject new owner generations and prevent existing leases renewing.
+
+        Existing leases are deliberately retained until their workers release them.
+        Lease expiry is not treated as proof that a worker stopped.
+        """
+        owner = self._owner(owner_id)
+        if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 100:
+            raise ValueError("request_id must be non-empty text of at most 100 characters.")
+        request = request_id.strip()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                current = db.execute(
+                    "SELECT request_id FROM owner_work_fences WHERE owner_id=?", (owner,)
+                ).fetchone()
+                if current is not None and current["request_id"] != request:
+                    raise ConversationConflict("owner work is fenced by another erasure request.")
+                db.execute(
+                    """INSERT INTO owner_work_fences(owner_id, request_id, fenced_at)
+                       VALUES (?, ?, ?)
+                       ON CONFLICT(owner_id) DO NOTHING""",
+                    (owner, request, self._now()),
+                )
+                active_leases = db.execute(
+                    """SELECT COUNT(*) AS count FROM conversation_generation_leases l
+                       JOIN conversations c ON c.conversation_id=l.conversation_id
+                       WHERE c.owner_id=?""",
+                    (owner,),
+                ).fetchone()["count"]
+                active_runs = db.execute(
+                    """SELECT COUNT(*) AS count FROM conversation_generation_runs g
+                       JOIN conversations c ON c.conversation_id=g.conversation_id
+                       WHERE c.owner_id=? AND g.status='running'""",
+                    (owner,),
+                ).fetchone()["count"]
+                db.commit()
+                return {
+                    "owner_id": owner,
+                    "request_id": request,
+                    "active_generation_leases": active_leases,
+                    "active_generation_runs": active_runs,
+                    "evidence_ref": "conversation-work-fence:" + request,
+                }
+            except Exception:
+                db.rollback()
+                raise
+
+    @contextmanager
+
+    @contextmanager
+
+    def is_owner_work_fenced(self, *, owner_id: str, request_id: str | None = None) -> bool:
+        owner = self._owner(owner_id)
+        with self._connect() as db:
+            if request_id is None:
+                row = db.execute(
+                    "SELECT 1 FROM owner_work_fences WHERE owner_id=?", (owner,)
+                ).fetchone()
+            else:
+                if not isinstance(request_id, str) or not request_id.strip():
+                    return False
+                row = db.execute(
+                    "SELECT 1 FROM owner_work_fences WHERE owner_id=? AND request_id=?",
+                    (owner, request_id.strip()),
+                ).fetchone()
+        return row is not None
+
+    def delete_all_owner_conversations(self, *, owner_id: str, request_id: str) -> dict[str, Any]:
+        """Delete one fenced owner's complete conversation dataset transactionally.
+
+        The durable owner fence and absence of active leases/runs are rechecked
+        under the same immediate transaction as deletion. The fence tombstone
+        itself is retained so this owner cannot resume writing conversation data.
+        """
+        owner = self._owner(owner_id)
+        if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 100:
+            raise ValueError("request_id must be non-empty text of at most 100 characters.")
+        request = request_id.strip()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                fence = db.execute(
+                    "SELECT request_id FROM owner_work_fences WHERE owner_id=?", (owner,)
+                ).fetchone()
+                if fence is None or fence["request_id"] != request:
+                    raise ConversationConflict("matching_owner_work_fence_required.")
+                leases = db.execute(
+                    """SELECT COUNT(*) AS count FROM conversation_generation_leases l
+                       JOIN conversations c ON c.conversation_id=l.conversation_id
+                       WHERE c.owner_id=?""",
+                    (owner,),
+                ).fetchone()["count"]
+                runs = db.execute(
+                    """SELECT COUNT(*) AS count FROM conversation_generation_runs g
+                       JOIN conversations c ON c.conversation_id=g.conversation_id
+                       WHERE c.owner_id=? AND g.status='running'""",
+                    (owner,),
+                ).fetchone()["count"]
+                if leases or runs:
+                    raise ConversationConflict("owner_generation_work_not_drained.")
+                conversations = db.execute(
+                    "SELECT COUNT(*) AS count FROM conversations WHERE owner_id=?", (owner,)
+                ).fetchone()["count"]
+                messages = db.execute(
+                    """SELECT COUNT(*) AS count FROM conversation_messages m
+                       JOIN conversations c ON c.conversation_id=m.conversation_id
+                       WHERE c.owner_id=?""",
+                    (owner,),
+                ).fetchone()["count"]
+                db.execute("DELETE FROM conversations WHERE owner_id=?", (owner,))
+                remaining_conversations = db.execute(
+                    "SELECT COUNT(*) AS count FROM conversations WHERE owner_id=?", (owner,)
+                ).fetchone()["count"]
+                remaining_messages = db.execute(
+                    """SELECT COUNT(*) AS count FROM conversation_messages m
+                       JOIN conversations c ON c.conversation_id=m.conversation_id
+                       WHERE c.owner_id=?""",
+                    (owner,),
+                ).fetchone()["count"]
+                remaining_leases = db.execute(
+                    "SELECT COUNT(*) AS count FROM conversation_generation_leases WHERE owner_id=?",
+                    (owner,),
+                ).fetchone()["count"]
+                remaining_runs = db.execute(
+                    "SELECT COUNT(*) AS count FROM conversation_generation_runs WHERE owner_id=?",
+                    (owner,),
+                ).fetchone()["count"]
+                if any((remaining_conversations, remaining_messages, remaining_leases, remaining_runs)):
+                    raise ConversationConflict("owner_conversation_erasure_verification_failed.")
+                db.commit()
+                return {
+                    "owner_id": owner,
+                    "request_id": request,
+                    "conversations_deleted": conversations,
+                    "messages_deleted": messages,
+                    "remaining_conversations": remaining_conversations,
+                    "remaining_messages": remaining_messages,
+                    "remaining_generation_leases": remaining_leases,
+                    "remaining_generation_runs": remaining_runs,
+                    "evidence_ref": "conversation-erasure:" + request,
+                }
+            except Exception:
+                db.rollback()
+                raise
+
     def acquire_generation_lease(self, *, owner_id: str, conversation_id: str, lease_token: str, ttl_seconds: int = 600) -> dict[str, Any]:
         """Atomically claim one conversation's generation slot across processes."""
         owner = self._owner(owner_id)
@@ -335,6 +497,11 @@ class ConversationStore:
                     raise ConversationNotFound("conversation not found.")
                 if conversation["archived"]:
                     raise ConversationConflict("conversation is archived.")
+                fenced = db.execute(
+                    "SELECT request_id FROM owner_work_fences WHERE owner_id=?", (owner,)
+                ).fetchone()
+                if fenced is not None:
+                    raise ConversationConflict("owner work is fenced for account erasure.")
                 current = db.execute(
                     "SELECT expires_at FROM conversation_generation_leases WHERE conversation_id=?",
                     (conversation_id,),
@@ -380,8 +547,11 @@ class ConversationStore:
                 """UPDATE conversation_generation_leases
                    SET expires_at=?
                    WHERE conversation_id=? AND owner_id=? AND lease_token=?
-                     AND expires_at>?""",
-                (expires_at, conversation_id, owner, lease_token.strip(), now),
+                     AND expires_at>?
+                     AND NOT EXISTS (
+                         SELECT 1 FROM owner_work_fences f WHERE f.owner_id=?
+                     )""",
+                (expires_at, conversation_id, owner, lease_token.strip(), now, owner),
             )
             if cursor.rowcount != 1:
                 return None
@@ -420,8 +590,9 @@ class ConversationStore:
             cursor = db.execute(
                 """UPDATE conversation_generation_runs
                    SET checkpoint=?, updated_at=?
-                   WHERE owner_id=? AND conversation_id=? AND request_id=? AND status='running'""",
-                (encoded, self._now(), owner, conversation_id, request_id.strip()),
+                   WHERE owner_id=? AND conversation_id=? AND request_id=? AND status='running'
+                     AND NOT EXISTS (SELECT 1 FROM owner_work_fences f WHERE f.owner_id=?)""",
+                (encoded, self._now(), owner, conversation_id, request_id.strip(), owner),
             )
             return cursor.rowcount == 1
 
@@ -436,9 +607,12 @@ class ConversationStore:
         with self._connect() as db:
             cursor = db.execute(
                 """UPDATE conversation_generation_runs
-                   SET status=?, updated_at=?, finished_at=?
+                   SET status=CASE WHEN EXISTS (
+                           SELECT 1 FROM owner_work_fences f WHERE f.owner_id=?
+                       ) THEN 'cancelled' ELSE ? END,
+                       updated_at=?, finished_at=?
                    WHERE owner_id=? AND conversation_id=? AND request_id=? AND status='running'""",
-                (status, now, now, owner, conversation_id, request_id.strip()),
+                (owner, status, now, now, owner, conversation_id, request_id.strip()),
             )
             return cursor.rowcount == 1
 
@@ -528,6 +702,12 @@ class ConversationStore:
         owner = self._owner(owner_id)
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            fenced = db.execute(
+                "SELECT 1 FROM owner_work_fences WHERE owner_id=?", (owner,)
+            ).fetchone()
+            if fenced is not None:
+                db.rollback()
+                raise ConversationConflict("owner work is fenced for account erasure.")
             cursor = db.execute(
                 "UPDATE conversations SET archived=1, updated_at=? WHERE conversation_id=? AND owner_id=?",
                 (self._now(), conversation_id, owner),
