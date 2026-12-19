@@ -13,6 +13,10 @@ from typing import Any, Sequence
 class OfflineProvider:
     availability_scope = "local_deterministic"
 
+    def close(self) -> None:
+        """Satisfy the owned-provider lifecycle; offline mode holds no resources."""
+        return None
+
     def is_available(self) -> bool:
         return True
 
