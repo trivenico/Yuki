@@ -35,6 +35,10 @@ class ConversationConflict(ConversationError):
     """Optimistic version or idempotency conflict."""
 
 
+class AccountErasureInProgress(ConversationConflict):
+    """Owner-scoped writes are fenced while account erasure is active."""
+
+
 class ConversationStore:
     """SQLite conversation store with owner scoping and optimistic concurrency."""
 
@@ -491,7 +495,7 @@ class ConversationStore:
                     "SELECT 1 FROM owner_work_fences WHERE owner_id=?", (owner,),
                 ).fetchone()
                 if owner_fence is not None:
-                    raise ConversationConflict("account_erasure_in_progress")
+                    raise AccountErasureInProgress("account_erasure_in_progress")
                 # Treat any lease row for this conversation as a blocker,
                 # even if its owner binding is inconsistent. The conversation
                 # row is already owner-verified above; a mismatched lease is
