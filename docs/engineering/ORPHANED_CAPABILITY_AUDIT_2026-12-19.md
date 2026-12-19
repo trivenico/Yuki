@@ -910,3 +910,12 @@ principal binding, the shared owner-operation fence, registered migrations,
 least-privilege runtime access, and immutable evaluation receipts before
 production integration. Do not copy the historical file wholesale.
 
+
+
+## Specialist worker lease renewal reconciliation — 2026-12-19
+
+Historical issue #558 was checked against the current integration source rather than treated as wholly missing. The bounded specialist worker already renews its task lease during synchronous handler execution through `TaskRuntime.renew_lease()`, binding renewal to the worker identity, compare-and-swap version, and exact lease generation. It serializes heartbeat state updates, stops and joins the heartbeat before completion, and refuses to publish output when renewal or ownership validation fails. Existing tests cover a long-running handler renewal and cancellation during a non-interruptible handler.
+
+A missing negative-path regression was added in `tests/test_specialist_worker.py`: renewal is forced to fail while the handler is still executing; the handler's late output must not be recorded as a successful result, and the task must terminate as failed. This test was pushed on the existing #1606 integration branch in commit `c76ce9ed07047876097b6845641ef259c3fdd6b4`. Exact-head push workflow runs were queued at audit time; no test pass is claimed.
+
+Issue #558 remains open pending exact-head CI and broader shutdown/expiry/recovery race evidence. Do not confuse this specialist-task heartbeat with the separate local-inference job issues #560, #561, and #562. Those concern a different claim protocol and require per-claim fencing, no automatic replay after expiry, and a monotonic wall-clock deadline; the specialist worker implementation is not evidence that the inference job path is fixed.
