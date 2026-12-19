@@ -991,7 +991,6 @@ Remaining limitations: issuer identity authentication, signing-key custody/rotat
 
 Restored automation/evolution_manager.py, tests/test_evolution_manager.py and docs/AUTONOMOUS_EVOLUTION_ARCHITECTURE.md from the historical draft after reviewing the implementation. This is an immutable-value state machine requiring test and evaluation digests, a human approver, distinct staged and rollback references, and explicit activation/rollback operator identities. It cannot execute generated code, install skills, modify model weights, run training, merge code or deploy. It is a governance primitive only; durable candidate storage, isolated validation/training jobs, evaluation orchestration, model/skill/code artifact registries and dashboard integration remain separate work.
 
-
 ## Privacy-aware provider routing recovery — 2026-12-16
 
 - Selectively ported deterministic provider routing from stale PR #1589 onto the current integration base as clean-base PR #1594.
