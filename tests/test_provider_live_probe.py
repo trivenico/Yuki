@@ -32,10 +32,12 @@ class ProviderLiveProbeTests(unittest.TestCase):
             )
             self.assertTrue(provider.probe())
         build_opener.assert_called_once()
-        request, timeout = opener.open.call_args.args
+        request = opener.open.call_args.args[0]
+        timeout = opener.open.call_args.kwargs.get("timeout")
         self.assertEqual(request.full_url, "https://api.openai.com/v1/models")
         self.assertEqual(request.get_method(), "GET")
         self.assertEqual(request.get_header("Authorization"), "Bearer test-secret")
+        self.assertIsNotNone(timeout)
         self.assertLessEqual(timeout, 5)
 
     def test_openai_probe_fails_closed_without_credentials_or_valid_payload(self):
