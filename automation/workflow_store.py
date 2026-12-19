@@ -1226,6 +1226,7 @@ class WorkflowRunStore:
             "activation_id": row["activation_id"],
             "delivered_at": row["delivered_at"],
             "recipient_state": row["recipient_state"],
+            "started_by": row["started_by"],
         }
 
     def claim_handoff_inbox_item(
