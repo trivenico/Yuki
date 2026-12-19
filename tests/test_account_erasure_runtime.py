@@ -129,7 +129,7 @@ class AccountErasureRuntimeCompositionTests(unittest.TestCase):
             )
             application = SimpleNamespace(store=conversations, close=Mock())
             runtime = ConversationRuntime(
-                object(),
+                Mock(),
                 application,
                 rate_limit_database_path=auth.database_path,
                 rate_limit_bucket_hasher=auth.rate_limit_bucket_hash,
@@ -159,7 +159,7 @@ class AccountErasureRuntimeCompositionTests(unittest.TestCase):
             ledger = AccountErasureLedger(root / "erasure.sqlite3")
             conversations = ConversationStore(root / "conversations.sqlite3")
             runtime = ConversationRuntime(
-                object(),
+                Mock(),
                 SimpleNamespace(store=conversations, close=Mock()),
                 rate_limit_database_path=auth.database_path,
                 rate_limit_bucket_hasher=auth.rate_limit_bucket_hash,
