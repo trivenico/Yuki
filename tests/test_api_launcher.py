@@ -308,5 +308,112 @@ class ApiLauncherTests(unittest.TestCase):
         run.assert_called_once_with(app, host="0.0.0.0", port=8443, lifespan="on")
 
 
+    def test_strict_launcher_injects_only_owner_bound_context_required_knowledge_runtime(self):
+        import tempfile
+        from core.authorization import AuthorizationDecision, Principal
+        from core.authorization_audit import SQLiteAuthorizationAuditLog
+        from core.authorization_gateway import AuthorizationGateway
+        from core.guarded_tool_runtime import GuardedToolRuntime
+        from core.production_security import ProductionSecurityContext
+        from core.agent_execution_loop import AgentExecutionLoop
+
+        class Policy:
+            def authorize(self, request):
+                return AuthorizationDecision(True, "decision-1", "policy-1", "allowed")
+
+        class Anchor:
+            def __init__(self):
+                self.value = None
+            def publish(self, checkpoint):
+                self.value = checkpoint
+            def latest(self):
+                return self.value
+
+        class Provider:
+            model = "test-model"
+            def generate_chat(self, **kwargs):
+                return {"text": "ok", "tool_calls": {"tool_calls": []}}
+
+        class KnowledgeHandler:
+            def __call__(self, argument):
+                raise PermissionError("trusted execution context required")
+            def invoke_with_context(self, argument, context):
+                return '{"trust":"untrusted_retrieval_evidence"}'
+
+        with tempfile.TemporaryDirectory() as directory:
+            audit = SQLiteAuthorizationAuditLog(str(Path(directory) / "audit.sqlite3"))
+            anchor = Anchor()
+            audit.publish_checkpoint(anchor)
+            gateway = AuthorizationGateway(Policy(), audit=audit)
+            security = ProductionSecurityContext(
+                authorization_gateway=gateway,
+                principal_for_actor=lambda owner: Principal(owner, "human"),
+                principal_for_worker=lambda worker: Principal(
+                    worker, "workload", tenant_id="owner", agent_id="worker"
+                ),
+                policy_revision="policy-1",
+                audit_anchor=anchor,
+            )
+            provider_runtime = SimpleNamespace(
+                adapter=Provider(),
+                agent_loop=AgentExecutionLoop(
+                    lambda **kwargs: {"text": "unused", "tool_calls": {"tool_calls": []}},
+                    StructuredToolProtocol(GuardedToolRuntime({}, gateway)),
+                ),
+                catalog=lambda: [],
+                select=lambda name: {"name": name},
+                close=Mock(),
+            )
+            captured = {}
+            owners = []
+
+            def knowledge_factory(owner_id):
+                owners.append(owner_id)
+                principal = security.require_actor(owner_id)
+                return GuardedToolRuntime(
+                    {"knowledge_search": KnowledgeHandler()},
+                    gateway,
+                    principal=principal,
+                    policy_revision=security.policy_revision,
+                    context_required_tools=frozenset({"knowledge_search"}),
+                    legacy_tools=frozenset(),
+                )
+
+            def build_runtime(*args, **kwargs):
+                captured.update(kwargs)
+                return object()
+
+            with patch.object(
+                launcher, "load_config",
+                return_value={"workspace": directory, "storage_backend": "sqlite"},
+            ), patch.object(
+                launcher, "BuiltInAuthService",
+                side_effect=lambda path: __import__("core.auth", fromlist=["BuiltInAuthService"]).BuiltInAuthService(
+                    path, password_iterations=100_000
+                ),
+            ), patch.object(
+                launcher, "build_provider_application_runtime", return_value=provider_runtime,
+            ), patch.object(
+                launcher, "build_conversation_runtime", side_effect=build_runtime,
+            ):
+                launcher.create_app(
+                    production_security=security,
+                    knowledge_tool_runtime_for_owner=knowledge_factory,
+                )
+
+            self.assertTrue(captured["knowledge_search_enabled"])
+            loop = captured["agent_loop_for_owner"]("alice")
+            self.assertEqual(owners, ["alice"])
+            self.assertEqual(
+                loop.guarded_tool_runtime.tool_names, frozenset({"knowledge_search"})
+            )
+            self.assertEqual(
+                loop.guarded_tool_runtime.context_required_tool_names,
+                frozenset({"knowledge_search"}),
+            )
+            self.assertIs(loop.guarded_tool_runtime.authorization_gateway, gateway)
+            self.assertEqual(loop.guarded_tool_runtime.principal, Principal("alice", "human"))
+
+
 if __name__ == "__main__":
     unittest.main()
