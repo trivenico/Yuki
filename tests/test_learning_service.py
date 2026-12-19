@@ -111,5 +111,38 @@ class OwnerLearningWorkFenceTests(unittest.TestCase):
             )
 
 
+
+    def test_task_outcome_source_event_id_is_idempotent_and_owner_scoped(self):
+        self.service.set_consent(
+            "alice", local_learning=True, model_training=False, confirm=True,
+        )
+        self.service.set_consent(
+            "bob", local_learning=True, model_training=False, confirm=True,
+        )
+        self.assertTrue(self.service.record_task_outcome(
+            "alice", "success", source_event_id="task-a:completed:1",
+        ))
+        self.assertTrue(self.service.record_task_outcome(
+            "alice", "success", source_event_id="task-a:completed:1",
+        ))
+        self.assertEqual(self.service.summary("alice")["total"], 1)
+        self.assertEqual(self.service.summary("bob")["total"], 0)
+        with self.assertRaisesRegex(ValueError, "source_event_id_conflicts"):
+            self.service.record_task_outcome(
+                "alice", "failure", source_event_id="task-a:completed:1",
+            )
+
+    def test_user_feedback_source_event_id_is_idempotent(self):
+        self.service.set_consent(
+            "alice", local_learning=True, model_training=False, confirm=True,
+        )
+        for _ in range(2):
+            self.assertTrue(self.service.record_user_feedback(
+                "alice", task_type="coding", outcome="success", rating=5,
+                source_event_id="task-a:feedback:3",
+            ))
+        self.assertEqual(self.service.summary("alice")["total"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()
