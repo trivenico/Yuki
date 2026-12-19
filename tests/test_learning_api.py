@@ -92,7 +92,7 @@ class LearningConsentAPITests(unittest.TestCase):
         self.assertEqual(payload, {"local_learning": False, "model_training": False})
 
     def test_structured_human_feedback_requires_consent_and_is_owner_scoped(self):
-        payload = {"task_type": "writing", "outcome": "user_corrected", "rating": 2}
+        payload = {"task_type": "writing", "outcome": "failure", "rating": 2}
         status, body = self.request("POST", "/v1/learning/feedback", self.alice.token, payload)
         self.assertEqual(status, 409)
         self.assertEqual(body["error"], "learning_consent_required")
@@ -104,7 +104,7 @@ class LearningConsentAPITests(unittest.TestCase):
         status, body = self.request("POST", "/v1/learning/feedback", self.alice.token, payload)
         self.assertEqual((status, body), (201, {"recorded": True}))
         summary = self.learning.summary(owner_id)
-        self.assertEqual(summary["by_outcome"]["user_corrected"], 1)
+        self.assertEqual(summary["by_outcome"]["failure"], 1)
         self.assertEqual(summary["training_eligible_signals"], 0)
         self.assertEqual(summary["human_feedback"]["rating_count"], 1)
         self.assertEqual(summary["human_feedback"]["average_rating"], 2.0)
