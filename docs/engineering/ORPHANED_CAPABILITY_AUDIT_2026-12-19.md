@@ -32,7 +32,7 @@ ready.
 | Source PR | Capability | Present on current branch | Remaining work |
 |---|---|---|---|
 | #1595 | Owner-scoped consent, experience and preference stores, insight analysis, preference recommendations | Core learning service, preference store, insight engine and CLI learning commands are present | Reconcile durable task-event feedback, replay cursor, authenticated feedback/preference API routes, and supervised reconciliation as one tested unit |
-| #1595 | Learning reconciliation worker and supervisor | `automation/learning_reconciliation.py`, `automation/learning_reconciliation_supervisor.py`, and `automation/maintenance_lease.py` are absent | Port only after the TaskRuntime reconciliation API, owner-filtered WorkflowRunStore event query, CAS cursor, and exact tests are reconciled |
+| #1595 | Learning reconciliation worker and supervisor | `automation/learning_reconciliation.py`, `automation/learning_reconciliation_supervisor.py`, and `automation/maintenance_lease.py` are present on this branch, with focused regression suites and CI registration | Keep workers disabled by default until the canonical launcher supplies a trusted owner enumerator, separate maintenance authorizer, shared erasure-fence identity, lease lifecycle, restart/recovery and outage evidence |
 | #1600 | Owner-scoped OAuth registry, credential vault and erasure service | OAuth erasure service and local registry/vault files are present | Compose the same runtime-owned fence, trusted provider revoker, evidence receipts, and lifecycle adapter; local token deletion alone is not remote revocation |
 | #1603 / #1605 | Knowledge Core, guarded tool protocol, citation validation | Knowledge runtime and protocol foundations are present in the integration lineage | Keep host-owned database/workspace trust anchors and central authorization; complete owner-erasure adapter composition and recovery tests |
 | #1585 | Approval-bound sandbox execution and evidence staging | Sandbox runtime and supporting foundations are present | Require real isolation backend, host attestation, approval-bound identity, durable evidence and independent security review; host execution is not a sandbox |
@@ -113,3 +113,8 @@ launcher construction.
 5. Continue account-erasure adapter integration independently; the learning
    reconciler must stop on an active erasure fence and must not advance its
    cursor when a ledger write fails.
+
+
+### Audit correction — learning worker files are already ported
+
+The historical-capability table above now reflects the current tree: the learning reconciliation worker, supervisor and maintenance lease modules are present, not absent. Their isolated implementation and regression tests have been ported. The remaining gap is trusted host composition and lifecycle ownership; do not re-port these modules or start them from generic launcher construction.
