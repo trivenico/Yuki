@@ -5,6 +5,12 @@ on:
     paths:
       - "learning/**"
       - "automation/task_runtime.py"
+      - "automation/learning_reconciliation.py"
+      - "automation/learning_reconciliation_supervisor.py"
+      - "automation/maintenance_lease.py"
+      - "tests/test_learning_reconciliation_worker.py"
+      - "tests/test_learning_reconciliation_supervisor.py"
+      - "tests/test_maintenance_lease.py"
       - "automation/workflow_store.py"
       - "tests/test_workflow_store.py"
       - "automation/hosted_specialist_runtime.py"
@@ -25,6 +31,12 @@ on:
     paths:
       - "learning/**"
       - "automation/task_runtime.py"
+      - "automation/learning_reconciliation.py"
+      - "automation/learning_reconciliation_supervisor.py"
+      - "automation/maintenance_lease.py"
+      - "tests/test_learning_reconciliation_worker.py"
+      - "tests/test_learning_reconciliation_supervisor.py"
+      - "tests/test_maintenance_lease.py"
       - "automation/workflow_store.py"
       - "tests/test_workflow_store.py"
       - "automation/hosted_specialist_runtime.py"
@@ -69,7 +81,7 @@ jobs:
       - name: Validate dependency consistency
         run: python -m pip check
       - name: Compile learning and task runtime
-        run: python -m compileall -q learning automation/task_runtime.py automation/workflow_store.py automation/specialist_worker.py api/conversations.py api/runtime.py ui/desktop/launch.py
+        run: python -m compileall -q learning automation/task_runtime.py automation/workflow_store.py automation/learning_reconciliation.py automation/learning_reconciliation_supervisor.py automation/maintenance_lease.py automation/specialist_worker.py api/conversations.py api/runtime.py ui/desktop/launch.py
       - name: Test consent store, owner isolation and ledger
         run: python -m unittest discover -s tests -p "test_learning_*.py" -v
       - name: Test task outcome integration
@@ -78,6 +90,12 @@ jobs:
         run: python -m unittest discover -s tests -p "test_task_runtime.py" -v
       - name: Test durable workflow store and learning cursors
         run: python -m unittest discover -s tests -p "test_workflow_store.py" -v
+      - name: Test bounded learning reconciliation worker
+        run: python -m unittest discover -s tests -p "test_learning_reconciliation_worker.py" -v
+      - name: Test opt-in learning supervisor lifecycle
+        run: python -m unittest discover -s tests -p "test_learning_reconciliation_supervisor.py" -v
+      - name: Test SQLite maintenance leases
+        run: python -m unittest discover -s tests -p "test_maintenance_lease.py" -v
       - name: Test specialist worker owner-bound completion
         run: python -m unittest discover -s tests -p "test_specialist_worker.py" -v
       - name: Test learning API
