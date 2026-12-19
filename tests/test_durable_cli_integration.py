@@ -81,6 +81,10 @@ class DurableCliIntegrationTests(unittest.TestCase):
                 self.registry,
                 self.approval_store,
                 invocation_approvals=self.approvals,
+                trusted_builtin_instances={
+                    "read_demo": self.low,
+                    "write_demo": self.high,
+                },
             )
             return self.registry, runtime
 

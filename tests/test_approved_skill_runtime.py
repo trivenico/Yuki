@@ -7,6 +7,7 @@ import tempfile
 import unittest
 
 from core.approved_skill_runtime import ApprovedSkillRuntime
+from core.guarded_skill_runtime import OneShotSkillApprovals
 from core.approved_skill_wiring import SkillApprovalStore
 
 
@@ -118,6 +119,82 @@ class ApprovedSkillRuntimeTests(unittest.TestCase):
         self.assertFalse(result.ok)
         self.assertEqual(result.status, "approval_revoked")
         self.assertEqual(self.events[-1], ("skill:invoke", "approval_revoked"))
+
+    def test_revocation_during_one_shot_consumption_blocks_dispatch(self):
+        executed = []
+        class TrackingSkill(DemoSkill):
+            def execute(self, argument=""):
+                executed.append(argument)
+                return super().execute(argument)
+
+        skill = TrackingSkill()
+        registry = Registry()
+        registry.register(skill)
+        approvals = OneShotSkillApprovals()
+        runtime = ApprovedSkillRuntime(
+            registry, self.store, invocation_approvals=approvals,
+        )
+        candidate = runtime.discover(self.root)[0]
+        self.store.approve(candidate, approved_by="operator")
+        self.assertEqual(runtime.wire_approved((candidate,), {"weather": skill}), ("weather",))
+
+        class RevokingApprovals(OneShotSkillApprovals):
+            def consume(inner_self, name, argument):
+                consumed = super(RevokingApprovals, inner_self).consume(name, argument)
+                self.assertTrue(self.store.revoke(candidate.name, candidate.content_sha256))
+                return consumed
+
+        runtime.invocation_approvals = RevokingApprovals()
+        runtime.approve_invocation("weather", "sunny")
+        result = runtime.invoke("weather", "sunny")
+        self.assertFalse(result.ok)
+        self.assertEqual(result.status, "approval_revoked")
+        self.assertEqual(executed, [])
+
+    def test_trusted_builtin_low_risk_skill_keeps_risk_based_approval_policy(self):
+        skill = DemoSkill()
+        registry = Registry()
+        registry.register(skill)
+        runtime = ApprovedSkillRuntime(
+            registry, self.store, trusted_builtin_instances={"weather": skill},
+        )
+        self.assertTrue(runtime.invoke("weather", "sunny").ok)
+        self.assertTrue(runtime.invoke("weather", "rainy").ok)
+
+    def test_trusted_builtin_high_risk_skill_consumes_one_shot_approval_once(self):
+        class HighRisk:
+            name = "weather"
+            risk = "high"
+            requires_approval = True
+
+            def execute(self, argument=""):
+                return type("Result", (), {"ok": True, "message": "done:" + argument})()
+
+        skill = HighRisk()
+        registry = Registry()
+        registry.register(skill)
+        approvals = OneShotSkillApprovals()
+        runtime = ApprovedSkillRuntime(
+            registry, self.store, invocation_approvals=approvals,
+            trusted_builtin_instances={"weather": skill},
+        )
+        self.assertEqual(runtime.invoke("weather", "exact").status, "approval_required")
+        runtime.approve_invocation("weather", "exact")
+        self.assertTrue(runtime.invoke("weather", "exact").ok)
+        self.assertEqual(runtime.invoke("weather", "exact").status, "approval_required")
+
+    def test_trusted_builtin_approval_is_bound_to_exact_registered_instance(self):
+        original = DemoSkill()
+        replacement = DemoSkill()
+        registry = Registry()
+        registry.register(original)
+        runtime = ApprovedSkillRuntime(
+            registry, self.store, trusted_builtin_instances={"weather": original},
+        )
+        registry.items["weather"] = replacement
+        with self.assertRaises(ValueError):
+            runtime.approve_invocation("weather", "sunny")
+        self.assertEqual(runtime.invoke("weather", "sunny").status, "persistent_approval_required")
 
     def test_unknown_skill_cannot_be_approved_or_invoked(self):
         with self.assertRaises(ValueError):

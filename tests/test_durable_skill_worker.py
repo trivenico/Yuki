@@ -56,6 +56,10 @@ class DurableSkillWorkerTests(unittest.TestCase):
             self.registry,
             SkillApprovalStore(root / "approvals.sqlite"),
             invocation_approvals=self.approvals,
+            trusted_builtin_instances={
+                "read_demo": self.registry.get("read_demo"),
+                "write_demo": self.high_risk,
+            },
         )
         self.worker = DurableSkillWorker(self.engine, self.runtime, worker_id="test-worker")
         self.goal = self.engine.create_goal()

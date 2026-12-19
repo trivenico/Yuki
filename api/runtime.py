@@ -17,12 +17,14 @@ from api.mcp_management import AuthenticatedMCPManagementAPI
 from api.sandbox_execution import AuthenticatedSandboxExecutionAPI
 from api.oauth_connections import AuthenticatedOAuthConnectionAPI
 from api.oauth_authorization import AuthenticatedOAuthAuthorizationAPI
+from api.skill_proposals import AuthenticatedSkillProposalAPI
 from api.web import YukiWebApplication
 from core.agent_execution_loop import AgentExecutionLoop
 from core.authorization import AuthorizationRequest, Principal
 from core.authorization_gateway import AuthorizationGateway
 from core.production_security import ProductionSecurityContext
 from core.auth import BuiltInAuthService
+from core.authorized_skill_proposals import AuthorizedSkillProposalService
 from core.owner_memory_service import OwnerMemoryService
 from automation.sandbox_execution_runtime import SandboxExecutionRuntime
 from automation.agent_coordinator import SpecialistAgentCoordinator
@@ -156,6 +158,7 @@ def build_conversation_runtime(
     sandbox_execution_runtime: SandboxExecutionRuntime | None = None,
     authorization_gateway: AuthorizationGateway | None = None,
     production_security: ProductionSecurityContext | None = None,
+    skill_proposal_service: AuthorizedSkillProposalService | None = None,
     require_central_authorization: bool = False,
     owned_resources: tuple[Any, ...] = (),
 ) -> ConversationRuntime:
@@ -311,6 +314,9 @@ def build_conversation_runtime(
     if oauth_provider_catalog is not None and oauth_authorization_service_for_provider is None:
         raise ValueError("OAuth provider catalog requires authorization service configuration")
 
+    if skill_proposal_service is not None and not isinstance(skill_proposal_service, AuthorizedSkillProposalService):
+        raise TypeError("skill_proposal_service must be an AuthorizedSkillProposalService")
+
     if not isinstance(owned_resources, (tuple, list)):
         raise TypeError("owned_resources must be a tuple or list of closeable resources")
     if sandbox_execution_runtime is not None and all(
@@ -359,6 +365,10 @@ def build_conversation_runtime(
             memory_service=memory_service,
             learning_service=learning_service,
         )
+        if skill_proposal_service is not None:
+            if skill_proposal_service.auth is not auth_service:
+                raise ValueError("skill proposal service must use the runtime authentication service")
+            app = AuthenticatedSkillProposalAPI(app, skill_proposal_service)
         if evaluation_service is not None:
             app = AuthenticatedEvaluationAPI(app, auth_service, evaluation_service)
         if device_pairing is not None:

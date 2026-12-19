@@ -5,6 +5,52 @@
 
 This is a review of the currently visible open-PR backlog and selected older PR chains. GitHub search returns at most 100 results per query; this document records the major capability clusters reviewed, not a claim that every historical PR has been exhaustively code-reviewed.
 
+### Skill rollback fail-closed correction — 2026-12-16
+
+- Review found that proposal-ledger status rollback does not revoke a registered manifest digest from `SkillApprovalStore`, remove a trusted instance from the registry, or stop an already-running invocation.
+- The HTTP rollback route now returns HTTP 409 `trusted_registry_rollback_not_configured` before parsing a request body or mutating proposal state.
+- Regression coverage approves a proposal, attempts rollback with a deliberately invalid body, asserts 409, and confirms the ledger remains approved.
+- Documentation now distinguishes proposal bookkeeping from deployment rollback. A real rollback must revoke the exact approved manifest digest, verify registry de-wiring and account for in-flight execution before reporting success.
+- No active skill is claimed to have been disabled by this correction.
+
+### Authenticated proposal HTTP API — 2026-12-16
+
+- Added `api/skill_proposals.py` with owner-scoped submit/list/read/audit routes and operator-only review/rollback routes. The API resolves live sessions before dispatch and delegates all actor/permission checks to `AuthorizedSkillProposalService`.
+- Composed the API in `api/runtime.py`; canonical `api/launcher.py` persists the proposal ledger in the private workspace and injects the auth-bound service.
+- Added `tests/test_skill_proposals_api.py` for auth, owner isolation, review permission, actor derivation, duplicate JSON rejection, route-prefix delegation and revoked-session behavior.
+- Cross-platform proposal workflow now covers API/runtime/launcher paths and runs the API test suite.
+- No source-code upload, candidate execution, public artifact-path selection, skill registry mutation or activation is exposed. Operator preflight remains internal service-only.
+- Public deployment still requires full production security review and the exact-head CI result; no green status is inferred from queued runs.
+
+### Session-authenticated proposal authorization — 2026-12-16
+
+- Added `core/authorized_skill_proposals.py`, a service facade that resolves every session through `BuiltInAuthService`; submitter/owner/reviewer/rollback actor IDs are server-derived.
+- Owner reads remain owner-scoped. Review, rollback and operator preflight require `workflow:approve`; independent review is enforced by the facade and proposal ledger.
+- Added `tests/test_authorized_skill_proposals.py` for session revocation, owner isolation, actor spoof rejection, least-privileged user denial and admin review/preflight.
+- Updated the Linux/Windows, Python 3.11/3.12 workflow to compile and test the authorization facade. This is a service layer only; no HTTP endpoint or skill activation has been added.
+- The raw proposal ledger must remain internal. Future API/CLI adapters must use this session-authenticated facade.
+
+### Digest-bound promotion preflight — 2026-12-16
+
+- Added `core/skill_proposal_promotion_gate.py` and focused tests. The gate requires an approved owner-scoped proposal, independent reviewer, unchanged base manifest digest, and re-reads artifact/evidence files to verify every digest before operator handoff.
+- Output explicitly keeps `registered=false`, `activated=false`, and `execution_permitted=false`; it does not install or activate code.
+- The cross-platform proposal workflow now compiles the promotion gate and runs its regression suite.
+- Caller authentication, operator roles, sandbox evaluation, manifest/permission validation, persistent skill registration, and invocation approval remain separate required controls.
+
+### Evidence verifier follow-up — 2026-12-16
+
+- Added `core/skill_proposal_evidence.py` and focused tests. It performs bounded, read-only SHA-256 verification for proposal artifacts and evidence files under a configured root; rejects traversal, symlink components, non-regular files and oversized files. It does not execute or attest to the truth of evidence.
+- Updated the focused cross-platform workflow to compile both governance modules and run both test files on Linux/Windows with Python 3.11/3.12.
+- An earlier workflow revision contained literal newline escape text in its YAML path filters and failed before creating jobs. Corrected the workflow and verified the file contents on the branch. Awaiting a fresh focused workflow run; no passing result is claimed.
+- Evidence staging must be immutable and OS-restricted in production; this helper is not a sandbox and does not fully defend against concurrent hostile filesystem mutation.
+
+## Skill improvement governance addition — 2026-12-16
+
+- Added `core/skill_improvement_proposals.py`, a private SQLite ledger for owner-scoped, versioned skill improvement proposals. It stores exact base/proposed artifact digests, bounded rationale categories, evidence digests, author/reviewer identities and lifecycle state; no skill source or conversation/task content is stored.
+- Proposals require independent review (author cannot approve own work), append-only audit events, owner-scoped reads, and unique versions per owner/skill. Approved proposals can be marked rolled back with evidence.
+- This is a proposal and review ledger only. It does not run tests, import code, modify manifests, activate skills, or grant execution permission. Production promotion must remain a separate trusted service that authenticates actors, verifies artifact digests, performs isolated evaluation, and uses the existing persistent manifest approval and invocation gates.
+- Focused Linux/Windows Python 3.11/3.12 CI was added in `.github/workflows/skill-improvement-proposals.yml`. Exact-head CI must pass before considering this branch for merge.
+
 ## Latest recovery update — 2026-12-14
 
 - Active working branch: `integration/approval-bound-sandbox-execution-foundation`, PR #1585, stacked on PR #1584 / #1583 and the digest-bound sandbox evidence branch. Keep the chain bottom-up; do not merge the top PR independently.
@@ -990,3 +1036,14 @@ Remaining limitations: issuer identity authentication, signing-key custody/rotat
 ### Guarded evolution lifecycle recovery — PR #1381 — 2026-12-15
 
 Restored automation/evolution_manager.py, tests/test_evolution_manager.py and docs/AUTONOMOUS_EVOLUTION_ARCHITECTURE.md from the historical draft after reviewing the implementation. This is an immutable-value state machine requiring test and evaluation digests, a human approver, distinct staged and rollback references, and explicit activation/rollback operator identities. It cannot execute generated code, install skills, modify model weights, run training, merge code or deploy. It is a governance primitive only; durable candidate storage, isolated validation/training jobs, evaluation orchestration, model/skill/code artifact registries and dashboard integration remain separate work.
+
+
+## Trusted built-in skill approval recovery — 2026-12-16
+
+- Selectively ported the trusted built-in invocation behavior from stale PR #1588 to clean-base PR #1592.
+- The actual `yuki.py` CLI runtime builder now passes the exact `registry.trusted_builtin_instances` mapping into `ApprovedSkillRuntime`.
+- Built-in trust is instance-bound. A replacement object with the same skill name does not inherit trusted status.
+- Low-risk built-ins that explicitly do not require approval retain their risk-based invocation behavior. High/critical or explicitly approval-requiring built-ins require a fresh one-shot authorization, consumed once before guarded dispatch.
+- Non-built-in registered skills still require persistent review; this change does not broaden third-party skill trust or permissions.
+- Added regression coverage for low-risk invocation, one-shot high-risk invocation, identity replacement, and durable worker/CLI fixtures.
+- PR #1592 is draft and CI has been queued on its exact head. No local test execution has been performed in this environment.

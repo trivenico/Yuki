@@ -94,7 +94,13 @@ class ApprovedSkillRuntime:
 
     def approve_invocation(self, skill_name: str, argument: str = "") -> None:
         candidate = self._approved_candidates.get(skill_name)
-        if candidate is None or not self.approval_store.is_approved(candidate):
+        if candidate is None:
+            skill = self.registry.get(skill_name)
+            if skill is None or self._trusted_builtin_instances.get(skill_name) is not skill:
+                raise ValueError("Cannot approve invocation without current persistent skill approval.")
+            self.invocation_approvals.approve(skill_name, argument)
+            return
+        if not self.approval_store.is_approved(candidate):
             raise ValueError("Cannot approve invocation without current persistent skill approval.")
         skill = self.registry.get(skill_name)
         if skill is None or skill is not self._approved_instances.get(skill_name):
@@ -130,6 +136,31 @@ class ApprovedSkillRuntime:
                 return invoke_registered_skill(
                     self.registry, skill_name, argument,
                     approvals=self.invocation_approvals, audit=self.audit,
+                )
+            if self._trusted_builtin_instances.get(skill_name) is registered:
+                risk = str(getattr(registered, "risk", "high")).lower()
+                needs_approval = (
+                    bool(getattr(registered, "requires_approval", True))
+                    or risk not in {"low", "medium", "high", "critical"}
+                    or risk in {"high", "critical"}
+                )
+                if needs_approval and not self.invocation_approvals.consume(skill_name, argument):
+                    if self.audit is not None:
+                        try:
+                            self.audit("skill:invoke", "invocation_approval_required")
+                        except Exception:
+                            pass
+                    return SkillInvocationResult(
+                        False, "Fresh explicit invocation approval is required.",
+                        skill_name, "approval_required",
+                    )
+                dispatch_approvals = OneShotSkillApprovals()
+                if needs_approval:
+                    dispatch_approvals.approve(skill_name, argument)
+                return invoke_registered_skill(
+                    self.registry, skill_name, argument,
+                    approvals=dispatch_approvals, audit=self.audit,
+                    expected_skill=registered,
                 )
             self.invocation_approvals.consume(skill_name, argument)
             if self.audit is not None:
@@ -176,6 +207,23 @@ class ApprovedSkillRuntime:
         # private ephemeral approval after consuming the public authorization so
         # high-risk execution remains guarded without making low-risk approvals
         # reusable.
+        # Recheck persistent approval after consuming the one-shot grant. This
+        # closes the avoidable window where a revocation racing with approval
+        # consumption could otherwise dispatch once more.
+        try:
+            still_approved = self.approval_store.is_approved(candidate)
+        except Exception:
+            still_approved = False
+        if not still_approved:
+            if self.audit is not None:
+                try:
+                    self.audit("skill:invoke", "approval_revoked")
+                except Exception:
+                    pass
+            return SkillInvocationResult(
+                False, "Skill approval was revoked before dispatch.",
+                skill_name, "approval_revoked",
+            )
         dispatch_approvals = OneShotSkillApprovals()
         dispatch_approvals.approve(skill_name, argument)
         return invoke_registered_skill(

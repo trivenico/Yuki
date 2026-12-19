@@ -52,7 +52,13 @@ class AuthorizationAuditMaintenance:
             raise RuntimeError("authorization_audit_anchor_mismatch")
 
         local = self.audit_log.checkpoint()
-        published = local != current
+        # Publication timestamps describe the anchor receipt, not the local
+        # chain identity. A fresh checkpoint() call has a new timestamp even
+        # when the anchored event id and hash are already current.
+        published = (
+            local.event_id != current.event_id
+            or local.event_hash != current.event_hash
+        )
         if published:
             try:
                 self.anchor.publish(local)

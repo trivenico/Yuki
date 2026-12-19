@@ -61,10 +61,12 @@ class AuthorizationAuditMaintenanceTests(unittest.TestCase):
         self.assertTrue(self.audit.verify_anchor(self.anchor))
 
     def test_skips_publication_when_checkpoint_is_current(self):
-        self.anchor.publish(self.audit.checkpoint())
+        current = self.audit.checkpoint()
+        self.anchor.publish(current)
         report = self.maintenance.run_once()
         self.assertFalse(report.published)
         self.assertTrue(report.verified)
+        self.assertEqual(self.anchor.latest(), current)
 
     def test_refuses_local_chain_corruption(self):
         self.anchor.publish(self.audit.checkpoint())
