@@ -310,6 +310,7 @@ class ApiLauncherTests(unittest.TestCase):
 
     def test_strict_launcher_injects_only_owner_bound_context_required_knowledge_runtime(self):
         import tempfile
+        from pathlib import Path
         from core.authorization import AuthorizationDecision, Principal
         from core.authorization_audit import SQLiteAuthorizationAuditLog
         from core.authorization_gateway import AuthorizationGateway
