@@ -731,3 +731,8 @@ A focused source review confirms PR #1599 contains useful PostgreSQL owner-gener
 ### Historical PR status refresh
 
 As checked during this audit, PRs #1498, #1578, #1599, #1600, #1608, #1609 and #1610 are all still open draft PRs and none is merged. Their changed files remain capability sources only; integration continues selectively after dependency, authorization, lifecycle and exact-head CI review.
+
+
+### Owner-memory facade semantic retrieval alignment
+
+The explicit owner-bound memory facade (`OwnerMemoryStoreAdapter.context_entries`) previously reranked only lexical hits and invoked the optional embedding provider while holding the SQLite owner-work guard. That differed from the conversation context adapter and meant callers through the facade could not recall semantically relevant memories without keyword overlap. It now snapshots the bounded approved candidate set (128 records) under the owner-work guard, releases that transaction before local embedding, retains the cross-process owner lock for the read lifecycle, and falls back to lexical results on provider failure. Added a regression test for semantic recall through the facade. This does not solve the separately documented need for a durable context-use lease held through generation and response delivery.
