@@ -79,7 +79,7 @@ class LocalBrainApplicationRuntimeTests(unittest.TestCase):
         planner = SpecialistIntentPlanner(Planner(max_steps=5))
         tasks = planner.decompose("Research the market size and customer demand")
         research = next(task for task in tasks if task.task_id == "research")
-        self.assertEqual(research.required_capabilities, ("market_research",))
+        self.assertEqual(research.required_capabilities, ("customer_research",))
 
     def test_factory_rejects_step_limit_above_planner_bound(self):
         with tempfile.TemporaryDirectory() as directory, patch(
