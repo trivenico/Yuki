@@ -1,0 +1,109 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from core.owner_memory_service import OwnerMemoryService
+
+
+class Consent:
+    def __init__(self, enabled=False):
+        self.enabled = enabled
+
+    def is_enabled(self, owner_id):
+        return self.enabled
+
+    def set_enabled(self, owner_id, enabled):
+        self.enabled = enabled
+
+
+class FakeKeyringBackend:
+    priority = 1
+
+
+class FakeKeyring:
+    def __init__(self):
+        self.values = {}
+        self.backend = FakeKeyringBackend()
+
+    def get_keyring(self):
+        return self.backend
+
+    def get_password(self, service, account):
+        return self.values.get((service, account))
+
+    def set_password(self, service, account, value):
+        self.values[(service, account)] = value
+
+
+class LocalEmbedder:
+    local_only = True
+    network_access = False
+
+    def embed(self, text):
+        return {
+            "Python": [1.0, 0.0],
+            "Python preferred setup": [1.0, 0.0],
+            "Python obsolete setup": [-1.0, 0.0],
+        }[text]
+
+
+class OwnerMemorySemanticRetrievalTests(unittest.TestCase):
+    def test_opt_in_semantic_reranking_only_reorders_lexical_candidates(self):
+        with tempfile.TemporaryDirectory() as directory:
+            consent = Consent(enabled=True)
+            service = OwnerMemoryService(
+                Path(directory) / "memory", consent,
+                keyring_module=FakeKeyring(),
+                semantic_embedder_for_owner=lambda owner: LocalEmbedder(),
+            )
+            store = service.store_for_owner("alice")
+            store.add("Python preferred setup", category="preference")
+            store.add("Python obsolete setup", category="note")
+
+            ranked = service.context_for_owner("alice").context_entries(
+                query="Python", limit=10,
+            )
+            self.assertEqual([item["text"] for item in ranked], ["Python preferred setup"])
+
+    def test_semantic_provider_is_not_resolved_without_consent(self):
+        with tempfile.TemporaryDirectory() as directory:
+            calls = []
+            service = OwnerMemoryService(
+                Path(directory) / "memory", Consent(enabled=False),
+                keyring_module=FakeKeyring(),
+                semantic_embedder_for_owner=lambda owner: calls.append(owner),
+            )
+            service.store_for_owner("alice").add("Python preferred setup")
+            self.assertEqual(
+                service.context_for_owner("alice").context_entries(query="Python", limit=10),
+                [],
+            )
+            self.assertEqual(calls, [])
+
+    def test_semantic_provider_failure_preserves_lexical_results(self):
+        with tempfile.TemporaryDirectory() as directory:
+            def broken_provider(owner):
+                raise RuntimeError("local model unavailable")
+            service = OwnerMemoryService(
+                Path(directory) / "memory", Consent(enabled=True),
+                keyring_module=FakeKeyring(),
+                semantic_embedder_for_owner=broken_provider,
+            )
+            store = service.store_for_owner("alice")
+            store.add("Python preferred setup")
+            ranked = service.context_for_owner("alice").context_entries(
+                query="Python", limit=10,
+            )
+            self.assertEqual([item["text"] for item in ranked], ["Python preferred setup"])
+
+    def test_semantic_provider_factory_must_be_callable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(TypeError, "callable"):
+                OwnerMemoryService(
+                    Path(directory) / "memory", Consent(),
+                    semantic_embedder_for_owner=object(),
+                )
+
+
+if __name__ == "__main__":
+    unittest.main()
