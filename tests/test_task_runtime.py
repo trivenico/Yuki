@@ -1,3 +1,4 @@
+import hashlib
 import json
 import sqlite3
 import tempfile
@@ -512,6 +513,46 @@ class TaskRuntimeTests(unittest.TestCase):
         self.assertEqual(row["execution_state"], "uncertain")
         self.assertIsNone(row["execution_token_hash"])
 
+    def test_expired_execution_lease_becomes_uncertain_and_cannot_revive(self):
+        task = self.create("expired-execution-lease-renewal")
+        owner_hash = self.store.owner_digest("alice")
+        token = "z" * 64
+        token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        payload = json.dumps({
+            "schema_version": 1,
+            "expires_at": "2099-01-01T00:00:00+00:00",
+            "target_worker": "research-specialist",
+            "data_scope": "local_only",
+        })
+        with self.store._connect() as db:
+            cursor = db.execute(
+                "INSERT INTO task_handoff_inbox (dispatch_key, owner_hash, task_id, "
+                "handoff_sequence, target_worker, recipient_device_id, data_scope, "
+                "handoff_payload_json, activation_version, activation_digest, "
+                "activation_activated_at, activation_id, delivered_at, recipient_state, "
+                "started_by, execution_state, execution_token_hash, execution_claimant, "
+                "execution_lease_expires_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'started', ?, 'active', ?, ?, ?)",
+                ("dispatch-expired-execution-renewal", owner_hash, task.task_id, 1,
+                 "research-specialist", "windows-primary", "local_only", payload,
+                 "1.0.0", "a" * 64, "2026-12-18T00:00:00+00:00", "activation-expired-renewal",
+                 "2026-12-18T00:00:00+00:00", "specialist-worker-1", token_hash,
+                 "specialist-worker-1", "2000-01-01T00:00:00+00:00"),
+            )
+            inbox_id = cursor.lastrowid
+
+        self.assertIsNone(self.store.renew_handoff_execution_lease(
+            owner_hash=owner_hash, inbox_id=inbox_id,
+            recipient_device_id="windows-primary", claimant_id="specialist-worker-1",
+            execution_token=token, lease_seconds=90,
+        ))
+        with self.store._connect() as db:
+            row = db.execute(
+                "SELECT execution_state, execution_token_hash FROM task_handoff_inbox WHERE inbox_id=?",
+                (inbox_id,),
+            ).fetchone()
+        self.assertEqual(row["execution_state"], "uncertain")
+        self.assertIsNone(row["execution_token_hash"])
     def test_terminal_source_cancels_claimed_recipient_inbox(self):
         task = self.create("terminal-source-inbox")
         owner_hash = self.store.owner_digest("alice")
