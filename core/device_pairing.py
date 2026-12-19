@@ -89,6 +89,13 @@ class DevicePairingService:
                     revoked_at TEXT
                 )
             """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS device_erasure_tombstones (
+                    owner_id TEXT PRIMARY KEY,
+                    request_id TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+            """)
             db.execute("CREATE INDEX IF NOT EXISTS idx_paired_devices_owner ON paired_devices(owner_id, created_at)")
 
     def _connect(self):
@@ -120,6 +127,10 @@ class DevicePairingService:
         now = _now()
         expires = now + timedelta(seconds=self.pairing_ttl_seconds)
         with self._connect() as db:
+            if db.execute(
+                "SELECT 1 FROM device_erasure_tombstones WHERE owner_id=?", (owner_id,)
+            ).fetchone():
+                raise DevicePairingError("Device pairing is disabled for this account.")
             db.execute(
                 "INSERT INTO device_pairing_challenges(code_hash,owner_id,created_at,expires_at) VALUES(?,?,?,?)",
                 (_digest(code), owner_id, _stamp(now), _stamp(expires)),
@@ -151,6 +162,10 @@ class DevicePairingService:
             """, (code_hash,)).fetchone()
             if row is None or row["consumed_at"] is not None or row["expires_at"] <= _stamp(now):
                 raise DevicePairingError("Invalid or expired pairing challenge.")
+            if db.execute(
+                "SELECT 1 FROM device_erasure_tombstones WHERE owner_id=?", (row["owner_id"],)
+            ).fetchone():
+                raise DevicePairingError("Device pairing is disabled for this account.")
             changed = db.execute("""
                 UPDATE device_pairing_challenges SET consumed_at=?
                 WHERE code_hash=? AND consumed_at IS NULL AND expires_at>?
@@ -249,6 +264,141 @@ class DevicePairingService:
                     WHERE device_id=? AND status IN ('queued','running')
                 """, (_stamp(_now()), device_id))
             return True
+
+    def erase_owner_devices(self, owner_id: str, request_id: str) -> dict:
+        """Permanently fence pairing and revoke every device for an erased owner."""
+        owner_id = self._owner(owner_id)
+        if (not isinstance(request_id, str) or not request_id.strip()
+                or len(request_id.strip()) > 200):
+            raise ValueError("request_id must be non-empty text of at most 200 characters")
+        request_id = request_id.strip()
+        now = _stamp(_now())
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            tombstone = db.execute(
+                "SELECT request_id FROM device_erasure_tombstones WHERE owner_id=?",
+                (owner_id,),
+            ).fetchone()
+            if tombstone is not None and tombstone["request_id"] != request_id:
+                raise DevicePairingError("Conflicting device erasure request.")
+            if tombstone is None:
+                db.execute(
+                    "INSERT INTO device_erasure_tombstones(owner_id,request_id,created_at) VALUES(?,?,?)",
+                    (owner_id, request_id, now),
+                )
+            db.execute("DELETE FROM device_pairing_challenges WHERE owner_id=?", (owner_id,))
+            revoked = db.execute(
+                "UPDATE paired_devices SET revoked_at=COALESCE(revoked_at,?) "
+                "WHERE owner_id=? AND revoked_at IS NULL",
+                (now, owner_id),
+            ).rowcount
+            inference_cancelled = 0
+            has_jobs = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='inference_jobs'"
+            ).fetchone()
+            if has_jobs:
+                device_ids = [row["device_id"] for row in db.execute(
+                    "SELECT device_id FROM paired_devices WHERE owner_id=?", (owner_id,)
+                ).fetchall()]
+                if device_ids:
+                    placeholders = ",".join("?" for _ in device_ids)
+                    sql = (
+                        "UPDATE inference_jobs SET status='cancelled', lease_expires_at=NULL, "
+                        "lease_token_hash=NULL, error_code='owner_erasure_device_revoked', updated_at=? "
+                        "WHERE device_id IN (" + placeholders + ") AND status IN ('queued','running')"
+                    )
+                    inference_cancelled = db.execute(sql, (now, *device_ids)).rowcount
+            task_queued_cancelled = 0
+            task_running_fenced = 0
+            has_tasks = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='device_tasks'"
+            ).fetchone()
+            if has_tasks:
+                task_queued_cancelled = db.execute(
+                    "UPDATE device_tasks SET status='cancelled', error_code='owner_erasure_device_revoked', "
+                    "result_json=NULL, leased_device_id=NULL, lease_expires_at=NULL, "
+                    "lease_token_hash=NULL, updated_at=? WHERE owner_id=? AND status='queued'",
+                    (now, owner_id),
+                ).rowcount
+                task_running_fenced = db.execute(
+                    "UPDATE device_tasks SET status='failed', error_code='owner_erasure_outcome_unknown', "
+                    "result_json=NULL, leased_device_id=NULL, lease_expires_at=NULL, "
+                    "lease_token_hash=NULL, updated_at=? WHERE owner_id=? AND status='running'",
+                    (now, owner_id),
+                ).rowcount
+            grants_revoked = 0
+            has_grants = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='device_capability_grants'"
+            ).fetchone()
+            if has_grants:
+                grants = db.execute(
+                    "SELECT grant_id,device_id,capability FROM device_capability_grants "
+                    "WHERE owner_id=? AND revoked_at IS NULL", (owner_id,)
+                ).fetchall()
+                for grant in grants:
+                    db.execute(
+                        "UPDATE device_capability_grants SET revoked_at=? WHERE grant_id=? AND owner_id=? AND revoked_at IS NULL",
+                        (now, grant["grant_id"], owner_id),
+                    )
+                    has_audit = db.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='device_capability_audit'"
+                    ).fetchone()
+                    if has_audit:
+                        import uuid
+                        db.execute(
+                            "INSERT INTO device_capability_audit(event_id,grant_id,owner_id,device_id,capability,actor_id,event_type,occurred_at) VALUES(?,?,?,?,?,?,?,?)",
+                            (uuid.uuid4().hex, grant["grant_id"], owner_id, grant["device_id"],
+                             grant["capability"], "account-erasure:" + request_id,
+                             "grant_revoked", now),
+                        )
+                    grants_revoked += 1
+            remaining_devices = db.execute(
+                "SELECT COUNT(*) FROM paired_devices WHERE owner_id=? AND revoked_at IS NULL",
+                (owner_id,),
+            ).fetchone()[0]
+            remaining_challenges = db.execute(
+                "SELECT COUNT(*) FROM device_pairing_challenges WHERE owner_id=?",
+                (owner_id,),
+            ).fetchone()[0]
+            remaining_inference = 0
+            if has_jobs:
+                remaining_inference = db.execute(
+                    "SELECT COUNT(*) FROM inference_jobs j JOIN paired_devices d ON d.device_id=j.device_id "
+                    "WHERE d.owner_id=? AND j.status IN ('queued','running')",
+                    (owner_id,),
+                ).fetchone()[0]
+            remaining_tasks = 0
+            if has_tasks:
+                remaining_tasks = db.execute(
+                    "SELECT COUNT(*) FROM device_tasks WHERE owner_id=? AND status IN ('queued','running')",
+                    (owner_id,),
+                ).fetchone()[0]
+            remaining_grants = 0
+            if has_grants:
+                remaining_grants = db.execute(
+                    "SELECT COUNT(*) FROM device_capability_grants WHERE owner_id=? AND revoked_at IS NULL",
+                    (owner_id,),
+                ).fetchone()[0]
+            verified = not any((
+                remaining_devices, remaining_challenges, remaining_inference,
+                remaining_tasks, remaining_grants,
+            ))
+            return {
+                "owner_id": owner_id,
+                "devices_revoked": revoked,
+                "inference_jobs_cancelled": inference_cancelled,
+                "device_tasks_cancelled": task_queued_cancelled,
+                "device_task_leases_fenced": task_running_fenced,
+                "capability_grants_revoked": grants_revoked,
+                "remaining_active_devices": remaining_devices,
+                "remaining_pairing_challenges": remaining_challenges,
+                "remaining_inference_jobs": remaining_inference,
+                "remaining_device_tasks": remaining_tasks,
+                "remaining_capability_grants": remaining_grants,
+                "pairing_disabled": True,
+                "tombstone_request_id": request_id,
+                "verified": verified,
+            }
 
 
 class _Connection:

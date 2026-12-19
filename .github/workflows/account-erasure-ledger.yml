@@ -1,0 +1,160 @@
+name: Account erasure ledger safety
+
+on:
+  push:
+    paths:
+      - "core/account_backup_service.py"
+      - "requirements-memory-security.txt"
+      - "api/account_erasure.py"
+      - "api/runtime.py"
+      - "api/launcher.py"
+      - "tests/test_account_erasure_api.py"
+      - "core/account_erasure_ledger.py"
+      - "core/account_erasure_coordinator.py"
+      - "core/account_erasure_worker.py"
+      - "core/account_erasure_supervisor.py"
+      - "tests/test_account_erasure_supervisor.py"
+      - "tests/test_account_erasure_worker.py"
+      - "core/device_pairing.py"
+      - "core/erasure_artifact_registry.py"
+      - "core/auth.py"
+      - "core/conversation_store.py"
+      - "core/conversation_service.py"
+      - "core/owner_memory_service.py"
+      - "core/oauth_*.py"
+      - "core/sqlite_file_security.py"
+      - "companion/memory.py"
+      - "learning/**"
+      - "knowledge/**"
+      - "ui/desktop/backup.py"
+      - "ui/desktop/controller.py"
+      - "ui/desktop/launch.py"
+      - "ui/desktop/BACKUP.md"
+      - "tests/test_account_backup_service.py"
+      - "tests/test_desktop_backup.py"
+      - "tests/test_desktop_controller.py"
+      - "tests/test_account_erasure_ledger.py"
+      - "tests/test_account_erasure_coordinator.py"
+      - "tests/test_device_pairing_erasure.py"
+      - "tests/test_erasure_artifact_registry.py"
+      - "tests/test_oauth_credential_vault.py"
+      - "tests/test_oauth_erasure_service.py"
+      - "tests/test_owner_memory_erasure.py"
+      - "tests/test_memory_consent_erasure.py"
+      - "tests/test_auth.py"
+      - "tests/test_owner_learning_erasure.py"
+      - "tests/test_learning_preference_integration.py"
+      - "tests/test_preference_store.py"
+      - "tests/test_knowledge_erasure.py"
+      - "tests/test_knowledge_generation_repository.py"
+      - "tests/test_knowledge_sqlite_repository.py"
+      - "tests/test_knowledge_retrieval_repository.py"
+      - "tests/test_oauth_connection_registry.py"
+      - "docs/ACCOUNT_ERASURE_LIFECYCLE.md"
+      - "docs/ACCOUNT_ERASURE_WORKER.md"
+      - "docs/LEARNING_LIFECYCLE.md"
+      - "docs/OAUTH_OWNER_ERASURE.md"
+      - ".github/workflows/account-erasure-ledger.yml"
+  pull_request:
+    paths:
+      - "core/account_erasure_supervisor.py"
+      - "tests/test_account_erasure_supervisor.py"
+      - "core/account_backup_service.py"
+      - "requirements-memory-security.txt"
+      - "api/account_erasure.py"
+      - "api/runtime.py"
+      - "api/launcher.py"
+      - "tests/test_account_erasure_api.py"
+      - "core/account_erasure_ledger.py"
+      - "core/account_erasure_worker.py"
+      - "core/account_erasure_coordinator.py"
+      - "core/device_pairing.py"
+      - "core/erasure_artifact_registry.py"
+      - "core/auth.py"
+      - "core/conversation_store.py"
+      - "core/conversation_service.py"
+      - "core/owner_memory_service.py"
+      - "core/oauth_*.py"
+      - "core/sqlite_file_security.py"
+      - "companion/memory.py"
+      - "learning/**"
+      - "knowledge/**"
+      - "ui/desktop/backup.py"
+      - "ui/desktop/controller.py"
+      - "ui/desktop/launch.py"
+      - "ui/desktop/BACKUP.md"
+      - "tests/test_account_backup_service.py"
+      - "tests/test_desktop_backup.py"
+      - "tests/test_desktop_controller.py"
+      - "tests/test_account_erasure_ledger.py"
+      - "tests/test_account_erasure_worker.py"
+      - "tests/test_account_erasure_coordinator.py"
+      - "tests/test_device_pairing_erasure.py"
+      - "tests/test_erasure_artifact_registry.py"
+      - "tests/test_oauth_credential_vault.py"
+      - "tests/test_oauth_erasure_service.py"
+      - "tests/test_owner_memory_erasure.py"
+      - "tests/test_memory_consent_erasure.py"
+      - "tests/test_auth.py"
+      - "tests/test_owner_learning_erasure.py"
+      - "tests/test_learning_preference_integration.py"
+      - "tests/test_preference_store.py"
+      - "tests/test_knowledge_erasure.py"
+      - "tests/test_knowledge_generation_repository.py"
+      - "tests/test_knowledge_sqlite_repository.py"
+      - "tests/test_knowledge_retrieval_repository.py"
+      - "tests/test_oauth_connection_registry.py"
+      - "docs/ACCOUNT_ERASURE_LIFECYCLE.md"
+      - "docs/LEARNING_LIFECYCLE.md"
+      - "docs/OAUTH_OWNER_ERASURE.md"
+      - ".github/workflows/account-erasure-ledger.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: account-erasure-ledger-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ledger-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.10", "3.11", "3.12"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install encrypted-backup security dependencies
+        run: python -m pip install --requirement requirements-memory-security.txt
+      - name: Test owner erasure ledger, device, key and derived-storage lifecycle adapters
+        run: |
+          python -m unittest discover -s tests -p "test_account_erasure_ledger.py" -v
+          python -m unittest discover -s tests -p "test_account_erasure_api.py" -v
+          python -m unittest discover -s tests -p "test_account_backup_service.py" -v
+          python -m unittest discover -s tests -p "test_desktop_backup.py" -v
+          python -m unittest discover -s tests -p "test_desktop_controller.py" -v
+          python -m unittest discover -s tests -p "test_account_erasure_coordinator.py" -v
+          python -m unittest discover -s tests -p "test_account_erasure_worker.py" -v
+          python -m unittest discover -s tests -p "test_account_erasure_supervisor.py" -v
+          python -m unittest discover -s tests -p "test_device_pairing_erasure.py" -v
+          python -m unittest discover -s tests -p "test_erasure_artifact_registry.py" -v
+          python -m unittest discover -s tests -p "test_oauth_credential_vault.py" -v
+          python -m unittest discover -s tests -p "test_oauth_erasure_service.py" -v
+          python -m unittest discover -s tests -p "test_owner_memory_erasure.py" -v
+          python -m unittest discover -s tests -p "test_memory_consent_erasure.py" -v
+          python -m unittest discover -s tests -p "test_auth.py" -v
+          python -m unittest discover -s tests -p "test_owner_learning_erasure.py" -v
+          python -m unittest discover -s tests -p "test_learning_preference_integration.py" -v
+          python -m unittest discover -s tests -p "test_preference_store.py" -v
+          python -m unittest discover -s tests -p "test_knowledge_erasure.py" -v
+          python -m unittest discover -s tests -p "test_knowledge_generation_repository.py" -v
+          python -m unittest discover -s tests -p "test_knowledge_sqlite_repository.py" -v
+          python -m unittest discover -s tests -p "test_knowledge_retrieval_repository.py" -v
+          python -m unittest discover -s tests -p "test_oauth_connection_registry.py" -v
