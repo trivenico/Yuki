@@ -36,7 +36,8 @@ def _strict_security_required() -> bool:
     )
 
 
-def create_app(*, production_security: ProductionSecurityContext | None = None):
+def create_app(*, production_security: ProductionSecurityContext | None = None,
+               knowledge_tool_runtime_for_owner=None):
     """Build the ASGI application; public/production mode requires trusted host security.
 
     Strict mode currently exposes owner-scoped chat and provider selection only.
@@ -44,6 +45,10 @@ def create_app(*, production_security: ProductionSecurityContext | None = None):
     resource-owning boundaries are composed with the same security context.
     """
     strict_mode = _strict_security_required() or production_security is not None
+    if knowledge_tool_runtime_for_owner is not None and not callable(knowledge_tool_runtime_for_owner):
+        raise TypeError("knowledge_tool_runtime_for_owner must be callable")
+    if knowledge_tool_runtime_for_owner is not None and not strict_mode:
+        raise RuntimeError("knowledge_tool_runtime_requires_strict_production_security")
     if strict_mode and not isinstance(production_security, ProductionSecurityContext):
         raise RuntimeError("production_web_requires_trusted_central_security_bootstrap")
     config = load_config()
@@ -98,11 +103,28 @@ def create_app(*, production_security: ProductionSecurityContext | None = None):
                     principal=principal,
                     policy_revision=production_security.policy_revision,
                 )
-                guarded = GuardedToolRuntime(
-                    {}, production_security.authorization_gateway,
-                    principal=principal,
-                    policy_revision=production_security.policy_revision,
-                )
+                if knowledge_tool_runtime_for_owner is None:
+                    guarded = GuardedToolRuntime(
+                        {}, production_security.authorization_gateway,
+                        principal=principal,
+                        policy_revision=production_security.policy_revision,
+                    )
+                else:
+                    # The deployment host owns Knowledge DB, workspace-root,
+                    # mount-attestation, parser and repository construction.
+                    # Never infer these trust anchors from config or model input.
+                    guarded = knowledge_tool_runtime_for_owner(owner_id)
+                    if not isinstance(guarded, GuardedToolRuntime):
+                        raise TypeError("knowledge runtime factory must return GuardedToolRuntime")
+                    if guarded.authorization_gateway is not production_security.authorization_gateway:
+                        raise RuntimeError("knowledge runtime gateway does not match production security")
+                    if guarded.principal != principal:
+                        raise RuntimeError("knowledge runtime principal does not match authenticated owner")
+                    if guarded.policy_revision != production_security.policy_revision:
+                        raise RuntimeError("knowledge runtime policy revision is stale")
+                    if (guarded.tool_names != frozenset({"knowledge_search"})
+                            or guarded.context_required_tool_names != frozenset({"knowledge_search"})):
+                        raise RuntimeError("knowledge runtime must expose only context-required knowledge_search")
                 return AgentExecutionLoop(
                     provider_adapter,
                     StructuredToolProtocol(guarded),
@@ -142,6 +164,7 @@ def create_app(*, production_security: ProductionSecurityContext | None = None):
             event_inbox_store=(specialists.event_inbox_store if specialists is not None else None),
             production_security=production_security,
             require_central_authorization=strict_mode,
+            knowledge_search_enabled=knowledge_tool_runtime_for_owner is not None,
             owned_resources=(provider_runtime,),
         )
     except Exception as startup_error:
