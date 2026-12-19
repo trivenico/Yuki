@@ -369,6 +369,20 @@ def build_conversation_runtime(
             config, agent_loop=agent_loop, agent_loop_for_owner=agent_loop_for_owner,
             memory_for_owner=memory_for_owner,
         )
+        # Erasure adapters must consult the exact durable owner-work fence
+        # used by conversation writes. Bind the runtime-owned store here,
+        # after it exists, and reject conflicting pre-bound stores rather
+        # than allowing independently fenced data domains.
+        for service_name, service in (
+            ("owner_memory_service", memory_service),
+            ("learning_service", learning_service),
+        ):
+            if service is None or not hasattr(service, "work_fence_store"):
+                continue
+            configured_fence_store = service.work_fence_store
+            if configured_fence_store is not None and configured_fence_store is not application.store:
+                raise ValueError(f"{service_name}_must_share_conversation_owner_work_fence")
+            service.work_fence_store = application.store
         provider_selection_authorizer = None
         if require_central_authorization and provider_selector is not None:
             def provider_selection_authorizer(user, provider_name: str) -> None:
