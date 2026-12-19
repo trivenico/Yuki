@@ -16,6 +16,8 @@ on:
       - "api/runtime.py"
       - "api/launcher.py"
       - "tests/test_memory_consent_api.py"
+      - "tests/test_owner_memory_work_fence.py"
+      - "tests/test_owner_memory_work_fence.py"
       - "tests/test_memory_context.py"
       - "tests/test_desktop_memory.py"
       - "tests/test_api_runtime.py"
@@ -76,6 +78,8 @@ jobs:
         run: python -m unittest discover -s tests -p "test_memory_consent_api.py" -v
       - name: Test model context validation and consent gate
         run: python -m unittest discover -s tests -p "test_memory_context.py" -v
+      - name: Test shared durable erasure fence for owner memory
+        run: python -m unittest discover -s tests -p "test_owner_memory_work_fence.py" -v
       - name: Test encrypted OS-keyring memory storage
         run: python -m unittest discover -s tests -p "test_desktop_memory.py" -v
       - name: Test hosted runtime composition
