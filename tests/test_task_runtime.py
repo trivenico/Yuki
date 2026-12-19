@@ -318,6 +318,13 @@ class TaskRuntimeTests(unittest.TestCase):
             datetime.fromisoformat(execution["lease_expires_at"]),
         )
         self.assertLessEqual(datetime.fromisoformat(renewed_expiry), handoff_deadline)
+        renewed_again = self.runtime.renew_handoff_execution_lease(
+            actor_id="alice", inbox_id=receipt["inbox_id"],
+            recipient_device_id="windows-primary", claimant_id="specialist-worker-1",
+            execution_token=execution["execution_token"], activation_registry=registry,
+            lease_seconds=5,
+        )
+        self.assertEqual(renewed_again, renewed_expiry)
         self.assertIsNone(self.runtime.issue_handoff_execution_lease(
             actor_id="alice", inbox_id=receipt["inbox_id"],
             recipient_device_id="windows-primary", claimant_id="specialist-worker-1",
