@@ -2,7 +2,8 @@
 
 This is an explicitly invoked scheduler unit, not a daemon. It processes at
 most one stage per request in a bounded cycle and never steals running leases.
-A deployment scheduler must invoke run_cycle for the authenticated owner.
+User-scoped callers may use run_cycle; a trusted deployment scheduler uses
+run_service_cycle so work can continue after the user's sessions are revoked.
 """
 from __future__ import annotations
 
@@ -200,14 +201,17 @@ class AccountErasureSupervisor:
                         or not isinstance(request_id, str) or not request_id.strip()
                         or len(request_id) > 100 or "\x00" in request_id
                         or request_id in seen
+                        or not isinstance(request_status, str)
                         or request_status not in {"accepted", "in_progress",
                                                    "partially_blocked", "failed"}
+                        or not isinstance(stage_name, str)
                         or stage_name not in {
                             "session_revocation", "active_work_fence", "conversations",
                             "memory", "learning", "knowledge", "credentials",
                             "device_credentials", "encryption_keys", "exports",
                             "logs_and_audit", "backups_and_replicas", "final_verification",
                         }
+                        or not isinstance(stage_status, str)
                         or stage_status not in {"pending", "failed"}):
                     raise RuntimeError("erasure_service_queue_invalid")
                 if request_status == "failed" and not self.retry_failed_requests:
