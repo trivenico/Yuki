@@ -31,6 +31,21 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def _is_reparse_point(info) -> bool:
+    """Reject symlinks and Windows reparse points (including junction-like paths)."""
+    attributes = getattr(info, "st_file_attributes", 0)
+    reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+    return stat.S_ISLNK(info.st_mode) or bool(attributes & reparse_flag)
+
+
+def _same_file_identity(left, right) -> bool:
+    """Compare the pinned directory entry with the opened file descriptor."""
+    return (
+        getattr(left, "st_dev", None) == getattr(right, "st_dev", None)
+        and getattr(left, "st_ino", None) == getattr(right, "st_ino", None)
+    )
+
+
 def _unique_pairs(pairs):
     result = {}
     for key, value in pairs:
@@ -43,11 +58,24 @@ def _unique_pairs(pairs):
 def _read_json(path: Path) -> dict[str, Any]:
     descriptor = None
     try:
+        # O_NOFOLLOW is not available on Windows. Check the directory entry
+        # before and after opening, including FILE_ATTRIBUTE_REPARSE_POINT,
+        # and bind the open descriptor to the same file identity.
+        entry_before = os.lstat(path)
+        if _is_reparse_point(entry_before):
+            raise ValueError("catalog_record_reparse_point")
         flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0)
         if os.name == "posix":
             flags |= getattr(os, "O_NOFOLLOW", 0)
         descriptor = os.open(path, flags)
         info = os.fstat(descriptor)
+        entry_after = os.lstat(path)
+        if (
+            _is_reparse_point(entry_after)
+            or not _same_file_identity(entry_before, entry_after)
+            or not _same_file_identity(info, entry_after)
+        ):
+            raise ValueError("catalog_record_path_changed_during_open")
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
             raise ValueError("catalog_record_not_private_regular_file")
         if info.st_size > 96 * 1024:
@@ -127,11 +155,21 @@ class ExternalSkillCatalog:
         path = Path(source_file).expanduser()
         descriptor = None
         try:
+            entry_before = os.lstat(path)
+            if _is_reparse_point(entry_before):
+                raise ValueError("skill_source_reparse_point")
             flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0)
             if os.name == "posix":
                 flags |= getattr(os, "O_NOFOLLOW", 0)
             descriptor = os.open(path, flags)
             info = os.fstat(descriptor)
+            entry_after = os.lstat(path)
+            if (
+                _is_reparse_point(entry_after)
+                or not _same_file_identity(entry_before, entry_after)
+                or not _same_file_identity(info, entry_after)
+            ):
+                raise ValueError("skill_source_path_changed_during_open")
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                 raise ValueError("skill_source_must_be_private_regular_file")
             if info.st_size > 64 * 1024:
