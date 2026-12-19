@@ -369,6 +369,10 @@ def build_conversation_runtime(
             config, agent_loop=agent_loop, agent_loop_for_owner=agent_loop_for_owner,
             memory_for_owner=memory_for_owner,
         )
+        if oauth_connections is not None:
+            # OAuth metadata writes share the same durable owner fence as
+            # conversations; reject a separately-bound fence domain.
+            oauth_connections.bind_owner_work_fence_store(application.store)
         # Erasure adapters must consult the exact durable owner-work fence
         # used by conversation writes. Bind the runtime-owned store here,
         # after it exists, and reject conflicting pre-bound stores rather
