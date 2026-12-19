@@ -606,3 +606,24 @@ integrations and cross-process erasure/consent race tests are implemented.
 The authorization-audit maintenance hardening was also selectively ported:
 unchanged heads are not republished, same-position hash mismatches fail closed,
 and post-publish verification requires the exact persisted event ID/hash.
+
+## 2026-12-19 follow-up: local semantic memory retrieval
+
+Selective capability recovery from historical PR #1599:
+
+- `core/semantic_memory.py` provides bounded hybrid lexical/semantic reranking
+  behind an injected embedding-provider protocol. It rejects providers that
+  are not explicitly local and network-disabled, validates finite normalized
+  vectors and dimensions, rejects duplicate candidate IDs, and preserves
+  provenance metadata.
+- `evaluation/memory_retrieval_metrics.py` provides deterministic
+  precision@k, recall@k, reciprocal-rank and binary nDCG@k metrics.
+- Regression tests cover local-provider enforcement, invalid vectors,
+  deterministic ties, provenance preservation and metric edge cases.
+
+This is a retrieval primitive, **not yet wired into OwnerMemoryService or the
+canonical runtime**. No embeddings are persisted and no model is bundled.
+Production enablement still requires a trusted local embedding implementation,
+owner-consent gating, bounded resource budgets, erasure-aware vector lifecycle,
+and evaluation against synthetic/non-sensitive fixtures. Lexical retrieval
+must remain the fallback when no approved local provider is configured.
