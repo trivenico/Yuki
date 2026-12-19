@@ -1106,7 +1106,7 @@ class TaskRuntime:
             raise WorkflowTransitionError("recipient execution identity verification failed.") from None
         if placement_allowed is not True or worker_allowed is not True:
             raise WorkflowTransitionError("recipient identity is not authorized for execution receipt.")
-        if item.get("started_by") != claimant_id:
+        if item.get("started_by") != claimant_id.strip():
             raise WorkflowTransitionError("execution receipt claimant differs from the acknowledged starter.")
         if not activation_registry.is_active_pin(
             agent_id=item["target_worker"], version=item["activation_version"],
@@ -1120,6 +1120,7 @@ class TaskRuntime:
             execution_token=execution_token, outcome=outcome,
             result_sha256=result_sha256,
         )
+
     def claim_handoff_dispatches(
         self, *, actor_id: str, claimant_id: str, limit: int = 10,
         lease_seconds: int = 60,
