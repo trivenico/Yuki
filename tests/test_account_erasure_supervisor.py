@@ -260,5 +260,49 @@ class AccountErasureSupervisorTests(unittest.TestCase):
                     )
 
 
+    def test_service_cycle_dispatches_after_user_session_is_gone(self):
+        self.owner_provider.return_value = None
+        self.ledger.list_dispatchable_requests.return_value = [{
+            "owner_id": "owner-a", "request_id": "request-a",
+            "request_status": "in_progress", "stage_name": ERASURE_STAGES[0],
+            "stage_status": "pending",
+        }]
+        report = self.supervisor.run_service_cycle()
+        self.assertEqual(report.request_ids, ("request-a",))
+        self.assertEqual(report.dispatched_count, 1)
+        self.owner_provider.assert_not_called()
+        self.ledger.list_dispatchable_requests.assert_called_once_with(
+            limit=2, include_failed=False,
+        )
+        self.factory.assert_called_once_with("owner-a")
+        self.coordinator.run_session_revocation_stage.assert_called_once_with(
+            owner_id="owner-a", request_id="request-a",
+        )
+
+    def test_service_cycle_validates_entire_queue_before_dispatch(self):
+        self.ledger.list_dispatchable_requests.return_value = [
+            {"owner_id": "owner-a", "request_id": "valid",
+             "request_status": "accepted", "stage_name": ERASURE_STAGES[0],
+             "stage_status": "pending"},
+            {"owner_id": "owner-b", "request_id": "bad",
+             "request_status": "accepted", "stage_name": "unknown",
+             "stage_status": "pending"},
+        ]
+        with self.assertRaisesRegex(RuntimeError, "erasure_service_queue_invalid"):
+            self.supervisor.run_service_cycle()
+        self.factory.assert_not_called()
+        self.coordinator.run_session_revocation_stage.assert_not_called()
+
+    def test_service_cycle_never_retries_failed_requests_without_policy(self):
+        self.ledger.list_dispatchable_requests.return_value = [{
+            "owner_id": "owner-a", "request_id": "failed",
+            "request_status": "failed", "stage_name": ERASURE_STAGES[0],
+            "stage_status": "failed",
+        }]
+        with self.assertRaisesRegex(RuntimeError, "erasure_service_queue_policy_violation"):
+            self.supervisor.run_service_cycle()
+        self.factory.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
