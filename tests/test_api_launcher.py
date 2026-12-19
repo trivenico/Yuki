@@ -6,6 +6,8 @@ from unittest.mock import Mock, patch
 
 from api import launcher
 from automation.event_inbox import EventInboxStore
+from core.account_erasure_scheduler import AccountErasureScheduler
+from core.account_erasure_supervisor import AccountErasureSupervisor
 
 
 
@@ -19,6 +21,58 @@ def _hosted_specialists():
     )
 
 class ApiLauncherTests(unittest.TestCase):
+    def test_create_app_passes_explicit_trusted_erasure_scheduler_to_runtime(self):
+        import tempfile
+
+        provider_runtime = SimpleNamespace(
+            agent_loop=object(), catalog=lambda: [], select=lambda _name: {},
+            adapter=SimpleNamespace(provider=object()),
+            manager=object(), close=Mock(),
+        )
+        supervisor = Mock(spec=AccountErasureSupervisor)
+        scheduler = AccountErasureScheduler(supervisor)
+        captured = {}
+
+        def capture_runtime(*args, **kwargs):
+            captured.update(kwargs)
+            return object()
+
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            launcher, "_strict_security_required", return_value=False
+        ), patch.object(
+            launcher, "load_config",
+            return_value={"workspace": directory, "storage_backend": "sqlite"},
+        ), patch.object(
+            launcher, "BuiltInAuthService", return_value=object()
+        ), patch.object(
+            launcher, "build_provider_application_runtime", return_value=provider_runtime
+        ), patch.object(
+            launcher, "DevicePairingService", return_value=object()
+        ), patch.object(
+            launcher, "build_inference_job_service", return_value=object()
+        ), patch.object(
+            launcher, "SQLiteIncomeOpportunityStore", return_value=object()
+        ), patch.object(
+            launcher, "build_hosted_specialist_runtime", return_value=_hosted_specialists()
+        ), patch.object(
+            launcher, "build_conversation_runtime", side_effect=capture_runtime
+        ):
+            launcher.create_app(account_erasure_scheduler=scheduler)
+
+        self.assertIs(captured["account_erasure_scheduler"], scheduler)
+        self.assertFalse(scheduler.running)
+        asyncio_result = __import__("asyncio").run(scheduler.close())
+        self.assertIsNone(asyncio_result)
+        supervisor.close.assert_called_once_with()
+
+    def test_create_app_rejects_untrusted_erasure_scheduler_before_startup(self):
+        with patch.object(launcher, "load_config") as load_config:
+            with self.assertRaisesRegex(
+                TypeError, "account_erasure_scheduler_must_be_trusted_scheduler"
+            ):
+                launcher.create_app(account_erasure_scheduler=object())
+        load_config.assert_not_called()
+
     def test_create_app_creates_missing_workspace_components_as_private(self):
         import tempfile
         from pathlib import Path
