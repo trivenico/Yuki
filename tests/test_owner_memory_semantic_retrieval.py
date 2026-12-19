@@ -44,6 +44,9 @@ class LocalEmbedder:
             "Python": [1.0, 0.0],
             "Python preferred setup": [1.0, 0.0],
             "Python obsolete setup": [-1.0, 0.0],
+            "coding setup": [1.0, 0.0],
+            "Python application design": [1.0, 0.0],
+            "unrelated gardening": [-1.0, 0.0],
         }[text]
 
 
@@ -64,6 +67,21 @@ class OwnerMemorySemanticRetrievalTests(unittest.TestCase):
                 query="Python", limit=10,
             )
             self.assertEqual([item["text"] for item in ranked], ["Python preferred setup"])
+
+    def test_semantic_search_recalls_candidates_without_lexical_overlap(self):
+        with tempfile.TemporaryDirectory() as directory:
+            service = OwnerMemoryService(
+                Path(directory) / "memory", Consent(enabled=True),
+                keyring_module=FakeKeyring(),
+                semantic_embedder_for_owner=lambda owner: LocalEmbedder(),
+            )
+            store = service.store_for_owner("alice")
+            store.add("Python application design")
+            store.add("unrelated gardening")
+            ranked = service.context_for_owner("alice").context_entries(
+                query="coding setup", limit=10,
+            )
+            self.assertEqual([item["text"] for item in ranked], ["Python application design"])
 
     def test_semantic_provider_is_not_resolved_without_consent(self):
         with tempfile.TemporaryDirectory() as directory:
