@@ -22,6 +22,13 @@ class Registry:
     def get(self, name):
         return self.items.get(name)
 
+    def unregister(self, name, *, expected_instance=None):
+        current = self.items.get(name)
+        if current is None or (expected_instance is not None and current is not expected_instance):
+            return False
+        del self.items[name]
+        return True
+
 
 class UnreviewedSkill:
     name = "weather"
