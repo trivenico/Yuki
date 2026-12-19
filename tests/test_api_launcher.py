@@ -28,6 +28,7 @@ class ApiLauncherTests(unittest.TestCase):
         import tempfile
 
         oauth_service = object()
+        semantic_embedder_factory = lambda owner_id: None
         provider_runtime = SimpleNamespace(
             agent_loop=object(), catalog=lambda: [], select=lambda _name: {},
             adapter=SimpleNamespace(provider=object()),
@@ -59,9 +60,13 @@ class ApiLauncherTests(unittest.TestCase):
             ), patch.object(
                 launcher, "build_conversation_runtime", side_effect=capture_runtime
             ):
-                launcher.create_app(oauth_erasure_service=oauth_service)
+                launcher.create_app(
+                    oauth_erasure_service=oauth_service,
+                    semantic_embedder_for_owner=semantic_embedder_factory,
+                )
 
         self.assertIs(captured["oauth_erasure_service"], oauth_service)
+        self.assertIs(captured["semantic_embedder_for_owner"], semantic_embedder_factory)
 
     def test_create_app_passes_explicit_trusted_erasure_scheduler_to_runtime(self):
         import tempfile
