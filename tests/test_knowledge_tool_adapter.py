@@ -443,8 +443,6 @@ class KnowledgeSearchToolHandlerTests(unittest.TestCase):
         )
         self.assertEqual(len(self.repository.calls), 1)
 
-if __name__ == "__main__":
-    unittest.main()
 
 class ProductionKnowledgeToolRuntimeTests(unittest.TestCase):
     def test_factory_builds_owner_bound_context_required_runtime(self):
@@ -486,3 +484,7 @@ class ProductionKnowledgeToolRuntimeTests(unittest.TestCase):
                 production_security=object(), workspace_resolver=lambda principal: "workspace-1",
                 repository_for_workspace=lambda workspace: _Repository(),
             )
+
+
+if __name__ == "__main__":
+    unittest.main()
