@@ -736,3 +736,60 @@ As checked during this audit, PRs #1498, #1578, #1599, #1600, #1608, #1609 and #
 ### Owner-memory facade semantic retrieval alignment
 
 The explicit owner-bound memory facade (`OwnerMemoryStoreAdapter.context_entries`) previously reranked only lexical hits and invoked the optional embedding provider while holding the SQLite owner-work guard. That differed from the conversation context adapter and meant callers through the facade could not recall semantically relevant memories without keyword overlap. It now snapshots the bounded approved candidate set (128 records) under the owner-work guard, releases that transaction before local embedding, retains the cross-process owner lock for the read lifecycle, and falls back to lexical results on provider failure. Added a regression test for semantic recall through the facade. This does not solve the separately documented need for a durable context-use lease held through generation and response delivery.
+
+## 19 December — generation-bound memory context audit
+
+A focused source trace across `core/conversation_service.py`,
+`core/owner_memory_service.py`, `api/conversations.py`, and
+`core/owner_operation_protocol.py` confirms a remaining lifecycle gap:
+
+- The conversation service obtains an owner memory adapter and calls
+  `build_memory_context_system_text()` before appending the user message.
+- The adapter's `context_entries()` method holds the owner file lock while it
+  reads and optionally semantically ranks memory, then returns a plain list.
+- That lock is released before `agent_loop.run()` starts. The generated
+  `system_text` can therefore continue influencing a model request after the
+  memory adapter's read critical section has ended.
+- The conversation-generation lease is a different lease: it protects
+  conversation generation ownership, not memory consent or memory erasure.
+  Its loss check prevents persisting a stale generation result, but it is not
+  a context-use lease and does not prove that consent remained valid throughout
+  generation.
+- The owner-operation protocol already defines a coordinator lease contract,
+  but the canonical conversation composition does not yet acquire and hold a
+  context-purpose lease through model execution and response delivery.
+
+This is a source-verified integration blocker, not a claim that an exploit has
+been demonstrated. Until the shared authority is composed, strict production
+memory must remain disabled.
+
+### Required implementation sequence
+
+1. Extend the memory-context boundary to return a context-use handle alongside
+   the bounded context snapshot. The handle must be bound to the authenticated
+   owner, generation and purpose; callers must not be able to forge one.
+2. Acquire the handle only after the conversation authorization, replay and
+   idempotency checks. Recheck consent after admission.
+3. Hold/renew it through the complete model execution and until the response
+   is either safely delivered or discarded. A read-only context snapshot is
+   still sensitive after it leaves the memory store.
+4. On lease loss, consent withdrawal or erasure fencing, cancel generation and
+   discard any result that may have been influenced by the protected context.
+   Do not persist or stream a context-bearing answer after the lease is lost.
+5. Release on every success, provider error, exception, cancellation, client
+   disconnect and shutdown path. Make cleanup idempotent.
+6. Add deterministic concurrency tests with barriers: withdrawal before
+   admission, withdrawal during generation, erasure during generation, lease
+   renewal failure, disconnect, provider failure, and restart with an expired
+   lease. Assert that no protected response is delivered after invalidation.
+
+### Parallel audit disposition
+
+The same source inspection confirms that the current implementation has two
+distinct coordination concepts—conversation-generation leases and
+owner-memory file/SQLite guards. They must not be described as interchangeable.
+The next code change should introduce the context-use handle at the memory /
+conversation service seam, then wire cancellation and output suppression in
+the API streaming path. A documentation-only adapter or a process-local lock
+would not close this lifecycle gap.
+
