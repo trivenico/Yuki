@@ -2468,3 +2468,5 @@ The latest Knowledge runtime helper is still a host-composition seam. It does no
 - #1590 synced to #1585 head `70aabc55e314cc3072c96f83e6b2939e99af655f` after audit checkpoint and persistent-skill approval test fixes. Two-parent merge `669c841f7e98948aab90164cb020e24ec8815d07` preserves previous Knowledge head `96acf8a5ed9513b19999b177583d12059cac5b44`; compare 113 ahead / 0 behind, mergeable=true. Exact-head 26-job PR matrix created and queued.
 
 - #1598 synced again to #1585 head `70aabc55e314cc3072c96f83e6b2939e99af655f` after audit checkpoint and durable-skill approval/test corrections. Two-parent merge `43c4916940da43733e44136ef203ac25c436e71e` preserves prior erasure head `64c79c215e61c1ec3d03036505ef6d63ace4703d`; compare 299 ahead / 0 behind and GitHub mergeable=true. Exact-head CI pending.
+
+- #1585 exact-head focused CI on `70aabc55e314cc3072c96f83e6b2939e99af655f` passed dependency manifest audit, durable workflow store, execution evidence staging, inference payload encryption, workflow-engine safety, and authentication/login abuse. The 29-job Yuki quality gate remains queued; do not describe the full suite as green.
