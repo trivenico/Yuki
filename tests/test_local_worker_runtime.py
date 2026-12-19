@@ -52,7 +52,9 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
 
     def test_worker_uses_shared_approved_activation_and_health_stores(self):
         class Manager:
-            def create_selected_adapter(self):
+            def create_selected_adapter(self, *, allow_cloud=False):
+                if self.current().name == "openai" and not allow_cloud:
+                    raise LookupError("cloud provider requires explicit opt-in")
                 return FakeProvider()
 
         manager = Manager()
