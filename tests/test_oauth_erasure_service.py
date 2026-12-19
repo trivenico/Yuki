@@ -267,6 +267,49 @@ class OAuthErasureServiceTests(unittest.TestCase):
         self.assertEqual(self.registry.list_for_owner(owner_id=self.owner), [])
         self.assertEqual(len(self.revocations), 1)
 
+    def test_confirmed_revocation_recovers_after_store_reconstruction(self):
+        self._store_account()
+        self._fence()
+        first_service = self._service(self._revoker)
+        with patch.object(
+            self.registry, "delete_owner",
+            side_effect=RuntimeError("simulated process interruption"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "simulated process interruption"):
+                first_service.erase_owner(self.owner, request_id=self.request_id)
+
+        # Recreate every persistence adapter as a fresh process would after restart.
+        root = Path(self.temp.name)
+        restarted_registry = SQLiteOAuthConnectionRegistry(
+            str(root / "connections.sqlite3"), clock=lambda: 1000,
+        )
+        restarted_vault = SQLiteOAuthCredentialVault(
+            str(root / "credentials.sqlite3"), cipher=TestOnlyCipher(),
+            hmac_key=b"h" * 32, clock=lambda: 1000,
+        )
+        restarted_fence = ConversationStore(str(root / "conversations.sqlite3"))
+        restarted_service = OAuthErasureService(
+            restarted_registry, restarted_vault,
+            work_fence_store=restarted_fence, revoker=self._revoker,
+        )
+
+        result = restarted_service.erase_owner(
+            self.owner, request_id=self.request_id,
+        )
+        self.assertTrue(result["verified"])
+        self.assertEqual(result["remote_revocations_confirmed"], 1)
+        self.assertEqual(self.revocations, [("provider-a", "account-a", 1)])
+        self.assertEqual(restarted_registry.list_for_owner(owner_id=self.owner), [])
+        self.assertEqual(restarted_vault.list_accounts(owner_id=self.owner), [])
+        self.assertEqual(
+            restarted_registry.owner_erasure_state(owner_id=self.owner)[1],
+            "completed",
+        )
+        self.assertEqual(
+            restarted_vault.owner_erasure_state(owner_id=self.owner)[1],
+            "completed",
+        )
+
     def test_receipt_containing_a_secret_is_not_accepted_as_revocation_evidence(self):
         self._store_account()
         self._fence()

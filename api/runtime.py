@@ -46,6 +46,7 @@ from core.income_opportunities import SQLiteIncomeOpportunityStore
 from core.inference_jobs import InferenceJobService
 from core.http_rate_limit import SensitiveEndpointRateLimitMiddleware
 from core.oauth_connection_registry import SQLiteOAuthConnectionRegistry
+from core.oauth_erasure_service import OAuthErasureService
 from core.oauth_provider_registry import PreparedOAuthProviderRegistry
 from core.mcp_runtime import MCPRuntimeService
 from evaluation.service import EvaluationService
@@ -66,6 +67,7 @@ class ConversationRuntime:
         account_erasure_ledger: AccountErasureLedger | None = None,
         owner_memory_service: OwnerMemoryService | None = None,
         learning_service: Any | None = None,
+        oauth_erasure_service: OAuthErasureService | None = None,
     ):
         self.app = app
         limited_app = SensitiveEndpointRateLimitMiddleware(
@@ -85,6 +87,11 @@ class ConversationRuntime:
         self.account_erasure_ledger = account_erasure_ledger
         self.owner_memory_service = owner_memory_service
         self.learning_service = learning_service
+        if oauth_erasure_service is not None and not isinstance(oauth_erasure_service, OAuthErasureService):
+            raise TypeError("oauth_erasure_service_must_be_oauth_erasure_service")
+        if oauth_erasure_service is not None and oauth_erasure_service.work_fence_store is not application.store:
+            raise ValueError("oauth_erasure_requires_same_trusted_conversation_fence_store")
+        self.oauth_erasure_service = oauth_erasure_service
         self.store = application.store
         # Close the application first, then API-owned dependencies in reverse
         # construction order. The shared owner retains failed closes for retry.
@@ -98,7 +105,7 @@ class ConversationRuntime:
         request_limit: int = 20,
         retry_failed_requests: bool = False,
         knowledge_service: Any | None = None,
-        oauth_erasure_service: Any | None = None,
+        oauth_erasure_service: OAuthErasureService | None = None,
         device_pairing_service: Any | None = None,
         artifact_registry: Any | None = None,
     ) -> AccountErasureScheduler:
@@ -122,7 +129,10 @@ class ConversationRuntime:
             owner_memory_service=self.owner_memory_service,
             learning_service=self.learning_service,
             knowledge_service=knowledge_service,
-            oauth_erasure_service=oauth_erasure_service,
+            oauth_erasure_service=(
+                self.oauth_erasure_service if oauth_erasure_service is None
+                else oauth_erasure_service
+            ),
             device_pairing_service=device_pairing_service,
             artifact_registry=artifact_registry,
             interval_seconds=interval_seconds,
@@ -259,6 +269,7 @@ def build_conversation_runtime(
     owned_resources: tuple[Any, ...] = (),
     account_erasure_scheduler: AccountErasureScheduler | None = None,
     account_erasure_ledger: AccountErasureLedger | None = None,
+    oauth_erasure_service: OAuthErasureService | None = None,
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
 
@@ -585,6 +596,7 @@ def build_conversation_runtime(
             account_erasure_ledger=erasure_ledger,
             owner_memory_service=memory_service,
             learning_service=learning_service,
+            oauth_erasure_service=oauth_erasure_service,
         )
     except Exception as startup_error:
         resources = tuple(owned_resources) + ((application,) if application is not None else ())
