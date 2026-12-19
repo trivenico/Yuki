@@ -26,6 +26,7 @@ from core.auth import BuiltInAuthService
 from api.account_erasure import AuthenticatedAccountErasureAPI
 from core.account_erasure_ledger import AccountErasureLedger
 from core.account_erasure_scheduler import AccountErasureScheduler
+from core.account_erasure_runtime import build_account_erasure_scheduler
 from core.owner_memory_service import OwnerMemoryService
 from automation.sandbox_execution_runtime import SandboxExecutionRuntime
 from automation.agent_coordinator import SpecialistAgentCoordinator
@@ -61,6 +62,10 @@ class ConversationRuntime:
         owned_resources: tuple[Any, ...] = (),
         production_security: ProductionSecurityContext | None = None,
         account_erasure_scheduler: AccountErasureScheduler | None = None,
+        auth_service: BuiltInAuthService | None = None,
+        account_erasure_ledger: AccountErasureLedger | None = None,
+        owner_memory_service: OwnerMemoryService | None = None,
+        learning_service: Any | None = None,
     ):
         self.app = app
         limited_app = SensitiveEndpointRateLimitMiddleware(
@@ -75,10 +80,58 @@ class ConversationRuntime:
             raise TypeError("account_erasure_scheduler_must_be_trusted_scheduler")
         self.account_erasure_scheduler = account_erasure_scheduler
         self._background_services_closed = account_erasure_scheduler is None
+        self._started = False
+        self.auth_service = auth_service
+        self.account_erasure_ledger = account_erasure_ledger
+        self.owner_memory_service = owner_memory_service
+        self.learning_service = learning_service
         self.store = application.store
         # Close the application first, then API-owned dependencies in reverse
         # construction order. The shared owner retains failed closes for retry.
         self._lifecycle = ResourceLifecycle((*owned_resources, application))
+
+    def configure_account_erasure_supervision(
+        self,
+        *,
+        worker_id: str,
+        interval_seconds: float = 30.0,
+        request_limit: int = 20,
+        retry_failed_requests: bool = False,
+        knowledge_service: Any | None = None,
+        oauth_erasure_service: Any | None = None,
+        device_pairing_service: Any | None = None,
+        artifact_registry: Any | None = None,
+    ) -> AccountErasureScheduler:
+        """Opt in to host-owned erasure processing before ASGI startup.
+
+        The host supplies a stable workload identity and any optional adapters.
+        The factory rejects mismatched owner-work fences before a scheduler is
+        attached. Unavailable downstream stages remain blocked, never complete.
+        """
+        if self._started:
+            raise RuntimeError("account_erasure_supervision_must_be_configured_before_startup")
+        if self.account_erasure_scheduler is not None:
+            raise RuntimeError("account_erasure_supervision_already_configured")
+        if self.auth_service is None or self.account_erasure_ledger is None:
+            raise RuntimeError("account_erasure_runtime_dependencies_unavailable")
+        scheduler = build_account_erasure_scheduler(
+            ledger=self.account_erasure_ledger,
+            auth_service=self.auth_service,
+            conversation_store=self.application.store,
+            worker_id=worker_id,
+            owner_memory_service=self.owner_memory_service,
+            learning_service=self.learning_service,
+            knowledge_service=knowledge_service,
+            oauth_erasure_service=oauth_erasure_service,
+            device_pairing_service=device_pairing_service,
+            artifact_registry=artifact_registry,
+            interval_seconds=interval_seconds,
+            request_limit=request_limit,
+            retry_failed_requests=retry_failed_requests,
+        )
+        self.account_erasure_scheduler = scheduler
+        self._background_services_closed = False
+        return scheduler
 
     async def __call__(self, scope, receive, send):
         if scope.get("type") == "http":
@@ -116,6 +169,7 @@ class ConversationRuntime:
                 try:
                     if self.account_erasure_scheduler is not None:
                         await self.account_erasure_scheduler.start()
+                    self._started = True
                     await send({"type": "lifespan.startup.complete"})
                 except Exception:
                     try:
@@ -527,6 +581,10 @@ def build_conversation_runtime(
             owned_resources=tuple(owned_resources),
             production_security=(production_security if require_central_authorization else None),
             account_erasure_scheduler=account_erasure_scheduler,
+            auth_service=auth_service,
+            account_erasure_ledger=erasure_ledger,
+            owner_memory_service=memory_service,
+            learning_service=learning_service,
         )
     except Exception as startup_error:
         resources = tuple(owned_resources) + ((application,) if application is not None else ())
