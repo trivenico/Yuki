@@ -986,7 +986,7 @@ class TaskRuntime:
             self._record_experience(
                 learning_owner, "success", task_type=task_type,
                 strategy_id=strategy_id,
-                source_event_id=f"{task_id}:completed:v{completed.version}",
+                source_event_id=f"{task_id}:completed:v{expected_version + 1}",
             )
         return self._record(completed)
 
@@ -1031,7 +1031,7 @@ class TaskRuntime:
             self._record_experience(
                 learning_owner, "failure", task_type=task_type,
                 strategy_id=strategy_id,
-                source_event_id=f"{task_id}:failed:v{failed.version}",
+                source_event_id=f"{task_id}:failed:v{expected_version + 1}",
             )
         return self._record(failed)
 
