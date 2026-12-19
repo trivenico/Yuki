@@ -1534,13 +1534,13 @@ class WorkflowRunStore:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
                 "SELECT task_id, handoff_payload_json, execution_token_hash, execution_claimant, "
-                "execution_lease_expires_at, execution_state FROM task_handoff_inbox "
+                "execution_lease_expires_at, execution_state, started_by FROM task_handoff_inbox "
                 "WHERE owner_hash=? AND inbox_id=? AND recipient_device_id=? AND recipient_state='started'",
                 (owner_hash, inbox_id, recipient_device_id.strip()),
             ).fetchone()
             if row is None or row["execution_state"] != "active":
                 return False
-            if row["execution_claimant"] != claimant_id.strip() or not isinstance(row["execution_token_hash"], str):
+            if (row["execution_claimant"] != claimant_id.strip() or row["started_by"] != claimant_id.strip()\n                    or not isinstance(row["execution_token_hash"], str)):
                 return False
             if not secrets.compare_digest(row["execution_token_hash"], supplied_hash):
                 return False
@@ -1569,10 +1569,10 @@ class WorkflowRunStore:
                 "UPDATE task_handoff_inbox SET execution_state=?, execution_outcome=?, "
                 "execution_result_sha256=?, execution_completed_at=?, execution_token_hash=NULL "
                 "WHERE owner_hash=? AND inbox_id=? AND recipient_device_id=? AND recipient_state='started' "
-                "AND execution_state='active' AND execution_token_hash=? AND execution_claimant=? "
+                "AND execution_state='active' AND execution_token_hash=? AND execution_claimant=? AND started_by=? "
                 "AND execution_lease_expires_at>?",
                 (outcome, outcome, result_sha256, now, owner_hash, inbox_id, recipient_device_id.strip(),
-                 supplied_hash, claimant_id.strip(), now),
+                 supplied_hash, claimant_id.strip(), claimant_id.strip(), now),
             )
             return updated.rowcount == 1
 
