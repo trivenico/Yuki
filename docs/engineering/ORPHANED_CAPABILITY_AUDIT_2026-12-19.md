@@ -366,3 +366,50 @@ isolation, consent revocation, context-read races, erasure races, restart
 recovery, pool shutdown and migration privilege separation. Until those pass,
 strict production memory remains unavailable rather than silently falling
 back to process-local consent. No historical PR is merged by this update.
+
+
+### Provider-health and OAuth-local-erasure reconciliation — 19 December 2026
+
+A second patch-level pass over historical #1578 and #1600 compared their
+candidate changes with the current integration branch.
+
+**#1578 provider-health/specialist capabilities already present in integration:**
+
+- `automation/provider_health.py` already uses a connection context manager,
+  applies SQLite busy timeout and FULL synchronous mode, and closes each
+  connection deterministically.
+- `providers/runtime_manager.py` already exposes a selected-provider adapter
+  that follows administrator provider switches rather than pinning a provider
+  snapshot at worker startup.
+- `automation/specialist_worker.py` already contains the dynamic provider
+  observation hooks and bounded worker lifecycle primitives from the newer
+  specialist lineage.
+- Therefore these portions should not be cherry-picked again. Remaining #1578
+  work must be compared by exact file/blob and host composition, especially
+  provider-health supervisor startup/stop ordering, deployment lifecycle,
+  health API exposure, and integration tests. The branch remains too divergent
+  for wholesale merge.
+
+**#1600 local OAuth cleanup remains distinct from remote revocation:**
+
+- #1600 adds owner-scoped transactional `delete_owner` methods to the OAuth
+  metadata registry and encrypted credential vault, plus rollback and
+  cross-owner isolation tests.
+- The current integration already has `OAuthErasureService` for remote
+  revocation receipts, fencing and local cleanup orchestration, but the
+  candidate owner-wide deletion methods are not present as the same API
+  surface. They must not be added as unguarded convenience deletes: the final
+  API must be callable only inside the matching durable owner-erasure fence,
+  preserve retry/recovery semantics, and ensure local deletion cannot run
+  before required remote revocation outcomes are resolved.
+- The vault stores encrypted tokens through a host-supplied AEAD cipher and a
+  distinct HMAC key; key inventory/cryptographic destruction evidence is a
+  separate concern from deleting ciphertext rows. Tests must cover both
+  local row deletion and key lifecycle semantics without claiming remote
+  grants were revoked by local deletion.
+
+Exact-head workflow refresh for documentation commit
+`f4439165b05ee28214b0a29ee536b8db38888533`: workflow engine safety and
+dependency manifest audit completed successfully. The other six workflows
+were queued at the time of inspection; no complete quality-gate result was
+available. No merge was performed.
