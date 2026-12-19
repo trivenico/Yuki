@@ -33,6 +33,7 @@ from core.owner_memory_service import OwnerMemoryService
 from learning.service import OwnerLearningService
 from core.conversation_store import ConversationStore
 from core.account_erasure_scheduler import AccountErasureScheduler
+from core.account_erasure_ledger import AccountErasureLedger
 from core.account_erasure_supervisor import AccountErasureSupervisor
 from core.guarded_tool_runtime import GuardedToolRuntime
 from core.oauth_connection_registry import SQLiteOAuthConnectionRegistry
@@ -90,12 +91,15 @@ class ConversationRuntimeTests(unittest.TestCase):
     def test_runtime_requires_async_shutdown_for_injected_erasure_scheduler(self):
         with tempfile.TemporaryDirectory() as directory:
             auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            ledger = AccountErasureLedger(str(Path(directory) / "account-erasure.sqlite3"))
             supervisor = Mock(spec=AccountErasureSupervisor)
+            supervisor.ledger = ledger
             scheduler = AccountErasureScheduler(supervisor)
             runtime = build_conversation_runtime(
                 {"storage_backend": "sqlite", "workspace": directory},
                 auth_service=auth, agent_loop=_loop(),
                 account_erasure_scheduler=scheduler,
+                account_erasure_ledger=ledger,
             )
             with self.assertRaisesRegex(
                 RuntimeError, "async_runtime_shutdown_required_for_background_services"
@@ -108,7 +112,9 @@ class ConversationRuntimeTests(unittest.TestCase):
     def test_asgi_lifespan_starts_and_drains_injected_erasure_scheduler(self):
         with tempfile.TemporaryDirectory() as directory:
             auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            ledger = AccountErasureLedger(str(Path(directory) / "account-erasure.sqlite3"))
             supervisor = Mock(spec=AccountErasureSupervisor)
+            supervisor.ledger = ledger
             scheduler = AccountErasureScheduler(supervisor, interval_seconds=3600)
             runtime = build_conversation_runtime(
                 {"storage_backend": "sqlite", "workspace": directory},
@@ -643,6 +649,34 @@ class ConversationRuntimeTests(unittest.TestCase):
                     {"storage_backend": "sqlite", "workspace": directory},
                     auth_service=auth, agent_loop=_loop(),
                     learning_service=learning,
+                )
+
+    def test_runtime_rejects_scheduler_bound_to_different_erasure_ledger(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            runtime_ledger = AccountErasureLedger(str(Path(directory) / "runtime-erasure.sqlite3"))
+            foreign_ledger = AccountErasureLedger(str(Path(directory) / "foreign-erasure.sqlite3"))
+            supervisor = Mock(spec=AccountErasureSupervisor)
+            supervisor.ledger = foreign_ledger
+            scheduler = AccountErasureScheduler(supervisor)
+            with self.assertRaisesRegex(ValueError, "must_share_runtime_ledger"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(),
+                    account_erasure_scheduler=scheduler,
+                    account_erasure_ledger=runtime_ledger,
+                )
+
+    def test_runtime_requires_explicit_ledger_for_injected_erasure_scheduler(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            supervisor = Mock(spec=AccountErasureSupervisor)
+            supervisor.ledger = AccountErasureLedger(str(Path(directory) / "supervisor.sqlite3"))
+            scheduler = AccountErasureScheduler(supervisor)
+            with self.assertRaisesRegex(ValueError, "requires_explicit_shared_ledger"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(), account_erasure_scheduler=scheduler,
                 )
 
     def test_runtime_mounts_authenticated_account_erasure_intake(self):
