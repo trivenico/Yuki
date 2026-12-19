@@ -101,7 +101,29 @@ class OwnerMemoryContextAdapter:
                     return []
                 if not self._service.consent.is_enabled(self._owner_id):
                     return []
-                return self._service._store(self._owner_id).context_entries(query=query, limit=limit)
+                lexical = self._service._store(self._owner_id).context_entries(
+                    query=query, limit=limit,
+                )
+                provider_factory = self._service.semantic_embedder_for_owner
+                if not lexical or provider_factory is None:
+                    return lexical
+                try:
+                    embedder = provider_factory(self._owner_id)
+                    if embedder is None:
+                        return lexical
+                    lexical_scores = {
+                        item["id"]: float(len(lexical) - position)
+                        for position, item in enumerate(lexical)
+                        if isinstance(item.get("id"), str)
+                    }
+                    return rank_semantic_memories(
+                        query, lexical, embedder=embedder,
+                        lexical_scores=lexical_scores, limit=limit,
+                    )
+                except Exception:
+                    # Optional semantic reranking must never remove valid
+                    # consented lexical context when the local model is unavailable.
+                    return lexical
 
 
 class OwnerMemoryService:
