@@ -1,4 +1,5 @@
 import os
+import asyncio
 import sys
 import unittest
 from types import SimpleNamespace
@@ -61,8 +62,7 @@ class ApiLauncherTests(unittest.TestCase):
 
         self.assertIs(captured["account_erasure_scheduler"], scheduler)
         self.assertFalse(scheduler.running)
-        asyncio_result = __import__("asyncio").run(scheduler.close())
-        self.assertIsNone(asyncio_result)
+        asyncio.run(scheduler.close())
         supervisor.close.assert_called_once_with()
 
     def test_create_app_rejects_untrusted_erasure_scheduler_before_startup(self):
