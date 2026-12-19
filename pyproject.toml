@@ -64,6 +64,7 @@ include = [
 exclude = ["tests*", "benchmarks*", "scripts*"]
 
 [tool.setuptools.package-data]
+skills = ["routes.json"]
 core = ["default_config.yaml"]
 migrations = ["security/*.sql"]
 
