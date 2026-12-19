@@ -84,12 +84,15 @@ class ApiLauncherTests(unittest.TestCase):
 
 
     def test_create_app_rejects_erasure_scheduler_without_ledger_before_startup(self):
+        supervisor = Mock(spec=AccountErasureSupervisor)
+        scheduler = AccountErasureScheduler(supervisor)
         with patch.object(launcher, "load_config") as load_config:
             with self.assertRaisesRegex(
                 ValueError, "account_erasure_scheduler_requires_explicit_shared_ledger"
             ):
-                launcher.create_app(account_erasure_scheduler=object())
+                launcher.create_app(account_erasure_scheduler=scheduler)
         load_config.assert_not_called()
+        asyncio.run(scheduler.close())
 
     def test_create_app_rejects_erasure_scheduler_with_foreign_ledger_before_startup(self):
         import tempfile
