@@ -20,7 +20,6 @@ _MAX_ARGUMENT_BYTES = 8_000
 _ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,127}$")
 _CITATION_ID = re.compile(r"^[0-9a-f]{64}$")
-_CITATION_REFERENCE = re.compile(r"^\\[K(?:[1-9]|1[0-9]|20)\\]$")
 
 
 class ToolProtocolError(ValueError):
