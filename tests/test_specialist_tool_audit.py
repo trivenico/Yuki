@@ -26,6 +26,14 @@ class SpecialistToolAuditStoreTests(unittest.TestCase):
             payload={"agent_id":"research","tool":"workspace.read"},
         )
 
+    def test_appended_events_survive_store_reopen(self):
+        event = self.append()
+        reopened = SpecialistToolAuditStore(self.path)
+        persisted = reopened.list_events(limit=10)
+        self.assertEqual(len(persisted), 1)
+        self.assertEqual(persisted[0]["event_id"], event["event_id"])
+        self.assertTrue(reopened.verify_integrity()["valid"])
+
     def test_hash_chain_and_correlated_paginated_history(self):
         correlation = str(uuid.uuid4())
         first = self.append(correlation)
