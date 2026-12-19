@@ -19,6 +19,8 @@ _MAX_CALLS = 5
 _MAX_ARGUMENT_BYTES = 8_000
 _ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,127}$")
+_CITATION_ID = re.compile(r"^[0-9a-f]{64}$")
+_CITATION_REFERENCE = re.compile(r"^\\[K(?:[1-9]|1[0-9]|20)\\]$")
 
 
 class ToolProtocolError(ValueError):
@@ -37,6 +39,47 @@ class StructuredToolResult:
     call_id: str
     name: str
     output: str
+    citations: tuple[dict[str, Any], ...] = ()
+
+
+def _extract_knowledge_citations(name: str, output: str) -> tuple[dict[str, Any], ...]:
+    """Validate and extract citation metadata from the trusted Knowledge adapter contract."""
+    if name != "knowledge_search":
+        return ()
+    try:
+        payload = json.loads(output)
+    except (TypeError, ValueError) as exc:
+        raise ToolProtocolError("knowledge search returned an invalid evidence envelope.") from exc
+    if not isinstance(payload, dict) or payload.get("trust") != "untrusted_retrieval_evidence":
+        raise ToolProtocolError("knowledge search returned an invalid evidence envelope.")
+    context = payload.get("citation_context")
+    if (not isinstance(context, dict)
+            or context.get("citation_format") != "yuki-knowledge-citation-v1"
+            or not isinstance(context.get("citations"), list)
+            or len(context["citations"]) > 20
+            or not isinstance(context.get("footnotes"), str)
+            or len(context["footnotes"]) > 8_000):
+        raise ToolProtocolError("knowledge search returned malformed citation metadata.")
+    citations = []
+    seen_ids = set()
+    for index, item in enumerate(context["citations"], start=1):
+        if not isinstance(item, dict):
+            raise ToolProtocolError("knowledge search returned malformed citation metadata.")
+        reference = item.get("reference")
+        citation_id = item.get("citation_id")
+        source = item.get("source")
+        if (reference != f"[K{index}]"
+                or not isinstance(citation_id, str)
+                or _CITATION_ID.fullmatch(citation_id) is None
+                or citation_id in seen_ids
+                or not isinstance(source, str)
+                or not source or len(source) > 1_024
+                or source.startswith("/") or "\\\\" in source
+                or any(part in {"", ".", ".."} for part in source.split("/"))):
+            raise ToolProtocolError("knowledge search returned malformed citation metadata.")
+        seen_ids.add(citation_id)
+        citations.append(dict(item))
+    return tuple(citations)
 
 
 def parse_tool_calls(response: str) -> tuple[StructuredToolCall, ...]:
@@ -100,7 +143,8 @@ class StructuredToolProtocol:
         for call in calls:
             argument = json.dumps(call.arguments, ensure_ascii=False, separators=(",", ":"))
             output = self._runtime.invoke(call.name, argument, execution_context=execution_context)
-            results.append(StructuredToolResult(call.call_id, call.name, output))
+            citations = _extract_knowledge_citations(call.name, output)
+            results.append(StructuredToolResult(call.call_id, call.name, output, citations))
         return tuple(results)
 
     @staticmethod
