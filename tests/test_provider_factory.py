@@ -153,6 +153,19 @@ class ProviderFactoryTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "YUKI_LOCAL_OPENAI_API_KEY"):
             provider.generate("health check")
 
+    def test_cloud_authorization_dependencies_must_be_complete_and_hybrid_only(self):
+        with self.assertRaisesRegex(TypeError, "gateway, principal and policy revision"):
+            create_provider(
+                {"provider": "hybrid", "ollama_model": "local-model"},
+                environ={}, cloud_authorization_gateway=object(),
+            )
+        with self.assertRaisesRegex(ValueError, "only valid for the hybrid"):
+            create_provider(
+                {"provider": "offline"}, environ={},
+                cloud_authorization_gateway=object(),
+                cloud_principal=object(), cloud_policy_revision="policy-v1",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
