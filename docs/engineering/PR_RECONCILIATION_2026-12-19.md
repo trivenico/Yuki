@@ -97,3 +97,35 @@ Commit `fcf471d38dac8232a0cfbd6e6af3666d5d1eefe0` triggered seven push workflows
 ### MVP usability decision
 
 The quick-start documents a real CLI and local web flow, but the repository's own release-readiness gate still requires a clean install on the target OS, a successful live provider probe, persistent chat and memory acceptance, approved task execution/recovery, backup/restore, and all relevant exact-release CI checks. The current strict-mode production path intentionally exposes only a narrower authenticated surface. Until Gate A is complete, describe Yuki as a developer preview and do not advertise production deployment.
+
+
+## Current exact-head checkpoint — 19 December 2026, 15:xx UTC
+
+The current #1606 head at the time of this checkpoint is `e9b18194e857b4cfd9e26e8be7c5262652cf9b39`. PR #1606 remains open, draft and mergeable. Targeted push workflows for owner-scoped memory security, canonical launcher/runtime composition, inference payload encryption, authentication/login regressions, durable workflow storage, workflow engine safety, execution-evidence staging and dependency auditing have completed successfully on this head. The full Yuki quality matrix remains queued, and several pull-request checks (including consent-aware learning, authorized read tools and recovered evidence contracts) are still pending or running. This is not full green CI.
+
+### Newly confirmed account-erasure composition blocker
+
+A focused source review of `api/launcher.py`, `api/runtime.py`, `api/account_erasure.py`, `core/account_erasure_supervisor.py`, and `core/account_erasure_scheduler.py` confirms:
+
+- The runtime creates its own `AccountErasureLedger` and mounts authenticated request/status intake.
+- The HTTP intake itself performs only the local session-revocation stage. Its response explicitly leaves all remaining deletion stages pending.
+- The scheduler is optional and injected by the host. The canonical launcher does not construct an `AccountErasureSupervisor`, trusted service identity, or scheduler.
+- The scheduler requires a supervisor, and the supervisor requires a ledger plus a trusted owner-scoped coordinator factory. The current runtime creates its ledger internally after receiving the optional scheduler and does not validate that an injected scheduler's supervisor uses the exact ledger mounted by the API.
+- Consequently, enabling the HTTP intake without a correctly composed host supervisor can leave deletion requests permanently pending after session revocation. A separately created scheduler/ledger would be an invalid split-brain composition.
+
+This is a release-blocking correctness and privacy issue, not a reason to enable a background worker with guessed dependencies.
+
+### Required implementation contract before enabling production erasure
+
+1. Introduce a typed host-owned composition input (for example, `RuntimeServices`) that owns the canonical ledger, trusted worker identity, supervisor/coordinator factory, scheduler policy, and lifecycle.
+2. Create the canonical conversation `ConversationStore` and erasure ledger exactly once; pass those same object instances into the memory, learning, Knowledge, OAuth and artifact adapters and into every owner-scoped coordinator.
+3. Validate at startup that the supervisor uses the exact API ledger, every coordinator uses that same ledger, and every adapter requiring the owner-work fence uses the exact runtime-owned `ConversationStore`. Reject mismatches before mounting the erasure intake.
+4. Require a complete, deployment-supplied adapter inventory and evidence verifiers. Missing remote revocation, key destruction, exports, logs, backups/replicas or final-verification adapters must remain visibly blocked; never mark them complete based on local metadata deletion.
+5. Keep scheduling disabled by default. If the host explicitly enables it, bind the scheduler to the validated supervisor and test single-leader behavior, finite cycles, graceful shutdown, restart recovery, retry limits and outage behavior.
+6. Add end-to-end tests proving: request intake cannot choose an owner/worker; session revocation occurs once; one stage is dispatched per cycle in strict order; a scheduler/ledger mismatch fails startup; all stores share the exact fence; incomplete adapters block completion; recovery resumes after restart; and cross-owner data remains isolated.
+
+Until this contract is implemented and its integration tests pass, the safe behavior is to keep production erasure dispatch disabled and not describe an accepted request as completed. The API must clearly communicate that only session revocation has been performed and that remaining deletion is pending or blocked.
+
+### AI/runtime implementation discipline
+
+Do not expand the number of specialist profiles or add accelerator-language code as a proxy for intelligence. First make the authenticated conversation, durable memory, owner-scoped retrieval, feedback loop, bounded tool execution and lifecycle controls work end to end. Python remains the control plane; TypeScript the UI. Add Rust/CUDA/C++/Triton/JAX/Mojo/MAX only behind measured interfaces and benchmarks. AGI/ASI remain research aspirations; report validated capabilities and limits.
