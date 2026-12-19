@@ -18,6 +18,7 @@ from core.auth import AuthenticationError, BuiltInAuthService
 from core.conversation_service import ConversationService
 from core.tool_execution_context import ToolExecutionContext
 from core.conversation_store import (
+    AccountErasureInProgress,
     ConversationConflict,
     ConversationNotFound,
     ConversationError,
@@ -379,6 +380,8 @@ class YukiConversationAPI:
                         owner_id=user.user_id,
                         conversation_id=conversation_id,
                     )
+                except AccountErasureInProgress:
+                    return await self._respond(send, 409, {"error": "account_erasure_in_progress"})
                 except ConversationConflict:
                     return await self._respond(send, 409, {"error": "generation_active"})
                 return await self._respond(send, 200, {"deleted": True})
