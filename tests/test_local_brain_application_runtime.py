@@ -71,6 +71,7 @@ class LocalBrainApplicationRuntimeTests(unittest.TestCase):
             activation_registry=hosted_specialists.activation_registry,
             agent_health_store=hosted_specialists.health_store,
             provider_health_store=hosted_specialists.provider_health_store,
+            allow_cloud=False,
         )
 
     def test_brain_planner_is_wrapped_with_specialist_capability_routing(self):
@@ -80,6 +81,33 @@ class LocalBrainApplicationRuntimeTests(unittest.TestCase):
         tasks = planner.decompose("Research the market size and customer demand")
         research = next(task for task in tasks if task.task_id == "research")
         self.assertEqual(research.required_capabilities, ("customer_research",))
+
+    def test_factory_passes_explicit_cloud_opt_in_to_local_workers(self):
+        with tempfile.TemporaryDirectory() as directory, patch(
+            "core.local_brain_application_runtime.build_provider_application_runtime",
+        ) as build_provider, patch(
+            "core.local_brain_application_runtime.build_hosted_specialist_runtime",
+            return_value=SimpleNamespace(
+                activation_registry=object(), health_store=object(),
+                provider_health_store=object(),
+            ),
+        ), patch(
+            "core.local_brain_application_runtime.build_local_worker_runtime",
+            return_value=self._workers(),
+        ) as build_workers, patch(
+            "core.local_brain_application_runtime.Planner",
+            return_value=Mock(),
+        ):
+            provider_runtime = Mock()
+            provider_runtime.adapter.provider = Mock()
+            provider_runtime.manager = Mock()
+            provider_runtime.close = Mock()
+            build_provider.return_value = provider_runtime
+            build_local_brain_application_runtime(
+                {"workspace": directory, "max_agent_steps": 4},
+                allow_cloud=True,
+            )
+        self.assertIs(build_workers.call_args.kwargs["allow_cloud"], True)
 
     def test_factory_rejects_step_limit_above_planner_bound(self):
         with tempfile.TemporaryDirectory() as directory, patch(
