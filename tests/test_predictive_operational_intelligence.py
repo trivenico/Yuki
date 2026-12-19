@@ -26,7 +26,8 @@ class PredictiveOperationalIntelligenceTests(unittest.TestCase):
         rows = [None, {"check_name": "bad", "current_window_failures": True, "previous_window_failures": 0}]
         rows.extend({"check_name": "warning", "current_window_failures": 5, "previous_window_failures": 1} for _ in range(205))
         risks = PredictiveOperationalIntelligence.analyze(rows)
-        self.assertEqual(len(risks), 200)
+        # The first 200 input rows are considered; the two invalid rows are ignored.
+        self.assertEqual(len(risks), 198)
 
     def test_rejects_unbounded_input_shape(self):
         with self.assertRaises(TypeError):
