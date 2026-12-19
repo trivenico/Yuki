@@ -182,6 +182,66 @@ class YukiApplicationRuntimeTests(unittest.TestCase):
             conversation.close.assert_called_once_with()
             brain.close.assert_called_once_with()
 
+    def test_composition_failure_closes_conversation_before_borrowed_provider(self):
+        with tempfile.TemporaryDirectory() as directory:
+            events = []
+            brain = self._brain_runtime(events)
+            conversation = SimpleNamespace(
+                owner_id="local-test-owner",
+                conversations=Mock(),
+                close=Mock(side_effect=lambda: events.append("conversation")),
+            )
+            with patch(
+                "core.yuki_application_runtime.build_local_brain_application_runtime",
+                return_value=brain,
+            ), patch(
+                "core.yuki_application_runtime.load_or_create_local_owner_id",
+                return_value="local-test-owner",
+            ), patch(
+                "core.yuki_application_runtime.build_conversation_application_runtime",
+                return_value=conversation,
+            ), patch(
+                "core.yuki_application_runtime.YukiApplicationRuntime",
+                side_effect=RuntimeError("composition failed"),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "composition failed"):
+                    build_yuki_application_runtime({
+                        "workspace": directory,
+                        "max_agent_steps": 4,
+                    })
+            self.assertEqual(events, ["conversation", "brain"])
+            conversation.close.assert_called_once_with()
+            brain.close.assert_called_once_with()
+
+    def test_conversation_cleanup_failure_retains_borrowed_provider(self):
+        with tempfile.TemporaryDirectory() as directory:
+            brain = self._brain_runtime()
+            conversation = SimpleNamespace(
+                owner_id="local-test-owner",
+                conversations=Mock(),
+                close=Mock(side_effect=RuntimeError("store close failed")),
+            )
+            with patch(
+                "core.yuki_application_runtime.build_local_brain_application_runtime",
+                return_value=brain,
+            ), patch(
+                "core.yuki_application_runtime.load_or_create_local_owner_id",
+                return_value="local-test-owner",
+            ), patch(
+                "core.yuki_application_runtime.build_conversation_application_runtime",
+                return_value=conversation,
+            ), patch(
+                "core.yuki_application_runtime.YukiApplicationRuntime",
+                side_effect=RuntimeError("composition failed"),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "conversation cleanup failed"):
+                    build_yuki_application_runtime({
+                        "workspace": directory,
+                        "max_agent_steps": 4,
+                    })
+            conversation.close.assert_called_once_with()
+            brain.close.assert_not_called()
+
     def test_invalid_turn_bound_fails_before_brain_startup(self):
         with tempfile.TemporaryDirectory() as directory, patch(
             "core.yuki_application_runtime.build_local_brain_application_runtime"
