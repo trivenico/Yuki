@@ -2290,3 +2290,16 @@ Old PR dependency map remains open: #1308 -> #1309 for Linux runtime; #1326 -> #
 
 
 #1585 test precision update: commit `60f5f0552f4aa9ac3a30b2d3824ccff198906530` upgrades the execution-token persistence assertion from merely checking inequality to recomputing SHA-256 from the one-time raw token and asserting exact equality with the persisted digest. This makes the hashed-at-rest regression test verify the intended property directly.
+
+
+### 2026-12-19 — exact-head CI and historical PR review
+
+- #1585 head `60f5f0552f4aa9ac3a30b2d3824ccff198906530`: workflow-engine safety and dependency audit succeeded. Execution evidence, durable store, auth, encryption, learning and quality-gate workflows were pending/queued at the latest poll; no complete test-suite result.
+- #1308: focused workflow, durable-store and dependency checks succeeded; full quality-gate matrix was re-queued after prior platform cancellations.
+- #1309: three focused checks succeeded; quality-gate rerun is in progress. Prior Ubuntu Python 3.11 log shows runner shutdown while sandbox-evidence tests were still passing; Windows job rerun was queued. No full pass.
+- #1590: five focused checks succeeded; inference-encryption run and quality gate concluded failure because platform jobs were cancelled/interrupted; no failing product assertion was identified in available logs. Full suite not validated.
+- #1595: five focused checks succeeded; learning regression run was cancelled and the quality-gate matrix has many cancelled platform jobs after runner interruption. No full pass.
+- #1598: seven focused checks succeeded; quality-gate matrix remains incomplete after Ubuntu Python 3.10 runner shutdown and widespread platform cancellations.
+- Legacy database/service/skill/privacy PRs were re-audited: #1326/#1327/#1337/#1342 have passing focused workflows but incomplete/failed full quality gates with cancellations or runner interruption; #1521 focused checks pass but full quality gate was cancelled; #1523 and #1592 have failed quality-gate runs with incomplete platform coverage; #1594 focused checks pass but quality gate cancelled; #1597/#1599/#1591 full quality-gate runs have a single Ubuntu failure amid multiple cancelled jobs; #1600 focused checks pass but full quality gate was cancelled. Logs retrieved for representative Ubuntu jobs show runner shutdown/exit 143 during passing test output. These results are not accepted as either product failures or full-suite passes without completed reruns.
+
+The old PR stack remains a recovery map, not proof of integrated production capability. Merge order must preserve dependency ancestry; all draft PRs remain unmerged until full CI, PostgreSQL integration, Windows/OCI acceptance and security review are complete.
