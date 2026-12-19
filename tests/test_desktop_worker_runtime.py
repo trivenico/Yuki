@@ -79,9 +79,10 @@ class DesktopWorkerRuntimeTests(unittest.TestCase):
             self.assertIsNotNone(
                 workers.activation_registry.resolve(agent_id=specialist.agent_id)
             )
-            self.assertEqual(
-                workers.manifest_store.database_path,
-                str(Path(temporary) / "hosted-specialist-manifests.sqlite3"),
+            self.assertTrue(
+                Path(workers.manifest_store.database_path).samefile(
+                    Path(temporary) / "hosted-specialist-manifests.sqlite3"
+                )
             )
             self.assertEqual(
                 workers.supervisor.worker.handlers.keys(),
