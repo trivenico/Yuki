@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from core.authorization import AuthorizationDecision, Principal
-from core.authorization_audit import AuthorizationAuditCheckpoint, SQLiteAuthorizationAuditLog
+from core.authorization_audit import SQLiteAuthorizationAuditLog
 from core.authorization_gateway import AuthorizationGateway
 from core.production_security import ProductionSecurityContext
 from core.tool_execution_context import ToolExecutionContext
