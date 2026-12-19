@@ -32,6 +32,7 @@ on:
       - "docs/engineering/ORPHANED_CAPABILITY_AUDIT_2026-12-19.md"
       - "docs/HUMAN_FEEDBACK_AND_OFFLINE_TRAINING.md"
       - "docs/LEARNING_LIFECYCLE.md"
+      - "docs/LEGACY_PR_INTEGRATION_BACKLOG.md"
   push:
     paths:
       - "learning/**"
@@ -63,6 +64,7 @@ on:
       - "docs/engineering/ORPHANED_CAPABILITY_AUDIT_2026-12-19.md"
       - "docs/HUMAN_FEEDBACK_AND_OFFLINE_TRAINING.md"
       - "docs/LEARNING_LIFECYCLE.md"
+      - "docs/LEGACY_PR_INTEGRATION_BACKLOG.md"
   workflow_dispatch:
 
 permissions:
