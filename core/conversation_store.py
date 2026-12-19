@@ -466,10 +466,6 @@ class ConversationStore:
                 raise
 
     @contextmanager
-
-    @contextmanager
-
-    @contextmanager
     def owner_work_write_guard(self, *, owner_id: str):
         """Serialize an external owner-scoped write against account erasure fencing.
 
