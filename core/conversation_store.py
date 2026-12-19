@@ -76,6 +76,11 @@ class ConversationStore:
                     expires_at REAL NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_generation_leases_expiry ON conversation_generation_leases(expires_at);
+                CREATE TABLE IF NOT EXISTS owner_work_fences (
+                    owner_id TEXT PRIMARY KEY,
+                    request_id TEXT NOT NULL,
+                    fenced_at TEXT NOT NULL
+                );
 
                 CREATE TABLE IF NOT EXISTS conversation_generation_runs (
                     generation_id TEXT PRIMARY KEY,
@@ -479,6 +484,14 @@ class ConversationStore:
                 ).fetchone()
                 if row is None:
                     raise ConversationNotFound("conversation not found.")
+                # Account erasure fences are authoritative for every owner-scoped
+                # mutation. Check on this same BEGIN IMMEDIATE connection so a
+                # concurrent fence cannot race between check and deletion.
+                owner_fence = db.execute(
+                    "SELECT 1 FROM owner_work_fences WHERE owner_id=?", (owner,),
+                ).fetchone()
+                if owner_fence is not None:
+                    raise ConversationConflict("account_erasure_in_progress")
                 # Treat any lease row for this conversation as a blocker,
                 # even if its owner binding is inconsistent. The conversation
                 # row is already owner-verified above; a mismatched lease is
