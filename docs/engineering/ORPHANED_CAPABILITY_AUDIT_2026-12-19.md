@@ -722,3 +722,12 @@ Other PR #1498 capabilities such as core/external_skill_catalog.py, core/executi
 The restored advisory router received an additional input-hardening pass: `available_skills` must now be a non-string iterable of valid skill identifiers. Strings/bytes, malformed names, and non-iterable inputs fail with a stable `ValueError` instead of being interpreted as character sets or leaking an incidental `TypeError`. Regression tests cover malformed collections. Routing remains suggestion-only; the authoritative registry and guarded invocation runtime retain execution control.
 
 The advisory router's availability input is now bounded during iteration (maximum 256 identifiers) rather than materialized without limit. This also handles iterators that fail partway through and normalizes their exceptions without leaking iterator-specific error details. Regression coverage includes oversized generators and failing iterators. This is a resource-exhaustion hardening measure for callers that provide dynamic skill registries.
+
+
+### PR #1599 owner-operation coordinator re-audit
+
+A focused source review confirms PR #1599 contains useful PostgreSQL owner-generation leases, protected-operation row locks, a separate context-use gate and renewable context leases, consent transitions with an audit-chain append, and concurrency/restart tests. It is still not safe to transplant wholesale: the coordinator constructor opens a pool and performs schema DDL/migrations, while the active integration branch's `ConversationStore` remains the fence used by conversation and selected resource adapters. The PostgreSQL coordinator would create a second owner authority unless all resource boundaries move together. Its context lease-loss signal must also be enforced by the generation caller through response delivery; lease renewal alone does not cancel a model response. See `docs/engineering/OWNER_MEMORY_PRODUCTION_COMPOSITION.md` for the required lifecycle and acceptance gates. Strict production memory remains disabled until a single authority, migration-role separation and end-to-end context lease enforcement are implemented.
+
+### Historical PR status refresh
+
+As checked during this audit, PRs #1498, #1578, #1599, #1600, #1608, #1609 and #1610 are all still open draft PRs and none is merged. Their changed files remain capability sources only; integration continues selectively after dependency, authorization, lifecycle and exact-head CI review.
