@@ -157,6 +157,7 @@ def build_conversation_runtime(
     authorization_gateway: AuthorizationGateway | None = None,
     production_security: ProductionSecurityContext | None = None,
     require_central_authorization: bool = False,
+    knowledge_search_enabled: bool = False,
     owned_resources: tuple[Any, ...] = (),
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
