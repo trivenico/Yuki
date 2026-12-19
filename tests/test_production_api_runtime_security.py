@@ -66,12 +66,13 @@ def make_security(root):
 
 
 def make_loop(gateway, principal, *, tool_revision="revision-1", provider_revision="revision-1",
-              knowledge_handler=None):
+              knowledge_handler=None, knowledge_context_required=True):
     tools = {"knowledge_search": knowledge_handler} if knowledge_handler is not None else {}
-    protected = frozenset({"knowledge_search"}) if knowledge_handler is not None else frozenset()
+    protected = (frozenset({"knowledge_search"}) if knowledge_handler is not None and knowledge_context_required else frozenset())
+    legacy = frozenset() if knowledge_context_required else frozenset({"knowledge_search"})
     guarded = GuardedToolRuntime(
         tools, gateway, principal=principal, policy_revision=tool_revision,
-        context_required_tools=protected, legacy_tools=frozenset(),
+        context_required_tools=protected, legacy_tools=legacy,
     )
     provider = Provider()
     adapter = AuthorizedProviderAgentAdapter(
@@ -152,7 +153,29 @@ class StrictConversationRuntimeSecurityTests(unittest.TestCase):
                 agent_loop_for_owner=lambda owner: make_loop(gateway, principal)[0],
             )
             try:
-                with self.assertRaisesRegex(ValueError, "missing_guarded_knowledge_search"):
+                with self.assertRaisesRegex(ValueError, "missing_context_required_knowledge_search"):
+                    runtime.application.conversations.agent_loop_for_owner("alice")
+            finally:
+                runtime.close()
+
+    def test_knowledge_search_rejects_legacy_non_context_handler(self):
+        class LegacyKnowledgeHandler:
+            def __call__(self, argument):
+                return '{"trust":"untrusted_retrieval_evidence"}'
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            gateway, principal, security = make_security(root)
+            runtime = self._base(
+                root, production_security=security, require_central_authorization=True,
+                knowledge_search_enabled=True,
+                agent_loop_for_owner=lambda owner: make_loop(
+                    gateway, principal, knowledge_handler=LegacyKnowledgeHandler(),
+                    knowledge_context_required=False,
+                )[0],
+            )
+            try:
+                with self.assertRaisesRegex(ValueError, "missing_context_required_knowledge_search"):
                     runtime.application.conversations.agent_loop_for_owner("alice")
             finally:
                 runtime.close()
