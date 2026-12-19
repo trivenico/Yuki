@@ -387,7 +387,7 @@ class ErasureArtifactRegistryTests(unittest.TestCase):
             destination_fence_status_verifier=lambda *args: True,
             clock=lambda: 1000,
         )
-        with sqlite3.connect(database) as db:
+        with closing(sqlite3.connect(database)) as db:
             columns = {row[1] for row in db.execute(
                 "PRAGMA table_info(erasure_artifact_destinations)"
             )}
