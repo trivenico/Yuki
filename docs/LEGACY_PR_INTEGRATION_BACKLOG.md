@@ -2442,3 +2442,7 @@ The latest Knowledge runtime helper is still a host-composition seam. It does no
 - Added a dedicated `.github/workflows/external-skill-catalog-security.yml` gate on #1585 (`c94cf9b103e4e4e3521627b4d1cbee56370e254f`) to compile and run `tests/test_external_skill_catalog.py` on Linux, Windows and macOS for every relevant catalog/source-boundary change. Exact-head workflow run has not yet surfaced.
 
 - #1590 synced the new dedicated cross-platform external-skill catalog security workflow from #1585 via two-parent merge `4b2d7c105db0fedfece7442b8a6a1cb2bf3e56c2`, parents #1585 `c94cf9b103e4e4e3521627b4d1cbee56370e254f` and prior Knowledge head `2605a21033bdddf31f94abb5d22197ac680902a2`. Compare reports 107 ahead / 0 behind; exact-head CI pending.
+
+### #1598 ancestry reconciliation preparation
+
+- #1598 is currently 297 commits ahead / 185 behind the moving #1585 integration base (merge base `12f613f2a456f60aaee39bf7be4d88c557e2aff7`). A file-level overlap audit found only 3 shared changed files: `tests/test_api_launcher.py`, `tests/test_knowledge_retrieval_repository.py`, and `tests/test_knowledge_sqlite_repository.py`. The other erasure/privacy changes are isolated. After #1585's current security/quality CI stabilizes, this branch can be brought forward with a two-parent merge and targeted three-way resolution of those test fixtures; do not force-overwrite either branch. Current historical #1598 CI predates the newest base fixes and is not a valid release gate.
