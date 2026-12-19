@@ -33,6 +33,10 @@ class AuthenticatedAccountErasureAPI:
         self.auth = auth_service
         self.ledger = ledger
 
+    def __getattr__(self, name: str) -> Any:
+        """Preserve introspection of the wrapped API stack for runtime tooling."""
+        return getattr(self.app, name)
+
     async def __call__(self, scope, receive, send):
         if scope.get("type") != "http":
             return await self.app(scope, receive, send)
