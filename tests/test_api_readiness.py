@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
+from contextlib import closing
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -110,7 +111,7 @@ class ProductionReadinessTests(unittest.TestCase):
             AuthorizationRequest(Principal("alice", "human"), "task:read", "task:one"),
             AuthorizationDecision(True, "decision-2", "policy-v1", "allowed"),
         )
-        with sqlite3.connect(self.audit.database_path) as db:
+        with closing(sqlite3.connect(self.audit.database_path)) as db, db:
             db.execute("UPDATE authorization_audit_events SET reason_code='tampered'")
         messages = self.request()
         self.assertEqual(messages[0]["status"], 503)
