@@ -95,6 +95,9 @@ class OwnerMemoryContextAdapter:
         )
 
     def context_entries(self, *, query: str, limit: int = 10) -> list[dict]:
+        # Hold the cross-process owner lock through local embedding so erasure
+        # cannot remove the encrypted namespace mid-read. Keep the SQLite fence
+        # transaction short: never run model inference inside a DB write guard.
         with self._service._owner_lock(self._owner_id):
             with self._service._owner_work_guard(self._owner_id):
                 if self._service._is_erased(self._owner_id):
@@ -104,26 +107,26 @@ class OwnerMemoryContextAdapter:
                 lexical = self._service._store(self._owner_id).context_entries(
                     query=query, limit=limit,
                 )
-                provider_factory = self._service.semantic_embedder_for_owner
-                if not lexical or provider_factory is None:
+            provider_factory = self._service.semantic_embedder_for_owner
+            if not lexical or provider_factory is None:
+                return lexical
+            try:
+                embedder = provider_factory(self._owner_id)
+                if embedder is None:
                     return lexical
-                try:
-                    embedder = provider_factory(self._owner_id)
-                    if embedder is None:
-                        return lexical
-                    lexical_scores = {
-                        item["id"]: float(len(lexical) - position)
-                        for position, item in enumerate(lexical)
-                        if isinstance(item.get("id"), str)
-                    }
-                    return rank_semantic_memories(
-                        query, lexical, embedder=embedder,
-                        lexical_scores=lexical_scores, limit=limit,
-                    )
-                except Exception:
-                    # Optional semantic reranking must never remove valid
-                    # consented lexical context when the local model is unavailable.
-                    return lexical
+                lexical_scores = {
+                    item["id"]: float(len(lexical) - position)
+                    for position, item in enumerate(lexical)
+                    if isinstance(item.get("id"), str)
+                }
+                return rank_semantic_memories(
+                    query, lexical, embedder=embedder,
+                    lexical_scores=lexical_scores, limit=limit,
+                )
+            except Exception:
+                # Optional semantic reranking must never remove valid
+                # consented lexical context when the local model is unavailable.
+                return lexical
 
 
 class OwnerMemoryService:
