@@ -280,3 +280,39 @@ if it remains fail-closed and is documented.
 The latest observed PR #1606 workflow snapshot for head
 `cbe904d6a4b6158aa183a425fde4abbd984ae8ec` was still queued/pending. No
 exact-head green CI result is established by this review.
+
+
+### Owner-memory production composition review — 19 December 2026
+
+A deeper patch-level review of historical PR #1599 found that its useful durable
+PostgreSQL coordinator is not sufficient to enable memory in strict production:
+
+- The proposed launcher constructs the coordinator only under
+  `if not strict_mode`; strict production leaves the consent store and
+  coordinator unset.
+- The proposed API runtime rejects memory context, consent, coordinator and
+  learning dependencies whenever `require_central_authorization=True`. Thus
+  the PR's own strict-mode branch still cannot use durable memory.
+- The coordinator constructor runs `_migrate()` and issues DDL. Production
+  schema changes must be separated from runtime pool construction and applied
+  through the registered, owner-controlled migration path with least-privilege
+  application roles.
+- The owner-memory coordinator is a separate fencing domain from the canonical
+  conversation store. A memory lease alone is not proof of atomic exclusion
+  with conversation writes or account erasure. The cross-resource admission
+  contract must be explicit and tested before composition.
+- Windows destructive cleanup currently fails closed for existing namespaces;
+  same-UID namespace mutation also remains an explicit threat-model boundary.
+
+A detailed review was posted to PR #1599 (comment 7867256762). The PR remains
+draft. Required sequence: migration/bootstrap separation; strict-mode
+authenticated memory adapters bound to the same principal/gateway/policy;
+cross-resource erasure/fence proof; cross-platform cleanup; exact-head CI.
+No wholesale port is authorized by this review.
+
+The latest queried #1606 push workflow snapshot for head
+`ea806463c651fc59ddc4bb8f02a304c4add690eb` showed successful workflow-engine
+safety, durable workflow-store, and authentication/login-abuse checks. The
+quality matrix, execution-evidence staging, dependency audit, consent-aware
+learning and inference-payload encryption workflows remained queued/pending.
+This is partial evidence only, not a full green release gate.
