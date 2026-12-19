@@ -41,7 +41,9 @@ class ProviderRegistryRuntimeTests(unittest.TestCase):
 
     def test_selected_openai_provider_exposes_bounded_agent_model(self):
         from providers.agent_adapter import ProviderAgentAdapter
-        manager = ProviderManager(environ={"OPENAI_API_KEY": "test-key"})
+        manager = ProviderManager(
+            {"provider": "openai"}, environ={"OPENAI_API_KEY": "test-key"}
+        )
         model = manager.create_selected_agent_model()
         self.assertIsInstance(model, ProviderAgentAdapter)
 
