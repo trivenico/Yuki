@@ -68,6 +68,19 @@ class OwnerMemorySemanticRetrievalTests(unittest.TestCase):
             )
             self.assertEqual([item["text"] for item in ranked], ["Python preferred setup"])
 
+    def test_store_facade_semantic_search_recalls_without_lexical_overlap(self):
+        with tempfile.TemporaryDirectory() as directory:
+            service = OwnerMemoryService(
+                Path(directory) / "memory", Consent(enabled=True),
+                keyring_module=FakeKeyring(),
+                semantic_embedder_for_owner=lambda owner: LocalEmbedder(),
+            )
+            store = service.store_for_owner("alice")
+            store.add("Python application design")
+            store.add("unrelated gardening")
+            ranked = store.context_entries(query="coding setup", limit=10)
+            self.assertEqual([item["text"] for item in ranked], ["Python application design"])
+
     def test_semantic_search_recalls_candidates_without_lexical_overlap(self):
         with tempfile.TemporaryDirectory() as directory:
             service = OwnerMemoryService(
