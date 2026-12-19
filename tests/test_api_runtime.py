@@ -592,7 +592,6 @@ class ConversationRuntimeTests(unittest.TestCase):
                     auth_service=auth, agent_loop=_loop(),
                     learning_service=learning,
                 )
-            foreign_store.close()
 
     def test_runtime_mounts_authenticated_account_erasure_intake(self):
         with tempfile.TemporaryDirectory() as directory:
