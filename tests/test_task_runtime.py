@@ -502,12 +502,12 @@ class TaskRuntimeTests(unittest.TestCase):
                 "INSERT INTO task_handoff_inbox (dispatch_key, owner_hash, task_id, "
                 "handoff_sequence, target_worker, recipient_device_id, data_scope, "
                 "handoff_payload_json, activation_version, activation_digest, "
-                "activation_activated_at, activation_id, delivered_at, recipient_state) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'started')",
+                "activation_activated_at, activation_id, delivered_at, recipient_state, started_by) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'started', ?)",
                 ("dispatch-expired-execution", owner_hash, task.task_id, 1,
                  "research-specialist", "windows-primary", "local_only", payload,
                  "1.0.0", "a" * 64, "2026-12-18T00:00:00+00:00", "activation-expired-execution",
-                 "2026-12-18T00:00:00+00:00"),
+                 "2026-12-18T00:00:00+00:00", "specialist-worker-1"),
             )
             inbox_id = cursor.lastrowid
 
@@ -1570,7 +1570,7 @@ class TaskRuntimeTests(unittest.TestCase):
                 "activation_activated_at, activation_id, state, created_at, updated_at, expires_at) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?, ?, ?)",
                 (
-                    task.task_id, 2, task.owner_hash, "d" * 64, "research-specialist",
+                    task.task_id, 2, self.store.owner_digest("alice"), "d" * 64, "research-specialist",
                     "local_only", '{"schema_version":1,"target_worker":"research-specialist","expires_at":"2099-01-01T00:00:00+00:00"}',
                     "1.0.0", "a" * 64, "2026-12-18T00:00:00+00:00", "b" * 32,
                     "2026-12-18T00:00:00+00:00", "2026-12-18T00:00:00+00:00",
