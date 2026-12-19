@@ -2408,3 +2408,8 @@ The latest Knowledge runtime helper is still a host-composition seam. It does no
 
 
 #1590 follow-up CI correction: the canonical launcher matrix on commit `251c62b9569b72cb11822dbff67ddfbf3395f182` passed the CLI test group but failed the new strict Knowledge launcher test on Windows and macOS because the test omitted `StructuredToolProtocol`. Commit `4ce14558029d9a877fe754a9f0f06e91a139bdb2` adds that local import. The exact-head workflow lookup for 4ce had not yet returned a run at the latest poll. #1590 remains draft and mergeability false while its base #1585 moves; do not merge until branch ancestry is reconciled and the complete CI matrix passes.
+
+
+### 2026-12-19 — hosted event API launcher fixture correction
+
+- The #1585 exact-head Phase 88 durable event inbox workflow exposed one stale test double in `tests/test_api_launcher.py`: `ProviderManager.create_selected_adapter()` did not accept the new explicit `allow_cloud` keyword now passed by `build_handlers_from_provider_manager`. Production behavior was not the failing assertion; the launcher integration fixture was behind the provider privacy API. Commit `6fe36d43b12737e259cf40dbe188418fef88f62a` updates the fake signature while keeping its behavior local-only. A new exact-head workflow run was not yet visible at the latest poll; the fix remains unverified by CI.
