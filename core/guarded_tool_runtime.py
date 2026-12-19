@@ -111,6 +111,11 @@ class GuardedToolRuntime:
         self._max_result_chars = max_result_chars
 
     @property
+    def tool_names(self) -> frozenset[str]:
+        """Expose registered names for trusted composition checks, never handlers."""
+        return frozenset(self._tools)
+
+    @property
     def authorization_gateway(self):
         """Return the central audited gateway when configured."""
         return self._policy if self._authorization_gateway else None
