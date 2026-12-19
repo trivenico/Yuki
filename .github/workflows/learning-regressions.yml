@@ -14,6 +14,8 @@ on:
       - "automation/workflow_store.py"
       - "tests/test_workflow_store.py"
       - "automation/hosted_specialist_runtime.py"
+      - "automation/local_worker_runtime.py"
+      - "tests/test_local_worker_runtime.py"
       - "automation/specialist_worker.py"
       - "ui/desktop/launch.py"
       - "api/conversations.py"
@@ -40,6 +42,8 @@ on:
       - "automation/workflow_store.py"
       - "tests/test_workflow_store.py"
       - "automation/hosted_specialist_runtime.py"
+      - "automation/local_worker_runtime.py"
+      - "tests/test_local_worker_runtime.py"
       - "automation/specialist_worker.py"
       - "ui/desktop/launch.py"
       - "api/conversations.py"
@@ -81,7 +85,7 @@ jobs:
       - name: Validate dependency consistency
         run: python -m pip check
       - name: Compile learning and task runtime
-        run: python -m compileall -q learning automation/task_runtime.py automation/workflow_store.py automation/learning_reconciliation.py automation/learning_reconciliation_supervisor.py automation/maintenance_lease.py automation/specialist_worker.py api/conversations.py api/runtime.py ui/desktop/launch.py
+        run: python -m compileall -q learning automation/task_runtime.py automation/workflow_store.py automation/learning_reconciliation.py automation/learning_reconciliation_supervisor.py automation/maintenance_lease.py automation/specialist_worker.py automation/local_worker_runtime.py api/conversations.py api/runtime.py ui/desktop/launch.py
       - name: Test consent store, owner isolation and ledger
         run: python -m unittest discover -s tests -p "test_learning_*.py" -v
       - name: Test task outcome integration
@@ -98,6 +102,8 @@ jobs:
         run: python -m unittest discover -s tests -p "test_maintenance_lease.py" -v
       - name: Test specialist worker owner-bound completion
         run: python -m unittest discover -s tests -p "test_specialist_worker.py" -v
+      - name: Test local worker learning integration
+        run: python -m unittest discover -s tests -p "test_local_worker_runtime.py" -v
       - name: Test learning API
         run: python -m unittest discover -s tests -p "test_learning_api.py" -v
       - name: Test runtime composition
