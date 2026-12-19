@@ -63,11 +63,13 @@ which itself depends on additions to:
 The current integration branch now exposes
 `TaskRuntime.reconcile_learning_events` behind a separate trusted host
 authorization callback. The durable event query and cursor are owner-scoped,
-and experience writes are idempotent by source event ID. The historical
-worker/supervisor still cannot be enabled because its lease, bounded owner
-enumeration and host lifecycle composition have not yet been reconciled. The
-safe next sequence is to validate the replay primitives, then port the worker,
-then the lease and host lifecycle composition. Never start a background learning thread from import or generic
+and experience writes are idempotent by source event ID. The worker, supervisor and lease modules are now present and their tests are
+registered in the learning CI workflow. They remain intentionally unstarted:
+the canonical launcher does not yet inject a trusted owner enumerator and
+separate maintenance authorizer, and the learning service is not yet composed
+with the exact runtime-owned erasure fence. The safe next sequence is to
+validate the isolated worker tests, then wire trusted host lifecycle ownership
+only after shared-fence identity is proven. Never start a background learning thread from import or generic
 launcher construction.
 
 ## Integration rules
@@ -88,12 +90,12 @@ launcher construction.
 
 1. Complete #1595's terminal-task feedback submission and authenticated API
    contracts, including duplicate-feedback and task-owner checks.
-2. Port the bounded reconciliation worker with strict owner enumeration and
-   authorization; keep it disabled by default.
-3. Reconcile the SQLite maintenance lease, cancellation and graceful-shutdown
-   lifecycle under explicit host ownership.
-4. Wire the trusted maintenance authorizer to the host runtime only after the
-   deployment identity and exact shared owner-erasure fence are validated.
+2. Run the bounded worker, supervisor and maintenance lease regression suites;
+   keep the background worker disabled by default.
+3. Wire the supervisor into ASGI startup/shutdown only with explicit host
+   owner enumeration, a separate maintenance authorizer and a bounded lease.
+4. Wire the trusted maintenance authorizer only after the deployment identity
+   and exact shared owner-erasure fence are validated.
 5. Continue account-erasure adapter integration independently; the learning
    reconciler must stop on an active erasure fence and must not advance its
    cursor when a ledger write fails.
