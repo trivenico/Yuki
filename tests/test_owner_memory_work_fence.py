@@ -30,7 +30,7 @@ class OwnerMemoryWorkFenceTests(unittest.TestCase):
 
             with self.assertRaises(PermissionError):
                 memory.status(type("User", (), {"user_id": "alice"})())
-            with self.assertRaises(ConversationConflict):
+            with self.assertRaises(PermissionError):
                 memory.set_enabled(type("User", (), {"user_id": "alice"})(), True)
 
             # A different owner remains usable; the fence is tenant-scoped.
