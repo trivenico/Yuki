@@ -72,7 +72,6 @@ class ApiLauncherTests(unittest.TestCase):
             self.assertFalse(scheduler.running)
             asyncio.run(scheduler.close())
             supervisor.close.assert_called_once_with()
-            ledger.close()
 
     def test_create_app_rejects_untrusted_erasure_scheduler_before_startup(self):
         with patch.object(launcher, "load_config") as load_config:
@@ -113,8 +112,6 @@ class ApiLauncherTests(unittest.TestCase):
                     )
             load_config.assert_not_called()
             asyncio.run(scheduler.close())
-            runtime_ledger.close()
-            foreign_ledger.close()
 
     def test_create_app_creates_missing_workspace_components_as_private(self):
         import tempfile
