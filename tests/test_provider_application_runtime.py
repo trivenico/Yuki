@@ -166,6 +166,9 @@ class ProviderApplicationRuntimeTests(unittest.TestCase):
             self.assertEqual(create.call_args.kwargs["cloud_authorization_gateway"], gateway)
             self.assertEqual(create.call_args.kwargs["cloud_principal"], principal)
             self.assertEqual(create.call_args.kwargs["cloud_policy_revision"], revision)
+            switched_factory({"provider": "offline"}, environ={})
+            self.assertEqual(create.call_count, 3)
+            self.assertEqual(create.call_args.kwargs, {"environ": {}})
             runtime.close()
 
 
