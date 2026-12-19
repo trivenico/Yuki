@@ -175,6 +175,32 @@ class OwnerMemorySemanticRetrievalTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         store.semantic_candidates(limit=invalid)
 
+    def test_semantic_snapshot_exposes_only_approved_metadata(self):
+        with tempfile.TemporaryDirectory() as directory:
+            service = OwnerMemoryService(
+                Path(directory) / "memory", Consent(enabled=True),
+                keyring_module=FakeKeyring(),
+            )
+            store = service.store_for_owner("alice")
+            store._load = lambda: [{
+                "id": "memory-1",
+                "created_at": "2026-12-19T00:00:00+00:00",
+                "category": "preference",
+                "provenance": "owner_explicit",
+                "text": "Use concise explanations",
+                "internal_secret": "must-not-leak",
+                "provider_token": "must-not-leak",
+            }]
+
+            snapshot = store.semantic_candidates(limit=1)
+            self.assertEqual(len(snapshot), 1)
+            self.assertEqual(
+                set(snapshot[0]),
+                {"id", "created_at", "category", "provenance", "text"},
+            )
+            self.assertNotIn("internal_secret", snapshot[0])
+            self.assertNotIn("provider_token", snapshot[0])
+
     def test_semantic_provider_factory_must_be_callable(self):
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaisesRegex(TypeError, "callable"):
