@@ -4,6 +4,7 @@ import tempfile
 import unittest
 import asyncio
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 from api.runtime import build_conversation_runtime
@@ -260,7 +261,7 @@ class StrictConversationRuntimeSecurityTests(unittest.TestCase):
             request = AuthorizationRequest(Principal("alice", "human"), "task:read", "task:one")
             gateway.authorize(request)
             audit_path = gateway.audit_writer.database_path
-            with sqlite3.connect(audit_path) as db:
+            with closing(sqlite3.connect(audit_path)) as db, db:
                 db.execute("UPDATE authorization_audit_events SET reason_code='tampered'")
             events = []
             async def receive():
