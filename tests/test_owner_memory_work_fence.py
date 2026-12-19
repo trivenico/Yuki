@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from core.conversation_store import ConversationStore, ConversationConflict
+from core.conversation_store import ConversationStore
 from core.owner_memory_service import OwnerMemoryService
 
 
@@ -28,7 +28,7 @@ class OwnerMemoryWorkFenceTests(unittest.TestCase):
             )
             fence.fence_owner_work(owner_id="alice", request_id="erase-1")
 
-            with self.assertRaises(ConversationConflict):
+            with self.assertRaises(PermissionError):
                 memory.status(type("User", (), {"user_id": "alice"})())
             with self.assertRaises(ConversationConflict):
                 memory.set_enabled(type("User", (), {"user_id": "alice"})(), True)
