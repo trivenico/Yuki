@@ -54,8 +54,10 @@ which itself depends on additions to:
    idempotency and consent/lifecycle serialization.
 4. `api/conversations.py`: authenticated feedback and pairwise-preference
    routes with strict payload validation, rating/outcome consistency, replay
-   IDs and recommendation-only reads. These routes are now ported with API
-   regression tests; the remaining task is validating them on exact-head CI.
+   IDs and recommendation-only reads. TaskRuntime now also accepts one
+   owner-bound feedback event for terminal tasks, persists it atomically and
+   replays it through the durable cursor if the learning write fails. API and
+   task-runtime regression tests are in place; exact-head CI remains pending.
 5. `automation/maintenance_lease.py` and the supervisor: explicit host startup,
    single-leader lease, bounded batches, cancellation and graceful shutdown.
 6. Regression tests for cursor replay, owner isolation, duplicate events,
@@ -92,9 +94,9 @@ launcher construction.
 
 ## Next engineering sequence
 
-1. Validate the newly ported preference/feedback routes and replay behavior on
-   exact-head CI; complete task-owner-bound feedback linkage for terminal task
-   events where the authenticated task API is introduced.
+1. Validate the preference/feedback routes and terminal-task feedback replay
+   on exact-head CI; the current TaskRuntime entry point is owner-authorized,
+   while a hosted task HTTP surface remains a separate integration task.
 2. Run the bounded worker, supervisor and maintenance lease regression suites;
    keep the background worker disabled by default.
 3. Wire the supervisor into ASGI startup/shutdown only with explicit host
