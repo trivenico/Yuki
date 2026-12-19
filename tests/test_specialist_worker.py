@@ -344,7 +344,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             observed("valid-prefix\x00invalid-suffix")
-        self.assertEqual(calls, ())
+        self.assertEqual(calls, [])
         self.assertEqual(health.agent_metrics("research-agent")["outcome_count"], 0)
 
     def test_observed_provider_handler_accepts_ordinary_text(self):
@@ -498,7 +498,7 @@ class SpecialistWorkerTests(unittest.TestCase):
             observed("ordinary request")
         self.assertEqual(calls, [])
         self.assertEqual(probes, [])
-        self.assertEqual(health.snapshot(), [])
+        self.assertEqual(health.snapshot(), ())
 
     def test_observed_handler_tracks_provider_identity_across_selection_changes(self):
         health = ProviderHealthStore(str(Path(self.tmp.name) / "provider-switch-health.sqlite3"))
