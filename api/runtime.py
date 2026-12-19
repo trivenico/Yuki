@@ -272,6 +272,7 @@ def build_conversation_runtime(
     account_erasure_scheduler: AccountErasureScheduler | None = None,
     account_erasure_ledger: AccountErasureLedger | None = None,
     oauth_erasure_service: OAuthErasureService | None = None,
+    semantic_embedder_for_owner: Callable[[str], Any | None] | None = None,
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
 
@@ -286,6 +287,10 @@ def build_conversation_runtime(
         account_erasure_ledger, AccountErasureLedger
     ):
         raise TypeError("account_erasure_ledger_must_be_trusted_ledger")
+    if semantic_embedder_for_owner is not None and not callable(semantic_embedder_for_owner):
+        raise TypeError("semantic_embedder_for_owner_must_be_callable")
+    if semantic_embedder_for_owner is not None and memory_consent_store is None:
+        raise ValueError("semantic_memory_requires_explicit_owner_consent_store")
     if type(require_central_authorization) is not bool:
         raise TypeError("require_central_authorization must be a boolean")
     if type(knowledge_search_enabled) is not bool:
@@ -480,6 +485,7 @@ def build_conversation_runtime(
             memory_service = OwnerMemoryService(
                 Path(workspace_value).expanduser() / "owner-memory",
                 memory_consent_store,
+                semantic_embedder_for_owner=semantic_embedder_for_owner,
             )
             # CRUD and model context share one owner-isolated store and consent.
             memory_for_owner = memory_service.context_for_owner
