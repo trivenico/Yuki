@@ -153,37 +153,75 @@ class KnowledgeSearchToolHandler:
                 ):
                     return "Protected Knowledge access denied."
 
-            excerpts = []
             released_results = []
-            remaining = 2200
+            excerpt_budget = 2200
+            used_excerpt_chars = 0
             for item in results:
                 if not isinstance(item, dict) or not isinstance(item.get("text"), str):
                     return "Protected Knowledge access denied."
-                excerpt = item["text"][: min(600, remaining)]
-                remaining -= len(excerpt)
-                excerpts.append({
-                    "text": excerpt,
-                    "excerpt_truncated": len(excerpt) < len(item["text"]),
-                    "citation_id": item.get("citation_id"),
-                })
-                released_results.append(item)
-                if remaining <= 0:
+                text_value = item["text"]
+                if not text_value:
+                    continue
+                available = excerpt_budget - used_excerpt_chars
+                if available <= 0:
                     break
-            # Only attach citations for evidence actually included in the
-            # bounded excerpts. Results omitted by the output budget must not
-            # leave the model with dangling references it never received.
-            citation_context = build_knowledge_citation_context(
-                released_results, limit=limit
-            )
-            payload = {
-                "trust": "untrusted_retrieval_evidence",
-                "results": excerpts,
-                "citation_context": citation_context,
-            }
-            encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
-            if len(encoded) > self._max_output_chars:
-                return "Knowledge results exceeded the safe response budget."
-            return encoded
+                released_results.append(item)
+                used_excerpt_chars += min(600, available, len(text_value))
+                if used_excerpt_chars >= excerpt_budget or len(released_results) >= limit:
+                    break
+
+            # Citation metadata has a non-trivial size (three SHA-256 values
+            # plus provenance per result). Allocate excerpt characters against
+            # the final serialized budget rather than building a 2,200-char
+            # payload and rejecting it after citations have been attached.
+            while released_results:
+                citation_context = build_knowledge_citation_context(
+                    released_results, limit=limit
+                )
+                maximums = [
+                    min(600, len(item["text"])) for item in released_results
+                ]
+                target_budget = min(excerpt_budget, sum(maximums))
+                best_encoded = None
+                low = len(released_results)
+                high = target_budget
+                while low <= high:
+                    target = (low + high) // 2
+                    remaining = target
+                    lengths = []
+                    for index, maximum in enumerate(maximums):
+                        slots = len(maximums) - index
+                        share = min(maximum, (remaining + slots - 1) // slots)
+                        lengths.append(share)
+                        remaining -= share
+                    excerpts = [
+                        {
+                            "text": item["text"][:length],
+                            "excerpt_truncated": length < len(item["text"]),
+                            "citation_id": item.get("citation_id"),
+                        }
+                        for item, length in zip(released_results, lengths)
+                    ]
+                    payload = {
+                        "trust": "untrusted_retrieval_evidence",
+                        "results": excerpts,
+                        "citation_context": citation_context,
+                    }
+                    encoded = json.dumps(
+                        payload, ensure_ascii=False, separators=(",", ":"),
+                        allow_nan=False,
+                    )
+                    if len(encoded) <= self._max_output_chars:
+                        best_encoded = encoded
+                        low = target + 1
+                    else:
+                        high = target - 1
+                if best_encoded is not None:
+                    return best_encoded
+                # If citation metadata alone cannot fit, omit the last result
+                # and recompute both the citations and excerpt allocation.
+                released_results.pop()
+            return "Knowledge results exceeded the safe response budget."
         except Exception:
             return "Protected Knowledge access denied."
 
