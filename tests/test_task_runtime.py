@@ -16,7 +16,7 @@ class TaskRuntimeTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.store = WorkflowRunStore(str(Path(self.tmp.name) / "tasks.sqlite3"))
         self.grants = {"task:create", "task:read", "task:progress", "task:artifact",
-                       "task:complete", "task:fail", "task:cancel", "task:retry", "task:list", "task:approve", "task:handoff", "task:handoff:accept", "task:handoff:dispatch", "task:handoff:deliver", "task:handoff:receive", "task:handoff:start", "task:handoff:execute", "task:lease:renew"}
+                       "task:complete", "task:fail", "task:cancel", "task:retry", "task:list", "task:approve", "task:handoff", "task:handoff:accept", "task:handoff:dispatch", "task:handoff:deliver", "task:handoff:receive", "task:handoff:start", "task:handoff:execute", "task:handoff:complete", "task:handoff:fail", "task:lease:renew"}
         self.runtime = TaskRuntime(
             self.store,
             authorize=lambda actor, action, task: (actor == "alice" and action in self.grants) or (actor == "supervisor" and action == "task:recover"),
@@ -302,6 +302,29 @@ class TaskRuntimeTests(unittest.TestCase):
             recipient_device_id="windows-primary", claimant_id="specialist-worker-1",
             activation_registry=registry,
         ))
+        self.assertTrue(self.runtime.record_handoff_execution_receipt(
+            actor_id="alice", inbox_id=receipt["inbox_id"],
+            recipient_device_id="windows-primary", claimant_id="specialist-worker-1",
+            execution_token=execution["execution_token"], outcome="succeeded",
+            result_sha256="b" * 64, activation_registry=registry,
+        ))
+        self.assertFalse(self.runtime.record_handoff_execution_receipt(
+            actor_id="alice", inbox_id=receipt["inbox_id"],
+            recipient_device_id="windows-primary", claimant_id="specialist-worker-1",
+            execution_token=execution["execution_token"], outcome="succeeded",
+            result_sha256="b" * 64, activation_registry=registry,
+        ))
+        with self.store._connect() as db:
+            receipt_row = db.execute(
+                "SELECT execution_state, execution_outcome, execution_result_sha256, "
+                "execution_token_hash, execution_completed_at FROM task_handoff_inbox WHERE inbox_id=?",
+                (receipt["inbox_id"],),
+            ).fetchone()
+        self.assertEqual(receipt_row["execution_state"], "succeeded")
+        self.assertEqual(receipt_row["execution_outcome"], "succeeded")
+        self.assertEqual(receipt_row["execution_result_sha256"], "b" * 64)
+        self.assertIsNone(receipt_row["execution_token_hash"])
+        self.assertIsNotNone(receipt_row["execution_completed_at"])
         self.assertFalse(self.runtime.acknowledge_handoff_start(
             actor_id="alice", inbox_id=receipt["inbox_id"],
             recipient_device_id="windows-primary", claimant_id="specialist-worker-1",
