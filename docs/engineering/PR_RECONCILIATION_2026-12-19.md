@@ -99,7 +99,7 @@ Commit `fcf471d38dac8232a0cfbd6e6af3666d5d1eefe0` triggered seven push workflows
 The quick-start documents a real CLI and local web flow, but the repository's own release-readiness gate still requires a clean install on the target OS, a successful live provider probe, persistent chat and memory acceptance, approved task execution/recovery, backup/restore, and all relevant exact-release CI checks. The current strict-mode production path intentionally exposes only a narrower authenticated surface. Until Gate A is complete, describe Yuki as a developer preview and do not advertise production deployment.
 
 
-## Current exact-head checkpoint — 19 December 2026, 15:xx UTC
+## Current exact-head checkpoint — 19 December 2026
 
 The current #1606 head at the time of this checkpoint is `e9b18194e857b4cfd9e26e8be7c5262652cf9b39`. PR #1606 remains open, draft and mergeable. Targeted push workflows for owner-scoped memory security, canonical launcher/runtime composition, inference payload encryption, authentication/login regressions, durable workflow storage, workflow engine safety, execution-evidence staging and dependency auditing have completed successfully on this head. The full Yuki quality matrix remains queued, and several pull-request checks (including consent-aware learning, authorized read tools and recovered evidence contracts) are still pending or running. This is not full green CI.
 
