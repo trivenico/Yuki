@@ -1,9 +1,10 @@
-"""Durable single-use nonce and immutable receipt ledger.
+"""Partial durable challenge and immutable execution-receipt ledger.
 
-This is a trusted-control-plane persistence primitive. Its public write path
-accepts raw signed bytes and performs Ed25519 verification with constructor-
-pinned operator keys before atomically consuming the nonce and storing a receipt.
-It does not prove that the signed runner observations are truthful.
+Challenge issuance and stored-receipt lookup are implemented. Signed receipt
+acceptance is intentionally unavailable until the separately reviewed
+execution-receipt verifier is supplied. verify_and_record fails closed when
+that verifier is absent. This ledger does not prove that runner observations
+are truthful or independently attest host isolation.
 """
 from __future__ import annotations
 
@@ -19,7 +20,6 @@ from typing import Any
 
 from core.sqlite_file_security import prepare_private_sqlite_path
 from core.sandbox_runtime import SandboxRuntimeError
-from evaluation.execution_receipts import VerifiedExecutionReceipt, verify_execution_receipt
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$")
 _DIGEST = re.compile(r"^[a-f0-9]{64}$")
@@ -71,7 +71,7 @@ class StoredExecutionReceipt:
 
 
 class ExecutionReceiptStore:
-    """Private SQLite ledger with atomic nonce consumption and immutable receipts."""
+    """Private SQLite challenge/receipt ledger; signed acceptance stays disabled without a verifier."""
 
     def __init__(self, database_path: str | Path, *, trusted_runner_keys: dict[str, bytes]):
         if not isinstance(database_path, (str, Path)) or not str(database_path).strip():
@@ -285,7 +285,21 @@ class ExecutionReceiptStore:
         expected_runner_config_digest: str, expected_manifest_digest: str,
         now_unix: int | None = None,
     ) -> StoredExecutionReceipt:
-        """Verify raw signed bytes with a constructor-pinned key, then consume nonce atomically."""
+        """Verify raw signed bytes with a constructor-pinned key, then consume nonce atomically.
+
+        The cryptographic receipt verifier is an optional, not-yet-integrated
+        boundary. Its absence is a typed fail-closed condition; challenge
+        issuance and ledger inspection remain available without accepting receipts.
+        """
+        try:
+            from evaluation.execution_receipts import (
+                VerifiedExecutionReceipt,
+                verify_execution_receipt,
+            )
+        except ImportError as exc:
+            raise SandboxRuntimeError(
+                "execution receipt signature verifier is unavailable"
+            ) from exc
         public_key = self._trusted_runner_keys.get(expected_key_id)
         if public_key is None:
             raise SandboxRuntimeError("execution receipt key identity is not operator-trusted")

@@ -14,13 +14,23 @@ concurrency:
 
 jobs:
   test:
-    name: Python ${{ matrix.python-version }} / ${{ matrix.os }}
-    timeout-minutes: 45
+    name: Unit tests ${{ matrix.shard }} / ${{ matrix.os }}
+    timeout-minutes: 35
     strategy:
       fail-fast: false
+      max-parallel: 3
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         python-version: ["3.11"]
+        # Split the large unittest suite into fresh processes. The previous
+        # monolithic run was killed with exit 137 after accumulating memory.
+        shard:
+          - "a-e"
+          - "f-j"
+          - "k-o"
+          - "p-t"
+          - "u-z"
+          - "other"
     runs-on: ${{ matrix.os }}
     steps:
       - name: Check out repository
@@ -31,12 +41,43 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Install dependencies
         run: python -m pip install --requirement requirements.txt
+      - name: Install test tooling
+        run: python -m pip install '.[test]'
       - name: Validate dependency consistency
         run: python -m pip check
       - name: Compile Python sources
         run: python -m compileall -q .
-      - name: Run unit tests
-        run: python -m unittest discover -s tests -v
+      - name: Run bounded unit-test shard
+        shell: bash
+        run: |
+          case "${{ matrix.shard }}" in
+            a-e) pattern='test_[a-e]*.py' ;;
+            f-j) pattern='test_[f-j]*.py' ;;
+            k-o) pattern='test_[k-o]*.py' ;;
+            p-t) pattern='test_[p-t]*.py' ;;
+            u-z) pattern='test_[u-z]*.py' ;;
+            other) pattern='test_[!a-z]*.py' ;;
+            *) echo "Unknown test shard"; exit 2 ;;
+          esac
+          python -m unittest discover -s tests -p "$pattern" -v
+
+  workload-credentials:
+    name: Workload credential and delegated task tests
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Install dependencies and test tooling
+        run: |
+          python -m pip install --requirement requirements.txt
+          python -m pip install '.[test]'
+      - name: Run workload credential and delegated task tests
+        run: python -m pytest tests/test_workload_credential_issuer.py tests/test_workload_credential_task_binding.py -v
 
   installed-cli:
     name: Installed CLI Python ${{ matrix.python-version }} / ${{ matrix.os }}

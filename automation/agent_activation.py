@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import re
+import secrets
 import sqlite3
 from typing import Callable, Mapping
 
@@ -75,6 +76,24 @@ class AgentActivationRegistry:
                     activated_at TEXT NOT NULL
                 )
             """)
+            columns = {
+                row["name"] for row in db.execute(
+                    "PRAGMA table_info(agent_active_versions)"
+                ).fetchall()
+            }
+            if "activation_id" not in columns:
+                db.execute("ALTER TABLE agent_active_versions ADD COLUMN activation_id TEXT")
+            # Backfill legacy active rows with unique generations. Timestamp
+            # equality is not a safe generation identifier when tests or
+            # callers supply a fixed clock.
+            legacy = db.execute(
+                "SELECT agent_id FROM agent_active_versions WHERE activation_id IS NULL OR activation_id=''"
+            ).fetchall()
+            for row in legacy:
+                db.execute(
+                    "UPDATE agent_active_versions SET activation_id=? WHERE agent_id=?",
+                    (secrets.token_hex(16), row["agent_id"]),
+                )
             db.execute("""
                 CREATE TABLE IF NOT EXISTS agent_activation_audit (
                     audit_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -163,13 +182,17 @@ class AgentActivationRegistry:
                 "SELECT version FROM agent_active_versions WHERE agent_id=?", (agent_id,)
             ).fetchone()
             previous_version = previous["version"] if previous else None
+            activation_id = secrets.token_hex(16)
             db.execute("""
-                INSERT INTO agent_active_versions(agent_id, version, digest, activated_by, activated_at)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT INTO agent_active_versions(
+                    agent_id, version, digest, activated_by, activated_at, activation_id
+                )
+                VALUES (?, ?, ?, ?, ?, ?)
                 ON CONFLICT(agent_id) DO UPDATE SET
                     version=excluded.version, digest=excluded.digest,
-                    activated_by=excluded.activated_by, activated_at=excluded.activated_at
-            """, (agent_id, version, expected_digest, actor_id, timestamp))
+                    activated_by=excluded.activated_by, activated_at=excluded.activated_at,
+                    activation_id=excluded.activation_id
+            """, (agent_id, version, expected_digest, actor_id, timestamp, activation_id))
             db.execute("""
                 INSERT INTO agent_activation_audit
                 (actor_id, action, agent_id, version, digest, previous_version, occurred_at)
@@ -178,6 +201,7 @@ class AgentActivationRegistry:
         return {
             "agent_id": agent_id, "version": version, "digest": record["digest"],
             "state": "active", "previous_version": previous_version, "activated_at": timestamp,
+            "activation_id": activation_id,
         }
 
     def rollback(
@@ -197,11 +221,12 @@ class AgentActivationRegistry:
             ).fetchone()
             if current is None or current["version"] != expected_active_version:
                 raise AgentActivationConflict("active_version_changed")
+            activation_id = secrets.token_hex(16)
             db.execute("""
                 UPDATE agent_active_versions
-                SET version=?, digest=?, activated_by=?, activated_at=?
+                SET version=?, digest=?, activated_by=?, activated_at=?, activation_id=?
                 WHERE agent_id=? AND version=?
-            """, (target_version, expected_digest, actor_id, timestamp, agent_id, expected_active_version))
+            """, (target_version, expected_digest, actor_id, timestamp, activation_id, agent_id, expected_active_version))
             if db.total_changes != 1:
                 raise AgentActivationConflict("active_version_changed")
             db.execute("""
@@ -212,6 +237,7 @@ class AgentActivationRegistry:
         return {
             "agent_id": agent_id, "version": target_version, "digest": record["digest"],
             "state": "active", "previous_version": expected_active_version, "activated_at": timestamp,
+            "activation_id": activation_id,
         }
 
     def deactivate(
@@ -247,13 +273,29 @@ class AgentActivationRegistry:
             raise ValueError("agent_id_invalid")
         with self._db() as db:
             row = db.execute(
-                "SELECT version, digest FROM agent_active_versions WHERE agent_id=?", (agent_id,)
+                "SELECT version, digest, activation_id FROM agent_active_versions WHERE agent_id=?", (agent_id,)
             ).fetchone()
         if row is None:
             return None
         try:
             _, binding = self._approved_binding(agent_id, row["version"], row["digest"])
         except AgentActivationConflict:
+            return None
+
+        # Catalog validation uses a separate store and may take time. Re-read
+        # the activation pin afterward so a deactivation or version replacement
+        # that completed during validation cannot yield a stale binding.
+        with self._db() as db:
+            current = db.execute(
+                "SELECT version, digest, activation_id FROM agent_active_versions WHERE agent_id=?",
+                (agent_id,),
+            ).fetchone()
+        if (
+            current is None
+            or current["version"] != row["version"]
+            or current["digest"] != row["digest"]
+            or current["activation_id"] != row["activation_id"]
+        ):
             return None
         return binding
 
@@ -262,7 +304,7 @@ class AgentActivationRegistry:
             raise ValueError("agent_id_invalid")
         with self._db() as db:
             row = db.execute(
-                "SELECT agent_id, version, digest, activated_by, activated_at "
+                "SELECT agent_id, version, digest, activated_by, activated_at, activation_id "
                 "FROM agent_active_versions WHERE agent_id=?", (agent_id,)
             ).fetchone()
         if row is None:
@@ -271,7 +313,57 @@ class AgentActivationRegistry:
             self._approved_binding(agent_id, row["version"], row["digest"])
         except AgentActivationConflict:
             return None
+        # Catalog validation is performed against a separate store. Re-read the
+        # exact activation generation so deactivation/replacement during that
+        # validation cannot return a stale active pin to a caller.
+        with self._db() as db:
+            current = db.execute(
+                "SELECT version, digest, activated_at, activation_id "
+                "FROM agent_active_versions WHERE agent_id=?",
+                (agent_id,),
+            ).fetchone()
+        if (
+            current is None
+            or current["version"] != row["version"]
+            or current["digest"] != row["digest"]
+            or current["activated_at"] != row["activated_at"]
+            or current["activation_id"] != row["activation_id"]
+        ):
+            return None
         return dict(row)
+
+    def is_active_pin(
+        self, *, agent_id: str, version: str, digest: str, activated_at: str,
+        activation_id: str,
+    ) -> bool:
+        """Check an exact activation generation without re-reading the catalog.
+
+        This is a fast revocation fence for workers at dispatch/result boundaries.
+        It is deliberately a point-in-time check, not a lease and not an atomic
+        transaction with the separate task journal.
+        """
+        if not isinstance(agent_id, str) or not _AGENT_ID.fullmatch(agent_id):
+            raise ValueError("agent_id_invalid")
+        if not isinstance(version, str) or not _VERSION.fullmatch(version):
+            raise ValueError("version_invalid")
+        if not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest):
+            raise ValueError("digest_invalid")
+        if not isinstance(activated_at, str) or not activated_at or len(activated_at) > 64:
+            raise ValueError("activated_at_invalid")
+        if not isinstance(activation_id, str) or not re.fullmatch(r"[a-f0-9]{32}", activation_id):
+            raise ValueError("activation_id_invalid")
+        with self._db() as db:
+            row = db.execute(
+                "SELECT version, digest, activated_at, activation_id FROM agent_active_versions "
+                "WHERE agent_id=?", (agent_id,),
+            ).fetchone()
+        return bool(
+            row is not None
+            and row["version"] == version
+            and row["digest"] == digest
+            and row["activated_at"] == activated_at
+            and row["activation_id"] == activation_id
+        )
 
     def audit(self, *, agent_id: str, limit: int = 100) -> tuple[dict, ...]:
         if not isinstance(agent_id, str) or not _AGENT_ID.fullmatch(agent_id):

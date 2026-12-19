@@ -153,6 +153,12 @@ def build_knowledge_core_read_dependencies(
         raise TypeError("connection must be a sqlite3.Connection")
     if connection.in_transaction:
         raise RuntimeError("Knowledge Core connection must be idle during composition")
+    schema_version = connection.execute("PRAGMA user_version").fetchone()[0]
+    if schema_version != 4:
+        raise RuntimeError("knowledge_schema_v4_required")
+    foreign_keys_enabled = connection.execute("PRAGMA foreign_keys").fetchone()[0]
+    if foreign_keys_enabled != 1:
+        raise RuntimeError("knowledge_foreign_keys_required")
     callbacks = {
         "resolve_session": resolve_session,
         "membership_check": membership_check,

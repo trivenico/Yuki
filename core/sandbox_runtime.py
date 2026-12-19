@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import re
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
@@ -10,6 +11,7 @@ from typing import Sequence
 from core.sandbox_policy import SandboxPolicy, SandboxPolicyError
 
 _IMAGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:+-]{0,200}@sha256:[0-9a-f]{64}$")
+_LABEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}=[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
 
 
 class SandboxRuntimeError(RuntimeError):
@@ -192,6 +194,10 @@ def build_docker_argv(
     workspace: str,
     command: Sequence[str],
     network_allowlist: Sequence[str] = (),
+    docker_binary: str = "docker",
+    runtime_user: tuple[int, int] | None = None,
+    cidfile: str | None = None,
+    labels: Sequence[str] = (),
 ) -> list[str]:
     """Build a fail-closed Docker command, enforcing workspace capabilities.
 
@@ -205,6 +211,8 @@ def build_docker_argv(
         raise SandboxRuntimeError("invalid sandbox policy") from exc
     if not isinstance(image, str) or not _IMAGE_RE.fullmatch(image):
         raise SandboxRuntimeError("sandbox image must be pinned by an immutable sha256 digest")
+    if not isinstance(docker_binary, str) or not docker_binary or "\x00" in docker_binary:
+        raise SandboxRuntimeError("invalid Docker executable")
     if (
         not isinstance(command, (list, tuple))
         or not command
@@ -233,13 +241,34 @@ def build_docker_argv(
         raise SandboxRuntimeError("allowlist mode requires a separately enforced egress gateway")
     if not hasattr(os, "getuid") or not hasattr(os, "getgid"):
         raise SandboxRuntimeError("non-root UID/GID detection unsupported on this host")
-    uid, gid = os.getuid(), os.getgid()
-    if uid == 0:
+    host_uid = os.getuid()
+    if host_uid == 0:
         raise SandboxRuntimeError("refusing sandbox launch from a root service")
+    if runtime_user is None:
+        uid, gid = host_uid, os.getgid()
+    else:
+        if (not isinstance(runtime_user, tuple) or len(runtime_user) != 2
+                or any(isinstance(value, bool) or not isinstance(value, int) or value < 1
+                       for value in runtime_user)):
+            raise SandboxRuntimeError("runtime_user must be a non-root (uid, gid) pair")
+        uid, gid = runtime_user
+    if uid == 0 or gid == 0:
+        raise SandboxRuntimeError("refusing root container identity")
+    if (not isinstance(labels, (list, tuple))
+            or len(labels) > 16
+            or any(type(label) is not str or not _LABEL_RE.fullmatch(label) for label in labels)
+            or len(set(labels)) != len(labels)):
+        raise SandboxRuntimeError("container labels must be unique bounded key=value strings")
+    label_args = [item for label in labels for item in ("--label", label)]
+    cid_args: list[str] = []
+    if cidfile is not None:
+        if not isinstance(cidfile, str) or not os.path.isabs(cidfile) or "," in cidfile or "\x00" in cidfile:
+            raise SandboxRuntimeError("cidfile must be an absolute path without mount delimiters")
+        cid_args = ["--cidfile", cidfile]
 
     workspace_access = "rw" if "write_workspace" in policy.capabilities else "ro"
     return [
-        "docker", "run", "--rm", "--init", "--interactive", "--pull=never", "--read-only",
+        docker_binary, "run", "--rm", "--init", "--interactive", "--pull=never", *cid_args, *label_args, "--read-only",
         "--user", f"{uid}:{gid}", "--memory", f"{policy.memory_mb}m",
         "--memory-swap", f"{policy.memory_mb}m",
         "--cpus", f"{policy.cpu_millis / 1000:.3f}",
@@ -249,3 +278,30 @@ def build_docker_argv(
         "--mount", f"type=bind,src={str(path.resolve())},dst=/workspace,{workspace_access}",
         "--workdir", "/workspace", *network_args, image, *command,
     ]
+
+
+def require_rootless_docker_daemon(docker_binary: str) -> DockerDaemonDiagnostics:
+    """Require Docker's diagnostic report to identify a rootless daemon.
+
+    Docker info is self-reported diagnostic data, not host attestation. This
+    check prevents accidental use of a rootful daemon; it does not prove that
+    the daemon, host or container isolation is trustworthy.
+    """
+    if type(docker_binary) is not str or not os.path.isabs(docker_binary):
+        raise SandboxUnavailable("Docker executable must be an absolute path")
+    try:
+        result = subprocess.run(
+            [docker_binary, "info", "--format", "{{json .}}"],
+            shell=False, stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            text=True, encoding="utf-8", errors="strict",
+            timeout=5, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired, UnicodeError) as exc:
+        raise SandboxUnavailable("could not verify rootless Docker daemon diagnostics") from exc
+    if result.returncode != 0 or len(result.stdout.encode("utf-8")) > 262_144:
+        raise SandboxUnavailable("Docker daemon diagnostics failed or exceeded the output limit")
+    diagnostics = parse_docker_info(result.stdout)
+    if not diagnostics.rootless_reported:
+        raise SandboxUnavailable("sandbox execution requires a rootless Docker daemon")
+    return diagnostics

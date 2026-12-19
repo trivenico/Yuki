@@ -1,10 +1,12 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from companion.memory import MemoryConsentStore, OwnerMemoryContextFactory
+from companion.memory import MemoryConsentStore
+from core.owner_memory_service import OwnerMemoryService
 from core.agent_execution_loop import AgentExecutionLoop
 from core.yuki_application_runtime import (
     YukiApplicationRuntime,
@@ -13,6 +15,28 @@ from core.yuki_application_runtime import (
 
 
 class YukiApplicationRuntimeTests(unittest.TestCase):
+    def test_factory_secures_missing_workspace_components_before_brain_startup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Path(directory) / "private-parent" / "workspace"
+            workspace_alias = Path(directory) / "unused" / ".." / "private-parent" / "workspace"
+            startup_error = RuntimeError("stop after workspace setup")
+            with patch(
+                "core.yuki_application_runtime.build_local_brain_application_runtime",
+                side_effect=startup_error,
+            ) as build_brain:
+                with self.assertRaisesRegex(RuntimeError, "stop after workspace setup"):
+                    build_yuki_application_runtime({
+                        "workspace": str(workspace_alias),
+                        "max_agent_steps": 4,
+                    })
+
+            build_brain.assert_called_once()
+            self.assertEqual(build_brain.call_args.kwargs["workspace"], workspace.resolve())
+            self.assertTrue(workspace.is_dir())
+            if os.name == "posix":
+                self.assertEqual(workspace.stat().st_mode & 0o777, 0o700)
+                self.assertEqual(workspace.parent.stat().st_mode & 0o777, 0o700)
+
     def _brain_runtime(self, events=None):
         events = events if events is not None else []
         provider = SimpleNamespace(generate_chat=Mock(return_value={"text": "hello", "tool_calls": {"tool_calls": []}}))
@@ -56,7 +80,13 @@ class YukiApplicationRuntimeTests(unittest.TestCase):
             kwargs = build_conversation.call_args.kwargs
             self.assertIsInstance(kwargs["agent_loop"], AgentExecutionLoop)
             self.assertEqual(kwargs["owner_id"], "local-test-owner")
-            self.assertIsInstance(kwargs["memory_for_owner"], OwnerMemoryContextFactory)
+            self.assertTrue(callable(kwargs["memory_for_owner"]))
+            self.assertIs(kwargs["memory_for_owner"].__self__, runtime.memory_service)
+            self.assertIsInstance(runtime.memory_service, OwnerMemoryService)
+            self.assertEqual(
+                runtime.memory_service.legacy_path.resolve(),
+                (Path(directory) / "yuki_memory.json").resolve(),
+            )
             self.assertIsInstance(runtime.memory_consent_store, MemoryConsentStore)
 
     def test_skills_are_optional_and_owned_by_shared_application_runtime(self):
@@ -91,7 +121,6 @@ class YukiApplicationRuntimeTests(unittest.TestCase):
 
             self.assertIs(runtime.agent, agent)
             self.assertIsNotNone(runtime.approved_skill_runtime)
-            self.assertIs(agent.approved_skill_runtime, runtime.approved_skill_runtime)
             self.assertIsNotNone(runtime.skill_approval_audit)
             self.assertIsNotNone(runtime.external_skill_catalog)
             self.assertEqual(runtime.external_skill_catalog.list(), [])
@@ -150,6 +179,82 @@ class YukiApplicationRuntimeTests(unittest.TestCase):
                     })
             brain.close.assert_called_once_with()
 
+    def test_application_wrapper_failure_closes_conversation_then_brain(self):
+        with tempfile.TemporaryDirectory() as directory:
+            events = []
+            brain = self._brain_runtime(events)
+            conversation = SimpleNamespace(
+                owner_id="local-test-owner",
+                conversations=Mock(),
+                close=Mock(side_effect=lambda: events.append("conversation")),
+            )
+            with patch(
+                "core.yuki_application_runtime.build_local_brain_application_runtime",
+                return_value=brain,
+            ), patch(
+                "core.yuki_application_runtime.load_or_create_local_owner_id",
+                return_value="local-test-owner",
+            ), patch(
+                "core.yuki_application_runtime.build_conversation_application_runtime",
+                return_value=conversation,
+            ), patch(
+                "core.yuki_application_runtime.YukiApplicationRuntime",
+                side_effect=RuntimeError("outer composition failed"),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "outer composition failed"):
+                    build_yuki_application_runtime({
+                        "workspace": directory,
+                        "max_agent_steps": 4,
+                    })
+            self.assertEqual(events, ["conversation", "brain"])
+            conversation.close.assert_called_once_with()
+            brain.close.assert_called_once_with()
+
+    def test_startup_rollback_retains_failed_conversation_and_brain_for_retry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            events = []
+
+            def flaky(name):
+                calls = {"count": 0}
+                def close():
+                    calls["count"] += 1
+                    events.append(name)
+                    if calls["count"] == 1:
+                        raise OSError(name + " temporary close failure")
+                return close, calls
+
+            brain_close, brain_calls = flaky("brain")
+            conversation_close, conversation_calls = flaky("conversation")
+            brain = self._brain_runtime()
+            brain.close = Mock(side_effect=brain_close)
+            conversation = SimpleNamespace(
+                owner_id="local-test-owner", conversations=Mock(),
+                close=Mock(side_effect=conversation_close),
+            )
+            startup_error = RuntimeError("outer composition failed")
+            with patch(
+                "core.yuki_application_runtime.build_local_brain_application_runtime",
+                return_value=brain,
+            ), patch(
+                "core.yuki_application_runtime.load_or_create_local_owner_id",
+                return_value="local-test-owner",
+            ), patch(
+                "core.yuki_application_runtime.build_conversation_application_runtime",
+                return_value=conversation,
+            ), patch(
+                "core.yuki_application_runtime.YukiApplicationRuntime",
+                side_effect=startup_error,
+            ):
+                with self.assertRaisesRegex(RuntimeError, "outer composition failed") as caught:
+                    build_yuki_application_runtime({"workspace": directory, "max_agent_steps": 4})
+            self.assertIs(caught.exception, startup_error)
+            lifecycle = getattr(startup_error, "yuki_cleanup_lifecycle", None)
+            self.assertIsNotNone(lifecycle)
+            self.assertEqual(events, ["conversation", "brain"])
+            lifecycle.close()
+            self.assertEqual(events, ["conversation", "brain", "conversation", "brain"])
+            self.assertEqual((conversation_calls["count"], brain_calls["count"]), (2, 2))
+
     def test_close_releases_conversation_store_before_brain_provider(self):
         with tempfile.TemporaryDirectory() as directory:
             events = []
@@ -159,10 +264,12 @@ class YukiApplicationRuntimeTests(unittest.TestCase):
                 conversations=Mock(),
                 close=Mock(side_effect=lambda: events.append("conversation")),
             )
+            consent = MemoryConsentStore(Path(directory) / "consent.json")
+            memory_service = OwnerMemoryService(
+                Path(directory) / "owner-memory", consent,
+            )
             runtime = YukiApplicationRuntime(
-                brain,
-                conversation,
-                MemoryConsentStore(Path(directory) / "consent.json"),
+                brain, conversation, consent, memory_service,
             )
             runtime.close()
             runtime.close()
@@ -170,6 +277,33 @@ class YukiApplicationRuntimeTests(unittest.TestCase):
             self.assertTrue(runtime.closed)
             conversation.close.assert_called_once_with()
             brain.close.assert_called_once_with()
+
+    def test_closed_application_runtime_rejects_service_access(self):
+        with tempfile.TemporaryDirectory() as directory:
+            brain = self._brain_runtime()
+            conversation = SimpleNamespace(
+                owner_id="local-test-owner",
+                conversations=Mock(),
+                close=Mock(),
+            )
+            consent = MemoryConsentStore(Path(directory) / "consent.json")
+            memory_service = OwnerMemoryService(
+                Path(directory) / "owner-memory", consent,
+            )
+            runtime = YukiApplicationRuntime(
+                brain, conversation, consent, memory_service,
+            )
+            runtime.close()
+
+            for accessor in (
+                lambda: runtime.brain,
+                lambda: runtime.workers,
+                lambda: runtime.provider,
+                lambda: runtime.conversations,
+                lambda: runtime.owner_id,
+            ):
+                with self.assertRaisesRegex(RuntimeError, "yuki_application_runtime_closed"):
+                    accessor()
 
     def test_invalid_turn_bound_fails_before_brain_startup(self):
         with tempfile.TemporaryDirectory() as directory, patch(

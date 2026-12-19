@@ -49,6 +49,7 @@ def build_specialist_worker_deployment(
     activation_registry: AgentActivationRegistry,
     agent_health_store: AgentHealthStore,
     process_adapter,
+    workload_credential_provider: Callable[[str, str, str], str],
     lease_seconds: int = 60,
     heartbeat_interval_seconds: float | None = None,
     max_tasks_per_cycle: int = 10,
@@ -71,6 +72,13 @@ def build_specialist_worker_deployment(
     """
     if not isinstance(runtime, TaskRuntime):
         raise TypeError("runtime_invalid")
+    if runtime.authorization_gateway is None or runtime.policy_revision is None:
+        raise ValueError("production_worker_requires_central_authorization")
+    if (runtime.workload_credential_verifier is None or not runtime.workload_audience
+            or runtime.delegation_authority is None or not runtime.require_workload_delegation):
+        raise ValueError("production_worker_requires_authenticated_delegated_workload_identity")
+    if not callable(workload_credential_provider):
+        raise TypeError("workload_credential_provider_invalid")
     if not isinstance(activation_registry, AgentActivationRegistry):
         raise TypeError("activation_registry_invalid")
     if not isinstance(agent_health_store, AgentHealthStore):
@@ -88,6 +96,7 @@ def build_specialist_worker_deployment(
         runtime, worker_id=worker_id, service_actor_id=service_actor_id,
         handlers=handlers, lease_seconds=lease_seconds,
         heartbeat_interval_seconds=heartbeat_interval_seconds,
+        workload_credential_provider=workload_credential_provider,
         activation_registry=activation_registry,
     )
     supervisor = WorkerSupervisor(

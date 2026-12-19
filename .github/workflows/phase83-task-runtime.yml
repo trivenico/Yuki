@@ -29,12 +29,21 @@ jobs:
           python-version: "3.11"
       - name: Install declared dependencies
         run: python -m pip install --requirement requirements.txt
+      - name: Install test tooling
+        run: python -m pip install '.[test]'
       - name: Check installed dependencies
         run: python -m pip check
-      - name: Compile task runtime
-        run: python -m compileall -q automation/task_runtime.py automation/workflow_store.py tests/test_task_runtime.py
+      - name: Compile task runtime and workload trust modules
+        run: python -m compileall -q automation/task_runtime.py automation/workflow_store.py automation/agent_task_journal.py core/authorization.py core/authorization_gateway.py core/authorization_audit.py core/delegation_authority.py core/workload_identity.py core/workload_credential_verifier.py core/workload_credential_issuer.py core/workload_credential_state.py tests
       - name: Test unified task runtime
         run: python -m unittest discover -s tests -p 'test_task_runtime.py' -v
+      - name: Test workload credentials and transactional delegation
+        run: |
+          python -m unittest discover -s tests -p 'test_workload_credential_verifier.py' -v
+          python -m unittest discover -s tests -p 'test_workload_credential_state.py' -v
+          python -m unittest discover -s tests -p 'test_delegation_authority.py' -v
+          python -m pytest tests/test_workload_credential_issuer.py tests/test_workload_credential_task_binding.py -v
+          python -m unittest discover -s tests -p 'test_task_runtime_central_authorization.py' -v
       - name: Test durable workflow store regressions
         run: python -m unittest discover -s tests -p 'test_workflow_store.py' -v
       - name: Test workflow engine regressions

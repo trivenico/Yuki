@@ -1,9 +1,22 @@
+import os
+import tempfile
 import unittest
+from pathlib import Path
 
-from integrated_terminal import _close_owned_provider
+from integrated_terminal import _close_owned_provider, prepare_terminal_workspace
 
 
 class TerminalProviderLifecycleTests(unittest.TestCase):
+    def test_terminal_workspace_is_created_with_private_permissions(self):
+        with tempfile.TemporaryDirectory() as root:
+            workspace = prepare_terminal_workspace({
+                "workspace": str(Path(root) / "private" / "nested" / "workspace"),
+            })
+            self.assertTrue(workspace.is_dir())
+            if os.name == "posix":
+                for path in (workspace, workspace.parent, workspace.parent.parent):
+                    self.assertEqual(path.stat().st_mode & 0o777, 0o700)
+
     def test_closes_owned_provider_once(self):
         class Provider:
             def __init__(self):

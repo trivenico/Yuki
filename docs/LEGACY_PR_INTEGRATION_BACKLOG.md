@@ -5,6 +5,18 @@
 
 This is a review of the currently visible open-PR backlog and selected older PR chains. GitHub search returns at most 100 results per query; this document records the major capability clusters reviewed, not a claim that every historical PR has been exhaustively code-reviewed.
 
+## Latest recovery update — 2026-12-14
+
+- Active working branch: `integration/approval-bound-sandbox-execution-foundation`, PR #1585, stacked on PR #1584 / #1583 and the digest-bound sandbox evidence branch. Keep the chain bottom-up; do not merge the top PR independently.
+- Canonical `main.py` on this branch is intentionally a small, import-safe dispatcher: explicit commands go to `yuki_cli.run_cli`; no-argument startup goes to `integrated_terminal.main`. Web startup is a CLI surface routed through `api.launcher`; do not move business logic into `main.py`.
+- This recovery pass added the missing `api/request_body.py` bounded ASGI JSON parser. It rejects oversized bodies, invalid UTF-8, duplicate keys, non-object JSON, non-standard constants and client disconnects. Dedicated regression tests are in `tests/test_request_body.py`.
+- Corrected test assumptions that violated owner-scoped task-event authorization and the tuple return contract of provider-health snapshots. The sandbox API runtime composition test now stubs Docker's rootless diagnostic response instead of executing the Python interpreter as if it were Docker.
+- Added declared dependency installation to the hosted-specialist and durable-event-inbox CI workflows; their API launcher tests import `core.config`, which requires the declared PyYAML dependency.
+- Exact-head CI at `f1f499e9938fed8886178ef555a60f67e95f5203` is in progress. Hosted specialist control plane (including API runtime and strict request-body parser tests), durable workflow store, bounded result validation, Linux sandbox diagnostics, dependency audit, manifest catalog, approved specialist activation, and execution-evidence staging have passed. Remaining cross-platform worker/task/security suites and the full quality gate are still pending; do not treat partial green jobs as release sign-off.
+- Older capability recovery remains broader than the sandbox stack: #1490–#1499 contain shared provider/application runtime, 100 specialist profiles, Brain planning/idempotency, consent-gated memory, and local MVP/release documentation. #1502–#1527 add provider health, approved/quarantined skills, skill invocation audit, persistent owner memory, bounded agent contracts and strict provider readiness. #1528–#1555 add planner wiring, private SQLite, durable owner event inbox, manifest authorization, specialist tool audit, operations console and hosted control plane. #1556–#1585 add digest-bound sandbox evidence, activation-gated workers, desktop shared task runtime, bounded results, event inbox composition, canonical launcher integration and approval-bound sandbox execution.
+- Historical #970/#973/#975 are being selectively ported through #1585. Preserve their exact-task approval, owner-scoped submission, idempotency, dedicated worker and unknown-outcome semantics; do not restore old host execution shortcuts.
+- Production status remains **NOT READY**. The sandbox stays opt-in and disabled by default. No merge, production deployment, real rootless-host isolation claim, or full historical-PR audit is implied by these commits. Remaining work includes exact-head full-suite success, Windows SQLite handle cleanup, cross-surface task/runtime parity, trusted sandbox isolation evidence, backup/restore and migration drills, deployment hardening, security review and fresh-install acceptance.
+
 ## Latest integration progress — 2026-12-13
 
 ## Active integration lineage — 13 December 2026
@@ -216,3 +228,765 @@ An open PR, a branch being mergeable, a 100-entry catalog, a passing focused tes
 
 
 - Desktop worker execution now resolves specialist handlers through the same `hosted-specialist-manifests.sqlite3` and `hosted-specialist-activations.sqlite3` used by the authenticated governance API. Catalog presence alone does not authorize execution; the active approved manifest pin is required. See draft PR #1580; exact-head CI is pending.
+
+## Follow-up: Windows SQLite test cleanup (2026-12-14)
+
+The exact-head Phase 92 matrix isolated its only failure to
+`test_task_reads_lists_and_worker_claims_are_owner_scoped` on Windows.
+The test used `with sqlite3.connect(...)`, whose connection context manager
+commits/rolls back but does not close the connection. The open handle prevented
+`TemporaryDirectory` cleanup (`WinError 32`). The test now wraps that
+connection in `contextlib.closing` and explicitly commits the fixture update.
+This is a test-resource-lifecycle fix, not a production database behavior
+change. The fix is committed as `45bd210`; rerun the exact-head Windows job
+before marking the issue resolved.
+
+## Historical security PR recovery audit (2026-12-14)
+
+A targeted comparison of closed PR #1348 (`security/harden-auth-device-lifecycle`)
+against the active integration head found that its authentication timing and
+lockout hardening was not present in the current `core/auth.py`, even though
+the broader task/runtime stack had evolved beyond that branch.
+
+Recovered in this integration:
+- Serialize the login failure-counter/lockout read-modify-write transaction
+  with `BEGIN IMMEDIATE`, preventing concurrent failed attempts from racing.
+- Perform comparable PBKDF2 work for unknown, disabled and currently locked
+  accounts before returning the same generic authentication error.
+- Add regression coverage that verifies the expensive password-hash path for
+  all three failure classes.
+
+Commits: `41aaf3c` (implementation), `a6e497f` (regression test).
+
+The audit also found that other #1348 lifecycle changes are not fully represented
+in the active head: OAuth credential-version fencing during disconnect,
+connection-registry generation fencing, and device-revocation/inference-job
+cancellation need separate compatibility ports and exact-head tests. Do not
+treat #1348 as wholly recovered. PR #1376's Knowledge Core and request-scoped
+tool implementation is present on the active lineage (the inspected generation
+repository has the same content SHA on both branches). Continue auditing old PRs
+by comparing actual files and behavior, not by assuming a closed PR was merged.
+
+
+## Follow-up recovery: OAuth disconnect and connection fencing
+
+Compared the active integration branch against historical PR #1348 branch
+`security/harden-auth-device-lifecycle` and recovered two additional protections:
+
+- OAuth credential disconnect now captures the observed credential version and
+  supplies it as `expected_version` to the vault's conditional delete. If the
+  credential is already absent, it returns without issuing an unfenced delete.
+  This prevents a stale disconnect from deleting a credential created by a
+  concurrent reauthorization.
+- OAuth connection metadata now uses a monotonically increasing generation.
+  Re-registration increments the generation, and callers can conditionally
+  remove only the generation they observed. Existing SQLite databases are
+  migrated by adding the generation column with a default of 1.
+- The connection registry now uses the existing private SQLite path preparation
+  helper, matching the historical security hardening for metadata at rest.
+
+Regression tests were extended for stale credential deletion and stale
+connection-registry removal. These changes are committed on the active stacked
+integration branch. Exact-head workflow results must be checked before treating
+them as validated; no local test execution is claimed.
+
+
+## Follow-up recovery: device revocation invalidates inference work
+
+Historical PR #1348 also contained an important device lifecycle guarantee that
+was absent from the active integration branch. It is now selectively restored:
+
+- Device revocation and cancellation of queued/running inference jobs occur in
+  one `BEGIN IMMEDIATE` SQLite transaction against the shared database.
+- Cancellation clears lease expiry and lease-token hashes, and records the
+  non-secret `device_revoked` error code.
+- A stale worker can no longer complete a job using a lease invalidated by
+  device revocation; subsequent device authentication is rejected.
+- A regression test exercises revocation while a job is running and checks
+  cancellation, lease invalidation, and rejection of the revoked device.
+
+This port relies on device pairing and inference jobs sharing the same SQLite
+database, as they do in the current runtime composition. Verify that invariant
+in all launch modes and run the targeted tests on the exact PR head before
+release. No local test execution is claimed.
+
+
+## Follow-up recovery: OAuth registry race and duplicate bearer headers (2026-12-14)
+
+A further review of closed PR #1348 found two remaining API-boundary gaps:
+
+- The OAuth connection DELETE handler read a registry generation, performed a potentially slow disconnect, then removed the registry row without a generation condition. It now supplies the originally observed `record.generation` to conditional removal, so a concurrent reconnect is not erased by the stale request. A regression test simulates re-registration while disconnect is in flight.
+- Both the OAuth connections API and inference/device API previously collapsed duplicate Authorization headers into a dictionary, making the effective credential dependent on header ordering. Both now require exactly one byte-valued Authorization header and enforce the historical bearer-token shape (20–256 non-whitespace characters with no surrounding whitespace); duplicate, missing, short, or malformed credentials fail authentication. Regression tests cover both surfaces.
+
+Commits: `bef7646` (generation-fenced API removal), `8773628` (stale disconnect regression), `5a00147` and `dfe8941` (strict header parsing), `99dacd7` and `fd56124` (duplicate-header regressions).
+
+Remaining #1348 follow-ups are still open: OAuth transaction verifier/nonce ciphertext associated-data binding, a verified production purge schedule for expired OAuth transactions, and request-level login rate limiting at the HTTP edge. Sensitive inference payload/result encryption at rest also remains a production data-protection decision. These are not claimed complete.
+
+
+## Follow-up recovery: OAuth transaction binding and auth authorization versions (2026-12-14)
+
+A patch-level review of historical PR #1376 found a missing authorization-version migration in the current authentication service. Recovered:
+
+- `AuthenticatedUser` now carries `authorization_version`.
+- Existing `auth_users` databases are migrated with a default version of 1.
+- A SQLite trigger increments the version whenever role or disabled state changes; the version is returned by authentication, session resolution, and user listing.
+- Regression coverage verifies role-change and disable transitions increment the version and that disabled sessions are rejected.
+
+The same review recovered an OAuth transaction-storage hardening item previously tracked as outstanding:
+
+- New PKCE verifier and OIDC nonce ciphertexts now contain an encrypted, versioned envelope bound to the HMAC digests of state, owner and session, plus a distinct field purpose. Ciphertext copied across transactions or between verifier/nonce columns fails closed.
+- OAuth transaction SQLite storage now uses the private-file path preparation helper.
+- Regression tests cover verifier ciphertext swapping and cross-purpose nonce substitution.
+
+Legacy ciphertext rows remain readable for backward compatibility until they expire; they do not receive the new inner binding protection. The maximum transaction TTL bounds that compatibility window. The host-provided cipher must still provide authenticated encryption; the inner envelope is defense in depth, not a replacement for AEAD.
+
+Commits: `c21f460` (bound envelopes), `97197c1` (swap tests), `1ea1082` (private SQLite path), `a24da08` (authorization version migration), `67e2f18` (authorization-version regression), `b04d0c1` (deterministic swap test).
+
+Still open: operational scheduling and monitoring of `purge_expired`, HTTP-edge login rate limiting, encryption-at-rest policy for inference job payloads/results, and full audit of PR #1376 integration. Authorization-version exposure is restored, but each protected consumer must explicitly compare/revalidate versions; presence of the field alone does not prove every consumer is fenced.
+
+## Follow-up: specialist catalog and CLI integration audit (2026-12-14)
+
+A targeted patch comparison of historical PR #1492 against the active integration
+head confirms that the 100-profile catalog work is already present in this
+lineage, rather than needing a blind re-port:
+
+- `automation/specialist_catalog.py` defines 100 unique bounded profiles across
+  research, coding, testing, and reporting families.
+- `automation/local_worker_runtime.py` composes the 100 profiles with the four
+  generalist handlers and delegates each profile to its bounded family handler.
+- `yuki_cli.py` exposes a read-only `agents catalog list` command that does not
+  initialize provider configuration.
+- `main.py` remains the canonical lightweight dispatcher into `yuki_cli.run_cli`
+  for explicit commands; no-argument startup remains delegated to the integrated
+  terminal. Keeping it thin is intentional and avoids importing optional runtime
+  dependencies during packaging or command discovery.
+
+This is source-level integration evidence only. The 100 entries are routing
+profiles, not 100 independent model instances or autonomous workers. Execution
+still shares the supervised task runtime, approval boundaries, provider
+configuration, and worker concurrency limits. Exact-head CI and end-to-end
+approval/execution validation remain required before release.
+
+## Follow-up: local Brain shutdown now drains worker cycles (2026-12-14)
+
+A lifecycle review of historical PR #1498 found that the active integration
+head had the shared Brain/conversation composition, but its local Brain
+runtime still closed the provider directly. That left a shutdown race: an
+explicit worker cycle could still be using the provider while the owner closed
+it.
+
+Recovered the missing lifecycle boundary:
+- `WorkerSupervisor.close()` acquires the cycle lock, waits for an active
+  bounded cycle to finish, and rejects later cycle attempts. It does not
+  force-kill provider calls.
+- `LocalBrainApplicationRuntime` now requires a closeable supervisor and uses
+  retryable `ResourceLifecycle` teardown, draining workers before closing the
+  provider runtime.
+- Regression coverage verifies post-close cycle rejection and that local
+  runtime shutdown invokes supervisor drain before provider close.
+
+This is cooperative shutdown for explicit local worker cycles. It is not a
+claim that a separately managed `run_forever()` process has been integrated
+into the local CLI; fleet startup remains opt-in and host-managed. Exact-head
+CI is required before considering the lifecycle recovery validated.
+
+## Follow-up: provider onboarding and readiness audit (historical PR #1500)
+
+Compared historical PR #1500 against the active integration head. Its provider
+onboarding work is already present and was not re-ported:
+
+- `core/provider_readiness.py` provides read-only OpenAI, Ollama, Gemini CLI,
+  and Hybrid configuration diagnostics. It does not send network requests or
+  expose credential values, and explicitly reports `verified: false` until a
+  live provider check is performed.
+- `core/provider_setup.py` supports Hybrid preferences while persisting only
+  non-secret model/provider settings.
+- `yuki_cli.py` integrates provider readiness into `doctor`, preserving the
+  distinction between configured and live-verified provider access.
+- `tests/test_provider_readiness.py`, `tests/test_provider_setup.py`, and
+  `tests/test_yuki_cli.py` cover the provider diagnostics and setup paths.
+- `docs/LOCAL_MVP_QUICKSTART.md` documents first-run setup and explicit
+  cloud-routing configuration.
+
+This confirms the PR #1500 capability exists in the active source tree; it
+does not prove a successful provider connection or live inference. The provider
+test remains an explicit network operation, and Hybrid cloud routes remain
+separately configured rather than implicitly enabled.
+
+## Follow-up: readiness gates, provider health, Knowledge Core, and terminal planner (PRs #1501–#1503)
+
+Patch-level comparison of historical PRs #1501, #1502 and #1503 against the
+active integration head found the following:
+
+- PR #1501's `yuki doctor --strict` readiness gate is already present in
+  `yuki_cli.py`; informational mode remains non-blocking when a provider still
+  needs setup.
+- PR #1502's provider health store and observed specialist handler are present
+  in `automation/provider_health.py` and `automation/specialist_worker.py`,
+  with provider-health regression tests. The Knowledge Core SQLite schema
+  management commands (`knowledge status/init/verify`) are also present in
+  `yuki_cli.py` and `knowledge/sqlite_repository.py`. Search remains
+  intentionally disabled until authentication, workspace grants, source
+  verification and parser trust are composed.
+- PR #1503's `/plan` handler was present in `integrated_terminal.py`, but
+  its required `planner` variable was never constructed. This made the
+  interactive proposal command fail at runtime with an undefined name.
+  Recovered the missing wiring by adding a bounded `build_planner(config)`
+  factory using the configured `max_agent_steps`, constructing it during
+  terminal startup, and adding focused regression tests.
+
+The planner fix is source-level only until its exact-head workflow completes.
+This audit also illustrates why historical PR integration must compare runtime
+call sites, not just check whether a file or feature name exists.
+
+## Follow-up: durable HTTP login abuse controls (2026-12-14)
+
+The authenticated conversation API now checks a persistent SQLite login budget
+before running PBKDF2 authentication. The limiter uses two independently keyed
+HMAC buckets (normalized username and direct ASGI peer IP), with the HMAC key
+stored in the private auth database; raw usernames/IP addresses are not written
+to the rate-limit table. BEGIN IMMEDIATE serializes attempts across multiple API
+processes sharing that database. Expired buckets are pruned during requests,
+and a cardinality ceiling fails closed rather than allowing unbounded attacker-
+controlled growth. The HTTP layer returns 429 with Retry-After when limited and
+503 if the limiter storage is unavailable.
+
+The limiter intentionally uses the transport peer address, not forwarded
+headers. Deployments behind a reverse proxy must configure trusted-proxy handling
+at the ASGI server/network boundary before expecting per-client IP attribution;
+otherwise all requests may be grouped under the peer seen by the application.
+This SQLite design is single-host/shared-file coordination, not a multi-host
+distributed rate limiter. Add external edge throttling for internet-facing
+deployments. Regression tests cover shared service instances, username
+normalization, IP rotation resistance, and policy validation; exact-head CI
+must pass before release.
+
+## Follow-up: inference payload encryption at rest (historical PR #1349, 2026-12-14)
+
+A patch-level review confirmed that the active branch still persisted inference
+prompts and results as plaintext. Recovered the authenticated encryption design
+without copying its toy test cipher:
+
+- InferenceJobService now accepts an injected authenticated cipher and stores
+  prompt/result AES-GCM ciphertext plus key IDs, with associated data bound to
+  schema version, job ID, owner ID and field name.
+- Existing plaintext rows migrate transactionally; plaintext columns are
+  cleared only after successful encryption. Missing keys or authentication
+  failures fail closed.
+- AESGCMCredentialCipher now supports a bounded 300 KB payload profile for
+  inference, reusing the existing OS credential-store key provider and retaining
+  historical key IDs for decryption.
+- core/inference_runtime.py composes the OS-keyring-backed cipher. The API
+  launcher now uses this factory and hosted API composition rejects unencrypted
+  inference stores.
+- Added an explicit operator bootstrap script and recovery/backup guidance in
+  docs/INFERENCE_PAYLOAD_ENCRYPTION.md.
+
+The implementation is committed but not yet CI-validated. Key bootstrap is
+deliberately explicit; the API will not auto-create replacement keys. This
+protects SQLite payloads at rest, not process memory, transport, logs or backups.
+Windows ACL/path-pinning and Linux Secret Service deployment acceptance remain
+separate release gates. The historical PR's test-only XOR/HMAC cipher was not
+ported; tests use the existing AES-GCM implementation.
+
+
+## Follow-up: sensitive endpoint rate limiting (historical PR #1349, 2026-12-14)
+
+Recovered the missing OAuth/device/inference/MCP mutation rate-limit layer with
+stronger identity handling than the historical patch:
+
+- Added shared SQLite sliding-window budgets for OAuth authorization/connection,
+  device pairing/challenges/revocation, inference submission/cancellation, and
+  MCP management mutations. Login remains on its separate username+peer-IP
+  limiter to avoid double-counting.
+- Identity comes only from the ASGI peer address; forwarding headers are ignored.
+  IPv4/IPv6 addresses are normalized and bucketed with the existing private,
+  stable HMAC secret from the auth database. Raw client addresses are not stored.
+- A global event cardinality ceiling triggers bounded expiry cleanup and fails
+  closed if the store remains full. SQLite BEGIN IMMEDIATE serializes shared-file
+  counters across API processes on one host.
+- The shared API runtime applies the middleware to all hosted surfaces. Storage
+  failures return 503 and exhausted budgets return 429 with Retry-After.
+- Added tests for window expiry, stable keyed digests, raw identity non-persistence,
+  cardinality fail-closed behavior, middleware route policy, and storage errors.
+
+This remains single-host SQLite coordination, not a distributed multi-host
+limiter. Public deployments still need edge-level throttling and a trusted proxy
+configuration. Exact-head cross-platform CI is pending.
+
+
+## Follow-up: Knowledge Core authorization-version fencing (historical PR #1376, 2026-12-14)
+
+The active branch already carried the monotonic account authorization version
+column and role/disabled trigger, but the protected tool dispatch path did not
+consume that version. Recovered the missing guard:
+
+- Context-required tool arguments must be JSON objects and cannot supply
+  actor/user/session/token/workspace/source/tenant/request/delegation identity
+  overrides. Trusted identity remains out-of-band in ToolExecutionContext.
+- Added SessionBoundToolHandler for protected readers. It resolves the live
+  session and actor before reading, captures the current authorization_version,
+  materializes the result, then resolves the session again before returning
+  content. A revoked/mismatched session or any intervening role/disabled version
+  change suppresses the result.
+- Added regressions for nested identity overrides, non-object arguments,
+  principal mismatch, and authorization-version changes during a read.
+
+This recovers the tool-boundary portion of PR #1376. The broader historical
+Knowledge Core source authorization, parser provenance, and retrieval runtime
+must still be compared file-by-file; the presence of auth versioning alone is
+not proof that every knowledge path enforces it.
+
+
+### Additional sensitive mutation surfaces
+
+Extended the keyed middleware beyond the original historical PR #1349 routes to
+cover sandbox submissions/approvals, income-opportunity writes, evaluation-run
+creation, event-inbox submissions, and agent/manifest/deployment/activation
+mutations. The middleware applies only to mutating HTTP verbs; read-only
+endpoints retain their existing per-owner authorization and bounded pagination.
+Route-policy tests pin representative concrete API paths. This is still a
+single-host IP-bucket throttle; production ingress should additionally apply
+authenticated principal quotas and edge-level abuse controls.
+
+
+## Follow-up: specialist worker leases and durable audit writes (2026-12-14)
+
+A cross-platform CI run exposed two integration defects and they have been addressed on the active branch:
+
+- SpecialistWorkerDeployment already supplied lease duration and heartbeat settings, but SpecialistTaskWorker did not accept them. The worker now validates bounded lease/heartbeat intervals, claims with the configured lease, renews the lease while a handler is running, and fails closed if renewal is lost. Parallel worker instances inherit the same lease policy.
+- The specialist audit append path now explicitly commits its transaction before releasing the SQLite connection. The API regressions exercise persisted event filtering, correlation traces, capacity accounting, and reliability metrics; the metrics assertion now accounts for both invocation-start events in the fixture (tool-execution records are intentionally excluded).
+
+The corresponding Windows/macOS/Linux CI rerun is pending. Do not treat these changes as validated until the exact latest commit completes the focused worker and audit workflows.
+
+
+## Focused historical audit: Knowledge Core and Windows private storage — 2026-12-14
+
+### PR #1376 — capability files present; application enablement intentionally pending
+
+Compared the #1376 changed-file inventory against the active #1585 integration branch. The Knowledge Core schema/repository, generation staging, retrieval, POSIX source reader/verifier, workspace authorization, request-scoped tool context, guarded protocol adapter, tests, and composition documents are present on the active branch.
+
+The remaining gap is **host composition**, not missing source files:
+- api/conversations.py propagates the authenticated ToolExecutionContext through normal and streaming turns.
+- automation/knowledge_search_tool_adapter.py enforces the out-of-band session and trusted workspace resolver.
+- docs/PHASE206_KNOWLEDGE_SEARCH_RUNTIME_COMPOSITION.md explicitly states that default chat keeps Knowledge Search disabled.
+- api/launcher.py does not yet build the authoritative Knowledge Core connection factory, trusted mount/workspace resolver, membership/grant audit callbacks, pinned parser verifier, or per-user tool-schema exposure.
+
+Do not register knowledge.search in the default hosted or local runtime until those trust anchors are implemented against the actual owner/workspace model. A placeholder workspace resolver or permissive membership callback would convert an isolated, fail-closed capability into a cross-tenant data exposure risk. The local knowledge status/init/verify CLI commands remain lifecycle operations, not evidence that model-facing retrieval is enabled.
+
+### PRs #1352/#1354 — Windows sensitive SQLite remains a release blocker
+
+Re-read the consolidated Windows ACL design from #1352/#1354. It is explicitly a design-only document. The current shared path guard does not yet validate protected Windows DACLs across the parent chain or pin the validated database file identity for the full SQLite connection lifetime. WAL/SHM sidecar ACLs and the OAuth lock-file lifecycle are also unproven.
+
+The required implementation is not a simple chmod equivalent: it needs reviewed Win32 SID/DACL handling, reparse-point-safe parent traversal, a race-resistant database handle strategy compatible with the exact SQLite VFS sharing flags, and non-elevated Windows adversarial tests. Do not claim sensitive local storage is production-ready on Windows until those invariants are implemented and independently reviewed. Do not weaken the existing POSIX path guard while doing this work.
+
+### Current validation checkpoint
+
+At active head f3e7e3ef26429dd862f864a91dd26e4e3e227b85:
+- Inference payload encryption/security workflow passed on Ubuntu, Windows and macOS.
+- Authentication, login-abuse, endpoint rate-limit and protected-tool regression workflow passed on Ubuntu; Windows was still completing its post-job phase at the last inspection.
+- Dependency audit, workflow engine safety, durable workflow store, execution evidence staging, and the Ubuntu desktop offscreen smoke passed.
+- The full quality-gate unit suite and several cross-platform installed-CLI jobs were still running/queued.
+
+These are partial CI results, not a full release sign-off. PR #1585 remains draft and must not be merged independently of its prerequisite stack.
+
+
+## Launcher convergence and historical PR safety review — 2026-12-14
+
+### Canonical launcher audit
+
+The active integration branch already has a deliberately thin `main.py`: explicit commands dispatch to `yuki_cli.run_cli`; no-argument startup lazily imports `integrated_terminal.main`. `yuki_cli.py` routes `web` to `api.launcher.main` and `desktop` to `ui.desktop.launch`. This separation is correct; do not move provider, API, desktop, voice or worker business logic into `main.py`.
+
+Found a real drift defect: README still instructed users to run `python scripts/run_web.py`, whose independent composition instantiated the legacy plaintext `InferenceJobService` and omitted newer canonical hosted runtime wiring. Converted `scripts/run_web.py` to a backwards-compatible delegator to `api.launcher` and updated README to use `python main.py web`. Added `tests/test_run_web_compat.py` to assert both app creation and server startup delegate to the canonical launcher. The active `main.py` dispatch tests already cover lazy import and explicit command routing.
+
+### PR #1577 and older launcher PRs
+
+PR #1577's useful intent is a canonical launcher smoke workflow and current quickstart documentation. Its patch also removes a large set of existing CLI commands and dependency imports, including Brain, Knowledge Core, capability and skill lifecycle commands. The active integration branch retains those commands; do not merge that PR wholesale. PRs #1565 and #1567 are closed without merge and are historical launcher iterations, not a reason to replace the current dispatcher. Selectively retain useful test/documentation concepts only.
+
+### Regression found while validating the audit API
+
+The specialist audit API CI failure on all three OSes was a test-harness defect, not a platform-specific runtime defect: two assertions passed a query string inside the ASGI `path` field, which is invalid ASGI scope shape. Updated the test helper to split URL-style query strings into `path` and `query_string` before invoking the ASGI app. The focused specialist audit workflow was queued again after the correction; wait for its exact-head result before calling it fixed by CI.
+
+
+### Follow-up CI findings from launcher convergence
+
+The new canonical-launcher regression workflow exposed two pre-existing test defects that the broader matrix had not surfaced on the then-current attempt:
+- `tests/test_yuki_cli.py` referenced an undefined `provider` in the provider-failure cleanup test. The fixture now retains the `FailingProvider` instance so the close assertion tests the actual resource.
+- The Knowledge Core unsupported-schema test used SQLite connection context managers as if they closed handles. On Windows, the connection remained open and prevented temporary-directory cleanup. Both write and read handles now use `contextlib.closing`, and the write explicitly commits.
+
+The specialist audit query-string test correction passed its Ubuntu focused job; its Windows job was still running and its macOS job was cancelled by a newer commit. The canonical-launcher workflow on the pre-follow-up commit passed Ubuntu but failed Windows on the SQLite handle leak above. The follow-up fixes are now on the active branch and a new exact-head cross-platform workflow set is running. Do not reuse the older run as release evidence.
+
+
+## Owner-scoped memory integration recovery — 2026-12-14
+
+Historical PR #1524 was not present in the active #1585 branch: the local runtime had consent-gated model context and the hosted API exposed consent status only, but there was no authenticated memory CRUD service. Recovered its intended behavior selectively and composed it into the current API runtime:
+- Added `core/owner_memory_service.py`, deriving the owner exclusively from the authenticated principal and using SHA-256 owner namespaces rather than raw user IDs in paths.
+- Reused the existing atomic JSON memory store and cross-process lock; tightened POSIX owner-only directory/file modes and reject final-component symlink/hard-link memory files and symlinked owner namespaces.
+- Added authenticated GET/POST/DELETE `/v1/memory` routes. Writes require explicit opt-in consent; reads return empty while disabled; deletion remains available after consent withdrawal. Request bodies cannot choose an owner.
+- Hosted API CRUD and conversation model context now share the same service and consent store; missing workspace when memory is enabled fails startup closed.
+- Added owner isolation, consent, CRUD, path-defense, model-context and runtime composition tests, plus a three-OS CI workflow and API docs.
+
+This does not close the Windows private-storage release blocker. Windows DACL enforcement and race-resistant path identity pinning remain incomplete, and POSIX path checks are defense in depth rather than protection against a hostile same-UID process. Memory is not model training and remains disabled until the owner explicitly opts in.
+
+PR #1523's persistent skill authorization code is already present in the active runtime composition (`ApprovedSkillRuntime`, persistent approval store, and invocation audit). However, `build_yuki_application_runtime` defaults `include_skills=False`; the CLI/desktop surface must opt in explicitly and retain fail-closed approver behavior. Keep skill discovery metadata-only and do not enable unreviewed external plugins.
+
+
+Owner-memory follow-up: the API service now uses `EncryptedMemoryStore` with an owner-hash-specific keyring account. The legacy plaintext `memory.json` file is migrated under its existing cross-process lock, and is deleted only after authenticated read-back matches the source. A three-OS workflow exercises this migration and ciphertext confidentiality. This still depends on a supported OS keyring at first opted-in memory access; WSL/CI hosts without Secret Service must fail closed rather than write plaintext. Per-owner key rotation, encrypted backup/recovery, and Windows ACL/path pinning remain release blockers.
+
+
+## Consent-aware learning recovery — historical PRs #1380, #1388 and #1389 — 2026-12-14
+
+Selectively recovered the safe learning foundation rather than importing an incomplete self-training loop:
+- Added a bounded, cross-process-safe structured ExperienceStore. It records no prompts, transcripts, task definitions, results, files or artifacts; owner identifiers are hashed into separate ledger namespaces.
+- Added separate explicit local-learning and model-training consent. Model-training eligibility requires both flags. Consent defaults off and is exposed through authenticated GET/PUT endpoints.
+- Connected TaskRuntime success/failure transitions to an optional OwnerLearningService. Only the bounded workflow outcome signal is written after the durable transition commits; learning storage failures cannot change the authoritative task result.
+- Added aggregate-only summaries and deterministic minimum-sample/failure-rate insights. Insights are advisory and cannot execute code, change permissions, modify models or create skills.
+- Added owner-scoped summary/deletion endpoints, rate limits, tests and a cross-platform CI workflow. Added learning* to setuptools package discovery so installed distributions include the new package.
+
+This is not continuous model training. There is no training dataset builder, LoRA/QLoRA worker, active model promotion or user-facing fine-tuning workflow. The structured ledger is not encrypted independently; private directory permissions and protected backups are required, and Windows DACL/path-pinning work remains incomplete. The hosted specialist TaskRuntime currently denies task mutations by default, so the learning hook is connected but does not imply hosted task execution is enabled.
+
+PR #1381's autonomous evolution state machine was reviewed but not ported: the draft is a pure in-memory state machine without durable candidate registry, immutable artifact store, authorization-bound approval records, or deployment/rollback adapters. Do not expose an autonomous evolution feature until those missing control-plane pieces and independent review exist.
+
+At the time of this historical checkpoint, PR #1364's resource-aware provider profiles and llama.cpp/offline provider additions were absent. The resource-profile and deterministic offline-provider foundations have since been selectively recovered; the llama.cpp adapter has since been selectively recovered as a separately managed, literal-loopback-only provider with bounded responses and guarded tool-call normalization. It does not download model weights or launch a server. Bonsai-specific model-format compatibility and resource-budget features remain unintegrated. PR #1044's voice-profile cloning/artifact lifecycle is also absent; its cryptographic artifact store and consent registry are security-sensitive and must be ported only as a coherent feature with voice data retention, OS-key custody, consent revocation, audio validation and process isolation. Existing wake-word/speech components are not evidence that voice cloning is integrated.
+
+
+Local memory convergence follow-up: `core/yuki_application_runtime.py` now composes the same encrypted `OwnerMemoryService` for the canonical local Brain/conversation runtime. `integrated_terminal.py` no longer opens the legacy global plaintext `yuki_memory.json`; its vector-memory commands use a lazy owner-bound encrypted store facade. On first memory access, the service migrates the legacy single-owner CLI file into the owner-hash namespace, verifies authenticated read-back, then removes plaintext. Keyring access is lazy, so Yuki can start with memory disabled on hosts without Secret Service; the first explicit memory action fails closed rather than falling back to plaintext. Tests cover local runtime composition and legacy migration.
+
+
+## Resource-aware startup and deterministic offline recovery — historical PR #1364 — 2026-12-15
+
+Selectively recovered the resource-profile and deterministic offline-provider foundation from PR #1364. The PR remains open and was not merged wholesale.
+
+- Added `core/resource_profile.py` with conservative Micro/Lite/Standard/Workstation/Unknown profiles, physical RAM detection, and finite Linux cgroup v1/v2 limits.
+- Added `providers/offline.py`, an explicitly selected deterministic provider that makes no network requests, loads no model and never proposes tools. It is intentionally limited and is not represented as generative AI.
+- Wired `provider: offline` through config validation, provider factory, first-run setup, provider readiness and CLI help.
+- Added a central provider-factory guard that blocks host-local Ollama, Unsloth and hybrid model construction when memory detection is unknown or the Micro profile disallows model loading. Explicit remote Ollama endpoints are not incorrectly constrained by the local host's RAM profile.
+- Exposed the resource profile in `yuki doctor` readiness output and added unit coverage for profiles, cgroup limits, offline provider behavior and provider-factory gates.
+
+The profile is a conservative admission hint, not an OS-enforced memory limit. It does not yet bound all process memory, detect every nested cgroup layout, or measure current available memory. It does not replace runtime-level resource limits or measured model-fit benchmarks. The separate llama.cpp adapter from PR #1364 was not imported because Yuki now has a separately validated loopback-only OpenAI-compatible local adapter; Bonsai-specific model-format compatibility and resource-budget features remain unintegrated.
+
+## Knowledge Core host-composition gap — historical PRs #1355–#1376 — 2026-12-15
+
+A focused integration review found that the secure Knowledge Core building blocks are present, but they are not yet composed into the canonical authenticated conversation runtime. In particular, `api/runtime.py` does not construct or register `KnowledgeSearchTool`, `build_knowledge_search_protocol`, or `KnowledgeCoreReadDependencies`; the API does create a trusted `ToolExecutionContext` for authenticated conversation requests, but that alone is not sufficient to authorize a workspace source.
+
+Existing foundations include the SQLite generation/authorization repositories, fresh-session `FreshWorkspaceAuthorizer`, `PosixSecureSourceReader`, `PosixKnowledgeSourceVerifier`, `knowledge/runtime_dependencies.py`, and the context-required `knowledge.search` adapter. The adapter rejects direct invocation without trusted request context, resolves the live session before and after search, and takes workspace scope from a host callback rather than model arguments.
+
+Do not register or advertise `knowledge.search` yet. The production host must first provide and test all of these trust anchors as one coherent composition:
+- authoritative authenticated-user-to-workspace membership and workspace-root resolution (never a model- or request-selected path);
+- a private, migrated Knowledge Core database with fresh-connection membership, audit and policy-revision callbacks;
+- trusted mount-topology verification and a pinned workspace-root lifecycle;
+- a trusted parser/chunk-verification implementation and ingestion commit path that reauthorizes the staged source identity and digest;
+- explicit lifecycle ownership, startup rollback and shutdown ordering for the repository, reader factory and database connections;
+- cross-platform behavior or an explicit POSIX-only feature boundary, plus API/CLI authorization, revocation, audit and hostile-filesystem regression tests.
+
+The current API request context is an important prerequisite, not proof that workspace membership or filesystem roots are trusted. Keep Knowledge Core model-facing search disabled until the above host integration and independent security review pass. CLI `knowledge status` and `knowledge verify` remain local read-only diagnostics; they do not enable ingestion or search.
+
+PR #1585 remains an open draft integration branch based on `integration/digest-bound-sandbox-evidence`. Its approval-bound sandbox execution stack is deliberately disabled by default and explicitly documents missing host attestation, real rootless/user-namespace validation, independent isolation review, per-user quotas and multi-host coordination. Passing component tests does not remove those deployment blockers.
+
+
+## Descriptor-safe specialist workspace reads — historical PR #1363 / integration PR #1574 — 2026-12-15
+
+Selectively recovered the filesystem safety layer from PR #1574 into the active #1585 integration branch:
+- Pin the trusted workspace root with a directory descriptor and use descriptor-relative, no-follow traversal for listing, reading and recursive search.
+- Reject symlinks, hard-linked files and non-regular files; enforce actual bytes read and bounded directory enumeration rather than trusting directory-entry metadata.
+- Fail closed when the platform lacks the required descriptor-relative primitives; there is no path-based fallback.
+- Require exact bounded JSON argument values through the shared agent-result validator.
+- Add regressions for symlink swaps, hardlinks, bounded enumeration, strict JSON inputs, audit failure and unsupported-platform behavior.
+
+This does **not** enable automatic workspace access. The manifest-authorized read gateway remains an application-level authorization layer, and hosted provider handlers still do not receive this gateway by default. Read results remain untrusted provider input. A race against an already-authorized read cannot be retroactively revoked, and the descriptor layer is not an OS sandbox. The current change ports the runtime hardening and regression coverage; it does not merge PR #1574's separate dependency branch or its workflow files wholesale.
+
+## Retryable partial-startup cleanup — 2026-12-15
+
+A lifecycle review found that three application factories silently discarded resource handles when rollback cleanup itself failed. That contradicted the retryable ResourceLifecycle contract and could leave provider, worker, or SQLite resources alive with no owner able to retry shutdown.
+
+- Added rollback_resources, which performs reverse-construction cleanup and attaches the retryable lifecycle to the original startup exception when any close operation fails. The original construction exception remains the primary error, with a diagnostic note pointing to exception.yuki_cleanup_lifecycle.close().
+- Applied it to local Brain composition (worker supervisor before provider), shared Yuki application composition (conversation before Brain/provider), and conversation runtime composition (store before owned dependencies).
+- Added a regression test proving failed startup cleanup remains reachable and can be retried successfully.
+
+This preserves cleanup ownership; it does not claim every third-party close implementation is interruption-safe. Exact-head CI is required before treating the change as validated.
+
+
+## Skill execution and discovery reconciliation — historical PRs #288–#298 — 2026-12-15
+
+Reviewed the open historical skill PRs against the current #1585 integration head. These PRs are not a single mergeable stack: several are drafts based on `main`, and the central guarded invocation work is already represented in the current integration branch through the later approved-skill/runtime work. Do not merge or cherry-pick these old branches wholesale.
+
+### Capabilities already present on the current integration head
+
+- `core/guarded_skill_runtime.py` provides bounded, argument-digest-bound one-shot invocation approvals, registry-only dispatch, exact registered-object checking, bounded JSON-safe results, and metadata-only audit callbacks.
+- `core/approved_skill_runtime.py` composes that boundary with persistent manifest-digest approval for non-built-in skills. Revocation, changed registry identity, missing persistent review, and missing fresh invocation approval fail closed.
+- `core/agent.py` routes direct `run_skill` and task-selected skill execution through the same approval-gated path. The permission prompt includes the argument SHA-256 rather than raw argument contents.
+- `core/yuki_application_runtime.py` constructs the registry, private approval store, audit log and approved-skill facade only when the interactive skill surface explicitly opts in. Missing approvers deny execution.
+- `integrated_terminal.py` exposes `/skill` and bounded `/task`; the model-facing conversation runtime remains separately deny-all for implicit tool execution.
+- Installed skill packs are data-only guidance and are not promoted into the trusted built-in instance set. Python plugin discovery remains disabled in production composition because importing candidate code executes with Yuki's process privileges.
+
+### Historical PR disposition
+
+- #295 (central guarded invocation), #296 (agent adapter), and #297 (CLI tool adapter) describe useful interfaces, but their name-only/process-local approval model is superseded by the current argument-bound, persistent-review-aware runtime. Reconcile concepts and tests; do not port their weaker approval implementation.
+- #298 is a useful execution-path audit, not proof of full coverage. Current API conversation tools are deny-all by default; the interactive `/skill` and `/task` paths use `YukiCoreAgent`. Specialist workers and the hosted control plane have separate task/manifest authorization boundaries and must not be treated as direct skill invocation.
+- #288 and #289 proposed AST-only candidate scanning and registry lifecycle status. This pass now adds `/skills scan` and `/skills status` to the integrated terminal using `skills.skill_catalog.discover_skill_candidates`; the inventory is read-only, does not import candidate modules, and records a metadata-only `discovery` audit event. The scanner bounds directory entries and source bytes, rejects symlinked/non-regular sources, and uses descriptor-based reads with identity checks. The older `skills/discovery.py` import-based helper remains a separate opt-in legacy API and is not used by these commands or normal production registry composition.
+
+### Remaining engineering gates
+
+1. Run the new scanner and terminal-command regression suites on the exact PR head, including Windows/macOS behavior for descriptor reads and symlink handling; the source inventory is not an OS sandbox.
+2. Complete a source-wide execution-call-site inventory across CLI, API, planner, specialist worker, MCP and plugin adapters. Keep each surface's distinct owner/session authorization and audit contract; do not route durable worker tasks through an interactive process-local approval token.
+3. Verify approval-store and audit-log lifecycle ownership, migration/recovery behavior, and cross-platform private SQLite semantics under exact-head CI.
+4. Preserve the explicit limitation: registered Python skill code still runs with Yuki's process permissions. Persistent approval and a guarded function call are not OS isolation. External Python skills must remain disabled until a separately validated isolation boundary exists.
+
+The old #288–#298 branches remain unmerged drafts or historical work items. The present branch contains the stronger runtime foundations but does not claim every historical scan/status feature or every possible execution surface has been completed. Keep `main.py` as the import-safe dispatcher; skill composition belongs in the application runtime and skill-owning modules.
+
+
+## Startup rollback follow-through audit — 2026-12-15
+
+A follow-up source audit found that the earlier retryable rollback integration was incomplete: `core/conversation_application_runtime.py` and `core/yuki_application_runtime.py` still contained best-effort cleanup loops that swallowed close failures, despite importing the shared helper. This pass replaces both with `rollback_resources`:
+
+- Conversation composition retains the store and owned dependencies in a retryable lifecycle when partial-startup cleanup fails. Close order remains store first, then owned dependencies in reverse construction order.
+- Yuki application composition retains the conversation runtime and Brain/provider runtime, closing conversation storage before the provider.
+- Regression tests inject one-time cleanup failures, verify the original startup exception remains the raised exception, and retry the attached lifecycle to finish cleanup.
+
+The API runtime rollback path was also converted in the preceding pass. These are source changes pending exact-head CI; they do not establish that all factories or all resources have complete lifecycle ownership. Continue auditing factories and constructor failure points rather than relying on imports or documentation claims as proof.
+
+
+## API launcher ownership boundary audit — 2026-12-15
+
+A further lifecycle audit found that `api/launcher.py` still swallowed cleanup failures and that naive adoption of the shared rollback helper could double-close the provider after `api/runtime.py` had already accepted ownership. The launcher now uses retryable rollback for resources it still owns; the API runtime marks exceptions after its owned-resource rollback boundary so the launcher does not close those resources a second time. The launcher no longer treats `BuiltInAuthService` as a closeable resource (it has no close contract). Regression coverage checks retryable cleanup before API ownership transfer and verifies the transfer/rollback marker on API composition failure.
+
+This marker is an internal ownership handoff signal, not a general-purpose resource protocol. Keep it scoped to this launcher/API boundary and revisit if startup composition is refactored into a typed ownership-transfer abstraction. Exact-head CI is required before considering the change validated.
+
+## Additional integration gaps found during PR #1585 quality-gate review
+
+- Selectively restored the gate-first dependency contracts from draft PRs [#1427](https://github.com/trivenico/Yuki/pull/1427) and [#1428](https://github.com/trivenico/Yuki/pull/1428): execution-spec validation, Docker gate command construction/lifecycle, gate identity/protocol/session/transport, and bounded sandbox result contracts. Their focused regression tests were restored alongside the source. This is an opt-in foundation only; it is not wired as a default execution backend and does not establish an independently validated host isolation boundary.
+- Updated the gate-first executor and post-execution monitor to the newer host-preflight and bounded-monitor contracts from #1428. The [isolated execution threat model](ISOLATED_EXECUTION_THREAT_MODEL.md) remains authoritative: it explicitly says implementation and independent security validation are outstanding. Do not advertise untrusted-code execution as production-ready.
+- Repaired a stale feature integration test that imported the removed `main.build_agent` helper. It now exercises the canonical `build_yuki_application_runtime(..., include_skills=True)` composition; `main.py` remains a thin dispatcher.
+- Corrected the sandbox workspace-mismatch regression test to supply the required one-shot approval consumer. The previous test raised a Python argument error before reaching the workspace authorization check.
+- The signed evaluation receipt ledger remains incomplete: `evaluation/execution_receipt_store.py` had a module-level import of a missing `evaluation.execution_receipts` verifier, while an older test targeted a different, absent `CandidateExecutionReceiptStore` API. The store now imports the verifier only at the verification boundary and fails closed with a typed error when it is unavailable. Its challenge ledger is testable, but **signed receipt acceptance is not implemented or enabled**. Do not use its issued challenges as proof of execution or runner identity; restore a reviewed verifier and end-to-end signing tests before integration.
+
+## Selective recovery from successor-review and evidence PRs
+
+- Recovered `automation/execution_evidence_stager.py` and its regression tests from PR #1428. It persists bounded immutable output in the existing workflow SQLite database, binds rows to owner/task, and exposes bytes only after the authoritative task-state callback reports success. Recovery listing uses a durable rotating cursor so bounded scans do not starve newer succeeded tasks. It is now lazily composed by `TaskRuntime` through `stage_execution_evidence`, `list_recoverable_execution_evidence`, and `get_execution_evidence`; task state is resolved from the owner-scoped durable workflow journal, and the same trusted authorization callback enforces dedicated stage/recover/list permissions. It is not yet wired into every specialist worker's output handoff or scheduler recovery loop; remaining work includes explicit audit-event semantics, lifecycle ownership, and end-to-end crash/restart worker integration tests.
+- Recovered the canonical successor-review manifest normalizer/digest and deterministic evidence verifier from PRs #1425/#1428, with focused contract tests. The verifier checks proposal/decision owner and mission binding, current live mission scope, exact acceptance criteria, evidence metadata, byte lengths, and SHA-256. It requires an owner-scoped `resolve_for_review` evidence-store implementation and trusted live-scope resolver. Those production adapters and the decision lifecycle are not yet composed in this branch, so this is a reusable verification boundary, not an enabled review workflow.
+- Neither recovered component grants task execution, approves successor work, or makes staged output trusted instructions. Staged output remains untrusted data; review approval must continue to bind exact immutable bytes and current owner/mission state.
+
+
+## Recovery and hosted-runtime audit — 2026-12-15
+
+- Re-reviewed PR #1376, the unified Knowledge Core/request-scoped tool execution branch (64 commits, 33 files). It remains open and draft on `integration/request-context-knowledge-core-v1`, based on `integration/gate-runtime-dependencies`. Its declared merge gate requires the prerequisite runtime baseline and full required CI; do not merge it directly into the current sandbox integration branch without reconciling the dependency graph.
+- PR #1376 already contains the key protected execution path: authenticated conversation requests construct `ToolExecutionContext`; the context is passed out-of-band through `YukiConversationAPI` and `AgentExecutionLoop`; model-proposed calls must be among the schemas exposed for that request; and `GuardedToolRuntime` checks current session identity, workspace grants and audit before invoking context-required handlers. Treat this as existing implementation to preserve, not a reason to build a second tool framework.
+- The active sandbox integration branch contains the corresponding Knowledge Search adapter and host-composition factories, but `api/launcher.py` currently constructs the provider runtime without a Knowledge Core protocol and `api/runtime.py` does not own Knowledge Core storage/dependencies. Hosted chat therefore remains default-deny for tools. This is intentional and must remain so until host trust anchors are ready.
+- PR #1588 adds a conservative workspace resolver: exactly one active membership is required; no membership, multiple active memberships, malformed principal identity, unavailable database or wrong schema all deny resolution. It remains open/draft and GitHub reports it non-mergeable against its moving integration base; reconcile the base before review or merge.
+- Do not compose a single SQLite `KnowledgeGenerationRepository` connection into concurrent hosted requests without a deliberate connection/thread/transaction lifecycle. The existing read-dependency factory accepts a connection and explicitly leaves ownership and concurrency to the host. A production launcher integration must supply a private migrated database, bounded per-operation connections or a serialized repository boundary, trusted workspace-root mapping, verified parser identity, mount-topology attestation, current-grant checks, durable audit, and per-request schema filtering.
+- The built-in auth service exposes a positive monotonic `authorization_version`; the Knowledge Search adapter also preserves compatibility with auth backends that do not expose this optional field. Added regression cases reject malformed supplied versions (zero, negative, boolean, string and float) before repository access.
+- Provider runtime default-deny regression coverage was strengthened on commit `b91b6afcdb717dec25d8b38eb55f234c2c9877fe`. Knowledge Search authorization-version regression coverage was added on commit `e18f2c1cac0db6d9d7b2fa670e1633a3736de584`. At the time of this audit, the provider commit's workflow runs showed the durable workflow, workflow safety, execution evidence and dependency audit workflows successful; the full Yuki quality gate and inference encryption workflow were still queued. The newer Knowledge Search test commit has not yet been CI-verified.
+- Release decision remains **NOT READY**. No hosted Knowledge Search enablement, production deployment, full historical-PR audit or full-suite pass is claimed by these changes.
+
+
+## Provider-health runtime wiring — 2026-12-15
+
+- The hosted specialist builder already supported provider-specific health observation through `provider_manager`, `ProviderHealthStore`, and per-handler outcome wrappers, but the canonical web launcher supplied only the selected provider adapter. As a result, hosted specialist calls could execute without the provider-specific health accounting already available to the runtime.
+- The canonical `api/launcher.py` now passes the shared `ProviderRuntimeManager` into `build_hosted_specialist_runtime`. This allows specialist handlers to use the live selected-provider adapter and the existing provider-health observation path. It does not enable task execution, approve specialist manifests, or activate workers.
+- `tests/test_api_launcher.py` now constructs a manager-backed hosted specialist runtime and asserts the launcher passes the exact shared manager into the composition boundary.
+- The change is on `integration/approval-bound-sandbox-execution-foundation`; it is not on `main`. CI for the test commit is pending at the time of this note. Do not describe provider-health integration as fully verified until the canonical launcher workflow and full quality gates complete.
+
+
+## Workspace privacy and legacy skill review — 2026-12-15
+
+- Hardened both hosted API composition (api/launcher.py) and local shared application composition (core/yuki_application_runtime.py) to create missing workspace directory components through ensure_private_directory before opening owner data stores or starting the Brain/provider runtime. Both builders now use the helper's canonical resolved Path for every downstream store and provider service; regression tests cover path aliases containing a redundant parent traversal.
+- Added regression coverage in tests/test_api_launcher.py and tests/test_yuki_application_runtime.py asserting newly created workspace and parent directories are owner-only on POSIX. The latest test edit imports os explicitly; exact-head CI for the final test commit must still be checked.
+- Reviewed historical PR #286: its AST-based candidate scan was useful for metadata-only discovery, but the associated legacy loader imported trusted Python modules in-process. Current core/plugin_loader.py intentionally fails closed because import-time execution is not isolation. Do not restore that loader as a way to auto-register external code.
+- Reviewed historical PR #298: its name-bound, process-local one-shot approval mechanism is superseded by current argument-bound invocation approvals plus persistent exact-manifest-digest review in core/approved_skill_runtime.py and core/approved_skill_wiring.py. Preserve both approval layers and exact registered-object identity checks; do not restore name-only approvals.
+- Reviewed historical PR #808: its host-installed Ed25519 portable-bootstrap proposal explicitly remained a verifier foundation, not a complete signed portable release. The referenced yuki_trust/portable_bootstrap.py is not present on the active integration branch at this audit, so the capability is not considered integrated. Recover only after checking release-key provisioning, independent host installation, anti-rollback, key rotation/revocation, platform artifacts, and clean-machine release tests.
+- The API launcher and shared local runtime both retain main.py as a lazy dispatcher. Do not move subsystem imports, configuration, or service composition into main.py.
+- Current integration PR #1585 remains open/draft and targets integration/digest-bound-sandbox-evidence, not main. It has hundreds of commits relative to its integration lineage and reports a non-mergeable state at this snapshot. Reconcile dependency PRs and merge bases; do not merge the stack wholesale.
+- Release status remains NOT READY. The workspace permission hardening is a targeted defense-in-depth improvement, not a complete filesystem isolation guarantee. Verify final exact-head CI, fresh install, permissions on supported OSes, backup/restore, migration, security, and end-to-end workflows before release.
+
+## Additional historical capability audit — 2026-12-15
+
+- Re-reviewed PR #1519 (persistent skill review at the agent execution boundary). Its key boundary is present on the active integration branch: `YukiCoreAgent.run_skill` routes non-built-in registrations through `ApprovedSkillRuntime.manages/approve_invocation/invoke`, while exact first-party object identity is used for the built-in exemption. The corresponding agent and runtime regression tests are present. Keep this boundary; do not accept skill names alone as proof of trust.
+- Re-reviewed PR #1510/#545/#1521 (external skill quarantine). The integration branch includes the catalog/runtime/CLI work from the dependency chain, but the catalog's enable state is governance metadata only. It does not import external Python entrypoints, install dependencies, or isolate execution. Preserve that distinction and require a separately designed isolated executor before claiming third-party skill execution.
+- Re-reviewed PR #1201 (exact policy-revision composition). This security change is not present in the active integration tree: the expected `core/production_security.py` and `core/authorization_audit.py` files from the historical security stack are absent. Do not transplant only the final patch because its base includes earlier authorization gateway, inference supervisor and production security dependencies. Reconstruct the complete typed policy context and strict owner-loop composition chain first, then require exact policy revision equality at both tool and provider adapters.
+- Re-reviewed PR #1202/#1203 (durable authorization audit and independent anchors). These are not integrated into the active branch. A callable audit hook is not sufficient production evidence: the production composition must require a durable, tamper-evident local sink and independently anchored/exported checkpoints. The SQLite hash chain alone is not protection against a privileged attacker who can rewrite the database and recompute hashes.
+- Re-reviewed PR #1381 (guarded autonomous evolution). The proposal is a lifecycle state machine for evidence, human approval, staging, activation and rollback; it explicitly does not execute generated code, alter model weights, install skills or deploy. Its implementation file is not present on this branch. Recover it only as a governance/control-plane feature, and do not label Yuki self-modifying or autonomous-deploying.
+- Re-reviewed the consent-aware experience ledger lineage (#1380–#1389). `learning/experience_store.py` exists and records structured task outcomes rather than transcripts, but its existence alone does not prove a fully composed consent, retention, export/deletion, evaluation and model-training pipeline. Keep task-signal collection opt-in and separate from authorization.
+- The 100-specialist workforce and hosted control plane must remain separately gated: manifest governance, approved activation, bounded handler results, grant-scoped tools, durable audit, worker supervision and deployment policy are distinct prerequisites. A registry count of 100 is not evidence that 100 autonomous workers are safely deployable.
+- These findings are a dependency audit, not a merge recommendation. The active integration branch remains heavily diverged from `main`; reconcile the historical stacks in dependency order and verify exact-head CI before promotion.
+
+### Paired-device inference and production authorization chain — follow-up audit
+
+- PR #1200 is not integrated into the active branch. The current `automation/local_inference_worker.py` authenticates the paired device through the job service and fences completion with a lease token, but it does not request a fresh central `inference:complete` authorization after provider generation. An `inference:execute` approval must not be treated as authority to publish a later result. This is a security gap to close before enabling paired-device inference in a centrally governed deployment.
+- PR #1201 is a prerequisite: the production API composition must bind provider and guarded-tool adapters to the exact trusted policy revision. The relevant historical PRs form a dependency chain; do not copy the #1200 completion check without first rebuilding the trusted authorization gateway and policy context on this branch.
+- PRs #1202–1206 add durable audit storage, independently administered checkpoints, production bootstrap verification, bounded checkpoint maintenance, and freshness enforcement/scheduled publishing. PR #1207 adds an API readiness signal that re-verifies audit integrity. None of these production-security modules or endpoint hooks is currently composed in the active integration branch.
+- PR #1204's in-memory anchor shown in its tests is only a test fixture. Production must use a separately administered, durable, monotonic compare-and-set anchor; the Yuki process cannot create its own independent trust boundary.
+- PR #1207's `/health/ready` endpoint is only an authorization-audit integrity check, not a full health certification. Provider, identity, policy, storage and worker readiness still need separate checks.
+- Integration plan: reconstruct the chain in order (#1201 policy binding → #1202 durable audit → #1203 independent anchor → #1204 strict bootstrap → #1205 bounded maintenance → #1206 freshness/publisher operations → #1207 readiness), then apply #1200 result-publication reauthorization against that trusted policy boundary. Add end-to-end tests for revocation during generation, denied completion, audit failure, expired leases, and no result persistence after denial.
+
+### Hosted specialist workspace boundary — 2026-12-15
+
+- The hosted specialist runtime previously used ordinary `Path.mkdir` even though the canonical API launcher secured its workspace first. Direct callers could therefore bypass the workspace privacy policy. `build_hosted_specialist_runtime` now calls `ensure_private_directory` itself, and `tests/test_hosted_specialist_runtime.py` covers nested missing workspace components and POSIX `0700` permissions while checking the 104-agent catalog remains available. This is defense in depth, not a substitute for OS-level service-account isolation or multi-host storage controls.
+
+### Task lease terminal-transition fence — 2026-12-15
+
+- Review of the unified task runtime found an asymmetric lease check: successful completion rejected an expired worker lease, but `TaskRuntime.fail()` checked only the worker ID and task state. A worker whose lease had expired could therefore still commit a failure transition if no competing worker had reclaimed the task yet.
+- `TaskRuntime.fail()` now applies the same expiry fence as completion and raises `WorkflowConflict` before the durable state/event transition. `tests/test_task_runtime.py` verifies that an expired lease leaves state, version, and error code unchanged.
+- This is a targeted task-runtime correctness/security fix. It does not change retry semantics, authorize execution, or permit automatic replay.
+
+
+### Historical worker authorization prerequisite chain — 2026-12-15
+
+- A deeper branch-lineage check shows the paired-device inference authorization work is not an isolated #1201–#1207 stack. PR #1199 (`feat/wi-5r-scheduled-worker-security`) is based on `feat/wi-5o-production-security-root`; #1200 is based on #1199's head (`feat/wi-5s-inference-supervisor-security`); #1201 is based on #1200's head (`feat/wi-5t-policy-revision-composition`). The typed authorization contracts, shared gateway, production security context, trusted principal resolution, and worker/supervisor enforcement from that earlier foundation are prerequisites, not optional files to cherry-pick around.
+- PR #1199 itself closes a distinct specialist WorkerSupervisor gap: it binds the worker and TaskRuntime to the same gateway/policy revision and authorizes scheduled expired-lease recovery as the actual workload before the store mutation. Its documented limitation remains important: production task mutation still needs a configured workload-credential verifier, audience, and fresh credential provider; the PR does not secure every external scheduler.
+- Recovery order is therefore: inspect and reconcile the WI-5O production-security root and its parent dependencies; integrate #1199 worker/supervisor enforcement; integrate #1200 inference completion reauthorization; integrate #1201 exact policy-revision composition; then #1202 durable audit, #1203 independent anchor, #1204 strict bootstrap. #1205 and #1206 branch in parallel after #1204; #1207 depends on #1206. Validate each stage before moving forward.
+- Current integration branch lacks `core/production_security.py` and the historical central authorization composition, so none of these PR patches should be applied directly to the current task/inference paths until the full typed security foundation is reconstructed and tested. The existing local inference worker already uses a gateway, but it is not evidence that the historical production policy-revision and independently anchored audit architecture is present.
+
+
+### WI-5G through WI-5Q authorization foundation — dependency audit, 2026-12-15
+
+The historical authorization work is a multi-stage dependency graph, not a set of standalone modules. All PRs below remain unmerged in the historical chain; their patches must not be copied into the active branch as isolated files.
+
+1. **Task-lease and journal prerequisites:** #1177–#1180 establish the control-plane lease enforcement and repair the production AgentTaskJournal call site. #1182 documents the workload identity trust model. #1181 adds an OAuth introspection verifier primitive but explicitly does not wire it into workers.
+2. **Cryptographic workload identity:** #1183 defines typed claims/key-provider contracts; #1184 adds strict Ed25519 verification; #1185 adds a host-injected credential issuance boundary; #1186 binds credentials to task lease generations and one-use task mutations.
+3. **Central authorization core:** #1187 adds the typed AuthorizationGateway, durable local audit, DelegationAuthority, and opt-in enforcement in TaskRuntime, coordinator, approvals, guarded tools and MCP. #1188 adds lease-generation binding to every delegation ancestor. #1189 adds same-SQLite-transaction revocation fencing for protected task mutations. #1190 adds browser request authorization; #1191 adds descriptor-relative workspace file authorization; #1192 adds central authorization immediately before sandbox process creation.
+4. **Background execution and provider paths:** #1193 secures durable skill workers; #1194 secures specialist worker claim/invocation; #1195 secures paired-device inference claim/execution; #1196 secures direct provider calls and streaming. #1197 composes the shared gateway into CLI and web entry points. #1198 adds strict production API/CLI/worker/web composition; #1199 authorizes scheduled specialist-worker recovery.
+5. **Inference result publication and independent audit:** #1200 reauthorizes inference result publication; #1201 pins exact policy revisions at composition; #1202 adds a durable authorization audit sink; #1203 adds an independent audit anchor; #1204 verifies strict production bootstrap; #1205 adds bounded audit maintenance; #1206 adds audit freshness publishing; #1207 adds an audit readiness signal. #1205 and #1206 are parallel after #1204; #1207 depends on #1206.
+
+**Active-branch gap:** integration/approval-bound-sandbox-execution-foundation does not contain core/authorization.py, core/authorization_gateway.py, core/production_security.py, core/security_composition.py, core/delegation_authority.py, or the authorized provider adapters from this historical stack. It does contain legacy permission-based automation/authorized_read_tools.py and an allow-list/DNS-based automation/browser.py, which are not equivalent to central gateway enforcement. scripts/run_web.py delegates to the canonical API launcher, but that alone does not supply trusted host identity, a production policy engine, or a durable independently anchored authorization audit service.
+
+**Recovery gate:** first reconcile the #1177–#1180 task lease API changes against the current task runtime and journal; then #1182–#1186 workload identity; then #1187–#1192 gateway/delegation and enforcement boundaries; then #1193–#1199 workers, provider and composition; finally #1200–#1207 publication/audit operations. Each stage needs its targeted tests and exact-head CI before the next dependent stage. Do not enable strict central authorization until the host supplies cryptographic workload identity issuance/verification, a non-no-op durable audit writer, trusted actor and worker resolvers, current policy revision, and a production composition root. The historical permission policy is explicitly MVP exact-action authorization, not a complete tenant/role/ABAC policy engine. SQLite delegation/audit stores are single-host and require separately controlled external anchoring for privileged-attacker resistance.
+
+This audit records dependencies and current gaps only. It does not claim the historical PRs are merged, tested, or deployed.
+
+### Task journal worker-lease enforcement — 2026-12-15
+
+A follow-up review found that task completion and failure were lease-fenced, but progress and artifact events only checked task state and optimistic version. The agent journal performed a lease check before calling the progress API, leaving a time-of-check/time-of-use gap and allowing the task facade to be called without a worker identity.
+
+The current integration branch now:
+- Requires an explicit worker_id for TaskRuntime.record_progress and record_artifact.
+- Passes the expected worker identity into the durable event append operation.
+- Rechecks running state, exact lease owner, and an unexpired timezone-aware lease inside the same SQLite BEGIN IMMEDIATE transaction that increments the task version and appends the event.
+- Binds AgentTaskJournal progress checkpoints to its configured worker ID.
+- Adds regression coverage for expired leases and a different worker attempting progress/artifact writes.
+
+This is a lease-consistency improvement, not cryptographic worker authentication. worker_id remains a caller-supplied identifier, so it must not be treated as a trusted workload identity. The historical #1181–#1186 identity-verification and lease-generation chain, followed by #1187+ gateway enforcement, remains a prerequisite before exposing task execution to untrusted or remote workers. Keep hosted execution fail-closed until the host supplies authenticated workload identity and authorization context.
+
+### Lease-generation fencing foundation from historical #1183–#1186 — 2026-12-15
+
+A focused portion of the historical workload-credential chain has now been reconciled with the current workflow-store API. The active branch now creates a fresh cryptographically random lease_generation whenever a task is claimed or a lease is renewed, persists it in a backward-compatible SQLite column migration, exposes it on WorkflowRun, and clears it on terminal transitions.
+
+Task progress and artifact appends compare the captured generation inside the existing BEGIN IMMEDIATE transaction. Task completion/failure terminal transitions now also recheck exact worker owner, active expiry, and captured generation in that transaction before clearing the lease and appending the terminal audit event. This prevents an older execution from continuing to mutate a task after renewal, even if the same worker_id is reused.
+
+Regression coverage checks generation rotation, stale-generation progress rejection, and stale-generation completion rejection. This is a lease fencing primitive only: it does not authenticate the worker, issue or verify signed credentials, enforce delegation scopes, or replace the historical #1181–#1187 identity and authorization composition chain. Do not enable remote/hosted workers on the strength of this change alone.
+
+### Typed authorization contracts from historical #1177 — 2026-12-15
+
+The isolated typed contract layer from historical PR #1177 has been restored as core/authorization.py with regression tests. It provides immutable Principal, AuthorizationRequest and AuthorizationDecision values, a runtime-checkable policy protocol, exact policy-revision matching, and fail-closed evaluation for policy exceptions or malformed results.
+
+This is a data-contract foundation only. It does not authenticate a Principal, establish workload identity, enforce a policy at an execution boundary, provide durable audit, or authorize any tool by itself. It must be composed with the later historical #1178–#1207 enforcement chain before it can be treated as production authorization. Existing deny-by-default tool behavior remains unchanged.
+
+### Workload credential recovery: #1183–#1186 foundations — 2026-12-15
+
+The active integration branch now contains the compatible Ed25519 workload credential foundation recovered from the historical #1183–#1185 chain:
+
+- bounded immutable workload claims and explicit signer, key-resolver, credential-state and verifier protocols;
+- strict compact credential verification using Ed25519, fixed algorithm/type, canonical base64url, duplicate-JSON-member rejection, exact issuer/key resolution, audience/task/lease-generation binding, bounded validity windows, revocation and one-use replay checks;
+- host-injected issuance using an authenticated workload-handle resolver, authoritative active task lease and non-exporting signer contract; token scopes are attenuated to registered workload permissions and expiry is capped by the lease;
+- optional `workload-security` dependency extra for `cryptography`;
+- private SQLite credential revocation/replay state with atomic one-use consumption, revocation check in the same consumption transaction, bounded expiry cleanup, and deterministic connection closure;
+- TaskRuntime can be configured with a verifier and audience. In that mode progress, artifact, lease renewal, completion and failure require a credential bound to the worker subject, task, current lease generation and exact action scope. AgentTaskJournal can obtain a fresh one-use credential from a trusted host provider for each journal mutation.
+
+The historical #1181 OAuth RFC 7662 introspection design was not combined with this chain: it introduces a different trust and transport contract under the same `core/workload_identity.py` module. The later #1183–#1185 Ed25519 design is selected because it directly binds credentials to task and lease generation and has a host-injected signing boundary. Do not implement both competing contracts in one module.
+
+This is not yet end-to-end production worker authentication. The credential-state implementation is a single-host SQLite backend; it is not a multi-host shared replay/revocation service. Revocation can still race after successful verification and before a task mutation because credential state and workflow state are separate databases. Historical #1187–#1207 central gateway, delegation, same-transaction revocation fencing, policy-revision composition and independent durable audit work remain prerequisites. Production composition must require a verifier and trusted issuer/key custody; local compatibility mode still treats worker_id as an asserted lease label, not cryptographic identity. Keep remote/hosted worker execution disabled until the remaining chain and deployment gates are complete.
+
+### Central authorization gateway recovery from historical #1178/#1187 — 2026-12-15
+
+The active branch now includes `core/authorization_gateway.py`, which evaluates typed AuthorizationRequest values and requires a decision-audit callback before returning an allow. An audit callback that raises or explicitly reports failure converts the decision to denial. GuardedToolRuntime can use this gateway with a trusted Principal and binds tool action/resource plus task, delegation, approval and policy-revision context. TaskRuntime can also use the gateway through a host-supplied actor-to-Principal resolver and policy revision; the resolved principal ID must exactly match the authenticated actor ID.
+
+The gateway's audit callback is an injected boundary, not proof that the deployment uses durable storage. Existing local authorize callbacks remain a compatibility path. Hosted/production composition must inject a durable audit writer, authenticated principal resolver and exact current policy revision; these have not yet been wired through every API, CLI, worker, MCP, approval and coordinator entrypoint. Historical #1187+ remains incomplete.
+
+### Lease-bound workload delegation and atomic revocation fencing from #1187–#1189 — 2026-12-15
+
+The active branch now includes the durable `DelegationAuthority` contract recovered from #1187–#1189, hardened with the current private SQLite path policy and deterministic connection closure. Grants are bounded to a tenant, specialist agent, task, exact lease generation, scope set and short expiry. Parent chains are depth-bounded and child grants cannot exceed parent scopes or expiry. Grant issue/verify/revoke events are recorded.
+
+TaskRuntime accepts a DelegationAuthority only when it shares the exact SQLite database file with WorkflowRunStore. When a signed workload credential contains a delegation (or strict delegation is required), TaskRuntime preflights the full chain and passes an authoritative verification callback into the same BEGIN IMMEDIATE transaction used for progress, artifact, lease renewal, completion and failure. The callback repeats chain validation and writes its verification event in that transaction. Revocation and mutation therefore serialize on the same SQLite write lock. A split-database configuration is rejected.
+
+Regression coverage includes lease-generation mismatch, child scope escalation, parent revocation, revocation between credential preflight and task transaction, required-delegation denial, and rollback of the in-transaction verification event when the task write fails.
+
+The feature is still opt-in: local compatibility TaskRuntime instances without a verifier continue to use worker_id only as an asserted lease label. Production composition must set `require_workload_delegation=True`, supply a verified workload credential, trusted DelegationAuthority and a host-authenticated issuance path. SQLite coordination is single-host only. This does not replace the remaining central API/CLI/worker composition, key management, independent audit anchoring, or deployment isolation work.
+
+### Paired-device inference completion reauthorization from historical #1200 — 2026-12-15
+
+The active branch now reauthenticates the paired device and requests a fresh central `inference:complete` decision immediately before persisting either a result or a sanitized error. The audit resource is a SHA-256 digest of job ID, result digest (if present), and stable error code; raw prompt and generated output are not copied into the authorization resource. Existing device reauthentication and lease-token checks in the job store remain in force. Claim and provider execution also require central `inference:claim` and `inference:execute` decisions, with exact policy-revision matching.
+
+The inference supervisor now stops without retry when either device authentication or central authorization is denied. Tests cover claim denial, execution denial, completion denial (which leaves the job running with no result), audit failure, stale policy revision and device revocation during generation.
+
+The central policy check and job-store transaction remain separate systems; this narrows the publication window but does not make remote policy revision checks atomic with SQLite result persistence. Provider work already in flight cannot be undone. Production still needs the host-injected durable audit writer, paired-device identity resolver, exact policy revision and operational lease-recovery controls.
+
+### Independent authorization audit checkpoints and readiness recovery from historical #1203–#1207 — 2026-12-15
+
+The current integration branch now includes the independent audit checkpoint layer previously missing from the earlier audit snapshot:
+
+- #1203: immutable audit checkpoints, a host-supplied independent anchor protocol, and verification of the anchored local history prefix.
+- #1204: ProductionSecurityContext requires a valid independent anchor during construction and exposes repeatable audit-integrity verification.
+- #1205: bounded AuthorizationAuditMaintenance.run_once() verifies the local chain and current anchor before publishing, publishes only a newer checkpoint, and verifies again. ProductionSecurityContext.audit_maintenance() binds the job to its exact audit writer and anchor.
+- #1206: checkpoint timestamps, freshness validation, and a separately scheduled one-shot publisher. Default production freshness is 300 seconds.
+- #1207: strict API runtimes expose GET /health/ready, returning 200 only when the local audit chain and independent checkpoint remain valid and fresh; failures return a generic 503 with no exception details.
+
+The external anchor is still a deployment-owned integration. It must provide durable monotonic compare-and-set semantics and independent administration; in-memory test anchors are not production implementations. The stock launcher does not provision the anchor or scheduler. The readiness endpoint verifies audit integrity only, not overall application health.
+
+This update supersedes the earlier historical audit note that #1203–#1207 were absent from the integration branch. It does not supersede other outstanding gaps in the #1177–#1207 authorization chain, especially host trust bootstrap, policy revision pinning at every boundary, independently operated anchor infrastructure, multi-host coordination, and complete entrypoint enforcement.
+
+### Browser, provider and policy-revision PR reconciliation — historical #1190–#1201 — 2026-12-15
+
+A further selective audit reconciled the browser/provider authorization chain with the active integration branch:
+
+- #1190 browser request authorization was missing from the active automation/browser.py despite the HTTPS host allow-list. It is now restored: initial navigation, redirects, scripts, frames, subresources and final URL are reauthorized through the central gateway. The complete normalized URL is represented in policy/audit by a SHA-256 digest to avoid storing query secrets. Regression tests were restored in tests/test_browser_authorization.py.
+- #1191 descriptor-relative authorized read tools and #1192 central authorization before coding-task sandbox creation have their implementation and test files present in the active branch; these are separate enforcement boundaries and must remain deny-by-default when trusted security context is absent.
+- #1193 durable skill worker, #1194 specialist worker and factory, #1195 paired-device inference worker, and #1199 supervised specialist worker recovery have implementation and regression-test files present. Their existence does not mean every hosted entrypoint is production-enabled; deployment and identity prerequisites remain in force.
+- #1196 authorized direct provider adapter is present; missing regression coverage has been restored in tests/test_authorized_provider_agent_adapter.py.
+- #1197's old core/security_composition.py helper was not transplanted: it duplicates an older SQLite audit implementation, creates storage paths without the current private-path helper, and is superseded by the current ProductionSecurityContext, AuthorizationGateway, private SQLite audit log, independent anchor and freshness gate. The strict production web runtime remains the canonical composition root.
+- #1198 production API/CLI/worker strict composition is only partially recovered. Strict web mode currently permits owner-scoped chat and provider selection and explicitly rejects unsupported surfaces; local CLI tools remain deny-all by default. Do not describe all CLI, worker, MCP, specialist or sandbox surfaces as centrally authorized in production.
+- #1200 paired-device inference completion reauthorization is present in the active branch and documented in the inference security audit.
+- #1201 exact policy-revision matching is enforced in strict API composition for both guarded-tool and direct-provider adapters; the missing policy-revision architecture note is restored as docs/WI_5T_POLICY_REVISION_COMPOSITION.md.
+
+This is a selective recovery and test-coverage update, not a blanket declaration that every historical PR is production-integrated. Keep hosted worker and sandbox deployment disabled until all trust bootstrap, authorization, isolation, operational and acceptance gates pass.
+
+### Independent audit anchoring, freshness and readiness from historical #1203–#1207 — 2026-12-15
+
+The active branch now restores the independent `AuthorizationAuditAnchor` protocol and immutable checkpoint receipt, local-chain verification against an externally retained checkpoint, bounded checkpoint freshness checks (default 300 seconds with a 30-second future-skew allowance), and the one-shot `AuthorizationAuditCheckpointPublisher`. The publisher refuses to initialize a missing anchor, verifies existing history before publication, refreshes timestamps when the head is unchanged, advances newer heads, and verifies publication afterward. It creates no background threads or timers; deployment must schedule it externally.
+
+`ProductionSecurityContext` now requires an independent anchor and validates the durable local audit chain and checkpoint freshness during construction. It exposes repeatable `verify_audit_integrity()`. Strict API runtimes expose `GET /health/ready`, returning 200 only when audit integrity is valid and 503 with a generic response when the checkpoint is unavailable, stale or mismatched. The response is no-store.
+
+The protocol cannot prove an injected anchor is truly independent. Production must provide a separately administered durable service with monotonic publication, separate credentials/retention, external scheduling, alerting and operator-controlled initial checkpoint provisioning. In-memory anchors are test fixtures only. Readiness covers audit integrity, not the entire application.
+
+### Claim-time lease-generation fencing for task mutations — 2026-12-15
+
+A cross-platform CI failure exposed that task mutations derived the expected lease generation from the latest database row rather than from the worker's original claim. That made a replaced generation invisible to an old worker that still held the worker ID.
+
+The task API now returns the opaque lease generation on its internal TaskRecord and requires callers to submit the generation captured at claim time for progress, artifact, completion, failure and lease renewal. WorkflowStore rechecks the exact generation in the same SQLite write transaction as each mutation. AgentTaskJournal pins the generation at construction and refreshes it only after a successful lease renewal. SpecialistWorker carries the rotating generation through heartbeat renewal and final completion/failure. Missing or stale generation fails closed. This is a fencing token, not cryptographic worker authentication; trusted workload credentials and host identity remain separate requirements.
+
+Regression coverage now exercises stale generations across progress, artifacts, failure, renewal and completion. The API remains local/single-host SQLite; do not treat this as distributed lease coordination.
+
+### Production specialist worker identity composition — 2026-12-15
+
+The production specialist worker deployment boundary now rejects legacy TaskRuntime configurations that rely only on a caller-supplied worker ID. It requires a shared central AuthorizationGateway with a pinned policy revision, an EdDSA workload credential verifier and audience, a persistent DelegationAuthority with delegation enforcement enabled, and a host-injected per-operation credential provider. SpecialistTaskWorker obtains a fresh credential for lease renewal, task completion and task failure; its claim-time generation is rotated only after a successful renewal. Handler code and model output never issue credentials or select signing keys.
+
+Local in-process worker APIs remain usable with the explicit local trust model, but they are not equivalent to the strict production deployment. Production still requires a separately operated issuer/key provider, trusted workload bootstrap, isolated OS process adapter, durable audit anchor, monitoring and deployment-specific acceptance tests.
+
+### Workload credential and lease-bound delegation chain reconciliation — historical #1181–#1189 — 2026-12-15
+
+This supersedes the earlier snapshot in this backlog that recorded the workload-identity files as absent. The active branch now contains the typed workload identity contracts, host-injected EdDSA issuer, strict credential verifier, private SQLite revocation/replay state, durable delegation authority, lease-generation binding and associated regression suites. TaskRuntime verifies task/audience/lease binding, worker subject, tenant and agent claims, action scopes, one-use state and delegation; transactional delegation checks serialize with protected task writes.
+
+The production specialist worker path has now been tightened to require central authorization with an exact policy revision, the workload verifier and audience, durable delegation authority with delegation enforcement, and a host-injected credential provider. Specialist workers request fresh scoped credentials for lease renewal, completion and failure. The provider must obtain the active lease from a trusted host lease authority and issue a new credential for each operation; a static token or caller-provided worker ID is not sufficient.
+
+Remaining limitations: issuer identity authentication, signing-key custody/rotation/revocation and public-key resolution are deployment-owned adapters and are not provisioned by the stock launcher; SQLite revocation/delegation state is single-host only; other worker entrypoints must be individually audited and wired to the same authenticated composition before production enablement. Do not infer that the entire #1177–#1207 chain is complete merely because the primitives and specialist deployment gate now exist.
+
+### Companion experience and wake-word PR reconciliation — #1382–#1387 — 2026-12-15
+
+- #1382's JARVIS-inspired product vision and acceptance criteria are restored as docs/JARVIS_PRODUCT_VISION_AND_ACCEPTANCE.md. It explicitly distinguishes target experience from shipped capability and defines truthful status, consent, approvals, evidence and staged delivery.
+- #1383/#1384 cockpit UI changes are partially represented by the current ui/web/chat.* and authenticated task/event APIs, but the full live cockpit acceptance criteria and end-to-end owner controls have not been verified. Do not mark the cockpit milestone complete from file presence alone.
+- #1385's DesktopWakeWordBridge and lifecycle tests have been restored as voice/desktop_wakeword.py and tests/test_desktop_wakeword_bridge.py; the desktop wake-word CI workflow now includes the bridge tests. The bridge itself only handles explicit opt-in, background startup/shutdown and UI-safe wake notification. It does not capture speech for transcription, start a conversation or authorize tools.
+- #1386/#1387's model-load failure, no-microphone-on-failure, symlink/oversized-model and prediction-key validation tests have been restored into tests/test_openwakeword_detector.py. These are local detector safety tests, not proof of a complete always-on voice companion.
+- #1380/#1388/#1389 learning ledger, task outcome and deterministic insight capabilities are integrated; the new /v1/learning/feedback endpoint records content-free owner-scoped ratings/outcomes under explicit local-learning consent. This remains human-feedback capture, not RLHF or model fine-tuning.
+- #1381 guarded autonomous evolution lifecycle remains a separate governance gap. The existing daily evolution/reminder concepts are not equivalent to a fully evidenced proposal → human approval → isolated staging → evaluation → activation → rollback lifecycle.
+
+### Guarded evolution lifecycle recovery — PR #1381 — 2026-12-15
+
+Restored automation/evolution_manager.py, tests/test_evolution_manager.py and docs/AUTONOMOUS_EVOLUTION_ARCHITECTURE.md from the historical draft after reviewing the implementation. This is an immutable-value state machine requiring test and evaluation digests, a human approver, distinct staged and rollback references, and explicit activation/rollback operator identities. It cannot execute generated code, install skills, modify model weights, run training, merge code or deploy. It is a governance primitive only; durable candidate storage, isolated validation/training jobs, evaluation orchestration, model/skill/code artifact registries and dashboard integration remain separate work.

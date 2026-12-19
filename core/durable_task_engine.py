@@ -44,6 +44,18 @@ class DurableTaskEngine:
             CREATE TABLE IF NOT EXISTS goals(
               id TEXT PRIMARY KEY, state TEXT NOT NULL CHECK(state IN ('active','paused','cancelled','completed')),
               created_at REAL NOT NULL, updated_at REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS goal_owners(
+              goal_id TEXT PRIMARY KEY REFERENCES goals(id) ON DELETE CASCADE,
+              owner_id TEXT NOT NULL, created_at REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS submission_receipts(
+              goal_id TEXT NOT NULL REFERENCES goals(id) ON DELETE CASCADE,
+              idempotency_key TEXT NOT NULL, actor_id TEXT NOT NULL,
+              approval_id TEXT NOT NULL, task_fingerprint TEXT NOT NULL,
+              task_id TEXT NOT NULL REFERENCES tasks(id), created_at REAL NOT NULL,
+              PRIMARY KEY(goal_id,idempotency_key));
+            CREATE TABLE IF NOT EXISTS worker_locks(
+              lock_name TEXT PRIMARY KEY, owner_id TEXT NOT NULL,
+              expires_at REAL NOT NULL, updated_at REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS tasks(
               id TEXT PRIMARY KEY, goal_id TEXT NOT NULL REFERENCES goals(id),
               task_type TEXT NOT NULL, payload_json TEXT NOT NULL, result_json TEXT,
@@ -125,7 +137,26 @@ class DurableTaskEngine:
             c.commit()
         return goal_id
 
-    def submit(self, goal_id, task_type, payload, *, idempotency_key, dependencies=(), max_attempts=3, delay_seconds=0):
+    def create_owned_goal(self, owner_id):
+        """Create a goal and immutable owner record in one transaction."""
+        if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 200:
+            raise ValueError("owner_id must be bounded non-empty text")
+        goal_id, now = str(uuid.uuid4()), self.clock()
+        with closing(self._connect()) as c:
+            c.execute("BEGIN IMMEDIATE")
+            c.execute("INSERT INTO goals VALUES(?,?,?,?)", (goal_id, "active", now, now))
+            c.execute("INSERT INTO goal_owners(goal_id,owner_id,created_at) VALUES(?,?,?)",
+                      (goal_id, owner_id, now))
+            self._event(c, goal_id, None, "goal.created", {"owner_id": owner_id})
+            c.commit()
+        return goal_id
+
+    def goal_owner(self, goal_id):
+        with closing(self._connect()) as c:
+            row = c.execute("SELECT owner_id FROM goal_owners WHERE goal_id=?", (goal_id,)).fetchone()
+        return None if row is None else row["owner_id"]
+
+    def submit(self, goal_id, task_type, payload, *, idempotency_key, dependencies=(), max_attempts=3, delay_seconds=0, submission_receipt=None):
         if not isinstance(task_type,str) or not 1 <= len(task_type) <= 128: raise ValueError("invalid task_type")
         if not isinstance(idempotency_key,str) or not 1 <= len(idempotency_key) <= 256: raise ValueError("invalid idempotency_key")
         if not isinstance(max_attempts,int) or isinstance(max_attempts,bool) or not 1 <= max_attempts <= 20: raise ValueError("max_attempts must be 1..20")
@@ -144,9 +175,36 @@ class DurableTaskEngine:
             "max_attempts": max_attempts,
             "delay_seconds": float(delay_seconds),
         })
+        receipt = None
+        if submission_receipt is not None:
+            if not isinstance(submission_receipt, dict) or set(submission_receipt) != {"actor_id", "approval_id", "task_fingerprint"}:
+                raise ValueError("submission_receipt has an invalid shape")
+            actor_id, approval_id, task_fingerprint = (
+                submission_receipt["actor_id"], submission_receipt["approval_id"],
+                submission_receipt["task_fingerprint"],
+            )
+            if (not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 200
+                    or not isinstance(approval_id, str) or not approval_id.strip() or len(approval_id) > 128
+                    or not isinstance(task_fingerprint, str) or len(task_fingerprint) != 64
+                    or any(ch not in "0123456789abcdef" for ch in task_fingerprint)):
+                raise ValueError("submission_receipt contains invalid identity or fingerprint fields")
+            receipt = (actor_id, approval_id, task_fingerprint)
         task_id = str(uuid.uuid4())
         with closing(self._connect()) as c:
             c.execute("BEGIN IMMEDIATE")
+            if receipt is not None:
+                prior = c.execute(
+                    "SELECT * FROM submission_receipts WHERE goal_id=? AND idempotency_key=?",
+                    (goal_id, idempotency_key),
+                ).fetchone()
+                if prior is not None:
+                    if (prior["actor_id"], prior["approval_id"], prior["task_fingerprint"]) != receipt:
+                        raise TaskConflict("idempotency key is already bound to a different actor, approval, or task")
+                    existing_task = c.execute("SELECT * FROM tasks WHERE id=?", (prior["task_id"],)).fetchone()
+                    if existing_task is None:
+                        raise TaskConflict("submission receipt references a missing task")
+                    c.commit()
+                    return self._decode(existing_task)
             goal = c.execute("SELECT state FROM goals WHERE id=?",(goal_id,)).fetchone()
             if goal is None: raise TaskNotFound("goal not found")
             old = c.execute("SELECT * FROM tasks WHERE goal_id=? AND idempotency_key=?",(goal_id,idempotency_key)).fetchone()
@@ -155,6 +213,11 @@ class DurableTaskEngine:
                 # terminal; returning an existing task never reopens the goal.
                 if old["submission_fingerprint"] is None or old["submission_fingerprint"] != submission_fingerprint:
                     raise TaskConflict("idempotency key reused with different or unverifiable submission options")
+                if receipt is not None:
+                    c.execute(
+                        "INSERT INTO submission_receipts(goal_id,idempotency_key,actor_id,approval_id,task_fingerprint,task_id,created_at) VALUES(?,?,?,?,?,?,?)",
+                        (goal_id, idempotency_key, receipt[0], receipt[1], receipt[2], old["id"], now),
+                    )
                 c.commit()
                 return self._decode(old)
             if goal["state"]!="active": raise TaskConflict("goal is not active")
@@ -164,22 +227,55 @@ class DurableTaskEngine:
             c.execute("INSERT INTO tasks(id,goal_id,task_type,payload_json,state,idempotency_key,submission_fingerprint,max_attempts,available_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                       (task_id,goal_id,task_type,payload_json,"queued",idempotency_key,submission_fingerprint,max_attempts,now+delay_seconds,now,now))
             for dep in deps: c.execute("INSERT INTO dependencies VALUES(?,?)",(task_id,dep))
+            if receipt is not None:
+                c.execute(
+                    "INSERT INTO submission_receipts(goal_id,idempotency_key,actor_id,approval_id,task_fingerprint,task_id,created_at) VALUES(?,?,?,?,?,?,?)",
+                    (goal_id, idempotency_key, receipt[0], receipt[1], receipt[2], task_id, now),
+                )
             c.execute("UPDATE goals SET updated_at=? WHERE id=?",(now,goal_id))
             self._event(c,goal_id,task_id,"task.queued",{"task_type":task_type,"dependencies":list(deps)})
             c.commit()
         return self.get_task(task_id)
 
-    def claim(self, worker_id, *, lease_seconds=60):
+    def get_submission_receipt(self, goal_id, idempotency_key, *, actor_id, approval_id, task_fingerprint):
+        """Return the exact prior task, rejecting any attempt to rebind its key."""
+        with closing(self._connect()) as c:
+            row = c.execute(
+                "SELECT * FROM submission_receipts WHERE goal_id=? AND idempotency_key=?",
+                (goal_id, idempotency_key),
+            ).fetchone()
+            if row is None:
+                return None
+            expected = (actor_id, approval_id, task_fingerprint)
+            actual = (row["actor_id"], row["approval_id"], row["task_fingerprint"])
+            if actual != expected:
+                raise TaskConflict("idempotency key is already bound to a different actor, approval, or task")
+            task = c.execute("SELECT * FROM tasks WHERE id=?", (row["task_id"],)).fetchone()
+            if task is None:
+                raise TaskConflict("submission receipt references a missing task")
+            return self._decode(task)
+
+    def claim(self, worker_id, *, lease_seconds=60, task_types=None):
         if not isinstance(worker_id,str) or not 1 <= len(worker_id) <= 256: raise ValueError("invalid worker_id")
         if isinstance(lease_seconds, bool) or not isinstance(lease_seconds, int) or not 1 <= lease_seconds <= 3600: raise ValueError("lease_seconds must be an integer in 1..3600")
+        if task_types is not None:
+            if (not isinstance(task_types, (tuple, list)) or not 1 <= len(task_types) <= 32
+                    or any(not isinstance(value, str) or not 1 <= len(value) <= 128 for value in task_types)
+                    or len(set(task_types)) != len(task_types)):
+                raise ValueError("task_types must contain 1..32 unique bounded task type names")
         now=self.clock()
         with closing(self._connect()) as c:
             c.execute("BEGIN IMMEDIATE")
-            row=c.execute("""SELECT t.* FROM tasks t JOIN goals g ON g.id=t.goal_id
+            query = """SELECT t.* FROM tasks t JOIN goals g ON g.id=t.goal_id
               WHERE t.state='queued' AND t.available_at<=? AND g.state='active'
               AND NOT EXISTS(SELECT 1 FROM dependencies d JOIN tasks p ON p.id=d.depends_on
-                WHERE d.task_id=t.id AND p.state<>'succeeded')
-              ORDER BY t.available_at,t.created_at,t.id LIMIT 1""",(now,)).fetchone()
+                WHERE d.task_id=t.id AND p.state<>'succeeded')"""
+            params = [now]
+            if task_types is not None:
+                query += " AND t.task_type IN (" + ",".join("?" for _ in task_types) + ")"
+                params.extend(task_types)
+            query += " ORDER BY t.available_at,t.created_at,t.id LIMIT 1"
+            row=c.execute(query,params).fetchone()
             if row is None: c.commit(); return None
             until=now+lease_seconds
             changed=c.execute("UPDATE tasks SET state='running',lease_owner=?,lease_until=?,attempts=attempts+1,updated_at=? WHERE id=? AND state='queued'",
@@ -232,6 +328,25 @@ class DurableTaskEngine:
             c.commit()
         return self.get_task(task_id)
 
+    def fail_unknown_outcome(self, task_id, worker_id):
+        """Terminally fail a task whose external side-effect outcome is uncertain."""
+        now = self.clock()
+        safe_error = "external side-effect outcome is unknown; manual reconciliation required"
+        with closing(self._connect()) as c:
+            c.execute("BEGIN IMMEDIATE")
+            r = self._owned(c, task_id, worker_id)
+            c.execute(
+                """UPDATE tasks SET state='failed',last_error=?,lease_owner=NULL,
+                   lease_until=NULL,updated_at=? WHERE id=?""",
+                (safe_error, now, task_id),
+            )
+            self._event(c, r["goal_id"], task_id, "task.outcome_unknown",
+                        {"attempt": r["attempts"], "error": safe_error})
+            self._fail_blocked_descendants(c, r["goal_id"], now)
+            self._complete_goal_if_terminal(c, r["goal_id"], now)
+            c.commit()
+        return self.get_task(task_id)
+
     def reject(self, task_id, worker_id, reason):
         """Terminally reject a claimed task without consuming retry attempts.
 
@@ -261,19 +376,104 @@ class DurableTaskEngine:
             c.commit()
         return self.get_task(task_id)
 
-    def recover_expired_leases(self):
+    def acquire_worker_lock(self, lock_name, owner_id, *, lease_seconds=180):
+        if not isinstance(lock_name, str) or not 1 <= len(lock_name) <= 128:
+            raise ValueError("lock_name must be bounded non-empty text")
+        if not isinstance(owner_id, str) or not 1 <= len(owner_id) <= 256:
+            raise ValueError("owner_id must be bounded non-empty text")
+        if isinstance(lease_seconds, bool) or not isinstance(lease_seconds, int) or not 30 <= lease_seconds <= 600:
+            raise ValueError("lease_seconds must be an integer in 30..600")
+        now = self.clock()
+        with closing(self._connect()) as c:
+            c.execute("BEGIN IMMEDIATE")
+            row = c.execute("SELECT owner_id,expires_at FROM worker_locks WHERE lock_name=?",
+                            (lock_name,)).fetchone()
+            if row is not None and row["expires_at"] > now and row["owner_id"] != owner_id:
+                c.commit()
+                return False
+            c.execute(
+                """INSERT INTO worker_locks(lock_name,owner_id,expires_at,updated_at)
+                   VALUES(?,?,?,?) ON CONFLICT(lock_name) DO UPDATE SET
+                   owner_id=excluded.owner_id,expires_at=excluded.expires_at,
+                   updated_at=excluded.updated_at""",
+                (lock_name, owner_id, now + lease_seconds, now),
+            )
+            c.commit()
+        return True
+
+    def renew_worker_lock(self, lock_name, owner_id, *, lease_seconds=180):
+        if isinstance(lease_seconds, bool) or not isinstance(lease_seconds, int) or not 30 <= lease_seconds <= 600:
+            raise ValueError("lease_seconds must be an integer in 30..600")
+        now = self.clock()
+        with closing(self._connect()) as c:
+            c.execute("BEGIN IMMEDIATE")
+            changed = c.execute(
+                """UPDATE worker_locks SET expires_at=?,updated_at=?
+                   WHERE lock_name=? AND owner_id=? AND expires_at>?""",
+                (now + lease_seconds, now, lock_name, owner_id, now),
+            ).rowcount
+            c.commit()
+        return changed == 1
+
+    def release_worker_lock(self, lock_name, owner_id):
+        with closing(self._connect()) as c:
+            c.execute("BEGIN IMMEDIATE")
+            changed = c.execute(
+                "DELETE FROM worker_locks WHERE lock_name=? AND owner_id=?",
+                (lock_name, owner_id),
+            ).rowcount
+            c.commit()
+        return changed == 1
+
+    def list_expired_tasks(self, *, task_types):
+        """Return bounded task records whose worker leases have expired."""
+        if (not isinstance(task_types, (tuple, list)) or not 1 <= len(task_types) <= 32
+                or any(not isinstance(value, str) or not 1 <= len(value) <= 128 for value in task_types)
+                or len(set(task_types)) != len(task_types)):
+            raise ValueError("task_types must contain 1..32 unique bounded task type names")
+        now = self.clock()
+        placeholders = ",".join("?" for _ in task_types)
+        with closing(self._connect()) as c:
+            rows = c.execute(
+                "SELECT * FROM tasks WHERE state='running' AND lease_until<=? "
+                f"AND task_type IN ({placeholders}) ORDER BY lease_until,created_at,id",
+                (now, *task_types),
+            ).fetchall()
+        return [self._decode(row) for row in rows]
+
+    def recover_expired_leases(self, *, unknown_outcome_task_types=()):
+        if (not isinstance(unknown_outcome_task_types, (tuple, list))
+                or len(unknown_outcome_task_types) > 32
+                or any(not isinstance(value, str) or not 1 <= len(value) <= 128
+                       for value in unknown_outcome_task_types)
+                or len(set(unknown_outcome_task_types)) != len(unknown_outcome_task_types)):
+            raise ValueError("unknown_outcome_task_types must contain at most 32 unique task type names")
+        unknown_types = frozenset(unknown_outcome_task_types)
         now,count=self.clock(),0
         with closing(self._connect()) as c:
             c.execute("BEGIN IMMEDIATE")
             rows=c.execute("SELECT * FROM tasks WHERE state='running' AND lease_until<=?",(now,)).fetchall()
             for r in rows:
-                retry=r["attempts"]<r["max_attempts"]; state="queued" if retry else "failed"
-                c.execute("UPDATE tasks SET state=?,lease_owner=NULL,lease_until=NULL,last_error='worker lease expired',updated_at=? WHERE id=?",(state,now,r["id"]))
-                self._event(c,r["goal_id"],r["id"],"task.lease_expired",{"attempt":r["attempts"],"retry":retry})
+                uncertain = r["task_type"] in unknown_types
+                retry = r["attempts"] < r["max_attempts"] and not uncertain
+                state = "queued" if retry else "failed"
+                safe_error = (
+                    "external side-effect outcome is unknown; manual reconciliation required"
+                    if uncertain else "worker lease expired"
+                )
+                event_type = "task.outcome_unknown" if uncertain else "task.lease_expired"
+                c.execute(
+                    "UPDATE tasks SET state=?,lease_owner=NULL,lease_until=NULL,last_error=?,updated_at=? WHERE id=?",
+                    (state, safe_error, now, r["id"]),
+                )
+                detail = {"attempt": r["attempts"], "retry": retry}
+                if uncertain:
+                    detail["manual_reconciliation_required"] = True
+                self._event(c, r["goal_id"], r["id"], event_type, detail)
                 if not retry:
                     self._fail_blocked_descendants(c, r["goal_id"], now)
-                    self._complete_goal_if_terminal(c,r["goal_id"],now)
-                count+=1
+                    self._complete_goal_if_terminal(c, r["goal_id"], now)
+                count += 1
             c.commit()
         return count
 

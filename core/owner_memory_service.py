@@ -1,0 +1,232 @@
+"""Authenticated encrypted owner CRUD with consent-gated model context.
+
+Owner identifiers are hashed before becoming path or keyring account names.
+Memory uses AES-GCM with keys held in a supported OS credential store; there
+is deliberately no plaintext fallback.
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+import stat
+from pathlib import Path
+from typing import Any
+
+from companion.memory import MemoryContextAdapter, MemoryStore
+from companion.secure_memory import EncryptedMemoryStore
+from core.json_file_store import file_lock
+from core.portable_paths import ensure_private_directory
+
+
+class OwnerMemoryStoreAdapter:
+    """Lazy owner-bound memory facade for explicit CLI note operations."""
+
+    def __init__(self, service: "OwnerMemoryService", owner_id: str):
+        self._service = service
+        self._owner_id = service._validate_owner_id(owner_id)
+
+    def add(self, text: str, *, category: str = "note") -> dict:
+        return self._service._store(self._owner_id).add(text, category=category)
+
+    def list(self, limit: int = 50) -> list[dict]:
+        return self._service._store(self._owner_id).list(limit=limit)
+
+    def delete(self, memory_id: str) -> bool:
+        return self._service._store(self._owner_id).delete(memory_id)
+
+    def clear(self) -> int:
+        return self._service._store(self._owner_id).clear()
+
+    def context_entries(self, *, query: str, limit: int = 10) -> list[dict]:
+        if not self._service.consent.is_enabled(self._owner_id):
+            return []
+        return self._service._store(self._owner_id).context_entries(query=query, limit=limit)
+
+
+class OwnerMemoryService:
+    """Expose CRUD and model context over isolated encrypted owner memory files."""
+
+    def __init__(
+        self, root: str | Path, consent_store: Any, *,
+        keyring_module: Any | None = None, aesgcm_class: Any | None = None,
+        legacy_path: str | Path | None = None,
+    ):
+        if not all(callable(getattr(consent_store, name, None))
+                   for name in ("is_enabled", "set_enabled")):
+            raise TypeError("consent_store must provide is_enabled() and set_enabled().")
+        requested = Path(root).expanduser()
+        if requested.is_symlink():
+            raise ValueError("owner_memory_root_must_not_be_symlink")
+        self.root = ensure_private_directory(requested)
+        if self.root.is_symlink() or not self.root.is_dir():
+            raise ValueError("owner_memory_root_unsafe")
+        if os.name == "posix":
+            self.root.chmod(0o700)
+            info = self.root.stat()
+            if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077:
+                raise ValueError("owner_memory_root_permissions_unsafe")
+        self.consent = consent_store
+        self.legacy_path = Path(legacy_path).expanduser() if legacy_path is not None else None
+        self._keyring_module = keyring_module
+        self._aesgcm_class = aesgcm_class
+
+    @staticmethod
+    def _validate_owner_id(owner_id: Any) -> str:
+        if (not isinstance(owner_id, str) or not owner_id.strip()
+                or len(owner_id) > 256
+                or any(ord(char) < 32 or ord(char) == 127 for char in owner_id)):
+            raise PermissionError("verified_authenticated_user_required")
+        return owner_id
+
+    @classmethod
+    def _owner_id(cls, user: Any) -> str:
+        return cls._validate_owner_id(getattr(user, "user_id", None))
+
+    def _keyring(self):
+        if self._keyring_module is not None:
+            return self._keyring_module
+        try:
+            import keyring
+            backend = keyring.get_keyring()
+            module = type(backend).__module__
+            priority = getattr(backend, "priority", 0)
+            allowed = (
+                "keyring.backends.Windows",
+                "keyring.backends.macOS",
+                "keyring.backends.SecretService",
+                "keyring.backends.kwallet",
+                "keyring.backends.libsecret",
+            )
+            if (not isinstance(priority, (int, float)) or priority <= 0
+                    or not module.startswith(allowed)):
+                raise RuntimeError("unsupported_os_credential_backend")
+            return keyring
+        except Exception as exc:
+            raise RuntimeError("owner_memory_os_keyring_unavailable") from exc
+
+    def _migrate_global_legacy_file(self, store: EncryptedMemoryStore) -> None:
+        path = self.legacy_path
+        if path is None or not path.exists():
+            return
+        if path.is_symlink():
+            raise RuntimeError("owner_memory_global_legacy_file_unsafe")
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise RuntimeError("owner_memory_global_legacy_file_unsafe")
+        if os.name == "posix":
+            path.chmod(0o600)
+        # A single-owner CLI profile may have a pre-owner-namespace memory file.
+        # Migrate it only when its encrypted replacement is verified; otherwise
+        # preserve the original file and fail closed on conflicting histories.
+        with file_lock(path):
+            legacy_entries = MemoryStore(path)._load()
+            encrypted_entries = store.list()
+            if encrypted_entries:
+                if encrypted_entries != legacy_entries:
+                    raise RuntimeError("owner_memory_global_legacy_encrypted_conflict")
+            else:
+                store._save(legacy_entries)
+                if store.list() != legacy_entries:
+                    raise RuntimeError("owner_memory_global_legacy_migration_verification_failed")
+        path.unlink()
+
+    def _store(self, owner_id: str) -> EncryptedMemoryStore:
+        if (not isinstance(owner_id, str) or not owner_id.strip()
+                or len(owner_id) > 256):
+            raise PermissionError("verified_authenticated_user_required")
+        key = hashlib.sha256(owner_id.encode("utf-8")).hexdigest()
+        namespace = self.root / key
+        if namespace.is_symlink():
+            raise RuntimeError("owner_memory_namespace_unsafe")
+        ensure_private_directory(namespace)
+        if namespace.is_symlink() or not namespace.is_dir():
+            raise RuntimeError("owner_memory_namespace_unsafe")
+        if os.name == "posix":
+            namespace.chmod(0o700)
+            info = namespace.stat()
+            if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077:
+                raise RuntimeError("owner_memory_namespace_permissions_unsafe")
+
+        encrypted_path = namespace / "memory.enc.json"
+        legacy_path = namespace / "memory.json"
+        for path, code in (
+            (encrypted_path, "owner_memory_file_unsafe"),
+            (legacy_path, "owner_memory_legacy_file_unsafe"),
+        ):
+            if path.is_symlink():
+                raise RuntimeError(code)
+            if path.exists():
+                info = path.stat()
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                    raise RuntimeError(code)
+                if os.name == "posix":
+                    path.chmod(0o600)
+
+        encrypted_existed = encrypted_path.exists()
+        store = EncryptedMemoryStore(
+            encrypted_path,
+            keyring_module=self._keyring(),
+            aesgcm_class=self._aesgcm_class,
+            keyring_account="owner-" + key,
+        )
+        if legacy_path.exists():
+            # Coordinate with older Yuki processes using the same cross-process
+            # lock. Keep plaintext intact unless the encrypted copy is verified.
+            with file_lock(legacy_path):
+                legacy = MemoryStore(legacy_path)
+                legacy_entries = legacy._load()
+                encrypted_entries = store.list()
+                if encrypted_existed:
+                    if encrypted_entries != legacy_entries:
+                        raise RuntimeError("owner_memory_legacy_encrypted_conflict")
+                else:
+                    if encrypted_entries:
+                        raise RuntimeError("owner_memory_legacy_encrypted_conflict")
+                    store._save(legacy_entries)
+                    if store.list() != legacy_entries:
+                        raise RuntimeError("owner_memory_encryption_migration_verification_failed")
+            legacy_path.unlink()
+        self._migrate_global_legacy_file(store)
+        return store
+
+    def store_for_owner(self, owner_id: str) -> OwnerMemoryStoreAdapter:
+        """Return a lazy encrypted store facade for explicit owner actions."""
+        owner = self._validate_owner_id(owner_id)
+        return OwnerMemoryStoreAdapter(self, owner)
+
+    def status(self, user: Any) -> dict[str, bool]:
+        return {"enabled": bool(self.consent.is_enabled(self._owner_id(user)))}
+
+    def set_enabled(self, user: Any, enabled: bool) -> dict[str, bool]:
+        if type(enabled) is not bool:
+            raise ValueError("memory_consent_must_be_boolean")
+        self.consent.set_enabled(self._owner_id(user), enabled)
+        return {"enabled": enabled}
+
+    def remember(self, user: Any, text: str, *, category: str = "note") -> dict:
+        # The caller must be an authenticated owner and the API requires an
+        # explicit confirmation field. Saving a note does not enable model context.
+        return self._store(self._owner_id(user)).add(text, category=category)
+
+    def list(self, user: Any, *, limit: int = 50) -> list[dict]:
+        owner_id = self._owner_id(user)
+        if type(limit) is not int or not 1 <= limit <= 50:
+            raise ValueError("memory_list_limit_invalid")
+        # Listing is an explicit owner action, independent of model-context consent.
+        return self._store(owner_id).list(limit=limit)
+
+    def forget(self, user: Any, memory_id: str) -> bool:
+        # Deletion remains available after consent withdrawal.
+        return self._store(self._owner_id(user)).delete(memory_id)
+
+    def context_for_owner(self, owner_id: str) -> MemoryContextAdapter:
+        owner_id = self._validate_owner_id(owner_id)
+        enabled = bool(self.consent.is_enabled(owner_id))
+        if enabled:
+            store = self._store(owner_id)
+        else:
+            # Do not require keyring availability merely to serve a conversation
+            # when memory is disabled; this adapter cannot read its backing file.
+            key = hashlib.sha256(owner_id.encode("utf-8")).hexdigest()
+            store = MemoryStore(self.root / key / "memory.enc.json")
+        return MemoryContextAdapter(store, enabled=enabled)

@@ -1,3 +1,4 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -23,6 +24,17 @@ class FakeProvider:
 
 
 class LocalWorkerRuntimeTests(unittest.TestCase):
+    def test_local_worker_workspace_uses_private_directory_policy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Path(directory) / "private" / "nested" / "worker"
+            built = build_local_worker_runtime(workspace, FakeProvider())
+            self.assertTrue(workspace.is_dir())
+            self.assertTrue((workspace / "yuki_tasks.sqlite3").is_file())
+            if os.name == "posix":
+                for path in (workspace, workspace.parent, workspace.parent.parent):
+                    self.assertEqual(path.stat().st_mode & 0o777, 0o700)
+            built.supervisor.close()
+
     def test_factory_shares_runtime_and_builds_all_specialists(self):
         with tempfile.TemporaryDirectory() as directory:
             built = build_local_worker_runtime(Path(directory), FakeProvider())
@@ -40,7 +52,7 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
 
     def test_worker_uses_shared_approved_activation_and_health_stores(self):
         class Manager:
-            def create_selected_adapter(self):
+            def create_selected_adapter(self, *, allow_cloud=False):
                 return FakeProvider()
 
         manager = Manager()
@@ -68,7 +80,7 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
             def __init__(self):
                 self.selected = FakeProvider()
                 self.calls = []
-            def create_selected_adapter(self):
+            def create_selected_adapter(self, *, allow_cloud=False):
                 return self.selected
             def create_routed_adapter(self, *, required, preference, allow_cloud):
                 self.calls.append((required, preference, allow_cloud))
@@ -105,7 +117,9 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
             def current(self):
                 return type("ProviderSelection", (), {"name": "openai"})()
 
-            def create_selected_adapter(self):
+            def create_selected_adapter(self, *, allow_cloud=False):
+                if self.current().name == "openai" and not allow_cloud:
+                    raise LookupError("cloud provider requires explicit opt-in")
                 return FakeProvider()
 
             def create_routed_adapter(self, *, required, preference, allow_cloud):

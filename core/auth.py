@@ -14,6 +14,7 @@ from pathlib import Path
 import re
 import secrets
 import sqlite3
+import time
 
 from core.sqlite_file_security import prepare_private_sqlite_path
 
@@ -46,6 +47,7 @@ class AuthenticatedUser:
     username: str
     role: str
     permissions: frozenset[str]
+    authorization_version: int = 1
 
 
 @dataclass(frozen=True)
@@ -94,7 +96,8 @@ class BuiltInAuthService:
                     failed_logins INTEGER NOT NULL DEFAULT 0,
                     locked_until TEXT,
                     created_at TEXT NOT NULL,
-                    disabled INTEGER NOT NULL DEFAULT 0
+                    disabled INTEGER NOT NULL DEFAULT 0,
+                    authorization_version INTEGER NOT NULL DEFAULT 1 CHECK(authorization_version >= 1)
                 )
             """)
             db.execute("""
@@ -106,8 +109,35 @@ class BuiltInAuthService:
                     revoked_at TEXT
                 )
             """)
+            user_columns = {row["name"] for row in db.execute("PRAGMA table_info(auth_users)")}
+            if "authorization_version" not in user_columns:
+                db.execute("ALTER TABLE auth_users ADD COLUMN authorization_version INTEGER NOT NULL DEFAULT 1")
+            db.execute("""
+                CREATE TRIGGER IF NOT EXISTS trg_auth_users_authorization_version
+                AFTER UPDATE OF role, disabled ON auth_users
+                WHEN OLD.role IS NOT NEW.role OR OLD.disabled IS NOT NEW.disabled
+                BEGIN
+                    UPDATE auth_users SET authorization_version=OLD.authorization_version + 1
+                    WHERE user_id=NEW.user_id;
+                END
+            """)
             db.execute("CREATE INDEX IF NOT EXISTS idx_auth_sessions_user ON auth_sessions(user_id)")
+
             db.execute("CREATE INDEX IF NOT EXISTS idx_auth_sessions_expiry ON auth_sessions(expires_at)")
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS auth_rate_limit_secret (
+                    singleton INTEGER PRIMARY KEY CHECK(singleton=1), secret BLOB NOT NULL
+                )
+            """)
+            db.execute("INSERT OR IGNORE INTO auth_rate_limit_secret(singleton,secret) VALUES(1,?)",
+                       (secrets.token_bytes(32),))
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS auth_login_rate_limits (
+                    bucket_hash TEXT PRIMARY KEY, window_started REAL NOT NULL,
+                    attempts INTEGER NOT NULL CHECK(attempts >= 1)
+                )
+            """)
+            db.execute("CREATE INDEX IF NOT EXISTS idx_auth_login_rate_window ON auth_login_rate_limits(window_started)")
 
     def _connect(self):
         return _Connection(sqlite3.connect(self.database_path, timeout=5.0))
@@ -126,7 +156,7 @@ class BuiltInAuthService:
 
     @staticmethod
     def _user(row):
-        return AuthenticatedUser(row["user_id"], row["username"], row["role"], _ROLE_PERMISSIONS[row["role"]])
+        return AuthenticatedUser(row["user_id"], row["username"], row["role"], _ROLE_PERMISSIONS[row["role"]], row["authorization_version"])
 
     def _password_digest(self, password, salt):
         return hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, self.password_iterations)
@@ -143,7 +173,7 @@ class BuiltInAuthService:
                 "INSERT INTO auth_users(user_id,username,password_salt,password_hash,password_iterations,role,created_at) VALUES(?,?,?,?,?,?,?)",
                 (user_id, username, salt, digest, self.password_iterations, "user", now),
             )
-        return AuthenticatedUser(user_id, username, "user", _ROLE_PERMISSIONS["user"])
+        return AuthenticatedUser(user_id, username, "user", _ROLE_PERMISSIONS["user"], 1)
 
     def bootstrap_admin(self, username, password):
         """Create the initial admin exactly once, including under concurrent bootstrap attempts."""
@@ -160,7 +190,65 @@ class BuiltInAuthService:
                 "INSERT INTO auth_users(user_id,username,password_salt,password_hash,password_iterations,role,created_at) VALUES(?,?,?,?,?,?,?)",
                 (user_id, username, salt, digest, self.password_iterations, "admin", now),
             )
-        return AuthenticatedUser(user_id, username, "admin", _ROLE_PERMISSIONS["admin"])
+        return AuthenticatedUser(user_id, username, "admin", _ROLE_PERMISSIONS["admin"], 1)
+
+
+    def consume_login_rate_limit(self, username, client_ip, *, limit=10, window_seconds=60):
+        """Atomically enforce username and peer-IP budgets across app processes."""
+        if not isinstance(username, str) or not isinstance(client_ip, str):
+            raise ValueError("username and client_ip must be strings")
+        if type(limit) is not int or not 1 <= limit <= 1000:
+            raise ValueError("limit must be between 1 and 1000")
+        if type(window_seconds) is not int or not 1 <= window_seconds <= 3600:
+            raise ValueError("window_seconds must be between 1 and 3600")
+        now = time.time()
+        identity, address = username.strip().casefold()[:128], client_ip[:64]
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            secret = db.execute(
+                "SELECT secret FROM auth_rate_limit_secret WHERE singleton=1"
+            ).fetchone()["secret"]
+            buckets = [
+                hmac.new(secret, b"username\0" + identity.encode("utf-8"), hashlib.sha256).hexdigest(),
+                hmac.new(secret, b"client-ip\0" + address.encode("utf-8"), hashlib.sha256).hexdigest(),
+            ]
+            db.execute("DELETE FROM auth_login_rate_limits WHERE window_started <= ?", (now-window_seconds,))
+            count = db.execute("SELECT COUNT(*) AS n FROM auth_login_rate_limits").fetchone()["n"]
+            if count > 20000:
+                return window_seconds
+            waits = []
+            for bucket in buckets:
+                row = db.execute(
+                    "SELECT window_started,attempts FROM auth_login_rate_limits WHERE bucket_hash=?",
+                    (bucket,),
+                ).fetchone()
+                if row is not None and row["attempts"] >= limit:
+                    waits.append(max(1, int(window_seconds-(now-row["window_started"]))))
+            if waits:
+                return max(waits)
+            for bucket in buckets:
+                db.execute("""
+                    INSERT INTO auth_login_rate_limits(bucket_hash,window_started,attempts)
+                    VALUES(?,?,1)
+                    ON CONFLICT(bucket_hash) DO UPDATE SET attempts=attempts+1
+                """, (bucket, now))
+        return 0
+
+
+    def rate_limit_bucket_hash(self, identity: str, policy: str) -> str:
+        """Return a keyed, non-reversible identity bucket for sensitive HTTP routes."""
+        if (not isinstance(identity, str) or not identity or len(identity) > 128
+                or not isinstance(policy, str) or not re.fullmatch(r"[a-z0-9-]{1,64}", policy)):
+            raise ValueError("invalid_rate_limit_identity")
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT secret FROM auth_rate_limit_secret WHERE singleton=1"
+            ).fetchone()
+        if row is None or not isinstance(row["secret"], bytes) or len(row["secret"]) != 32:
+            raise RuntimeError("rate_limit_secret_unavailable")
+        message = (b"yuki-http-rate-limit-v1\\0" + policy.encode("ascii")
+                   + b"\\0" + identity.encode("utf-8"))
+        return hmac.new(row["secret"], message, hashlib.sha256).hexdigest()
 
     def authenticate(self, username, password):
         if not isinstance(username, str) or len(username) > 128 or not isinstance(password, str) or len(password) > _MAX_PASSWORD_LENGTH:
@@ -169,11 +257,16 @@ class BuiltInAuthService:
         invalid = False
         issued = None
         with self._connect() as db:
+            # Serialize the read/modify/write lockout decision. Without this,
+            # concurrent failed attempts can race on a stale failure counter.
+            db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT * FROM auth_users WHERE username=? COLLATE NOCASE", (username,)).fetchone()
             if row is None:
-                hashlib.pbkdf2_hmac("sha256", (password or "invalid").encode("utf-8"), b"yuki-auth-dummy-salt", self.password_iterations)
+                hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), b"yuki-auth-dummy-salt", self.password_iterations)
                 invalid = True
             elif row["disabled"]:
+                # Match the expensive password-verification path for disabled users.
+                hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), row["password_salt"], row["password_iterations"])
                 invalid = True
             else:
                 locked = False
@@ -184,14 +277,15 @@ class BuiltInAuthService:
                     except ValueError:
                         locked = False
                 if locked:
+                    # Keep locked and unknown account failures on a comparable
+                    # PBKDF2 path; the public error remains deliberately generic.
+                    hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), row["password_salt"], row["password_iterations"])
                     invalid = True
                 else:
                     candidate = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), row["password_salt"], row["password_iterations"])
                     if not hmac.compare_digest(candidate, row["password_hash"]):
-                        # A completed lockout starts a fresh failure window.
                         failures = (0 if lockout_expired else row["failed_logins"]) + 1
                         locked_until = _timestamp(now + timedelta(seconds=self.lockout_seconds)) if failures >= self.max_failed_logins else None
-                        # Do not raise inside this transaction: that would roll back the lockout counter.
                         db.execute("UPDATE auth_users SET failed_logins=?,locked_until=? WHERE user_id=?", (failures, locked_until, row["user_id"]))
                         invalid = True
                     else:
@@ -218,6 +312,24 @@ class BuiltInAuthService:
             """, (digest, now)).fetchone()
             return self._user(row) if row else None
 
+    def resolve_session_hash(self, token_hash, *, expected_user_id=None):
+        """Validate a stored session digest without recovering its bearer token."""
+        if not isinstance(token_hash, str) or not re.fullmatch(r"[a-f0-9]{64}", token_hash):
+            return False
+        now = _timestamp(_utcnow())
+        with self._connect() as db:
+            row = db.execute("""
+                SELECT s.token_hash, u.user_id FROM auth_sessions s
+                JOIN auth_users u ON u.user_id=s.user_id
+                WHERE s.token_hash=? AND s.revoked_at IS NULL
+                  AND s.expires_at>? AND u.disabled=0
+            """, (token_hash, now)).fetchone()
+        if row is None:
+            return False
+        if expected_user_id is not None and row["user_id"] != expected_user_id:
+            return False
+        return hmac.compare_digest(row["token_hash"], token_hash)
+
     def revoke_session(self, token):
         if not isinstance(token, str) or not 20 <= len(token) <= 256:
             return False
@@ -240,7 +352,7 @@ class BuiltInAuthService:
     def list_users(self):
         with self._connect() as db:
             return [self._user(row) for row in db.execute(
-                "SELECT user_id,username,role FROM auth_users ORDER BY username COLLATE NOCASE"
+                "SELECT user_id,username,role,authorization_version FROM auth_users ORDER BY username COLLATE NOCASE"
             ).fetchall()]
 
 

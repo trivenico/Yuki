@@ -1,0 +1,76 @@
+name: Specialist worker and audit regressions
+
+on:
+  pull_request:
+    paths:
+      - "automation/specialist_worker.py"
+      - "automation/specialist_worker_deployment.py"
+      - "automation/specialist_tool_audit.py"
+      - "automation/task_runtime.py"
+      - "automation/workflow_store.py"
+      - "api/specialist_tool_audit.py"
+      - "tests/test_specialist_worker.py"
+      - "tests/test_specialist_worker_deployment.py"
+      - "tests/test_worker_supervisor.py"
+      - "tests/test_worker_supervisor_service.py"
+      - "tests/test_specialist_tool_audit*.py"
+      - "tests/test_workload_credential_task_binding.py"
+      - "tests/test_delegation_authority.py"
+      - ".github/workflows/specialist-worker-audit-regressions.yml"
+  push:
+    paths:
+      - "automation/specialist_worker.py"
+      - "automation/specialist_worker_deployment.py"
+      - "automation/specialist_tool_audit.py"
+      - "automation/task_runtime.py"
+      - "automation/workflow_store.py"
+      - "api/specialist_tool_audit.py"
+      - "tests/test_specialist_worker.py"
+      - "tests/test_specialist_worker_deployment.py"
+      - "tests/test_worker_supervisor.py"
+      - "tests/test_worker_supervisor_service.py"
+      - "tests/test_specialist_tool_audit*.py"
+      - ".github/workflows/specialist-worker-audit-regressions.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: specialist-worker-audit-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  regressions:
+    name: Python 3.11 / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install project dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install '.[test]'
+      - name: Validate dependencies and compile
+        run: |
+          python -m pip check
+          python -m compileall -q automation/specialist_worker.py automation/specialist_worker_deployment.py automation/specialist_tool_audit.py api/specialist_tool_audit.py tests
+      - name: Test worker lease, activation and supervisor lifecycle
+        run: |
+          python -m unittest discover -s tests -p "test_specialist_worker.py" -v
+          python -m unittest discover -s tests -p "test_specialist_worker_deployment.py" -v
+          python -m unittest discover -s tests -p "test_worker_supervisor.py" -v
+          python -m unittest discover -s tests -p "test_worker_supervisor_service.py" -v
+      - name: Test specialist audit persistence, API and integrity
+        run: |
+          python -m unittest discover -s tests -p "test_specialist_tool_audit.py" -v
+          python -m unittest discover -s tests -p "test_specialist_tool_audit_api.py" -v
+          python -m unittest discover -s tests -p "test_delegation_authority.py" -v
+          python -m pytest tests/test_workload_credential_task_binding.py -v

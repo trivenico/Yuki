@@ -1,8 +1,15 @@
+import os
 import tempfile
+import sys
 import unittest
+from unittest.mock import patch
+import json
+import subprocess
 from pathlib import Path
 
 from api.runtime import build_conversation_runtime
+from api.sandbox_execution import AuthenticatedSandboxExecutionAPI
+from automation.sandbox_execution_runtime import build_sandbox_execution_runtime
 from api.agents import AuthenticatedAgentRegistryAPI
 from automation.agent_catalog import AgentManifestStore
 from automation.agent_activation import AgentActivationRegistry, TrustedHandlerBinding
@@ -19,6 +26,8 @@ from api.oauth_authorization import AuthenticatedOAuthAuthorizationAPI
 from api.oauth_connections import AuthenticatedOAuthConnectionAPI
 from core.agent_execution_loop import AgentExecutionLoop
 from core.auth import BuiltInAuthService
+from core.owner_memory_service import OwnerMemoryService
+from learning.service import OwnerLearningService
 from core.conversation_store import ConversationStore
 from core.guarded_tool_runtime import GuardedToolRuntime
 from core.oauth_connection_registry import SQLiteOAuthConnectionRegistry
@@ -41,6 +50,38 @@ def _loop():
 
 
 class ConversationRuntimeTests(unittest.TestCase):
+    def test_startup_rollback_preserves_api_owned_resources_for_retry(self):
+        from unittest.mock import patch
+
+        class FlakyResource:
+            def __init__(self):
+                self.calls = 0
+
+            def close(self):
+                self.calls += 1
+                if self.calls == 1:
+                    raise OSError("temporary close failure")
+
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            resource = FlakyResource()
+            startup_error = RuntimeError("application construction failed")
+            with patch("api.runtime.build_conversation_application_runtime", side_effect=startup_error):
+                with self.assertRaisesRegex(RuntimeError, "application construction failed") as caught:
+                    build_conversation_runtime(
+                        {"storage_backend": "sqlite", "workspace": directory},
+                        auth_service=auth,
+                        agent_loop=_loop(),
+                        owned_resources=(resource,),
+                    )
+            self.assertIs(caught.exception, startup_error)
+            self.assertTrue(getattr(startup_error, "yuki_owned_resources_rolled_back", False))
+            self.assertEqual(resource.calls, 1)
+            lifecycle = getattr(startup_error, "yuki_cleanup_lifecycle", None)
+            self.assertIsNotNone(lifecycle)
+            lifecycle.close()
+            self.assertEqual(resource.calls, 2)
+
     def test_runtime_uses_configured_store_and_closes_idempotently(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -56,6 +97,39 @@ class ConversationRuntimeTests(unittest.TestCase):
             runtime.close()
             runtime.close()
             self.assertTrue(runtime._closed)
+
+    @unittest.skipUnless(os.name == "posix", "sandbox runtime is POSIX-only")
+    def test_runtime_mounts_and_owns_opt_in_sandbox_execution(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            image = "registry.example/yuki@sha256:" + "a" * 64
+            docker_info = json.dumps({
+                "ServerVersion": "test-docker",
+                "SecurityOptions": ["name=rootless", "name=seccomp"],
+                "CgroupVersion": "2",
+            })
+            with patch(
+                "core.sandbox_runtime.subprocess.run",
+                return_value=subprocess.CompletedProcess(
+                    [sys.executable, "info"], 0, stdout=docker_info, stderr="",
+                ),
+            ):
+                sandbox_runtime = build_sandbox_execution_runtime({
+                    "workspace": directory,
+                    "sandbox_execution_enabled": True,
+                    "sandbox_execution_allowed_images": [image],
+                    "sandbox_execution_docker_binary": sys.executable,
+                    "sandbox_execution_workspace": "sandbox-workspace",
+                }, auth_service=auth)
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                sandbox_execution_runtime=sandbox_runtime,
+            )
+            self.assertIsInstance(runtime.app, AuthenticatedSandboxExecutionAPI)
+            runtime.close()
+            self.assertTrue(sandbox_runtime._closed)
 
     def test_runtime_wires_authenticated_owner_execution_factory(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -94,6 +168,23 @@ class ConversationRuntimeTests(unittest.TestCase):
                 memory_consent_store=consent,
             )
             self.assertIs(runtime.app.memory_consent_store, consent)
+            self.assertIsInstance(runtime.app.memory_service, OwnerMemoryService)
+            self.assertIs(
+                runtime.app.conversations.memory_for_owner.__self__,
+                runtime.app.memory_service,
+            )
+            runtime.close()
+
+    def test_runtime_wires_owner_learning_service_to_authenticated_api(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            learning = OwnerLearningService(Path(directory) / "learning")
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                learning_service=learning,
+            )
+            self.assertIs(runtime.app.learning_service, learning)
             runtime.close()
 
     def test_runtime_rejects_invalid_memory_factory(self):
@@ -247,6 +338,22 @@ class ConversationRuntimeTests(unittest.TestCase):
                 {"type": "lifespan.shutdown.complete"},
             ])
             self.assertTrue(runtime._closed)
+
+
+    def test_hosted_inference_runtime_rejects_plaintext_job_storage(self):
+        from core.device_pairing import DevicePairingService
+        from core.inference_jobs import InferenceJobService
+        with tempfile.TemporaryDirectory() as directory:
+            database = str(Path(directory) / "inference.sqlite")
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            pairing = DevicePairingService(database)
+            jobs = InferenceJobService(database, pairing)
+            with self.assertRaisesRegex(ValueError, "require authenticated payload encryption"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(),
+                    device_pairing=pairing, inference_jobs=jobs,
+                )
 
     def test_invalid_dependencies_fail_before_store_creation(self):
         with tempfile.TemporaryDirectory() as directory:

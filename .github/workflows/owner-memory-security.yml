@@ -1,0 +1,88 @@
+name: Owner-scoped memory security
+
+on:
+  pull_request:
+    paths:
+      - "core/owner_memory_service.py"
+      - "companion/memory.py"
+      - "companion/secure_memory.py"
+      - "core/memory_context.py"
+      - "core/yuki_application_runtime.py"
+      - "core/vector_memory.py"
+      - "integrated_terminal.py"
+      - "tests/test_yuki_application_runtime.py"
+      - "tests/test_integrated_terminal.py"
+      - "api/conversations.py"
+      - "api/runtime.py"
+      - "api/launcher.py"
+      - "tests/test_memory_consent_api.py"
+      - "tests/test_memory_context.py"
+      - "tests/test_desktop_memory.py"
+      - "tests/test_api_runtime.py"
+      - "core/http_rate_limit.py"
+      - "tests/test_http_rate_limit.py"
+      - ".github/workflows/owner-memory-security.yml"
+  push:
+    paths:
+      - "core/owner_memory_service.py"
+      - "companion/memory.py"
+      - "companion/secure_memory.py"
+      - "core/memory_context.py"
+      - "core/yuki_application_runtime.py"
+      - "core/vector_memory.py"
+      - "integrated_terminal.py"
+      - "tests/test_yuki_application_runtime.py"
+      - "tests/test_integrated_terminal.py"
+      - "api/conversations.py"
+      - "api/runtime.py"
+      - "api/launcher.py"
+      - "tests/test_memory_consent_api.py"
+      - "tests/test_memory_context.py"
+      - "tests/test_desktop_memory.py"
+      - "tests/test_api_runtime.py"
+      - "core/http_rate_limit.py"
+      - "tests/test_http_rate_limit.py"
+      - ".github/workflows/owner-memory-security.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: yuki-owner-memory-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  memory-security:
+    name: Owner memory / Python 3.11 / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Install declared runtime dependencies
+        run: python -m pip install --requirement requirements.txt
+      - name: Validate dependency consistency
+        run: python -m pip check
+      - name: Compile memory and API runtime
+        run: python -m compileall -q core/owner_memory_service.py companion/memory.py companion/secure_memory.py core/memory_context.py core/yuki_application_runtime.py core/vector_memory.py integrated_terminal.py api/conversations.py api/runtime.py
+      - name: Test consent, owner isolation, CRUD and path defenses
+        run: python -m unittest discover -s tests -p "test_memory_consent_api.py" -v
+      - name: Test model context validation and consent gate
+        run: python -m unittest discover -s tests -p "test_memory_context.py" -v
+      - name: Test encrypted OS-keyring memory storage
+        run: python -m unittest discover -s tests -p "test_desktop_memory.py" -v
+      - name: Test hosted runtime composition
+        run: python -m unittest discover -s tests -p "test_api_runtime.py" -v
+      - name: Test canonical local application composition
+        run: python -m unittest discover -s tests -p "test_yuki_application_runtime.py" -v
+      - name: Test interactive terminal composition
+        run: python -m unittest discover -s tests -p "test_integrated_terminal.py" -v
+      - name: Test memory mutation rate limiting
+        run: python -m unittest discover -s tests -p "test_http_rate_limit.py" -v

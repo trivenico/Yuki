@@ -299,13 +299,21 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
              parser_id,parser_version,chunker_id,chunker_version,state,chunk_count,created_at)
             VALUES ('g1','source-a','scope-a',?,?,'plain','1','fixed','1','active',0,'now')""",
             ("a"*64,"b"*64))
-        db.execute("""
-            CREATE TRIGGER knowledge_generation_insert_cannot_be_active
-            BEFORE INSERT ON knowledge_generations
-            WHEN NEW.state='active'
-            BEGIN SELECT RAISE(ABORT,'generation_must_be_published_through_activation'); END
-        """)
+        expected_schema = sqlite3.connect(":memory:")
+        try:
+            expected_schema.execute("PRAGMA foreign_keys=ON")
+            expected_schema.executescript(schema_module._SCHEMA_V1 + schema_module._SCHEMA_V2)
+            trigger_sql = expected_schema.execute(
+                "SELECT sql FROM sqlite_master WHERE type='trigger' "
+                "AND name='knowledge_generation_insert_cannot_be_active'"
+            ).fetchone()[0]
+        finally:
+            expected_schema.close()
+        # Restore the exact canonical trigger SQL so schema validation passes
+        # and the migration reaches the deliberately corrupted activation state.
+        db.execute(trigger_sql)
         db.execute("PRAGMA user_version=2")
+        db.commit()  # Migration requires an idle caller-owned connection.
         with self.assertRaisesRegex(KnowledgeSchemaError, "activation_state_inconsistent"):
             initialize_knowledge_schema(db)
         self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 2)

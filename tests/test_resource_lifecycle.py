@@ -1,6 +1,6 @@
 import unittest
 
-from core.resource_lifecycle import ResourceLifecycle, ResourceShutdownError
+from core.resource_lifecycle import ResourceLifecycle, ResourceShutdownError, rollback_resources
 
 
 class _Resource:
@@ -53,6 +53,19 @@ class ResourceLifecycleTests(unittest.TestCase):
         lifecycle.close(before_close=lambda: events.append("prerequisite"))
         self.assertEqual(events, ["prerequisite", "resource"])
         self.assertTrue(lifecycle.closed)
+
+
+    def test_startup_rollback_preserves_failed_resource_for_retry(self):
+        events = []
+        resource = _Resource("resource", events, fail=1)
+        original = RuntimeError("startup failed")
+        lifecycle = rollback_resources(original, (resource,))
+        self.assertFalse(lifecycle.closed)
+        self.assertIs(original.yuki_cleanup_lifecycle, lifecycle)
+        self.assertEqual(events, ["resource"])
+        lifecycle.close()
+        self.assertTrue(lifecycle.closed)
+        self.assertEqual(events, ["resource", "resource"])
 
 
 if __name__ == "__main__":

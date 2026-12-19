@@ -28,6 +28,7 @@ class TaskLeaseRenewalTests(unittest.TestCase):
         args = {
             "actor_id": "worker-actor", "task_id": self.claimed.run_id,
             "worker_id": "worker-1", "expected_version": self.claimed.version,
+            "expected_lease_generation": self.claimed.lease_generation,
             "lease_seconds": 120,
         }
         args.update(overrides)

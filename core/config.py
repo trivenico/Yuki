@@ -183,9 +183,63 @@ def load_config(path=None):
         raise RuntimeError("kokoro_speed must be between 0.5 and 2.0.")
     spoken_reply_policy = str(raw.get("spoken_reply_policy", "every_reply_when_voice_mode_active")).strip().lower()
     if spoken_reply_policy != "every_reply_when_voice_mode_active": raise RuntimeError("spoken_reply_policy is unsupported.")
+    poll_interval = raw.get("sandbox_execution_poll_interval_seconds", 1.0)
+    if isinstance(poll_interval, bool) or not isinstance(poll_interval, (int, float)) or not 0.1 <= poll_interval <= 30:
+        raise RuntimeError("sandbox_execution_poll_interval_seconds must be between 0.1 and 30.")
+    execution_workspace = raw.get("sandbox_execution_workspace", "")
+    if not isinstance(execution_workspace, str) or len(execution_workspace) > 4096:
+        raise RuntimeError("sandbox_execution_workspace must be a path of at most 4096 characters.")
+    execution_docker_binary = raw.get("sandbox_execution_docker_binary", "")
+    if not isinstance(execution_docker_binary, str) or len(execution_docker_binary) > 1024:
+        raise RuntimeError("sandbox_execution_docker_binary must be a path of at most 1024 characters.")
+    if execution_docker_binary.strip() and not Path(execution_docker_binary).expanduser().is_absolute():
+        raise RuntimeError("sandbox_execution_docker_binary must be an absolute path.")
+    execution_worker_id = raw.get("sandbox_execution_worker_id", "yuki-sandbox-worker")
+    if not isinstance(execution_worker_id, str) or not execution_worker_id.strip() or len(execution_worker_id) > 220:
+        raise RuntimeError("sandbox_execution_worker_id must be non-empty and at most 220 characters.")
     provider = os.environ.get("YUKI_PROVIDER", str(raw.get("provider", "openai"))).strip().lower()
-    if provider not in {"openai", "ollama", "gemini", "hybrid"}:
-        raise RuntimeError("provider must be one of: openai, ollama, gemini, hybrid.")
+    if provider not in {"offline", "openai", "ollama", "unsloth", "llama_cpp", "gemini", "hybrid"}:
+        raise RuntimeError("provider must be one of: offline, openai, ollama, unsloth, llama_cpp, gemini, hybrid.")
+    llama_cpp_model = os.environ.get("YUKI_LLAMACPP_MODEL", str(raw.get("llama_cpp_model", ""))).strip()
+    if len(llama_cpp_model) > 120:
+        raise RuntimeError("llama_cpp_model must be at most 120 characters.")
+    if provider == "llama_cpp" and not llama_cpp_model:
+        raise RuntimeError("llama_cpp_model must be configured when provider is llama_cpp.")
+    llama_cpp_base_url = os.environ.get(
+        "YUKI_LLAMACPP_BASE_URL",
+        str(raw.get("llama_cpp_base_url", "http://127.0.0.1:8080/v1")),
+    ).strip().rstrip("/")
+    try:
+        llama_url = urlsplit(llama_cpp_base_url)
+        llama_host = llama_url.hostname
+        llama_port = llama_url.port
+        llama_ip = ipaddress.ip_address(llama_host) if llama_host else None
+        if (llama_url.scheme.lower() != "http" or llama_ip is None or not llama_ip.is_loopback
+                or (llama_port is not None and llama_port == 0)
+                or llama_url.username or llama_url.password or llama_url.query or llama_url.fragment
+                or llama_url.path not in ("", "/", "/v1") or len(llama_cpp_base_url) > 2048):
+            raise ValueError("unsafe llama.cpp URL")
+    except ValueError as exc:
+        raise RuntimeError("llama_cpp_base_url must use plain HTTP on a literal loopback IP without credentials or extra URL components.") from exc
+    unsloth_model = os.environ.get("YUKI_UNSLOTH_MODEL", str(raw.get("unsloth_model", ""))).strip()
+    if len(unsloth_model) > 120:
+        raise RuntimeError("unsloth_model must be at most 120 characters.")
+    if provider == "unsloth" and not unsloth_model:
+        raise RuntimeError("unsloth_model must be configured when provider is unsloth.")
+    unsloth_base_url = os.environ.get(
+        "YUKI_UNSLOTH_BASE_URL",
+        str(raw.get("unsloth_base_url", "http://127.0.0.1:30000/v1")),
+    ).strip().rstrip("/")
+    try:
+        local_url = urlsplit(unsloth_base_url)
+        local_host = (local_url.hostname or "").lower()
+        local_url.port
+        local_ip = ipaddress.ip_address(local_host)
+        if (local_url.scheme not in {"http", "https"} or not local_ip.is_loopback
+                or local_url.username or local_url.password or local_url.query or local_url.fragment):
+            raise ValueError("unsafe local inference URL")
+    except ValueError as exc:
+        raise RuntimeError("unsloth_base_url must use a literal loopback IP and contain no credentials, query, or fragment.") from exc
     openai_model = os.environ.get("YUKI_OPENAI_MODEL", str(raw.get("openai_model", "gpt-4.1-mini"))).strip()
     if not openai_model or len(openai_model) > 120:
         raise RuntimeError("openai_model must be non-empty and at most 120 characters.")
@@ -216,8 +270,16 @@ def load_config(path=None):
         "mcp_servers": _mcp_servers(raw),
         "recon_allowlisted_targets": _string_list(raw, "recon_allowlisted_targets"),
         "sandbox_allowed_images": _string_list(raw, "sandbox_allowed_images"),
+        "sandbox_execution_enabled": _bool_setting("YUKI_SANDBOX_EXECUTION_ENABLED", raw, "sandbox_execution_enabled", False),
+        "sandbox_execution_allowed_images": _string_list(raw, "sandbox_execution_allowed_images"),
+        "sandbox_execution_docker_binary": execution_docker_binary.strip(),
+        "sandbox_execution_workspace": execution_workspace.strip(),
+        "sandbox_execution_worker_id": execution_worker_id.strip(),
+        "sandbox_execution_poll_interval_seconds": float(poll_interval),
         "web_allowed_hosts": _string_list(raw, "web_allowed_hosts"),
         "provider": provider, "openai_model": openai_model,
+        "unsloth_model": unsloth_model, "unsloth_base_url": unsloth_base_url,
+        "llama_cpp_model": llama_cpp_model, "llama_cpp_base_url": llama_cpp_base_url,
         "provider_timeout_seconds": provider_timeout,
         "ollama_base_url": base_url, "ollama_model": model,
         "stt_model": str(raw.get("stt_model", "small")),

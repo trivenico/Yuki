@@ -41,13 +41,21 @@ class RemoteClientTests(unittest.TestCase):
         with patch("urllib.request.build_opener",return_value=FakeOpener(b"x"*1025)):
             with self.assertRaises(RuntimeError): client.claim_next()
     def test_worker_accepts_transport_protocol(self):
+        class Pairing:
+            def authenticate_device(self, token): return None
         class Transport:
             lease_seconds=120
+            pairing=Pairing()
             def claim_next(self,token): return None
             def complete_job(self,*args,**kwargs): pass
         class Provider:
             timeout=45
         with self.assertRaisesRegex(TypeError,"OllamaProvider"):
-            LocalInferenceWorker(Transport(),"x"*32,{"model":Provider()})
+            LocalInferenceWorker(
+                Transport(), "x"*32, {"model":Provider()},
+                authorization_gateway=object(),
+                principal_for_device=lambda _device: None,
+                policy_revision="test-policy-v1",
+            )
 
 if __name__=="__main__": unittest.main()

@@ -6,6 +6,7 @@ on:
       - "ui/desktop/launch.py"
       - "voice/**"
       - "tests/test_wakeword_*.py"
+      - "tests/test_desktop_wakeword_bridge.py"
       - "tests/test_voice_session.py"
       - "tests/test_desktop_voice_output.py"
       - "requirements-wakeword-openwakeword.txt"
@@ -55,5 +56,6 @@ jobs:
             tests/test_wakeword_session.py \
             tests/test_wakeword_audio.py \
             tests/test_openwakeword_detector.py \
+            tests/test_desktop_wakeword_bridge.py \
             tests/test_voice_session.py \
             tests/test_desktop_voice_output.py

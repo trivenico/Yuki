@@ -8,6 +8,9 @@ from automation.agent_health import AgentHealthStore
 from automation.specialist_worker_deployment import build_specialist_worker_deployment
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
+from core.authorization import AuthorizationDecision, Principal
+from core.authorization_gateway import AuthorizationGateway
+from core.delegation_authority import DelegationAuthority
 
 
 class FakeStopEvent:
@@ -41,6 +44,16 @@ class FakeProcessAdapter:
         return FakeHandle(stop_event)
 
 
+class AllowPolicy:
+    def authorize(self, request):
+        return AuthorizationDecision(True, "decision-1", "policy-v1", "allowed")
+
+
+class FakeVerifier:
+    def verify(self, token, *, expected_audience, expected_task_id, expected_lease_generation, now):
+        raise PermissionError("test verifier is not invoked during composition")
+
+
 class SpecialistWorkerDeploymentTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -65,10 +78,22 @@ class SpecialistWorkerDeploymentTests(unittest.TestCase):
             actor_id="admin", agent_id="research", version="1.0.0",
             expected_digest=approved["digest"],
         )
+        database = str(root / "tasks.sqlite")
+        store = WorkflowRunStore(database)
+        delegations = DelegationAuthority(database)
+        gateway = AuthorizationGateway(AllowPolicy(), audit=lambda *_args: None)
         self.runtime = TaskRuntime(
-            WorkflowRunStore(str(root / "tasks.sqlite")),
-            authorize=lambda *_args: True,
+            store, authorization_gateway=gateway,
+            principal_for_actor=lambda actor: Principal(
+                actor, "service", tenant_id="tenant-1", agent_id="specialist-worker",
+            ),
+            policy_revision="policy-v1",
+            workload_credential_verifier=FakeVerifier(),
+            workload_audience="yuki-specialist-worker",
+            delegation_authority=delegations,
+            require_workload_delegation=True,
         )
+        self.credential_provider = lambda action, task_id, worker_id: "test-workload-credential"
         self.health = AgentHealthStore(str(root / "health.sqlite"))
         self.adapter = FakeProcessAdapter()
 
@@ -78,10 +103,15 @@ class SpecialistWorkerDeploymentTests(unittest.TestCase):
             service_actor_id="worker", handlers={"research": lambda value: value},
             activation_registry=self.registry, agent_health_store=self.health,
             process_adapter=self.adapter,
+            workload_credential_provider=self.credential_provider,
         )
         self.assertIs(deployment.worker.activation_registry, self.registry)
         self.assertIs(deployment.supervisor.agent_health_store, self.health)
         self.assertIs(deployment.supervisor.worker, deployment.worker)
+        self.assertIs(deployment.worker.workload_credential_provider, self.credential_provider)
+        self.assertEqual(deployment.worker.lease_seconds, 60)
+        self.assertGreater(deployment.worker.heartbeat_interval_seconds, 0)
+        self.assertLess(deployment.worker.heartbeat_interval_seconds, 60)
         self.assertEqual(deployment.health()["status"], "not_managed")
         self.assertEqual(self.adapter.started, [])
 
@@ -91,10 +121,58 @@ class SpecialistWorkerDeploymentTests(unittest.TestCase):
             service_actor_id="worker", handlers={"research": lambda value: value},
             activation_registry=self.registry, agent_health_store=self.health,
             process_adapter=self.adapter,
+            workload_credential_provider=self.credential_provider,
         )
         self.assertEqual(deployment.start()["status"], "running")
         self.assertEqual(len(self.adapter.started), 1)
         self.assertEqual(deployment.stop()["status"], "stopped")
+
+    def test_production_deployment_rejects_non_callable_credential_provider(self):
+        with self.assertRaisesRegex(TypeError, "workload_credential_provider_invalid"):
+            build_specialist_worker_deployment(
+                runtime=self.runtime, worker_id="research-worker",
+                service_actor_id="worker", handlers={"research": lambda value: value},
+                activation_registry=self.registry, agent_health_store=self.health,
+                process_adapter=self.adapter, workload_credential_provider="static-token",
+            )
+        self.assertEqual(self.adapter.started, [])
+
+    def test_production_deployment_rejects_legacy_worker_id_only_runtime(self):
+        insecure = TaskRuntime(
+            WorkflowRunStore(str(Path(self.tmp.name) / "insecure.sqlite")),
+            authorize=lambda *_args: True,
+        )
+        with self.assertRaisesRegex(ValueError, "production_worker_requires_central_authorization"):
+            build_specialist_worker_deployment(
+                runtime=insecure, worker_id="research-worker",
+                service_actor_id="worker", handlers={"research": lambda value: value},
+                activation_registry=self.registry, agent_health_store=self.health,
+                process_adapter=self.adapter,
+                workload_credential_provider=self.credential_provider,
+            )
+        self.assertEqual(self.adapter.started, [])
+
+    def test_production_deployment_requires_delegated_workload_identity(self):
+        database = str(Path(self.tmp.name) / "missing-identity.sqlite")
+        gateway = AuthorizationGateway(AllowPolicy(), audit=lambda *_args: None)
+        incomplete = TaskRuntime(
+            WorkflowRunStore(database), authorization_gateway=gateway,
+            principal_for_actor=lambda actor: Principal(
+                actor, "service", tenant_id="tenant-1", agent_id="specialist-worker",
+            ),
+            policy_revision="policy-v1",
+        )
+        with self.assertRaisesRegex(
+            ValueError, "production_worker_requires_authenticated_delegated_workload_identity",
+        ):
+            build_specialist_worker_deployment(
+                runtime=incomplete, worker_id="research-worker",
+                service_actor_id="worker", handlers={"research": lambda value: value},
+                activation_registry=self.registry, agent_health_store=self.health,
+                process_adapter=self.adapter,
+                workload_credential_provider=self.credential_provider,
+            )
+        self.assertEqual(self.adapter.started, [])
 
     def test_composition_rejects_non_callable_host_handlers(self):
         with self.assertRaisesRegex(ValueError, "handlers_invalid"):
@@ -103,6 +181,7 @@ class SpecialistWorkerDeploymentTests(unittest.TestCase):
                 service_actor_id="worker", handlers={"research": "not-callable"},
                 activation_registry=self.registry, agent_health_store=self.health,
                 process_adapter=self.adapter,
+                workload_credential_provider=self.credential_provider,
             )
         self.assertEqual(self.adapter.started, [])
 
@@ -117,6 +196,7 @@ class SpecialistWorkerDeploymentTests(unittest.TestCase):
                 service_actor_id="worker", handlers={"research": lambda value: value},
                 activation_registry=self.registry, agent_health_store=self.health,
                 process_adapter=self.adapter,
+                workload_credential_provider=self.credential_provider,
             )
         self.assertEqual(self.adapter.started, [])
 

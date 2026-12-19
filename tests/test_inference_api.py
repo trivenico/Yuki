@@ -47,9 +47,8 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
                 return {"type": "http.request", "body": body, "more_body": False}
             async def send(message):
                 sent.append(message)
-            headers = []
-            if token:
-                headers.append((b"authorization", f"Bearer {token}".encode()))
+            tokens = token if isinstance(token, (list, tuple)) else ([token] if token else [])
+            headers = [(b"authorization", f"Bearer {value}".encode()) for value in tokens]
             await self.app({
                 "type": "http", "method": method, "path": path,
                 "headers": headers, "query_string": b"",
@@ -67,6 +66,17 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
         })
         self.assertEqual(status, 201)
         return paired
+
+    def test_duplicate_authorization_headers_are_rejected(self):
+        status, body = self.request(
+            "GET", "/v1/devices", token=[self.owner_one.token, self.owner_one.token]
+        )
+        self.assertEqual((status, body["error"]), (401, "authentication_required"))
+
+    def test_rejects_malformed_bearer_tokens(self):
+        for token in ("short", " " + "x" * 32, "x" * 16 + " " + "y" * 16):
+            status, body = self.request("GET", "/v1/devices", token=token)
+            self.assertEqual((status, body["error"]), (401, "authentication_required"))
 
     def test_owner_authentication_and_one_time_device_pairing(self):
         status, body = self.request("POST", "/v1/devices/pairing-challenges", {})

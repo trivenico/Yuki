@@ -1,5 +1,6 @@
 import json
 import unittest
+from contextlib import closing
 import sys
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -902,16 +903,46 @@ class YukiCliTests(unittest.TestCase):
         self.assertNotIn("YUKI_CONNECTION_OK", output[0])
         self.assertTrue(provider.closed)
 
-    def test_provider_test_reports_failure_without_leaking_provider_error(self):
-        class FailingProvider(FakeProvider):
-            def generate(self, prompt):
-                raise RuntimeError("private API response and secret")
+    def test_provider_test_does_not_claim_offline_mode_is_model_inference(self):
+        from providers.offline import OfflineProvider
 
         output = []
         code = run_cli(
             ["provider-test"],
             config_loader=lambda: {},
-            provider_factory=lambda config: FailingProvider(),
+            provider_factory=lambda _config: OfflineProvider(),
+            output_fn=output.append,
+        )
+        report = json.loads(output[0])
+        self.assertEqual(code, 0)
+        self.assertEqual(report["status"], "offline_mode_available")
+        self.assertFalse(report["verified"])
+        self.assertNotIn("YUKI_CONNECTION_OK", output[0])
+
+    def test_provider_status_labels_offline_mode_distinctly(self):
+        from providers.offline import OfflineProvider
+
+        output = []
+        code = run_cli(
+            ["provider-status"],
+            config_loader=lambda: {},
+            provider_factory=lambda _config: OfflineProvider(),
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(output[0])["status"], "offline_mode_available")
+
+    def test_provider_test_reports_failure_without_leaking_provider_error(self):
+        class FailingProvider(FakeProvider):
+            def generate(self, prompt):
+                raise RuntimeError("private API response and secret")
+
+        provider = FailingProvider()
+        output = []
+        code = run_cli(
+            ["provider-test"],
+            config_loader=lambda: {},
+            provider_factory=lambda config: provider,
             output_fn=output.append,
         )
         self.assertEqual(code, 4)
@@ -1036,6 +1067,27 @@ class YukiCliTests(unittest.TestCase):
             self.assertIn("Knowledge Core initialization failed", output[0])
             self.assertEqual(target.read_text(encoding="utf-8"), "must remain untouched")
 
+    def test_knowledge_status_and_verify_refuse_symlink_database_paths(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        import os
+
+        if os.name != "posix" or not hasattr(os, "symlink"):
+            self.skipTest("POSIX symlink semantics are required for this test")
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            knowledge_dir = root / "knowledge"
+            knowledge_dir.mkdir()
+            target = root / "unrelated.sqlite3"
+            target.write_text("must remain untouched", encoding="utf-8")
+            (knowledge_dir / "knowledge.sqlite3").symlink_to(target)
+            with patch("yuki_cli.desktop_data_root", return_value=root):
+                for command in ("status", "verify"):
+                    output = []
+                    self.assertEqual(run_cli(["knowledge", command], output_fn=output.append), 4)
+                    self.assertIn("unsafe symlink path", output[0])
+            self.assertEqual(target.read_text(encoding="utf-8"), "must remain untouched")
+
     def test_knowledge_verify_runs_read_only_integrity_and_foreign_key_checks(self):
         from tempfile import TemporaryDirectory
         from pathlib import Path
@@ -1063,15 +1115,18 @@ class YukiCliTests(unittest.TestCase):
                 output = []
                 self.assertEqual(run_cli(["knowledge", "init"], output_fn=output.append), 0)
                 database = Path(json.loads(output[0])["database"])
-                with sqlite3.connect(database) as connection:
+                # sqlite3.Connection's context manager commits but does not close
+                # the Windows file handle; close explicitly before TemporaryDirectory cleanup.
+                with closing(sqlite3.connect(database)) as connection:
                     connection.execute("PRAGMA user_version=999")
+                    connection.commit()
                 output.clear()
                 code = run_cli(["knowledge", "verify"], output_fn=output.append)
                 self.assertEqual(code, 3)
                 report = json.loads(output[0])
                 self.assertEqual(report["status"], "needs_attention")
                 self.assertEqual(report["schema_version"], 999)
-                with sqlite3.connect(database) as connection:
+                with closing(sqlite3.connect(database)) as connection:
                     self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 999)
 
     def test_knowledge_verify_reports_missing_database_without_creating_it(self):

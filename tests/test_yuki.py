@@ -71,7 +71,7 @@ class ProviderTests(unittest.TestCase):
 
 class ProviderManagerTests(unittest.TestCase):
     def test_real_provider_is_default_and_unimplemented_provider_is_rejected(self):
-        manager = ProviderManager(environ={})
+        manager = ProviderManager({"provider": "openai"}, environ={})
         self.assertEqual(manager.current().name, "openai")
         self.assertEqual(manager.select("openai"), "Selected provider: openai")
         result = manager.select("anthropic")
@@ -86,7 +86,7 @@ class ProviderManagerTests(unittest.TestCase):
         self.assertFalse(adapter.is_available())
 
     def test_provider_selection_constructs_adapter_once_and_commits_atomically(self):
-        manager = ProviderManager()
+        manager = ProviderManager({"provider": "openai"})
         created = []
 
         class FlakyProvider(MockProvider):
@@ -178,12 +178,15 @@ class TaskTests(unittest.TestCase):
                 self.assertEqual(yuki_tasks.complete_task(tasks, 1), "Task completed.")
                 self.assertTrue(yuki_tasks.load_tasks()[0]["completed"])
 
-    def test_corrupt_task_file_returns_empty_list(self):
+    def test_corrupt_task_file_fails_closed_without_overwrite(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "tasks.json"
-            path.write_text("{broken", encoding="utf-8")
+            original = "{broken"
+            path.write_text(original, encoding="utf-8")
             with patch.object(yuki_tasks, "TASKS_FILE", path):
-                self.assertEqual(yuki_tasks.load_tasks(), [])
+                with self.assertRaisesRegex(RuntimeError, "unreadable"):
+                    yuki_tasks.load_tasks()
+            self.assertEqual(path.read_text(encoding="utf-8"), original)
 
 
 class LearningTests(unittest.TestCase):

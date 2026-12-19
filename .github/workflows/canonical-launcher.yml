@@ -1,0 +1,92 @@
+name: Canonical launcher and runtime composition
+
+on:
+  pull_request:
+    paths:
+      - "main.py"
+      - "yuki_cli.py"
+      - "api/launcher.py"
+      - "api/runtime.py"
+      - "scripts/run_web.py"
+      - "integrated_terminal.py"
+      - "core/yuki_application_runtime.py"
+      - "core/local_brain_application_runtime.py"
+      - "tests/test_main_entrypoint.py"
+      - "tests/test_yuki_cli.py"
+      - "tests/test_api_launcher.py"
+      - "tests/test_run_web_compat.py"
+      - "tests/test_cli_packaging.py"
+      - "tests/test_api_launcher_security.py"
+      - "tests/test_production_api_runtime_security.py"
+      - "tests/test_authorized_agent_adapter.py"
+      - "tests/test_authorization.py"
+      - "tests/test_authorization_gateway.py"
+      - "tests/test_authorization_audit.py"
+      - "tests/test_production_security.py"
+      - ".github/workflows/canonical-launcher.yml"
+  push:
+    paths:
+      - "main.py"
+      - "yuki_cli.py"
+      - "api/launcher.py"
+      - "api/runtime.py"
+      - "scripts/run_web.py"
+      - "integrated_terminal.py"
+      - "core/yuki_application_runtime.py"
+      - "core/local_brain_application_runtime.py"
+      - "tests/test_main_entrypoint.py"
+      - "tests/test_yuki_cli.py"
+      - "tests/test_api_launcher.py"
+      - "tests/test_run_web_compat.py"
+      - "tests/test_cli_packaging.py"
+      - ".github/workflows/canonical-launcher.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: yuki-canonical-launcher-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  launcher:
+    name: Python 3.11 / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Install declared runtime dependencies
+        run: python -m pip install --requirement requirements.txt
+      - name: Install test tooling
+        run: python -m pip install '.[test]'
+      - name: Validate dependency consistency
+        run: python -m pip check
+      - name: Compile canonical launch surfaces
+        run: python -m compileall -q main.py yuki_cli.py api/launcher.py api/runtime.py scripts/run_web.py integrated_terminal.py core/yuki_application_runtime.py core/local_brain_application_runtime.py
+      - name: Test canonical entrypoint dispatch
+        run: python -m unittest discover -s tests -p "test_main_entrypoint.py" -v
+      - name: Test CLI command routing and runtime composition
+        run: python -m unittest discover -s tests -p "test_yuki_cli.py" -v
+      - name: Test canonical web application composition
+        run: python -m unittest discover -s tests -p "test_api_launcher.py" -v
+      - name: Test legacy web launcher compatibility
+        run: python -m unittest discover -s tests -p "test_run_web_compat.py" -v
+      - name: Test package entrypoint metadata
+        run: python -m unittest discover -s tests -p "test_cli_packaging.py" -v
+      - name: Test strict production authorization composition
+        run: |
+          python -m unittest discover -s tests -p "test_api_launcher_security.py" -v
+          python -m unittest discover -s tests -p "test_production_api_runtime_security.py" -v
+          python -m unittest discover -s tests -p "test_authorization.py" -v
+          python -m unittest discover -s tests -p "test_authorization_gateway.py" -v
+          python -m unittest discover -s tests -p "test_authorization_audit.py" -v
+          python -m unittest discover -s tests -p "test_production_security.py" -v
+          python -m unittest discover -s tests -p "test_authorized_agent_adapter.py" -v

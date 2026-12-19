@@ -2,12 +2,16 @@
 from __future__ import annotations
 from contextlib import contextmanager
 from dataclasses import dataclass
+import base64
 import hashlib
 import hmac
+import json
 from pathlib import Path
 import sqlite3
 import time
 from typing import Callable
+
+from core.sqlite_file_security import prepare_private_sqlite_path
 
 
 class OAuthTransactionError(ValueError):
@@ -39,7 +43,7 @@ class SQLiteOAuthTransactionStore:
             raise ValueError("trusted encrypt and decrypt callbacks are required")
         if type(max_ttl_seconds) is not int or not 60 <= max_ttl_seconds <= 1800:
             raise ValueError("max_ttl_seconds must be between 60 and 1800")
-        self.database_path = str(Path(database_path).expanduser())
+        self.database_path = prepare_private_sqlite_path(database_path)
         Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
         self._hmac_key, self._encrypt, self._decrypt = bytes(hmac_key), encrypt, decrypt
         self._clock, self.max_ttl_seconds = clock, max_ttl_seconds
@@ -58,6 +62,34 @@ class SQLiteOAuthTransactionStore:
 
     def _digest(self, label: str, value: str) -> str:
         return hmac.new(self._hmac_key, (label + chr(0) + value).encode("utf-8"), hashlib.sha256).hexdigest()
+
+    def _encrypt_bound(self, purpose: str, value: str, binding: dict[str, str]) -> bytes:
+        """Encrypt a secret with its transaction identity and field purpose."""
+        envelope = json.dumps({
+            "version": 1, "purpose": purpose, "binding": binding,
+            "value": base64.b64encode(value.encode("utf-8")).decode("ascii"),
+        }, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        encrypted = self._encrypt(envelope)
+        if not isinstance(encrypted, bytes) or not encrypted or len(encrypted) > 16384:
+            raise OAuthTransactionError("invalid_encrypted_" + purpose)
+        return encrypted
+
+    def _decrypt_bound(self, ciphertext: bytes, purpose: str,
+                       binding: dict[str, str], *, legacy: bool = False) -> str:
+        plaintext = self._decrypt(bytes(ciphertext))
+        if not isinstance(plaintext, bytes):
+            raise ValueError("invalid plaintext")
+        try:
+            envelope = json.loads(plaintext.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            if legacy:
+                return plaintext.decode("utf-8")
+            raise ValueError("missing binding envelope") from None
+        if (not isinstance(envelope, dict) or envelope.get("version") != 1
+                or envelope.get("purpose") != purpose or envelope.get("binding") != binding
+                or not isinstance(envelope.get("value"), str)):
+            raise ValueError("binding mismatch")
+        return base64.b64decode(envelope["value"], validate=True).decode("utf-8")
 
     @staticmethod
     def _bounded(value, *, label: str, maximum: int) -> str:
@@ -84,25 +116,25 @@ class SQLiteOAuthTransactionStore:
         redirect = self._bounded(redirect_uri, label="redirect_uri", maximum=2048)
         issuer_value = self._bounded(issuer, label="issuer", maximum=2048)
         resource_value = self._bounded(resource, label="resource", maximum=2048)
+        state_digest = self._digest("state", state)
+        owner_digest = self._digest("owner", owner)
+        session_digest = self._digest("session", session)
+        binding = {"state": state_digest, "owner": owner_digest, "session": session_digest}
         nonce_ciphertext = None
         if oidc_nonce is not None:
             nonce = self._bounded(oidc_nonce, label="oidc_nonce", maximum=512)
             if len(nonce) < 16:
                 raise OAuthTransactionError("invalid_oidc_nonce")
             try:
-                nonce_ciphertext = self._encrypt(nonce.encode("utf-8"))
+                nonce_ciphertext = self._encrypt_bound("oidc_nonce", nonce, binding)
             except Exception:
                 raise OAuthTransactionError("oidc_nonce_encryption_failed") from None
-            if not isinstance(nonce_ciphertext, bytes) or not nonce_ciphertext or len(nonce_ciphertext) > 16384:
-                raise OAuthTransactionError("invalid_encrypted_oidc_nonce")
         if type(ttl_seconds) is not int or not 60 <= ttl_seconds <= self.max_ttl_seconds:
             raise OAuthTransactionError("invalid_transaction_ttl")
         try:
-            encrypted = self._encrypt(verifier.encode("utf-8"))
+            encrypted = self._encrypt_bound("verifier", verifier, binding)
         except Exception:
             raise OAuthTransactionError("verifier_encryption_failed") from None
-        if not isinstance(encrypted, bytes) or not encrypted or len(encrypted) > 16384:
-            raise OAuthTransactionError("invalid_encrypted_verifier")
         now = int(self._clock())
         try:
             with self._connect() as db:
@@ -113,8 +145,8 @@ class SQLiteOAuthTransactionStore:
                          redirect_uri, issuer, resource, created_at, expires_at, consumed_at,
                          oidc_nonce_ciphertext)
                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)""",
-                        (self._digest("state", state), self._digest("owner", owner),
-                         self._digest("session", session), sqlite3.Binary(encrypted),
+                        (state_digest, owner_digest,
+                         session_digest, sqlite3.Binary(encrypted),
                          redirect, issuer_value, resource_value, now, now + ttl_seconds,
                          sqlite3.Binary(nonce_ciphertext) if nonce_ciphertext is not None else None))
                     db.execute("COMMIT")
@@ -166,8 +198,9 @@ class SQLiteOAuthTransactionStore:
                 if db.in_transaction:
                     db.execute("ROLLBACK")
                 raise
+        binding = {"state": state_digest, "owner": owner_digest, "session": session_digest}
         try:
-            verifier = self._decrypt(bytes(ciphertext)).decode("utf-8")
+            verifier = self._decrypt_bound(bytes(ciphertext), "verifier", binding, legacy=True)
         except Exception:
             raise OAuthTransactionError("verifier_decryption_failed") from None
         if not verifier or len(verifier) > 128:
@@ -175,7 +208,7 @@ class SQLiteOAuthTransactionStore:
         nonce_value = None
         if nonce_ciphertext is not None:
             try:
-                nonce_value = self._decrypt(bytes(nonce_ciphertext)).decode("utf-8")
+                nonce_value = self._decrypt_bound(bytes(nonce_ciphertext), "oidc_nonce", binding, legacy=True)
             except Exception:
                 raise OAuthTransactionError("oidc_nonce_decryption_failed") from None
             if not 16 <= len(nonce_value) <= 512:

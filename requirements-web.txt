@@ -1,2 +1,6 @@
 # Optional ASGI web server for Yuki's browser interface.
 uvicorn[standard]>=0.30,<1.0
+
+# Required by the hosted API's OS-keyring-backed AES-GCM inference payload store.
+cryptography>=42,<47
+keyring>=25,<27

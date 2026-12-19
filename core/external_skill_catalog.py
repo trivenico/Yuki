@@ -31,6 +31,91 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def _is_reparse_point(info) -> bool:
+    """Reject symlinks and Windows reparse points (including junction-like paths)."""
+    attributes = getattr(info, "st_file_attributes", 0)
+    reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+    return stat.S_ISLNK(info.st_mode) or bool(attributes & reparse_flag)
+
+
+def _same_file_identity(left, right) -> bool:
+    """Compare the pinned directory entry with the opened file descriptor."""
+    return (
+        getattr(left, "st_dev", None) == getattr(right, "st_dev", None)
+        and getattr(left, "st_ino", None) == getattr(right, "st_ino", None)
+    )
+
+
+def _open_readonly_no_follow(path: Path) -> int:
+    """Open a regular file without following POSIX symlinks or Windows reparse points."""
+    if os.name != "nt":
+        flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+        return os.open(path, flags)
+
+    # Windows has no os.O_NOFOLLOW. Open the reparse point itself, inspect
+    # its handle attributes, then transfer that exact handle to a Python fd.
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    class _FileTime(ctypes.Structure):
+        _fields_ = [("low", wintypes.DWORD), ("high", wintypes.DWORD)]
+
+    class _ByHandleFileInformation(ctypes.Structure):
+        _fields_ = [
+            ("attributes", wintypes.DWORD),
+            ("creation_time", _FileTime),
+            ("last_access_time", _FileTime),
+            ("last_write_time", _FileTime),
+            ("volume_serial_number", wintypes.DWORD),
+            ("file_size_high", wintypes.DWORD),
+            ("file_size_low", wintypes.DWORD),
+            ("number_of_links", wintypes.DWORD),
+            ("file_index_high", wintypes.DWORD),
+            ("file_index_low", wintypes.DWORD),
+        ]
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    create_file = kernel32.CreateFileW
+    create_file.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+        wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,
+    ]
+    create_file.restype = wintypes.HANDLE
+    get_information = kernel32.GetFileInformationByHandle
+    get_information.argtypes = [wintypes.HANDLE, ctypes.POINTER(_ByHandleFileInformation)]
+    get_information.restype = wintypes.BOOL
+    close_handle = kernel32.CloseHandle
+    close_handle.argtypes = [wintypes.HANDLE]
+    close_handle.restype = wintypes.BOOL
+
+    generic_read = 0x80000000
+    share_read_write_delete = 0x00000001 | 0x00000002 | 0x00000004
+    open_existing = 3
+    open_reparse_point = 0x00200000
+    reparse_attribute = 0x00000400
+    handle = create_file(
+        str(path), generic_read, share_read_write_delete, None,
+        open_existing, open_reparse_point, None,
+    )
+    invalid_handle = wintypes.HANDLE(-1).value
+    if handle == invalid_handle:
+        error = ctypes.get_last_error()
+        raise OSError(error, "CreateFileW failed to open file without following reparse points")
+
+    try:
+        information = _ByHandleFileInformation()
+        if not get_information(handle, ctypes.byref(information)):
+            error = ctypes.get_last_error()
+            raise OSError(error, "GetFileInformationByHandle failed")
+        if information.attributes & reparse_attribute:
+            raise OSError("Windows reparse points are not permitted")
+        return msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
+    except Exception:
+        close_handle(handle)
+        raise
+
+
 def _unique_pairs(pairs):
     result = {}
     for key, value in pairs:
@@ -43,11 +128,21 @@ def _unique_pairs(pairs):
 def _read_json(path: Path) -> dict[str, Any]:
     descriptor = None
     try:
-        flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0)
-        if os.name == "posix":
-            flags |= getattr(os, "O_NOFOLLOW", 0)
-        descriptor = os.open(path, flags)
+        # O_NOFOLLOW is not available on Windows. Check the directory entry
+        # before and after opening, including FILE_ATTRIBUTE_REPARSE_POINT,
+        # and bind the open descriptor to the same file identity.
+        entry_before = os.lstat(path)
+        if _is_reparse_point(entry_before):
+            raise ValueError("catalog_record_reparse_point")
+        descriptor = _open_readonly_no_follow(path)
         info = os.fstat(descriptor)
+        entry_after = os.lstat(path)
+        if (
+            _is_reparse_point(entry_after)
+            or not _same_file_identity(entry_before, entry_after)
+            or not _same_file_identity(info, entry_after)
+        ):
+            raise ValueError("catalog_record_path_changed_during_open")
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
             raise ValueError("catalog_record_not_private_regular_file")
         if info.st_size > 96 * 1024:
@@ -127,11 +222,18 @@ class ExternalSkillCatalog:
         path = Path(source_file).expanduser()
         descriptor = None
         try:
-            flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0)
-            if os.name == "posix":
-                flags |= getattr(os, "O_NOFOLLOW", 0)
-            descriptor = os.open(path, flags)
+            entry_before = os.lstat(path)
+            if _is_reparse_point(entry_before):
+                raise ValueError("skill_source_reparse_point")
+            descriptor = _open_readonly_no_follow(path)
             info = os.fstat(descriptor)
+            entry_after = os.lstat(path)
+            if (
+                _is_reparse_point(entry_after)
+                or not _same_file_identity(entry_before, entry_after)
+                or not _same_file_identity(info, entry_after)
+            ):
+                raise ValueError("skill_source_path_changed_during_open")
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                 raise ValueError("skill_source_must_be_private_regular_file")
             if info.st_size > 64 * 1024:

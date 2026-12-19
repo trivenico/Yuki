@@ -59,6 +59,22 @@ class BuiltInAuthServiceTests(unittest.TestCase):
         with self.assertRaises(AuthenticationError):
             self.auth.authenticate("alice.user", "A sufficiently long password 3!")
 
+    def test_unknown_disabled_and_locked_accounts_all_run_password_hash(self):
+        self.auth.create_account("disabled.user", "A sufficiently long password 3!")
+        self.auth.create_account("locked.user", "A sufficiently long password 4!")
+        disabled = next(u for u in self.auth.list_users() if u.username == "disabled.user")
+        self.auth.disable_user(disabled.user_id)
+        for _ in range(self.auth.max_failed_logins):
+            with self.assertRaises(AuthenticationError):
+                self.auth.authenticate("locked.user", "wrong password")
+
+        real_hash = __import__("hashlib").pbkdf2_hmac
+        for username in ("missing.user", "disabled.user", "locked.user"):
+            with patch("core.auth.hashlib.pbkdf2_hmac", wraps=real_hash) as hashed:
+                with self.assertRaises(AuthenticationError):
+                    self.auth.authenticate(username, "A sufficiently long password 9!")
+                self.assertEqual(hashed.call_count, 1, username)
+
     def test_lockout_expiry_starts_a_fresh_failed_login_window(self):
         self.auth.create_account("alice.user", "A sufficiently long password 3!")
         start = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -84,6 +100,25 @@ class BuiltInAuthServiceTests(unittest.TestCase):
             ).fetchone()
         self.assertEqual(row["failed_logins"], 1)
         self.assertIsNone(row["locked_until"])
+
+    def test_authorization_version_advances_when_role_or_disabled_state_changes(self):
+        user = self.auth.create_account("version.user", "A sufficiently long password 5!")
+        self.assertEqual(user.authorization_version, 1)
+        session = self.auth.authenticate("version.user", "A sufficiently long password 5!")
+        with self.auth._connect() as db:
+            db.execute("UPDATE auth_users SET role='operator' WHERE user_id=?", (user.user_id,))
+        refreshed = self.auth.resolve_session(session.token)
+        self.assertEqual(refreshed.role, "operator")
+        self.assertEqual(refreshed.authorization_version, 2)
+        listed = next(item for item in self.auth.list_users() if item.user_id == user.user_id)
+        self.assertEqual(listed.authorization_version, 2)
+        self.assertTrue(self.auth.disable_user(user.user_id))
+        with self.auth._connect() as db:
+            version = db.execute(
+                "SELECT authorization_version FROM auth_users WHERE user_id=?", (user.user_id,)
+            ).fetchone()["authorization_version"]
+        self.assertEqual(version, 3)
+        self.assertIsNone(self.auth.resolve_session(session.token))
 
     def test_disabled_account_sessions_are_rejected(self):
         user = self.auth.create_account("alice.user", "A sufficiently long password 3!")
@@ -131,6 +166,7 @@ class BuiltInAuthServiceTests(unittest.TestCase):
             idempotency_key="auth-bound-approval",
             workflow_name="release",
             definition=[{"name": "publish", "action": "emit", "argument": "release", "requires_approval": True}],
+            owner_hash=store.owner_digest(admin.user_id),
         )
         service = WorkflowApprovalService(store, principal_resolver=workflow_principal_resolver(self.auth))
         approved = service.approve(run.run_id, request_context=session.token, expected_version=run.version)
@@ -139,5 +175,48 @@ class BuiltInAuthServiceTests(unittest.TestCase):
             service.approve(run.run_id, request_context="forged-user-token", expected_version=approved.version)
 
 
+    def test_login_rate_limit_is_durable_shared_and_tracks_username_and_ip(self):
+        other = BuiltInAuthService(str(Path(self.tmp.name) / "auth.sqlite3"), password_iterations=100_000, session_ttl_seconds=3600, max_failed_logins=3, lockout_seconds=30)
+        self.assertEqual(self.auth.consume_login_rate_limit("Alice", "192.0.2.1", limit=2, window_seconds=60), 0)
+        self.assertEqual(other.consume_login_rate_limit("ALICE", "192.0.2.1", limit=2, window_seconds=60), 0)
+        self.assertGreater(self.auth.consume_login_rate_limit("alice", "192.0.2.1", limit=2, window_seconds=60), 0)
+        self.assertGreater(other.consume_login_rate_limit("another.user", "192.0.2.1", limit=2, window_seconds=60), 0)
+
+    def test_login_rate_limit_rejects_invalid_policy(self):
+        with self.assertRaises(ValueError):
+            self.auth.consume_login_rate_limit("alice", "192.0.2.1", limit=0)
+        with self.assertRaises(ValueError):
+            self.auth.consume_login_rate_limit("alice", "192.0.2.1", window_seconds=0)
+    def test_expired_lockout_starts_a_fresh_failed_login_window(self):
+        self.auth.create_account("alice.user", "A sufficiently long password 3!")
+        for _ in range(3):
+            with self.assertRaises(AuthenticationError):
+                self.auth.authenticate("alice.user", "wrong password")
+        with self.auth._connect() as db:
+            db.execute("UPDATE auth_users SET locked_until=? WHERE username=?",
+                       ("2000-01-01T00:00:00+00:00", "alice.user"))
+        with self.assertRaises(AuthenticationError):
+            self.auth.authenticate("alice.user", "wrong password")
+        with self.auth._connect() as db:
+            row = db.execute("SELECT failed_logins, locked_until FROM auth_users WHERE username=?",
+                             ("alice.user",)).fetchone()
+        self.assertEqual(row["failed_logins"], 1)
+        self.assertIsNone(row["locked_until"])
+        session = self.auth.authenticate("alice.user", "A sufficiently long password 3!")
+        self.assertEqual(self.auth.resolve_session(session.token).username, "alice.user")
+
+    def test_expired_lockout_counter_can_reach_threshold_again(self):
+        self.auth.create_account("alice.user", "A sufficiently long password 3!")
+        with self.auth._connect() as db:
+            db.execute("UPDATE auth_users SET failed_logins=?, locked_until=? WHERE username=?",
+                       (3, "2000-01-01T00:00:00+00:00", "alice.user"))
+        for _ in range(3):
+            with self.assertRaises(AuthenticationError):
+                self.auth.authenticate("alice.user", "wrong password")
+        with self.auth._connect() as db:
+            row = db.execute("SELECT failed_logins, locked_until FROM auth_users WHERE username=?",
+                             ("alice.user",)).fetchone()
+        self.assertEqual(row["failed_logins"], 3)
+        self.assertIsNotNone(row["locked_until"])
 if __name__ == "__main__":
     unittest.main()

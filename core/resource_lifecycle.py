@@ -72,3 +72,27 @@ class ResourceLifecycle:
                     f"{len(errors)} resource shutdown operation(s) failed; "
                     "successful cleanup is retained and failed resources can be retried."
                 ) from errors[0]
+def rollback_resources(original_error: BaseException, resources: Iterable[Any]) -> ResourceLifecycle:
+    """Close partially constructed resources without losing failed handles.
+
+    A failed startup must preserve its original exception. If cleanup itself
+    fails, attach the retryable lifecycle to that exception so the caller or
+    supervisor can retry teardown instead of silently leaking the resource.
+    Resources are supplied in construction order and closed in reverse order.
+    """
+    lifecycle = ResourceLifecycle(resources)
+    try:
+        lifecycle.close()
+    except Exception as cleanup_error:
+        try:
+            setattr(original_error, "yuki_cleanup_lifecycle", lifecycle)
+        except Exception:
+            pass
+        add_note = getattr(original_error, "add_note", None)
+        if callable(add_note):
+            add_note(
+                "Yuki startup rollback was incomplete; retry cleanup through "
+                "exception.yuki_cleanup_lifecycle.close(). "
+                f"Cleanup error: {type(cleanup_error).__name__}."
+            )
+    return lifecycle

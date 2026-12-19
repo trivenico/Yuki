@@ -2,12 +2,14 @@
 from datetime import datetime, timezone
 from pathlib import Path
 import shlex
+import uuid
 
 from companion import DEFAULT_PERSONA
-from companion.memory import MemoryStore
 from companion.proactive import ReminderQueue
 from companion.evolution import DailyEvolutionCycle
 from core.config import load_config
+from core.portable_paths import ensure_private_directory
+from core.planner import Planner
 from core.permissions import ApprovalRequest
 from core.vector_memory import VectorMemory
 from defense.firewall import FirewallManager, FirewallError
@@ -28,6 +30,7 @@ from core.readiness import build_readiness_report
 from core.resilience import ResilienceMonitor
 from core.self_healing import SelfHealingEngine
 from core.recovery_audit import RecoveryAuditLog
+from skills.skill_catalog import discover_skill_candidates
 
 
 def _ask_approval(request):
@@ -41,6 +44,11 @@ def _ask_approval(request):
 
 def _confirm(action, reason, risk="medium"):
     return _ask_approval(ApprovalRequest(action=action, reason=reason, risk=risk))
+
+
+def build_planner(config):
+    """Build the bounded proposal planner used by the interactive /plan command."""
+    return Planner(max_steps=config["max_agent_steps"])
 
 
 def print_help():
@@ -117,10 +125,14 @@ def _planning_memory_context(searchable_memory, consent_store, owner_id: str, go
     return [item["text"] for item in searchable_memory.search(goal, limit=5)]
 
 
+def prepare_terminal_workspace(config):
+    """Create the terminal workspace with private permissions on every new path component."""
+    return ensure_private_directory(Path(config["workspace"]).expanduser())
+
+
 def main():
     config = load_config()
-    workspace = Path(config["workspace"])
-    workspace.mkdir(parents=True, exist_ok=True)
+    workspace = prepare_terminal_workspace(config)
     brain_application = build_yuki_application_runtime(
         config, include_skills=True, skill_approver=_ask_approval,
     )
@@ -133,11 +145,11 @@ def main():
         ai = YukiAgent(provider)
         task_agent = ApprovedTaskAgent(ai.provider, agent, max_steps=config["max_agent_steps"])
         local_workers = brain_application.workers
-        memory_path = workspace / "yuki_memory.json"
-        memory = MemoryStore(memory_path)
-        searchable_memory = VectorMemory(memory_path)
+        planner = build_planner(config)
         memory_consent = brain_application.memory_consent_store
         memory_owner_id = brain_application.owner_id
+        memory = brain_application.memory_service.store_for_owner(memory_owner_id)
+        searchable_memory = VectorMemory(store=memory)
         indexer = KnowledgeIndexer(searchable_memory)
         brain = brain_application.brain
         recovery_audit = RecoveryAuditLog(workspace / "recovery_audit.sqlite3")
@@ -244,6 +256,39 @@ def main():
                 print(f"Security lab: {config['security_lab_enabled']}; sandbox: {config['sandbox_enabled']}")
                 print(f"Firewall: {config['firewall_enabled']} (dry-run={config['firewall_dry_run']}); Gmail: {config['gmail_enabled']}")
                 print(f"Skills: {', '.join(agent.registry.names())}")
+            elif command in {"/skills scan", "/skills status"}:
+                scan_kind = "scan" if command.endswith("scan") else "status"
+                try:
+                    report = discover_skill_candidates(Path(__file__).resolve().parent / "skills")
+                    audit_log = brain_application.skill_approval_audit
+                    if audit_log is not None:
+                        audit_log.append(
+                            event_type="discovery",
+                            pending_id=uuid.uuid4().hex,
+                            actor=memory_owner_id,
+                            skill_id="skills:" + scan_kind,
+                        )
+                    registered = agent.registry.names()
+                    print(
+                        f"Static skill {scan_kind}: {len(report.candidates)} candidate module(s)."
+                    )
+                    for candidate in report.candidates:
+                        print(f"- {candidate.module}: {', '.join(candidate.class_names)}")
+                    print("Registered skill names (separate from static module candidates):")
+                    for name in registered:
+                        print(f"- {name}")
+                    for item in report.skipped:
+                        print(f"- skipped {item['module']}: {item['reason']}")
+                    for item in report.failed:
+                        print(f"- scan issue {item['module']}: {item['error']}")
+                    if not report.failed:
+                        print("No source parsing or I/O errors were reported.")
+                    print(
+                        "Static candidates are hints only: this scan does not import, trust, "
+                        "register, or execute code. Module names are not skill names."
+                    )
+                except Exception as exc:
+                    print(f"Yuki > Skill inventory unavailable ({type(exc).__name__}).")
             elif command == "/skills":
                 for skill in agent.available_skills():
                     print(f"- {skill['name']} [{skill['risk']}]: {skill['description']}")

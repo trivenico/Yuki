@@ -23,7 +23,10 @@ from automation.specialist_worker import (
 )
 from automation.provider_health import ProviderHealthStore
 from automation.task_runtime import TaskRuntime
+from core.delegation_authority import DelegationAuthority
 from automation.workflow_store import WorkflowRunStore
+from core.portable_paths import ensure_private_directory
+from core.authorization_gateway import AuthorizationGateway
 
 
 class _SelectedProviderProxy:
@@ -74,6 +77,11 @@ def build_hosted_specialist_runtime(
     *,
     provider_manager=None,
     provider_health_store: ProviderHealthStore | None = None,
+    learning_service=None,
+    authorization_gateway: AuthorizationGateway | None = None,
+    principal_for_actor=None,
+    workload_principal_for_agent=None,
+    policy_revision: str | None = None,
 ) -> HostedSpecialistRuntime:
     """Build a fail-closed hosted specialist control plane for API composition.
 
@@ -85,8 +93,9 @@ def build_hosted_specialist_runtime(
     """
     provider = _SelectedProviderProxy(provider_adapter)
     provider._current()
-    root = Path(workspace).expanduser()
-    root.mkdir(parents=True, exist_ok=True)
+    # Enforce workspace privacy at this composition boundary too; callers may
+    # construct the specialist runtime without going through api.launcher.
+    root = ensure_private_directory(Path(workspace).expanduser())
     if provider_health_store is not None and not isinstance(provider_health_store, ProviderHealthStore):
         raise TypeError("provider_health_store must be a ProviderHealthStore")
     if provider_health_store is not None and provider_manager is None:
@@ -129,9 +138,14 @@ def build_hosted_specialist_runtime(
         for agent in agents
     }
 
+    task_database = str(root / "hosted-specialist-tasks.sqlite3")
+    workflow_store = WorkflowRunStore(task_database)
+    delegation_authority = DelegationAuthority(task_database)
     task_runtime = TaskRuntime(
-        WorkflowRunStore(str(root / "hosted-specialist-tasks.sqlite3")),
+        workflow_store,
         authorize=lambda _actor, _action, _task: False,
+        learning_service=learning_service,
+        delegation_authority=delegation_authority,
     )
 
     def authorize_registry(actor_id: str, action: str, _resource_id: str) -> bool:
@@ -144,7 +158,11 @@ def build_hosted_specialist_runtime(
         task_runtime,
         str(root / "hosted-specialist-registry.sqlite3"),
         agents,
-        authorize=authorize_registry,
+        authorize=(None if authorization_gateway is not None else authorize_registry),
+        authorization_gateway=authorization_gateway,
+        principal_for_actor=principal_for_actor,
+        workload_principal_for_agent=workload_principal_for_agent,
+        policy_revision=policy_revision,
     )
     manifest_store = AgentManifestStore(
         str(root / "hosted-specialist-manifests.sqlite3"),

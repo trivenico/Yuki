@@ -35,6 +35,13 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
                           outcome="started", payload={"agent_id": "planner"})
 
     def request(self, method, path, *, token="operator", query=b"", duplicate_auth=False):
+        # Keep path and query separate in the ASGI scope. A URL-like path is
+        # accepted for concise tests, but ASGI's path field never includes '?'.
+        if "?" in path:
+            path, embedded_query = path.split("?", 1)
+            if query:
+                raise ValueError("query_must_be_supplied_once")
+            query = embedded_query.encode("ascii")
         messages = [{"type": "http.request", "body": b"", "more_body": False}]
         sent = []
 
@@ -73,7 +80,8 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
     def test_reliability_metrics_and_trends_are_authenticated_read_only_routes(self):
         status, result = self.request("GET", "/v1/specialist-tool-audit/metrics")
         self.assertEqual(status, 200)
-        self.assertEqual(result["metrics"]["event_count"], 1)
+        # Two invocation_started records are present; tool_execution is excluded.
+        self.assertEqual(result["metrics"]["event_count"], 2)
         status, result = self.request("GET", "/v1/specialist-tool-audit/trends")
         self.assertEqual(status, 200)
         self.assertEqual(result["trends"]["days"], 7)

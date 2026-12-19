@@ -68,9 +68,14 @@ def build_local_conversation_runtime(
             max_model_turns=max_turns,
         )
     except Exception:
+        # Roll back a partially initialized provider without masking the
+        # original construction error if provider shutdown also fails.
         close = getattr(provider, "close", None)
         if callable(close):
-            close()
+            try:
+                close()
+            except Exception:
+                pass
         raise
     return build_conversation_application_runtime(
         config, agent_loop=agent_loop, owner_id=owner_id,

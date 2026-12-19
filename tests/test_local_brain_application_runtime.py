@@ -17,7 +17,7 @@ class LocalBrainApplicationRuntimeTests(unittest.TestCase):
     def _workers(self):
         return LocalWorkerRuntime(
             runtime=object(),
-            supervisor=object(),
+            supervisor=Mock(),
             coordinator=SimpleNamespace(
                 submit=Mock(), advance=Mock(), get_plan=Mock()
             ),
@@ -71,6 +71,7 @@ class LocalBrainApplicationRuntimeTests(unittest.TestCase):
             activation_registry=hosted_specialists.activation_registry,
             agent_health_store=hosted_specialists.health_store,
             provider_health_store=hosted_specialists.provider_health_store,
+            allow_cloud=False,
         )
 
     def test_brain_planner_is_wrapped_with_specialist_capability_routing(self):
@@ -79,7 +80,34 @@ class LocalBrainApplicationRuntimeTests(unittest.TestCase):
         planner = SpecialistIntentPlanner(Planner(max_steps=5))
         tasks = planner.decompose("Research the market size and customer demand")
         research = next(task for task in tasks if task.task_id == "research")
-        self.assertEqual(research.required_capabilities, ("market_research",))
+        self.assertEqual(research.required_capabilities, ("customer_research",))
+
+    def test_factory_passes_explicit_cloud_opt_in_to_local_workers(self):
+        with tempfile.TemporaryDirectory() as directory, patch(
+            "core.local_brain_application_runtime.build_provider_application_runtime",
+        ) as build_provider, patch(
+            "core.local_brain_application_runtime.build_hosted_specialist_runtime",
+            return_value=SimpleNamespace(
+                activation_registry=object(), health_store=object(),
+                provider_health_store=object(),
+            ),
+        ), patch(
+            "core.local_brain_application_runtime.build_local_worker_runtime",
+            return_value=self._workers(),
+        ) as build_workers, patch(
+            "core.local_brain_application_runtime.Planner",
+            return_value=Mock(),
+        ):
+            provider_runtime = Mock()
+            provider_runtime.adapter.provider = Mock()
+            provider_runtime.manager = Mock()
+            provider_runtime.close = Mock()
+            build_provider.return_value = provider_runtime
+            build_local_brain_application_runtime(
+                {"workspace": directory, "max_agent_steps": 4},
+                allow_cloud=True,
+            )
+        self.assertIs(build_workers.call_args.kwargs["allow_cloud"], True)
 
     def test_factory_rejects_step_limit_above_planner_bound(self):
         with tempfile.TemporaryDirectory() as directory, patch(
@@ -94,23 +122,42 @@ class LocalBrainApplicationRuntimeTests(unittest.TestCase):
     def test_close_delegates_to_provider_owner(self):
         provider_runtime = Mock()
         provider_runtime.closed = False
+        workers = self._workers()
         runtime = LocalBrainApplicationRuntime(
-            provider_runtime, self._workers(),
-            BrainRuntime(
-                Mock(), self._workers()
-            ),
+            provider_runtime, workers,
+            BrainRuntime(Mock(), self._workers()),
         )
         runtime.close()
+        workers.supervisor.close.assert_called_once_with()
         provider_runtime.close.assert_called_once_with()
+        self.assertTrue(runtime.closed)
 
-    def test_provider_is_unavailable_after_runtime_closes(self):
+    def test_all_service_access_is_rejected_after_application_close(self):
+        provider_runtime = Mock()
+        provider_runtime.closed = False
+        workers = self._workers()
+        runtime = LocalBrainApplicationRuntime(
+            provider_runtime, workers, BrainRuntime(Mock(), workers),
+        )
+        runtime.close()
+        for access in (
+            lambda: runtime.provider,
+            lambda: runtime.provider_runtime,
+            lambda: runtime.workers,
+            lambda: runtime.brain,
+        ):
+            with self.subTest(access=access):
+                with self.assertRaisesRegex(
+                    RuntimeError, "local_brain_application_runtime_closed"
+                ):
+                    access()
+
+    def test_provider_is_unavailable_after_provider_runtime_closes(self):
         provider_runtime = Mock()
         provider_runtime.closed = True
         runtime = LocalBrainApplicationRuntime(
             provider_runtime, self._workers(),
-            BrainRuntime(
-                Mock(), self._workers()
-            ),
+            BrainRuntime(Mock(), self._workers()),
         )
         with self.assertRaisesRegex(RuntimeError, "local_brain_application_runtime_closed"):
             _ = runtime.provider
@@ -128,6 +175,72 @@ class LocalBrainApplicationRuntimeTests(unittest.TestCase):
                 build_local_brain_application_runtime(
                     {"workspace": directory, "max_agent_steps": 3}
                 )
+        provider_runtime.close.assert_called_once_with()
+
+    def test_brain_composition_failure_closes_workers_before_provider(self):
+        events = []
+        provider_runtime = Mock()
+        provider_runtime.manager = Mock()
+        provider_runtime.adapter = Mock()
+        provider_runtime.close.side_effect = lambda: events.append("provider")
+        workers = self._workers()
+        workers.supervisor.close.side_effect = lambda: events.append("workers")
+        hosted = SimpleNamespace(
+            activation_registry=object(), health_store=object(),
+            provider_health_store=object(),
+        )
+        with tempfile.TemporaryDirectory() as directory, patch(
+            "core.local_brain_application_runtime.build_provider_application_runtime",
+            return_value=provider_runtime,
+        ), patch(
+            "core.local_brain_application_runtime.build_hosted_specialist_runtime",
+            return_value=hosted,
+        ), patch(
+            "core.local_brain_application_runtime.build_local_worker_runtime",
+            return_value=workers,
+        ), patch(
+            "core.local_brain_application_runtime.Planner",
+            side_effect=RuntimeError("planner composition failed"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "planner composition failed"):
+                build_local_brain_application_runtime(
+                    {"workspace": directory, "max_agent_steps": 3}
+                )
+        self.assertEqual(events, ["workers", "provider"])
+        workers.supervisor.close.assert_called_once_with()
+        provider_runtime.close.assert_called_once_with()
+
+    def test_application_wrapper_failure_closes_workers_before_provider(self):
+        events = []
+        provider_runtime = Mock()
+        provider_runtime.manager = Mock()
+        provider_runtime.adapter = Mock()
+        provider_runtime.close.side_effect = lambda: events.append("provider")
+        workers = self._workers()
+        workers.supervisor.close.side_effect = lambda: events.append("workers")
+        hosted = SimpleNamespace(
+            activation_registry=object(), health_store=object(),
+            provider_health_store=object(),
+        )
+        with tempfile.TemporaryDirectory() as directory, patch(
+            "core.local_brain_application_runtime.build_provider_application_runtime",
+            return_value=provider_runtime,
+        ), patch(
+            "core.local_brain_application_runtime.build_hosted_specialist_runtime",
+            return_value=hosted,
+        ), patch(
+            "core.local_brain_application_runtime.build_local_worker_runtime",
+            return_value=workers,
+        ), patch(
+            "core.local_brain_application_runtime.LocalBrainApplicationRuntime",
+            side_effect=RuntimeError("application wrapper failed"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "application wrapper failed"):
+                build_local_brain_application_runtime(
+                    {"workspace": directory, "max_agent_steps": 3}
+                )
+        self.assertEqual(events, ["workers", "provider"])
+        workers.supervisor.close.assert_called_once_with()
         provider_runtime.close.assert_called_once_with()
 
 

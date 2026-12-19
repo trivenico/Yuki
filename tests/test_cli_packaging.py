@@ -48,6 +48,7 @@ class CliPackagingTests(unittest.TestCase):
         self.assertIn('name = "yuki-ai-assistant"', content)
         self.assertIn('yuki = "main:main"', content)
         self.assertIn('"api*"', content)
+        self.assertIn('"learning*"', content)
         self.assertIn('"main"', content)
         self.assertIn('"integrated_terminal"', content)
         self.assertIn('"yuki_cli"', content)

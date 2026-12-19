@@ -46,9 +46,16 @@ class OAuthDisconnectService:
         except Exception:
             raise OAuthDisconnectError("credential_lookup_failed") from None
 
+        if credential is None:
+            return {
+                "provider_id": self._provider_id, "account_id": account_id,
+                "disconnected": False, "revocation_attempted": False,
+                "remote_revoked": False,
+            }
+        expected_version = credential.version
         remote_revoked = False
         revocation_attempted = False
-        if credential is not None and self._revocation_endpoint is not None:
+        if self._revocation_endpoint is not None:
             revocation_attempted = True
             try:
                 self._transport.request_form_status(
@@ -68,6 +75,7 @@ class OAuthDisconnectService:
         try:
             disconnected = self._vault.disconnect(
                 owner_id=owner_id, provider_id=self._provider_id, account_id=account_id,
+                expected_version=expected_version,
             )
         except Exception:
             raise OAuthDisconnectError("local_credential_disconnect_failed") from None

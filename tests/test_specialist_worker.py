@@ -41,7 +41,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         db = str(Path(self.tmp.name) / "yuki.sqlite3")
         self.store = WorkflowRunStore(db)
         grants = {"task:create", "task:read", "task:progress", "task:artifact",
-                  "task:complete", "task:fail", "task:cancel"}
+                  "task:complete", "task:fail", "task:cancel", "task:lease:renew"}
         self.runtime = TaskRuntime(
             self.store,
             authorize=lambda actor, action, _task: actor in {"alice", "worker-service"} and action in grants,
@@ -68,6 +68,53 @@ class SpecialistWorkerTests(unittest.TestCase):
             self.runtime, worker_id="worker-a", service_actor_id="worker-service",
             handlers=handlers, **kwargs,
         )
+
+
+    def test_long_running_handler_renews_its_lease(self):
+        import time
+        task_id = self.create_task()
+        before = self.store.get(task_id).version
+        worker = self.worker(
+            {"code-review": lambda text: (time.sleep(0.25), "renewed: " + text)[1]},
+            lease_seconds=5, heartbeat_interval_seconds=0.05,
+        )
+        result = worker.run_once()
+        self.assertEqual(result.state, "succeeded")
+        # Claim + at least one heartbeat renewal + completion each advance the
+        # durable compare-and-swap version.
+        self.assertGreaterEqual(result.version, before + 3)
+
+    def test_worker_records_learning_for_verified_task_owner_not_service_actor(self):
+        from learning.service import OwnerLearningService
+
+        task_id = self.create_task()
+        learning = OwnerLearningService(Path(self.tmp.name) / "learning")
+        learning.set_consent(
+            "alice", local_learning=True, model_training=False, confirm=True,
+        )
+        runtime = TaskRuntime(
+            self.store, authorize=self.runtime.authorize,
+            learning_service=learning,
+        )
+        worker = SpecialistTaskWorker(
+            runtime, worker_id="worker-learning",
+            service_actor_id="worker-service",
+            handlers={"code-review": lambda text: "reviewed: " + text},
+            owner_id_provider=lambda: "alice",
+        )
+        result = worker.run_once()
+        self.assertEqual(result.task_id, task_id)
+        self.assertEqual(result.state, "succeeded")
+        self.assertEqual(learning.summary("alice")["total"], 1)
+
+    def test_worker_rejects_unsafe_lease_and_heartbeat_settings(self):
+        with self.assertRaises(ValueError):
+            self.worker({"code-review": lambda text: text}, lease_seconds=4)
+        with self.assertRaises(ValueError):
+            self.worker(
+                {"code-review": lambda text: text},
+                lease_seconds=5, heartbeat_interval_seconds=5,
+            )
 
     def test_registered_handler_executes_and_persists_bounded_result(self):
         task_id = self.create_task()
@@ -122,6 +169,88 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(active.state, "succeeded")
         self.assertEqual(active.result["output"], "host-approved-handler")
 
+    def test_activation_change_during_handler_discards_generated_result(self):
+        task_id = self.create_task()
+        catalog = AgentManifestStore(str(Path(self.tmp.name) / "revocation-catalog.sqlite"))
+        submitted = catalog.submit(owner_id="owner", manifest={
+            "agent_id": "code-review", "name": "Code review", "version": "1.0.0",
+            "capabilities": ["coding"], "action": "emit", "permissions": [],
+        })
+        approved = catalog.review(
+            reviewer_id="admin", agent_id="code-review", version="1.0.0",
+            expected_digest=submitted["digest"], approve=True,
+        )
+        activations = AgentActivationRegistry(
+            str(Path(self.tmp.name) / "revocation-activations.sqlite"), catalog,
+            {"code-review": TrustedHandlerBinding(
+                lambda _: (
+                    activations.deactivate(
+                        actor_id="admin", agent_id="code-review",
+                        expected_version="1.0.0", expected_digest=approved["digest"],
+                    ),
+                    "must-be-discarded",
+                )[1],
+                frozenset({"coding"}), frozenset(),
+            )},
+        )
+        activations.activate(
+            actor_id="admin", agent_id="code-review", version="1.0.0",
+            expected_digest=approved["digest"],
+        )
+        result = self.worker(
+            {"code-review": lambda _: "untrusted-worker-override"},
+            activation_registry=activations,
+        ).run_once()
+        self.assertEqual(result.task_id, task_id)
+        self.assertEqual(result.state, "failed")
+        self.assertEqual(result.error_code, "specialist_handler_failed")
+        self.assertIsNone(result.result)
+
+    def test_activation_revocation_at_result_commit_boundary_discards_output(self):
+        task_id = self.create_task()
+        catalog = AgentManifestStore(str(Path(self.tmp.name) / "commit-fence-catalog.sqlite"))
+        submitted = catalog.submit(owner_id="owner", manifest={
+            "agent_id": "code-review", "name": "Code review", "version": "1.0.0",
+            "capabilities": ["coding"], "action": "emit", "permissions": [],
+        })
+        approved = catalog.review(
+            reviewer_id="admin", agent_id="code-review", version="1.0.0",
+            expected_digest=submitted["digest"], approve=True,
+        )
+        activations = AgentActivationRegistry(
+            str(Path(self.tmp.name) / "commit-fence-activations.sqlite"), catalog,
+            {"code-review": TrustedHandlerBinding(
+                lambda _: "generated-but-not-committed",
+                frozenset({"coding"}), frozenset(),
+            )},
+        )
+        active = activations.activate(
+            actor_id="admin", agent_id="code-review", version="1.0.0",
+            expected_digest=approved["digest"],
+        )
+        original_check = activations.is_active_pin
+        checks = {"count": 0}
+
+        def revoke_between_checks(**pin):
+            checks["count"] += 1
+            if checks["count"] == 2:
+                activations.deactivate(
+                    actor_id="admin", agent_id="code-review",
+                    expected_version="1.0.0", expected_digest=approved["digest"],
+                )
+            return original_check(**pin)
+
+        activations.is_active_pin = revoke_between_checks
+        result = self.worker(
+            {"code-review": lambda _: "untrusted-worker-override"},
+            activation_registry=activations,
+        ).run_once()
+        self.assertEqual(result.task_id, task_id)
+        self.assertEqual(result.state, "failed")
+        self.assertEqual(result.error_code, "specialist_handler_failed")
+        self.assertIsNone(result.result)
+        self.assertEqual(checks["count"], 2)
+
     def test_unapproved_task_is_not_claimed(self):
         task_id = self.create_task(approval=True)
         self.assertIsNone(self.worker({"code-review": lambda _: "should not run"}).run_once())
@@ -174,8 +303,9 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(result.state, "failed")
         self.assertEqual(result.error_code, "specialist_handler_failed")
         self.assertNotIn("secret", str(result.result))
-        self.assertEqual(self.runtime.events(actor_id="worker-service", task_id=task_id)[-1].kind,
-                         "task.failed")
+        # The worker service is deliberately not authorized to read the owner's
+        # event stream; inspect the durable store directly in this unit test.
+        self.assertEqual(self.store.list_task_events(task_id)[-1].kind, "task.failed")
 
     def test_provider_handlers_are_bounded_and_role_specific(self):
         provider = FakeProvider(output="x" * 20_000)
@@ -206,7 +336,7 @@ class SpecialistWorkerTests(unittest.TestCase):
 
     def test_selected_provider_manager_is_wired_to_registered_agent_roles(self):
         class Manager:
-            def create_selected_adapter(self):
+            def create_selected_adapter(self, *, allow_cloud=False):
                 return FakeProvider(output="provider result")
 
         handlers = build_handlers_from_provider_manager(
@@ -221,7 +351,7 @@ class SpecialistWorkerTests(unittest.TestCase):
                 self.calls = []
                 self.selected = FakeProvider(output="selected")
                 self.cloud = FakeProvider(output="cloud-routed")
-            def create_selected_adapter(self):
+            def create_selected_adapter(self, *, allow_cloud=False):
                 return self.selected
             def create_routed_adapter(self, *, required, preference, allow_cloud):
                 self.calls.append((required, preference, allow_cloud))
@@ -242,7 +372,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         class RoutedManager:
             def __init__(self):
                 self.selected = FakeProvider(output="must-not-be-used")
-            def create_selected_adapter(self):
+            def create_selected_adapter(self, *, allow_cloud=False):
                 return self.selected
             def create_routed_adapter(self, **kwargs):
                 raise RuntimeError("no eligible route")
@@ -267,7 +397,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             build_handlers_from_provider_manager(MissingManager(), {"agent": "coding"})
         class EmptyManager:
-            def create_selected_adapter(self):
+            def create_selected_adapter(self, *, allow_cloud=False):
                 return None
         with self.assertRaises(RuntimeError):
             build_handlers_from_provider_manager(EmptyManager(), {"agent": "coding"})
@@ -365,7 +495,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         health.record_probe(provider_id="provider-a", available=True)
 
         class Manager:
-            def create_selected_adapter(self):
+            def create_selected_adapter(self, *, allow_cloud=False):
                 return FakeProvider(output="healthy result")
 
         handlers = build_handlers_from_provider_manager(
@@ -385,7 +515,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         called = []
 
         class Manager:
-            def create_selected_adapter(self):
+            def create_selected_adapter(self, *, allow_cloud=False):
                 return FakeProvider(output="must not run", available=False)
 
         handlers = build_handlers_from_provider_manager(
@@ -406,7 +536,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         health.record_probe(provider_id="provider-a", available=True)
 
         class Manager:
-            def create_selected_adapter(self):
+            def create_selected_adapter(self, *, allow_cloud=False):
                 return FakeProvider(available=False)
 
         handlers = build_handlers_from_provider_manager(
@@ -432,7 +562,7 @@ class SpecialistWorkerTests(unittest.TestCase):
                 self.routed_calls = 0
             def current(self):
                 return type("Selection", (), {"name": self.current_name})()
-            def create_selected_adapter(self):
+            def create_selected_adapter(self, *, allow_cloud=False):
                 self.selected_calls += 1
                 return self.adapter
             def create_routed_adapter(self, **_kwargs):
@@ -498,7 +628,7 @@ class SpecialistWorkerTests(unittest.TestCase):
             observed("ordinary request")
         self.assertEqual(calls, [])
         self.assertEqual(probes, [])
-        self.assertEqual(health.snapshot(), [])
+        self.assertEqual(health.snapshot(), ())
 
     def test_observed_handler_tracks_provider_identity_across_selection_changes(self):
         health = ProviderHealthStore(str(Path(self.tmp.name) / "provider-switch-health.sqlite3"))
@@ -525,7 +655,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         provider = FakeProvider(output="fresh result", available=True)
 
         class Manager:
-            def create_selected_adapter(self):
+            def create_selected_adapter(self, *, allow_cloud=False):
                 return provider
 
         handlers = build_handlers_from_provider_manager(
@@ -543,7 +673,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         provider = FakeProvider(output="must not execute", available=False)
 
         class Manager:
-            def create_selected_adapter(self):
+            def create_selected_adapter(self, *, allow_cloud=False):
                 return provider
 
         handlers = build_handlers_from_provider_manager(
@@ -562,7 +692,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         health = ProviderHealthStore(str(Path(self.tmp.name) / "provider-config.sqlite3"))
 
         class Manager:
-            def create_selected_adapter(self):
+            def create_selected_adapter(self, *, allow_cloud=False):
                 return FakeProvider()
 
         with self.assertRaises(ValueError):

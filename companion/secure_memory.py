@@ -239,6 +239,14 @@ class EncryptedMemoryStore(MemoryStore):
                 handle.flush()
                 os.fsync(handle.fileno())
             os.replace(temp_name, self.path)
+            if os.name == "posix":
+                # Persist the directory entry as well as file contents so a
+                # successful return survives a sudden host crash/power loss.
+                directory_fd = os.open(self.path.parent, os.O_RDONLY)
+                try:
+                    os.fsync(directory_fd)
+                finally:
+                    os.close(directory_fd)
         except Exception:
             try:
                 os.close(fd)

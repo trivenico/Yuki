@@ -22,6 +22,18 @@ class ProviderSetupTests(unittest.TestCase):
             if os.name == "posix":
                 self.assertEqual(saved.stat().st_mode & 0o777, 0o600)
 
+    def test_offline_setup_saves_without_model_or_credentials(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.yaml"
+            answers = iter(["offline"])
+            output = []
+            result = run_provider_setup(
+                input_fn=lambda _prompt: next(answers), output_fn=output.append, path=path,
+            )
+            self.assertEqual(result, 0)
+            self.assertEqual(yaml.safe_load(path.read_text(encoding="utf-8"))["provider"], "offline")
+            self.assertTrue(any("deterministic offline mode" in line for line in output))
+
     def test_saves_hybrid_provider_with_local_model_only(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "config.yaml"
@@ -96,6 +108,42 @@ class ProviderSetupTests(unittest.TestCase):
             self.assertEqual(yaml.safe_load(path.read_text())["ollama_model"], "qwen2.5:7b")
             self.assertFalse(any("key" in line.lower() and "secret" in line.lower()
                                  for line in output))
+
+    def test_saves_unsloth_model_without_secret_and_setup_explains_loopback(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.yaml"
+            save_provider_preferences(path, "unsloth", "served-local-model")
+            config = yaml.safe_load(path.read_text(encoding="utf-8"))
+            self.assertEqual(config["provider"], "unsloth")
+            self.assertEqual(config["unsloth_model"], "served-local-model")
+            self.assertNotIn("YUKI_LOCAL_OPENAI_API_KEY", path.read_text(encoding="utf-8"))
+
+    def test_unsloth_setup_prompt_never_collects_secret(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.yaml"
+            answers = iter(["unsloth", "served-local-model"])
+            output = []
+            result = run_provider_setup(
+                input_fn=lambda _prompt: next(answers), output_fn=output.append, path=path,
+            )
+            self.assertEqual(result, 0)
+            self.assertTrue(any("YUKI_LOCAL_OPENAI_API_KEY" in line for line in output))
+            self.assertFalse(any("secret-value" in line for line in output))
+
+    def test_llama_cpp_setup_saves_only_model_preference(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.yaml"
+            answers = iter(["llama_cpp", "served-local-model"])
+            output = []
+            result = run_provider_setup(
+                input_fn=lambda _prompt: next(answers), output_fn=output.append, path=path,
+            )
+            self.assertEqual(result, 0)
+            config = yaml.safe_load(path.read_text(encoding="utf-8"))
+            self.assertEqual(config["provider"], "llama_cpp")
+            self.assertEqual(config["llama_cpp_model"], "served-local-model")
+            self.assertNotIn("api_key", path.read_text(encoding="utf-8").lower())
+            self.assertTrue(any("loopback IP" in line for line in output))
 
     def test_cancelled_setup_leaves_config_unchanged(self):
         with tempfile.TemporaryDirectory() as directory:

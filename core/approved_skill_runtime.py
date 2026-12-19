@@ -50,13 +50,28 @@ class ApprovedSkillRuntime:
             self._discovery_roots[candidate] = root_path
         return candidates
 
+    def _remove_unapproved_instance(self, skill_name: str, instance: Any) -> None:
+        """Remove only the exact non-builtin object rejected by review validation."""
+        if instance is None or self._trusted_builtin_instances.get(skill_name) is instance:
+            return
+        try:
+            if self.registry.get(skill_name) is not instance:
+                return
+        except Exception:
+            return
+        unregister = getattr(self.registry, "unregister", None)
+        if callable(unregister):
+            unregister(skill_name, expected_instance=instance)
+
     def wire_approved(self, candidates: tuple[SkillCandidate, ...], trusted_instances: dict[str, Any]) -> tuple[str, ...]:
         # Re-discover from disk: a caller-supplied/stale dataclass is not proof
         # that the currently present manifest still matches the reviewed digest.
         eligible = []
         for candidate in candidates:
+            instance = trusted_instances.get(candidate.name)
             root = self._discovery_roots.get(candidate)
             if root is None:
+                self._remove_unapproved_instance(candidate.name, instance)
                 continue
             try:
                 current = {
@@ -64,14 +79,23 @@ class ApprovedSkillRuntime:
                     for item in self.wiring.discover(root)
                 }.get(candidate.name)
             except (OSError, ValueError):
+                self._remove_unapproved_instance(candidate.name, instance)
                 continue
             if current != candidate:
+                self._remove_unapproved_instance(candidate.name, instance)
                 continue
-            instance = trusted_instances.get(candidate.name)
+            try:
+                persistently_approved = self.approval_store.is_approved(candidate)
+            except Exception:
+                persistently_approved = False
+            if not persistently_approved:
+                self._remove_unapproved_instance(candidate.name, instance)
+                continue
             if instance is None:
                 continue
             instance_risk = getattr(instance, "risk", "high")
             if not isinstance(instance_risk, str) or instance_risk.lower() != candidate.risk:
+                self._remove_unapproved_instance(candidate.name, instance)
                 continue
             eligible.append(candidate)
         wired = self.wiring.wire_approved(tuple(eligible), trusted_instances)

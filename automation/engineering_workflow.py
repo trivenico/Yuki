@@ -20,6 +20,7 @@ from automation.approved_workspace_changes import (
 )
 from automation.authorized_read_tools import (
     AuthorizedReadOnlyTools,
+    ToolAuthorizationError,
     ToolPrincipal,
 )
 from automation.specialist_read_tool_adapter import build_read_tool_specialist_handler
@@ -52,10 +53,12 @@ class EngineeringWorkflow:
     ):
         if not callable(audit):
             raise TypeError("audit callback is required.")
-        self.inspect = build_read_tool_specialist_handler(
-            provider, read_tools, principal_resolver=principal_resolver,
-            allowed_tool_names=allowed_inspection_tools,
-        )
+        if not callable(principal_resolver):
+            raise TypeError("trusted principal resolver is required.")
+        self._principal_resolver = principal_resolver
+        self._provider = provider
+        self._read_tools = read_tools
+        self._allowed_inspection_tools = allowed_inspection_tools
         self.workspace_changes = workspace_changes
         self.test_runner = test_runner
         self.audit = audit
@@ -71,6 +74,20 @@ class EngineeringWorkflow:
     ) -> EngineeringWorkflowResult:
         if not isinstance(principal, ToolPrincipal):
             raise PermissionError("authenticated principal required.")
+        try:
+            trusted = self._principal_resolver()
+        except Exception as exc:
+            raise PermissionError("trusted engineering principal is unavailable.") from exc
+        if (
+            not isinstance(trusted, ToolPrincipal)
+            or trusted.actor_id != principal.actor_id
+            or not isinstance(trusted.permissions, frozenset)
+            or not isinstance(principal.permissions, frozenset)
+            or not principal.permissions.issubset(trusted.permissions)
+        ):
+            raise PermissionError("engineering principal does not match trusted authority.")
+        if "workspace:read" not in principal.permissions:
+            raise ToolAuthorizationError("workspace read permission is required for inspection.")
         if not isinstance(task, str) or not task.strip() or len(task) > 2000:
             raise ValueError("task must be bounded non-empty text.")
         if not isinstance(test_module, str) or not test_module:
@@ -92,7 +109,13 @@ class EngineeringWorkflow:
         workflow_id = "eng_" + workflow_digest[:24]
         self._record(principal.actor_id, workflow_id, "started", workflow_digest)
 
-        report = self.inspect(json.dumps({
+        inspect = build_read_tool_specialist_handler(
+            self._provider,
+            self._read_tools,
+            principal_resolver=lambda: principal,
+            allowed_tool_names=self._allowed_inspection_tools,
+        )
+        report = inspect(json.dumps({
             "task": task,
             "tool_calls": inspection_calls,
         }, ensure_ascii=False))

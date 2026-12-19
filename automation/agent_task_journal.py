@@ -6,7 +6,7 @@ tool outputs are deliberately excluded from checkpoint event payloads.
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Callable
 
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowConflict, WorkflowTransitionError
@@ -38,6 +38,7 @@ class AgentTaskJournal:
         actor_id: str,
         task_id: str,
         worker_id: str,
+        workload_credential_provider: Callable[[str, str, str], str] | None = None,
     ) -> None:
         if not isinstance(task_runtime, TaskRuntime):
             raise TypeError("task_runtime must be a TaskRuntime.")
@@ -48,10 +49,14 @@ class AgentTaskJournal:
         self.task_runtime = task_runtime
         self.actor_id = actor_id.strip()
         self.task_id = task_id.strip()
+        if workload_credential_provider is not None and not callable(workload_credential_provider):
+            raise TypeError("workload_credential_provider must be callable.")
         self.worker_id = worker_id.strip()
+        self.workload_credential_provider = workload_credential_provider
         current = self.task_runtime.get(actor_id=self.actor_id, task_id=self.task_id)
         self._assert_active_lease(current)
         self._version = current.version
+        self._lease_generation = current.lease_generation
 
     def _assert_active_lease(self, task: Any) -> None:
         if task.state != "running" or task.lease_owner != self.worker_id:
@@ -63,6 +68,14 @@ class AgentTaskJournal:
             expiry = expiry.replace(tzinfo=timezone.utc)
         if expiry <= datetime.now(timezone.utc):
             raise WorkflowConflict("task worker lease has expired.")
+
+    def _credential(self, action: str) -> str | None:
+        if self.workload_credential_provider is None:
+            return None
+        token = self.workload_credential_provider(action, self.task_id, self.worker_id)
+        if not isinstance(token, str) or not token:
+            raise PermissionError("workload credential provider returned no credential.")
+        return token
 
     def __call__(self, event: str, details: dict[str, Any]) -> None:
         if event not in _EVENT_MESSAGES:
@@ -85,8 +98,11 @@ class AgentTaskJournal:
             actor_id=self.actor_id,
             task_id=self.task_id,
             expected_version=self._version,
+            expected_lease_generation=self._lease_generation,
+            worker_id=self.worker_id,
             message=message[:1000],
             percent=percent,
+            workload_credential=self._credential("task:progress"),
         )
         self._version = updated.version
 
@@ -101,9 +117,12 @@ class AgentTaskJournal:
             task_id=self.task_id,
             worker_id=self.worker_id,
             expected_version=self._version,
+            expected_lease_generation=self._lease_generation,
             lease_seconds=lease_seconds,
+            workload_credential=self._credential("task:lease:renew"),
         )
         self._version = current.version
+        self._lease_generation = current.lease_generation
         return self._version
 
     @property

@@ -35,6 +35,21 @@ class HostedSpecialistRuntimeTests(unittest.TestCase):
             self.assertIsInstance(runtime.event_inbox_store, EventInboxStore)
             self.assertEqual(runtime.event_inbox_store.list(owner_id="admin"), ())
 
+
+    def test_direct_construction_secures_missing_workspace_components(self):
+        import os
+
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Path(directory) / "private-parent" / "workspace"
+            runtime = build_hosted_specialist_runtime(
+                workspace, SimpleNamespace(provider=StubProvider()),
+            )
+            self.assertTrue(workspace.is_dir())
+            if os.name == "posix":
+                self.assertEqual(os.stat(workspace).st_mode & 0o777, 0o700)
+                self.assertEqual(os.stat(workspace.parent).st_mode & 0o777, 0o700)
+            self.assertEqual(len(runtime.coordinator.list_agents(actor_id="admin-user")), 104)
+
     def test_provider_switches_are_used_by_existing_specialist_handlers(self):
         with tempfile.TemporaryDirectory() as directory:
             adapter = SimpleNamespace(provider=StubProvider("provider-one"))
@@ -46,7 +61,7 @@ class HostedSpecialistRuntimeTests(unittest.TestCase):
 
     def test_hosted_task_runtime_denies_execution_until_separate_service_is_configured(self):
         with tempfile.TemporaryDirectory() as directory:
-            runtime = build_hosted_specialist_runtime(directory, StubProvider())
+            runtime = build_hosted_specialist_runtime(directory, SimpleNamespace(provider=StubProvider()))
             with self.assertRaises(PermissionError):
                 runtime.task_runtime.enqueue(
                     actor_id="admin-user",

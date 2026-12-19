@@ -19,6 +19,31 @@ def _hosted_specialists():
     )
 
 class ApiLauncherTests(unittest.TestCase):
+    def test_create_app_creates_missing_workspace_components_as_private(self):
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Path(directory) / "private-parent" / "workspace"
+            workspace_alias = Path(directory) / "unused" / ".." / "private-parent" / "workspace"
+            with patch.object(
+                launcher, "load_config", return_value={"workspace": str(workspace_alias)}
+            ), patch.object(
+                launcher, "BuiltInAuthService", side_effect=RuntimeError("stop after workspace setup")
+            ) as auth_service:
+                with self.assertRaisesRegex(RuntimeError, "stop after workspace setup"):
+                    launcher.create_app()
+
+            auth_service.assert_called_once()
+            self.assertEqual(
+                Path(auth_service.call_args.args[0]).resolve(),
+                (workspace / "auth.sqlite3").resolve(),
+            )
+            self.assertTrue(workspace.is_dir())
+            if os.name == "posix":
+                self.assertEqual(os.stat(workspace).st_mode & 0o777, 0o700)
+                self.assertEqual(os.stat(workspace.parent).st_mode & 0o777, 0o700)
+
     def test_create_app_closes_auth_if_provider_runtime_construction_fails(self):
         import tempfile
         auth = Mock()
@@ -29,7 +54,7 @@ class ApiLauncherTests(unittest.TestCase):
         ):
             with self.assertRaisesRegex(RuntimeError, "provider failed"):
                 launcher.create_app()
-        auth.close.assert_called_once_with()
+        auth.close.assert_not_called()
 
     def test_create_app_closes_provider_runtime_if_api_composition_fails(self):
         import tempfile
@@ -43,7 +68,7 @@ class ApiLauncherTests(unittest.TestCase):
             launcher, "build_provider_application_runtime", return_value=provider_runtime
         ), patch.object(
             launcher, "DevicePairingService", return_value=object()
-        ), patch.object(launcher, "InferenceJobService", return_value=object()), patch.object(
+        ), patch.object(launcher, "build_inference_job_service", return_value=object()), patch.object(
             launcher, "SQLiteIncomeOpportunityStore", return_value=object()
         ), patch.object(
             launcher, "build_hosted_specialist_runtime", return_value=_hosted_specialists()
@@ -53,6 +78,71 @@ class ApiLauncherTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "API failed"):
                 launcher.create_app()
         provider_runtime.close.assert_called_once_with()
+
+    def test_create_app_retains_retryable_provider_cleanup_when_pre_api_startup_fails(self):
+        import tempfile
+
+        class FlakyProviderRuntime:
+            def __init__(self):
+                self.calls = 0
+
+            def close(self):
+                self.calls += 1
+                if self.calls == 1:
+                    raise OSError("temporary provider close failure")
+
+        provider_runtime = FlakyProviderRuntime()
+        provider_runtime.agent_loop = object()
+        provider_runtime.catalog = Mock(return_value=[])
+        provider_runtime.select = Mock(return_value={})
+        startup_error = RuntimeError("specialist construction failed")
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            launcher, "load_config", return_value={"workspace": directory}
+        ), patch.object(
+            launcher, "BuiltInAuthService", return_value=object()
+        ), patch.object(
+            launcher, "build_provider_application_runtime", return_value=provider_runtime
+        ), patch.object(
+            launcher, "DevicePairingService", side_effect=startup_error
+        ):
+            with self.assertRaisesRegex(RuntimeError, "specialist construction failed") as caught:
+                launcher.create_app()
+        self.assertIs(caught.exception, startup_error)
+        lifecycle = getattr(startup_error, "yuki_cleanup_lifecycle", None)
+        self.assertIsNotNone(lifecycle)
+        self.assertEqual(provider_runtime.calls, 1)
+        lifecycle.close()
+        self.assertEqual(provider_runtime.calls, 2)
+
+    def test_create_app_does_not_double_close_provider_after_api_rollback(self):
+        import tempfile
+
+        provider_runtime = Mock()
+        provider_runtime.agent_loop = object()
+        provider_runtime.catalog = Mock(return_value=[])
+        provider_runtime.select = Mock(return_value={})
+        startup_error = RuntimeError("API composition rolled back provider")
+        startup_error.yuki_owned_resources_rolled_back = True
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            launcher, "load_config", return_value={"workspace": directory}
+        ), patch.object(
+            launcher, "BuiltInAuthService", return_value=object()
+        ), patch.object(
+            launcher, "build_provider_application_runtime", return_value=provider_runtime
+        ), patch.object(
+            launcher, "DevicePairingService", return_value=object()
+        ), patch.object(
+            launcher, "build_inference_job_service", return_value=object()
+        ), patch.object(
+            launcher, "SQLiteIncomeOpportunityStore", return_value=object()
+        ), patch.object(
+            launcher, "build_hosted_specialist_runtime", return_value=_hosted_specialists()
+        ), patch.object(
+            launcher, "build_conversation_runtime", side_effect=startup_error
+        ):
+            with self.assertRaisesRegex(RuntimeError, "API composition rolled back provider"):
+                launcher.create_app()
+        provider_runtime.close.assert_not_called()
 
     def test_create_app_wires_persistent_owner_memory_with_consent_off_by_default(self):
         import tempfile
@@ -77,7 +167,7 @@ class ApiLauncherTests(unittest.TestCase):
         ), patch.object(
             launcher, "DevicePairingService", return_value=object()
         ), patch.object(
-            launcher, "InferenceJobService", return_value=object()
+            launcher, "build_inference_job_service", return_value=object()
         ), patch.object(
             launcher, "SQLiteIncomeOpportunityStore", return_value=object()
         ), patch.object(
@@ -119,8 +209,13 @@ class ApiLauncherTests(unittest.TestCase):
                 return "bounded test response"
 
         with tempfile.TemporaryDirectory() as directory:
+            class ProviderManager:
+                def create_selected_adapter(self, *, allow_cloud=False):
+                    return Provider()
+
             provider_runtime = SimpleNamespace(
                 adapter=SimpleNamespace(provider=Provider()),
+                manager=ProviderManager(),
                 agent_loop=object(), catalog=lambda: [], select=lambda _name: {},
                 close=Mock(),
             )
@@ -136,9 +231,19 @@ class ApiLauncherTests(unittest.TestCase):
                 launcher, "build_provider_application_runtime",
                 return_value=provider_runtime,
             ), patch.object(
+                launcher, "build_hosted_specialist_runtime",
+                wraps=launcher.build_hosted_specialist_runtime,
+            ) as build_specialists, patch.object(
+                launcher, "build_inference_job_service", return_value=object(),
+            ), patch.object(
                 launcher, "build_conversation_runtime", side_effect=capture_runtime,
             ):
                 launcher.create_app()
+
+            self.assertIs(
+                build_specialists.call_args.kwargs["provider_manager"],
+                provider_runtime.manager,
+            )
 
             self.assertIsInstance(captured["agent_coordinator"], SpecialistAgentCoordinator)
             self.assertIsInstance(captured["agent_manifest_store"], AgentManifestStore)

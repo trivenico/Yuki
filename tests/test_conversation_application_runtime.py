@@ -76,6 +76,39 @@ class ConversationApplicationRuntimeTests(unittest.TestCase):
         self.assertEqual(opened, [])
 
 
+    def test_startup_rollback_preserves_store_and_dependencies_for_retry(self):
+        class Flaky:
+            def __init__(self, name):
+                self.name = name
+                self.calls = 0
+
+            def close(self):
+                self.calls += 1
+                if self.calls == 1:
+                    raise OSError(self.name + " temporary close failure")
+
+        store = Flaky("store")
+        dependency = Flaky("dependency")
+        startup_error = RuntimeError("conversation construction failed")
+        with self.assertRaisesRegex(RuntimeError, "conversation construction failed") as caught:
+            self._build_with_failure(store, dependency, startup_error)
+        self.assertIs(caught.exception, startup_error)
+        lifecycle = getattr(startup_error, "yuki_cleanup_lifecycle", None)
+        self.assertIsNotNone(lifecycle)
+        self.assertEqual((store.calls, dependency.calls), (1, 1))
+        lifecycle.close()
+        self.assertEqual((store.calls, dependency.calls), (2, 2))
+
+    @staticmethod
+    def _build_with_failure(store, dependency, startup_error):
+        from unittest.mock import patch
+        with patch("core.conversation_application_runtime.ConversationService", side_effect=startup_error):
+            return build_conversation_application_runtime(
+                {}, agent_loop=_agent_loop(),
+                store_factory=lambda config: store,
+                owned_resources=(dependency,),
+            )
+
     def test_shared_lifecycle_closes_store_then_owned_resources_and_retries(self):
         from core.conversation_application_runtime import ConversationApplicationRuntime
 

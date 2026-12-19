@@ -6,9 +6,59 @@ from providers.hybrid import HybridProvider
 from providers.mock import MockProvider
 from providers.openai_compatible import OpenAICompatibleProvider
 from providers.ollama import OllamaProvider
+from providers.offline import OfflineProvider
+from core.resource_profile import ResourceProfile, build_resource_profile
 
 
 class ProviderFactoryTests(unittest.TestCase):
+    def test_offline_provider_is_model_free_and_never_proposes_tools(self):
+        provider = create_provider({"provider": "offline"}, environ={})
+        self.assertIsInstance(provider, OfflineProvider)
+        self.assertTrue(provider.is_available())
+        self.assertIn("deterministic offline mode", provider.generate("hello").lower())
+        response = provider.generate_chat(
+            messages=[{"role": "user", "content": "hello"}], tools=[], tool_choice="none"
+        )
+        self.assertEqual(response["tool_calls"], {"tool_calls": []})
+        with self.assertRaisesRegex(ValueError, "does not execute"):
+            provider.generate_chat(
+                messages=[{"role": "user", "content": "run"}],
+                tools=[{"type": "function", "function": {"name": "shell"}}],
+            )
+
+    def test_offline_provider_bounds_prompts_and_validates_transcripts(self):
+        provider = create_provider({"provider": "offline"}, environ={})
+        with self.assertRaisesRegex(ValueError, "offline limit"):
+            provider.generate("x" * 20_001)
+        with self.assertRaisesRegex(ValueError, "role or content"):
+            provider.generate_chat(
+                messages=[{"role": [], "content": "hello"}], tools=[],
+            )
+
+    def test_low_resource_profile_blocks_local_model_providers(self):
+        micro = lambda: build_resource_profile(512 * 1024 ** 2)
+        unknown = lambda: ResourceProfile("unknown", None, False, 0, 512, 1, False, "test")
+        for profile_builder in (micro, unknown):
+            for config in (
+                {"provider": "ollama", "ollama_model": "local-model"},
+                {"provider": "hybrid", "ollama_model": "local-model"},
+                {"provider": "unsloth", "unsloth_model": "local-model"},
+            ):
+                with self.subTest(profile=profile_builder().name, config=config):
+                    with self.assertRaisesRegex(ValueError, "resource profile"):
+                        create_provider(
+                            config, environ={"YUKI_LOCAL_OPENAI_API_KEY": "test-key"},
+                            resource_profile_builder=profile_builder,
+                        )
+
+    def test_remote_ollama_is_not_blocked_by_host_resource_profile(self):
+        provider = create_provider(
+            {"provider": "ollama", "ollama_model": "remote-model",
+             "ollama_base_url": "https://inference.example.net:11434"},
+            environ={}, resource_profile_builder=lambda: build_resource_profile(512 * 1024 ** 2),
+        )
+        self.assertIsInstance(provider, OllamaProvider)
+
     def test_default_factory_uses_real_openai_provider(self):
         self.assertIsInstance(create_provider({}), OpenAICompatibleProvider)
 
@@ -66,6 +116,42 @@ class ProviderFactoryTests(unittest.TestCase):
     def test_unknown_provider_fails_closed(self):
         with self.assertRaisesRegex(ValueError, "provider must be one of"):
             create_provider({"provider": "automatic-cloud-fallback"})
+
+    def test_unsloth_provider_uses_loopback_only_openai_compatible_adapter(self):
+        from providers.local_openai_compatible import LocalOpenAICompatibleProvider
+        provider = create_provider(
+            {"provider": "unsloth", "unsloth_model": "local-model"},
+            environ={"YUKI_LOCAL_OPENAI_API_KEY": "local-secret"},
+        )
+        self.assertIsInstance(provider, LocalOpenAICompatibleProvider)
+        self.assertEqual(provider.model, "local-model")
+        self.assertEqual(provider.base_url, "http://127.0.0.1:30000/v1")
+        self.assertTrue(provider.is_available())
+
+    def test_unsloth_provider_rejects_non_loopback_endpoints(self):
+        from providers.local_openai_compatible import LocalOpenAICompatibleProvider
+        for endpoint in (
+            "http://192.168.1.10:30000/v1",
+            "http://localhost:30000/v1",
+            "https://example.com/v1",
+            "http://127.0.0.1:30000/v1?token=secret",
+            "http://user:pass@127.0.0.1:30000/v1",
+        ):
+            with self.subTest(endpoint=endpoint):
+                with self.assertRaises(ValueError):
+                    LocalOpenAICompatibleProvider("local-model", base_url=endpoint, environ={})
+
+    def test_unsloth_provider_requires_explicit_model_and_optional_auth_is_not_assumed(self):
+        from providers.local_openai_compatible import LocalOpenAICompatibleProvider
+        with self.assertRaises(ValueError):
+            create_provider({"provider": "unsloth"}, environ={})
+        provider = create_provider(
+            {"provider": "unsloth", "unsloth_model": "local-model"},
+            environ={},
+        )
+        self.assertFalse(provider.is_available())
+        with self.assertRaisesRegex(RuntimeError, "YUKI_LOCAL_OPENAI_API_KEY"):
+            provider.generate("health check")
 
 
 if __name__ == "__main__":

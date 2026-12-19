@@ -13,7 +13,11 @@ from typing import Any, Mapping
 from core.agent_execution_loop import AgentExecutionLoop
 from core.guarded_tool_runtime import GuardedToolRuntime
 from core.structured_tool_protocol import StructuredToolProtocol
-from core.resource_lifecycle import ResourceLifecycle, ResourceShutdownError
+from core.resource_lifecycle import (
+    ResourceLifecycle,
+    ResourceShutdownError,
+    rollback_resources,
+)
 from providers.agent_adapter import ProviderAgentAdapter
 from providers.factory import create_provider
 from providers.runtime_manager import ProviderRuntimeManager
@@ -77,12 +81,15 @@ def build_provider_application_runtime(
     *,
     state_path: str | Path,
     environ: Mapping[str, str] | None = None,
+    tool_protocol: StructuredToolProtocol | None = None,
 ) -> ProviderApplicationRuntime:
     """Construct the shared provider stack, rolling back partial startup safely."""
     if not isinstance(config, dict):
         raise TypeError("config must be a dictionary")
     if not isinstance(state_path, (str, Path)):
         raise TypeError("state_path must be a path")
+    if tool_protocol is not None and not isinstance(tool_protocol, StructuredToolProtocol):
+        raise TypeError("tool_protocol must be a StructuredToolProtocol when provided")
     environment = os.environ if environ is None else environ
     provider = create_provider(config, environ=environment)
     manager = None
@@ -95,7 +102,13 @@ def build_provider_application_runtime(
         # The manager owns providers it creates during selection. The initial
         # provider remains separately owned by this application runtime.
         provider = None
-        protocol = StructuredToolProtocol(GuardedToolRuntime({}, DenyAllTools()))
+        # A host may inject a fully composed guarded protocol after it has
+        # established trusted identity, tool policy, handler classification,
+        # and audit dependencies. Without that explicit composition, tools
+        # remain disabled by the default-deny policy.
+        protocol = tool_protocol or StructuredToolProtocol(
+            GuardedToolRuntime({}, DenyAllTools())
+        )
         agent_loop = AgentExecutionLoop(
             adapter,
             protocol,
@@ -107,20 +120,8 @@ def build_provider_application_runtime(
         return ProviderApplicationRuntime(
             manager, adapter, agent_loop, initial_provider=initial_provider,
         )
-    except Exception:
-        if manager is not None:
-            for resource in (manager, initial_provider):
-                close = getattr(resource, "close", None)
-                if callable(close):
-                    try:
-                        close()
-                    except Exception:
-                        pass
-        elif initial_provider is not None:
-            close = getattr(initial_provider, "close", None)
-            if callable(close):
-                try:
-                    close()
-                except Exception:
-                    pass
+    except Exception as startup_error:
+        # Preserve the startup exception while retaining failed cleanup handles
+        # for an explicit retry by the caller or its supervisor.
+        rollback_resources(startup_error, (initial_provider, manager))
         raise

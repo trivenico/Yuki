@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import ipaddress
 import re
 import queue
 import threading
@@ -37,7 +38,10 @@ class YukiConversationAPI:
         tools_for_user: Callable[[Any], list[dict[str, Any]]] | None = None,
         provider_catalog: Callable[[], list[dict[str, Any]]] | None = None,
         provider_selector: Callable[[str], dict[str, Any]] | None = None,
+        provider_selection_authorizer: Callable[[Any, str], None] | None = None,
         memory_consent_store: Any | None = None,
+        memory_service: Any | None = None,
+        learning_service: Any | None = None,
     ):
         if not isinstance(auth_service, BuiltInAuthService):
             raise TypeError("auth_service must be a BuiltInAuthService.")
@@ -54,12 +58,32 @@ class YukiConversationAPI:
         if provider_selector is not None and not callable(provider_selector):
             raise TypeError("provider_selector must be callable")
         self.provider_selector = provider_selector
+        if provider_selection_authorizer is not None and not callable(provider_selection_authorizer):
+            raise TypeError("provider_selection_authorizer must be callable")
+        self.provider_selection_authorizer = provider_selection_authorizer
         if memory_consent_store is not None and (
             not callable(getattr(memory_consent_store, "is_enabled", None))
             or not callable(getattr(memory_consent_store, "set_enabled", None))
         ):
             raise TypeError("memory_consent_store must expose is_enabled() and set_enabled().")
         self.memory_consent_store = memory_consent_store
+        if memory_service is not None and not all(
+            callable(getattr(memory_service, name, None))
+            for name in ("remember", "list", "forget")
+        ):
+            raise TypeError("memory_service must provide remember(), list() and forget().")
+        if (memory_service is not None and memory_consent_store is not None
+                and getattr(memory_service, "consent", None) is not memory_consent_store):
+            raise ValueError("memory_service_and_consent_store_must_share_state")
+        if memory_service is not None and memory_consent_store is None:
+            raise ValueError("memory_service_requires_consent_store")
+        self.memory_service = memory_service
+        if learning_service is not None and not all(
+            callable(getattr(learning_service, name, None))
+            for name in ("get_consent", "set_consent", "record_user_feedback", "summary", "insights", "delete_all")
+        ):
+            raise TypeError("learning_service must expose consent, summary and deletion operations.")
+        self.learning_service = learning_service
         self._active_lock = threading.Lock()
         self._active_generations: dict[tuple[str, str, str], threading.Event] = {}
 
@@ -73,6 +97,22 @@ class YukiConversationAPI:
                 payload = await self._body(receive)
                 if set(payload) != {"username", "password"}:
                     return await self._respond(send, 400, {"error": "invalid_request"})
+                peer = scope.get("client")
+                raw_ip = peer[0] if isinstance(peer, (tuple, list)) and peer else "unknown"
+                try:
+                    client_ip = ipaddress.ip_address(raw_ip).compressed
+                except (ValueError, TypeError):
+                    client_ip = "unknown"
+                try:
+                    retry_after = await asyncio.to_thread(
+                        self.auth.consume_login_rate_limit, payload["username"], client_ip
+                    )
+                except Exception:
+                    return await self._respond(send, 503, {"error": "login_temporarily_unavailable"})
+                if retry_after:
+                    return await self._respond(send, 429, {
+                        "error": "too_many_login_attempts", "retry_after": retry_after,
+                    }, headers=[(b"retry-after", str(retry_after).encode("ascii"))])
                 try:
                     issued = await asyncio.to_thread(
                         self.auth.authenticate, payload["username"], payload["password"]
@@ -126,6 +166,132 @@ class YukiConversationAPI:
                     return await self._respond(send, 503, {"error": "memory_consent_unavailable"})
                 return await self._respond(send, 200, {"enabled": payload["enabled"]})
 
+            if path == "/v1/memory" and method in {"GET", "POST"}:
+                if self.memory_service is None:
+                    return await self._respond(send, 503, {"error": "memory_unavailable"})
+                if method == "GET":
+                    try:
+                        items = await asyncio.to_thread(self.memory_service.list, user, limit=50)
+                    except Exception:
+                        return await self._respond(send, 503, {"error": "memory_unavailable"})
+                    return await self._respond(send, 200, {"memories": items})
+                payload = await self._body(receive)
+                if set(payload) - {"text", "category", "confirm"} or not isinstance(payload.get("text"), str):
+                    return await self._respond(send, 400, {"error": "invalid_request"})
+                if payload.get("confirm") is not True:
+                    return await self._respond(send, 400, {"error": "explicit_confirmation_required"})
+                category = payload.get("category", "note")
+                if not isinstance(category, str):
+                    return await self._respond(send, 400, {"error": "invalid_request"})
+                try:
+                    item = await asyncio.to_thread(
+                        self.memory_service.remember, user, payload["text"], category=category
+                    )
+                except (ValueError, TypeError):
+                    return await self._respond(send, 400, {"error": "invalid_request"})
+                except Exception:
+                    return await self._respond(send, 503, {"error": "memory_unavailable"})
+                return await self._respond(send, 201, {"memory": item})
+
+            memory_match = re.fullmatch(r"/v1/memory/([^/]+)", path)
+            if memory_match and method == "DELETE":
+                if self.memory_service is None:
+                    return await self._respond(send, 503, {"error": "memory_unavailable"})
+                memory_id = memory_match.group(1)
+                if len(memory_id) > 128:
+                    return await self._respond(send, 404, {"error": "not_found"})
+                try:
+                    deleted = await asyncio.to_thread(self.memory_service.forget, user, memory_id)
+                except Exception:
+                    return await self._respond(send, 503, {"error": "memory_unavailable"})
+                return await self._respond(send, 200, {"deleted": bool(deleted)})
+
+            if path == "/v1/learning/consent" and method == "GET":
+                if self.learning_service is None:
+                    return await self._respond(send, 503, {"error": "learning_unavailable"})
+                try:
+                    consent = await asyncio.to_thread(self.learning_service.get_consent, user)
+                except Exception:
+                    return await self._respond(send, 503, {"error": "learning_unavailable"})
+                return await self._respond(send, 200, consent)
+
+            if path == "/v1/learning/consent" and method == "PUT":
+                if self.learning_service is None:
+                    return await self._respond(send, 503, {"error": "learning_unavailable"})
+                payload = await self._body(receive)
+                if (set(payload) != {"local_learning", "model_training", "confirm"}
+                        or type(payload.get("local_learning")) is not bool
+                        or type(payload.get("model_training")) is not bool
+                        or payload.get("confirm") is not True):
+                    return await self._respond(send, 400, {"error": "explicit_learning_consent_required"})
+                try:
+                    consent = await asyncio.to_thread(
+                        self.learning_service.set_consent, user,
+                        local_learning=payload["local_learning"],
+                        model_training=payload["model_training"],
+                        confirm=True,
+                    )
+                except ValueError as exc:
+                    code = str(exc)
+                    if code not in {"model_training_requires_local_learning"}:
+                        code = "invalid_learning_consent"
+                    return await self._respond(send, 400, {"error": code})
+                except Exception:
+                    return await self._respond(send, 503, {"error": "learning_unavailable"})
+                return await self._respond(send, 200, consent)
+
+            if path == "/v1/learning/feedback" and method == "POST":
+                if self.learning_service is None:
+                    return await self._respond(send, 503, {"error": "learning_unavailable"})
+                payload = await self._body(receive)
+                if (set(payload) != {"task_type", "outcome", "rating"}
+                        or not isinstance(payload.get("task_type"), str)
+                        or not isinstance(payload.get("outcome"), str)
+                        or type(payload.get("rating")) is not int
+                        or not 1 <= payload["rating"] <= 5):
+                    return await self._respond(send, 400, {"error": "invalid_structured_feedback"})
+                try:
+                    recorded = await asyncio.to_thread(
+                        self.learning_service.record_user_feedback, user,
+                        task_type=payload["task_type"],
+                        outcome=payload["outcome"], rating=payload["rating"],
+                    )
+                except Exception:
+                    return await self._respond(send, 400, {"error": "invalid_structured_feedback"})
+                if not recorded:
+                    return await self._respond(send, 409, {"error": "learning_consent_required"})
+                return await self._respond(send, 201, {"recorded": True})
+
+            if path == "/v1/learning/summary" and method == "GET":
+                if self.learning_service is None:
+                    return await self._respond(send, 503, {"error": "learning_unavailable"})
+                try:
+                    summary = await asyncio.to_thread(self.learning_service.summary, user)
+                except Exception:
+                    return await self._respond(send, 503, {"error": "learning_unavailable"})
+                return await self._respond(send, 200, summary)
+
+            if path == "/v1/learning/insights" and method == "GET":
+                if self.learning_service is None:
+                    return await self._respond(send, 503, {"error": "learning_unavailable"})
+                try:
+                    insights = await asyncio.to_thread(self.learning_service.insights, user)
+                except Exception:
+                    return await self._respond(send, 503, {"error": "learning_unavailable"})
+                return await self._respond(send, 200, {"insights": insights})
+
+            if path == "/v1/learning" and method == "DELETE":
+                if self.learning_service is None:
+                    return await self._respond(send, 503, {"error": "learning_unavailable"})
+                payload = await self._body(receive)
+                if set(payload) != {"confirm"} or payload.get("confirm") is not True:
+                    return await self._respond(send, 400, {"error": "explicit_confirmation_required"})
+                try:
+                    await asyncio.to_thread(self.learning_service.delete_all, user)
+                except Exception:
+                    return await self._respond(send, 503, {"error": "learning_unavailable"})
+                return await self._respond(send, 200, {"deleted": True})
+
             if method == "GET" and path == "/v1/auth/me":
                 return await self._respond(send, 200, {
                     "user": {"user_id": user.user_id, "username": user.username, "role": user.role}
@@ -152,7 +318,11 @@ class YukiConversationAPI:
                         return await self._respond(send, 422, {"error": "provider_not_implemented"})
                     if target.get("privacy") != "local_runtime" and not payload["confirm_cloud"]:
                         return await self._respond(send, 400, {"error": "cloud_consent_required"})
+                    if self.provider_selection_authorizer is not None:
+                        self.provider_selection_authorizer(user, payload["provider"].strip().lower())
                     selected = self.provider_selector(payload["provider"])
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "provider_selection_not_authorized"})
                 except ValueError as exc:
                     code = str(exc)
                     if code not in {"invalid_provider", "provider_not_implemented", "provider_not_ready"}:
@@ -438,7 +608,7 @@ class YukiConversationAPI:
         return {key: values[-1] for key, values in parsed.items() if values}
 
     @staticmethod
-    async def _respond(send, status, payload):
+    async def _respond(send, status, payload, *, headers=()):
         body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         await send({
             "type": "http.response.start",
@@ -448,6 +618,7 @@ class YukiConversationAPI:
                 (b"content-length", str(len(body)).encode("ascii")),
                 (b"cache-control", b"no-store"),
                 (b"x-content-type-options", b"nosniff"),
+                *headers,
             ],
         })
         await send({"type": "http.response.body", "body": body})

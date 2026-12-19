@@ -52,7 +52,8 @@ def add_specialist_contract(target):
         "list_specialists", "propose_agent_plan", "get_agent_plan",
         "dispatch_agent_plan", "cancel_agent_plan", "list_tasks",
         "get_task", "task_progress", "approve_task", "cancel_task",
-        "preview_migration", "migrate_data", "create_backup", "restore_backup",
+        "run_worker_cycle", "preview_migration", "migrate_data",
+        "create_backup", "restore_backup",
     )
     for name in names:
         setattr(target, name, lambda *args, _name=name, **kwargs: _name)

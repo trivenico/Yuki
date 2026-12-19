@@ -73,3 +73,68 @@ For commit `161fa8d962f2415cfc0c88337162845bac589fc4`, the full Python 3.11 unit
 ### Desktop specialist activation parity
 
 Desktop worker handlers now use the same hosted manifest and activation databases as the authenticated governance API. A specialist remains unavailable to the desktop worker until its immutable manifest is approved and explicitly activated; the local task queue remains owner-scoped and separately approval-gated. This is proposed in draft PR #1580 and is not release-verified until exact-head CI passes.
+
+### Approval-bound sandbox execution integration
+
+Draft PR #1585 selectively ports the exact-task approval contract, session-bound one-shot approval store, owner-scoped submission API, task-type-specific durable worker, bounded Docker runner and separate worker process. It adds a singleton worker lease and task-labeled orphan-container cleanup before expired leases are recorded as unknown outcomes. Execution remains disabled by default. The runner now defaults to the host worker UID/GID to preserve access to its private bind-mounted workspace and refuses Docker daemons that do not self-report rootless mode. These are diagnostic safeguards, not trusted attestation; real Docker and user-namespace mapping remain unvalidated. Trusted host-side attestation, independent isolation validation, quotas and multi-host coordination are still missing. This work does not satisfy Gate B and must not be treated as production-ready.
+
+
+### Current integration checkpoint — 14 December 2026
+
+The active integration is draft PR #1585, currently based on `integration/digest-bound-sandbox-evidence`. It remains unmerged. `main.py` stays the lightweight canonical dispatcher; `yuki web` and the backwards-compatible `scripts/run_web.py` now converge on `api.launcher`, avoiding the legacy plaintext inference-job composition.
+
+Historical PR #1524's authenticated owner-memory API was selectively recovered: per-owner hashed namespaces, explicit consent, GET/POST/DELETE CRUD, AES-256-GCM encryption with a separate OS-keyring account per owner, verified migration from legacy plaintext memory, shared API/model-context storage, and memory-mutation rate limits. The memory feature remains opt-in. Key rotation and encrypted backup/recovery are not complete; hosts without a supported OS credential store fail closed. Windows DACL and race-resistant path identity protection are still incomplete.
+
+Current exact-head CI for `346f720a1b83c622a12fff2eab1471cb5c88b65b` has the owner-memory three-OS matrix and broader quality/security workflows queued or running at the last inspection. Earlier owner-memory workflow attempts exposed a test-fixture consent omission; the fixture was corrected, and a new run was triggered. Do not count the earlier failed run as a product defect or count the newer run as passing until all jobs complete. The latest exact-head suite is not yet green. No local tests were run in this integration session.
+
+The old PR audit also confirmed that #1523's persistent skill authorization changes are present in the current shared runtime: trusted built-in instance snapshots, persistent manifest approval, fresh argument-bound one-shot approval at invocation, and a fail-closed in-process plugin loader. Interactive terminal opts into the skill runtime with explicit approval; external Python plugins remain non-executable. Knowledge Core remains disabled in default chat until trusted workspace/membership/parser host composition is complete.
+
+
+Desktop now injects the same owner-learning service into its task runtime and exposes explicit controls in the Learning tab. The specialist worker passes its verified task owner separately from its service actor; TaskRuntime compares that owner to the persisted task owner hash before recording an outcome. This prevents worker service identities from collapsing multiple users into one learning ledger. The hosted TaskRuntime remains mutation-disabled by default.
+
+
+### Local memory convergence — 14 December 2026
+
+The canonical local Brain runtime and interactive terminal now use the same AES-GCM owner-memory service as the hosted API. The CLI's former global plaintext yuki_memory.json is migrated on first explicit memory access into a hashed owner namespace; migration preserves the original until encrypted read-back verifies. Memory keyring access is lazy, so a host without Secret Service can still start with memory disabled, but memory actions fail closed rather than falling back to plaintext. The owner-memory CI workflow now includes the local application runtime and terminal composition tests.
+
+### Runtime rollback hardening — 15 December 2026
+
+The local Brain composition now explicitly stops an already-created worker supervisor before closing its borrowed provider if later Brain/application-wrapper construction fails. Regression tests assert worker-before-provider cleanup for both planner composition and outer runtime-wrapper failures. The persistent CLI chat builder also preserves the original agent-loop startup exception when provider cleanup itself fails; a regression test covers this double-failure path.
+
+These changes are committed on `integration/approval-bound-sandbox-execution-foundation`. They are lifecycle correctness improvements, not proof of production readiness. The new exact-head quality/security workflows have been triggered; results are pending. A previous full quality-gates matrix was superseded/cancelled by subsequent commits and must not be counted as green. The integration PR remains draft and unmerged.
+
+### Current integration checkpoint — 15 December 2026
+
+The active candidate remains draft PR #1585 at head `3da3dfa2d0dda3e33ab3cad9487011684c49cb3f`, based on `integration/digest-bound-sandbox-evidence`. It is open and mergeable according to GitHub metadata, but it is not approved for merge or release.
+
+The latest exact-head focused workflows completed successfully for:
+- authenticated specialist read-tool integration (Ubuntu, macOS, Windows);
+- supervised worker recovery (Ubuntu, macOS, Windows);
+- owner-scoped memory security (Ubuntu, macOS, Windows);
+- inference payload encryption (Ubuntu, macOS, Windows);
+- hosted specialist control plane, durable event inbox, durable workflow store, approved specialist activation, manifest catalog, unified task runtime, bounded results, authentication/login-abuse regressions, dependency-manifest audit, execution-evidence staging, workflow engine safety, canonical launcher composition, consent-aware learning, and related specialist lifecycle checks.
+
+The exact-head `Yuki quality gates` workflow is still queued/running. At the last inspection, the Ubuntu Qt smoke test and six installed-CLI matrix jobs had passed; the remaining installed-CLI jobs and the full Python 3.10/3.11/3.12 × Ubuntu/Windows/macOS unit-test matrix had not all completed. Do not infer a green release matrix from focused workflows.
+
+The historical PR audit confirms #1376 (Knowledge Core), #1498 (shared application runtime), #1523 (persistent skill authorization), #1577 (canonical launcher), #1580 (desktop shared task runtime), and #1585 (approval-bound sandbox) remain separate open draft PRs on different base branches. Their changes have been selectively represented in the active integration branch, but the original PRs must not be merged wholesale or assumed to be closed. Knowledge Core's secure retrieval components and request-scoped tool adapter are present; default model-facing search remains disabled until a trusted host supplies authoritative workspace roots, live membership/grants, trusted mount topology, and a verified parser registry.
+
+No production-readiness gate is newly marked complete by this checkpoint. The current release decision remains **NOT READY**. In particular, there has been no independent security review, no validated sandbox attestation, no full clean-install acceptance across supported platforms, and no completed encrypted backup/restore and recovery drill. The historical 20 November 40% estimate above is not a current progress measurement and must not be reused as one.
+
+### Exact-head checkpoint — 15 December 2026 (head `3faf12d407595051b12d6390acb5091a05e7bb03`)
+
+The active candidate is still draft PR #1585 and remains unmerged. This checkpoint supersedes earlier head-SHA references above; those references describe earlier snapshots only.
+
+The legacy provider review selectively recovered the llama.cpp OpenAI-compatible adapter from PR #1364. The current integration includes explicit model configuration, a literal-loopback HTTP endpoint policy, provider-factory selection, local resource-profile admission, CLI setup/readiness reporting, and focused regression tests. It does not download model weights, launch a llama.cpp server, or claim that a configured endpoint is reachable. Readiness is configuration-only until a real server probe and inference acceptance run succeed.
+
+At the exact head above, these focused workflow groups have completed successfully:
+- workflow-engine safety and execution-evidence staging;
+- canonical launcher/runtime composition (Ubuntu, Windows and macOS);
+- specialist read-tool integration (Ubuntu, Windows and macOS);
+- supervised worker recovery (Ubuntu, Windows and macOS);
+- provider/worker integration tests, specialist activation, hosted specialist control plane, durable workflow store, authentication regressions, dependency manifest audit, bounded result validation, specialist audit/catalog and Linux sandbox policy diagnostics.
+
+The owner-memory workflow has passed on Ubuntu, while its macOS job is queued and Windows is still running at this inspection. Inference payload encryption has passed on Ubuntu and Windows, with macOS queued. The full Yuki quality-gates matrix is not complete: multiple Python-version/OS jobs and installed-CLI matrix jobs remain queued or running, although the Ubuntu Qt smoke test and several installed-CLI jobs have passed. Therefore the exact-head release matrix is **not yet green**. These results are live workflow observations, not a local test run.
+
+The active branch already contains the provider-health integration lineage represented by PR #1578; that PR was inspected as an older capability source rather than merged wholesale. Its provider-specific live probes, provider attribution and health accounting remain distinct from the llama.cpp adapter's configuration-only readiness. Do not conflate one with the other.
+
+The production decision remains **NOT READY**. Remaining Gate A blockers include a completed exact-head quality/security matrix, real-provider inference acceptance, CLI/desktop/API lifecycle and task parity, fresh-install acceptance, and backup/restore validation. Gate B additionally requires trusted sandbox attestation and independent isolation validation. No percentage-complete estimate is asserted by this checkpoint.

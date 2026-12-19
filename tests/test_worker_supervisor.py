@@ -17,7 +17,7 @@ class WorkerSupervisorTests(unittest.TestCase):
         db = str(Path(self.tmp.name) / "supervisor.sqlite3")
         self.store = WorkflowRunStore(db)
         grants = {"task:create", "task:read", "task:progress", "task:artifact",
-                  "task:complete", "task:fail", "task:cancel"}
+                  "task:complete", "task:fail", "task:cancel", "task:lease:renew"}
         self.runtime = TaskRuntime(
             self.store,
             authorize=lambda actor, action, _task: (
@@ -132,6 +132,12 @@ class WorkerSupervisorTests(unittest.TestCase):
         report = WorkerSupervisor(self.runtime, self.worker).run_cycle()
         self.assertTrue(report.idle)
         self.assertEqual(report.processed_count, 0)
+
+    def test_close_rejects_future_cycles(self):
+        supervisor = WorkerSupervisor(self.runtime, self.worker)
+        supervisor.close()
+        with self.assertRaisesRegex(RuntimeError, "closed"):
+            supervisor.run_cycle()
 
 
 if __name__ == "__main__":

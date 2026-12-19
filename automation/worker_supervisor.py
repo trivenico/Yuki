@@ -69,15 +69,27 @@ class WorkerSupervisor:
         self.recovery_limit = recovery_limit
         self.max_workers = max_workers
         self._cycle_lock = threading.Lock()
+        self._closed = False
 
     def run_cycle(self) -> WorkerCycleReport:
         """Reject overlapping cycles so one desktop action has one bounded batch."""
         if not self._cycle_lock.acquire(blocking=False):
             raise RuntimeError("a worker cycle is already running.")
         try:
+            if self._closed:
+                raise RuntimeError("worker supervisor is closed.")
             return self._run_cycle()
         finally:
             self._cycle_lock.release()
+
+    def close(self) -> None:
+        """Stop accepting cycles and wait for any active bounded cycle to finish.
+
+        Provider handlers are not force-killed: acquiring the cycle lock drains
+        the in-flight cycle before the application releases its provider.
+        """
+        with self._cycle_lock:
+            self._closed = True
 
     def _run_cycle(self) -> WorkerCycleReport:
         """Recover and process a bounded batch for the current authenticated owner."""

@@ -6,7 +6,7 @@ This guide covers the current Python-based local MVP. It does not describe Yuki 
 
 - Python 3.10 or newer.
 - A trusted local machine.
-- One supported provider: OpenAI API, local Ollama, or Gemini CLI.
+- One supported provider: deterministic offline mode, OpenAI API, local Ollama, Unsloth-compatible local inference, loopback llama.cpp, or Gemini CLI.
 - For the core CLI, install the repository's declared dependencies. Voice, desktop UI, and other optional integrations have separate extras and system requirements.
 
 From the repository root:
@@ -39,10 +39,13 @@ Use the same virtual-environment Python interpreter for all subsequent commands.
    ```
 
 3. Configure credentials outside source control:
+   - Offline: no model or credentials are needed. Yuki provides deterministic, limited responses and no network inference.
    - OpenAI: set `OPENAI_API_KEY` in the current user's environment or secret manager.
    - Ollama: start Ollama and install the model selected during setup.
+   - Unsloth-compatible local inference: run a local OpenAI-compatible model server, choose `unsloth` in setup, provide its served model name, and set `YUKI_LOCAL_OPENAI_API_KEY` in your OS secret manager. The configured endpoint must use a literal loopback IP address.
+   - llama.cpp: start a separately managed OpenAI-compatible server on a literal loopback IP, select `llama_cpp`, and provide its served model name. Yuki does not download model weights or start the server. Only plain HTTP on loopback is allowed.
    - Gemini: install and authenticate the supported Gemini CLI.
-- Hybrid: install Ollama and its local model. Cloud routing stays off until you explicitly set `YUKI_CLOUD_TASKS`, `YUKI_CLOUD_MODEL`, and the environment variable named by `YUKI_CLOUD_API_KEY_ENV` (default `OPENAI_API_KEY`).
+   - Hybrid: install Ollama and its local model. Cloud routing stays off until you explicitly set `YUKI_CLOUD_TASKS`, `YUKI_CLOUD_MODEL`, and the environment variable named by `YUKI_CLOUD_API_KEY_ENV` (default `OPENAI_API_KEY`).
 
 4. Check provider availability, then explicitly verify a live request:
 
@@ -51,7 +54,7 @@ Use the same virtual-environment Python interpreter for all subsequent commands.
    python main.py provider-test
    ```
 
-   `provider-test` sends a fixed minimal probe to the configured provider. Run it only when you intend to make that request.
+   `provider-test` sends a fixed minimal probe to network/model providers. In deterministic offline mode it reports local availability without claiming model inference or a remote connection. Run it only when you intend to make a live provider request.
 
 ## Start Yuki
 
@@ -75,6 +78,23 @@ Use the same virtual-environment Python interpreter for all subsequent commands.
 - `python main.py desktop` starts the optional desktop surface when its dependencies are installed.
 
 The canonical `main.py` launcher lazily dispatches to the selected surface. Application services stay in modular runtime/composition modules rather than being imported eagerly into the launcher.
+
+## Hosted web/API setup
+
+
+The hosted web API also requires the inference payload encryption key store to be
+initialized once before its first launch. Install the web and crypto dependencies,
+then run this as the same OS user that will start Yuki:
+
+```sh
+python -m pip install -r requirements-web.txt
+python scripts/initialize_inference_keys.py
+python main.py web
+```
+
+Keep the native OS credential store available across restarts and include it in
+the secure backup/recovery plan alongside the workspace database. See
+[Inference payload encryption](INFERENCE_PAYLOAD_ENCRYPTION.md).
 
 ## Memory and safety
 

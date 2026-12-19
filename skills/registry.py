@@ -77,6 +77,22 @@ class SkillRegistry:
     def get(self, name):
         return self._skills.get(name)
 
+    def unregister(self, name, *, expected_instance=None):
+        """Remove a dynamic skill only while its exact registered identity matches.
+
+        First-party bootstrap instances cannot be removed through this API.
+        The identity fence prevents stale review cleanup from deleting a replacement.
+        """
+        current = self._skills.get(name)
+        if current is None or any(
+            current is builtin for builtin in self.trusted_builtin_instances.values()
+        ):
+            return False
+        if expected_instance is not None and current is not expected_instance:
+            return False
+        del self._skills[name]
+        return True
+
     def names(self):
         return tuple(sorted(self._skills))
 

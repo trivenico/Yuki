@@ -19,6 +19,9 @@ class Registry:
     def get(self, name):
         return self.skills.get(name)
 
+    def register(self, skill):
+        self.skills[skill.name] = skill
+
     def describe(self):
         return [
             {"name": skill.name, "description": "test skill", "risk": skill.risk}
@@ -71,16 +74,36 @@ class DurableCliIntegrationTests(unittest.TestCase):
         self.registry = Registry(self.low, self.high)
         self.approvals = OneShotSkillApprovals()
         self.approval_store = SkillApprovalStore(root / "approvals.sqlite")
+        self.skill_root = root / "skill-manifests"
+        self.skill_root.mkdir()
+        import json
+        for skill in (self.low, self.high):
+            (self.skill_root / (skill.name + ".skill.json")).write_text(json.dumps({
+                "name": skill.name,
+                "description": "Reviewed CLI integration-test skill",
+                "risk": skill.risk,
+                "permissions": [],
+                "entrypoint": skill.name + ".py",
+            }), encoding="utf-8")
+        bootstrap = ApprovedSkillRuntime(
+            self.registry, self.approval_store,
+            invocation_approvals=self.approvals,
+        )
+        for candidate in bootstrap.discover(self.skill_root):
+            self.approval_store.approve(candidate, approved_by="test-owner")
 
         # Mirror the real CLI lifecycle: each command rebuilds the registry
-        # and runtime facade, while one-shot approvals are shared process state.
-        # This catches accidental reliance on retaining one runtime instance
-        # between the /skill approve and /durable run commands.
+        # and runtime facade, while persistent review and one-shot invocation
+        # approvals remain separate security controls.
         def build_runtime():
             runtime = ApprovedSkillRuntime(
                 self.registry,
                 self.approval_store,
                 invocation_approvals=self.approvals,
+            )
+            candidates = runtime.discover(self.skill_root)
+            runtime.wire_approved(
+                candidates, {self.low.name: self.low, self.high.name: self.high}
             )
             return self.registry, runtime
 
@@ -105,6 +128,7 @@ class DurableCliIntegrationTests(unittest.TestCase):
         listing = self.command(f"/durable task list {goal_id}")
         self.assertIn("skill.invoke", listing)
         self.assertIn("queued", listing)
+        self.command("/skill approve read_demo hello")
         ran = self.command("/durable run")
         self.assertIn("succeeded", ran)
         self.assertEqual(self.low.calls, ["hello"])

@@ -16,6 +16,7 @@ from automation.specialist_catalog import SpecialistIntentPlanner
 from core.brain_runtime import BrainRuntime
 from core.config import load_config
 from core.planner import Planner
+from core.resource_lifecycle import ResourceLifecycle, rollback_resources
 from core.provider_application_runtime import (
     ProviderApplicationRuntime,
     build_provider_application_runtime,
@@ -37,32 +38,62 @@ class LocalBrainApplicationRuntime:
             raise TypeError("workers must be a LocalWorkerRuntime")
         if not isinstance(brain, BrainRuntime):
             raise TypeError("brain must be a BrainRuntime")
-        self.provider_runtime = provider_runtime
-        self.workers = workers
-        self.brain = brain
+        if not callable(getattr(workers.supervisor, "close", None)):
+            raise TypeError("worker supervisor must expose close()")
+        self._provider_runtime = provider_runtime
+        self._workers = workers
+        self._brain = brain
+        # Worker cycles borrow the provider; drain them before provider teardown.
+        self._lifecycle = ResourceLifecycle((provider_runtime,))
+
+    def _ensure_open(self) -> None:
+        if self._lifecycle.closed:
+            raise RuntimeError("local_brain_application_runtime_closed")
+
+    @property
+    def provider_runtime(self) -> ProviderApplicationRuntime:
+        """Return the owned provider runtime while this application is open."""
+        self._ensure_open()
+        return self._provider_runtime
+
+    @property
+    def workers(self) -> LocalWorkerRuntime:
+        """Return worker services while their owning application is open."""
+        self._ensure_open()
+        return self._workers
+
+    @property
+    def brain(self) -> BrainRuntime:
+        """Return the Brain service while its owning application is open."""
+        self._ensure_open()
+        return self._brain
 
     @property
     def provider(self) -> Any:
         """Return the currently selected provider as a borrowed resource."""
-        if self.provider_runtime.closed:
+        self._ensure_open()
+        if self._provider_runtime.closed:
             raise RuntimeError("local_brain_application_runtime_closed")
-        return self.provider_runtime.adapter.provider
+        return self._provider_runtime.adapter.provider
 
     @property
     def closed(self) -> bool:
-        return self.provider_runtime.closed
+        return self._lifecycle.closed
 
     def close(self) -> None:
-        """Close the provider runtime after all borrowed worker use has stopped."""
-        self.provider_runtime.close()
+        """Drain active worker cycles before releasing the shared provider."""
+        self._lifecycle.close(before_close=self._workers.supervisor.close)
 
 
 def build_local_brain_application_runtime(
     config: dict[str, Any] | None = None,
     *,
     workspace: str | Path | None = None,
+    allow_cloud: bool = False,
 ) -> LocalBrainApplicationRuntime:
     """Compose local provider, durable workers and Brain with startup rollback."""
+    if type(allow_cloud) is not bool:
+        raise ValueError("allow_cloud must be a boolean")
     resolved_config = load_config() if config is None else config
     if not isinstance(resolved_config, dict):
         raise TypeError("config must be a dictionary")
@@ -79,6 +110,7 @@ def build_local_brain_application_runtime(
         resolved_config,
         state_path=root / "provider-selection.json",
     )
+    workers = None
     try:
         hosted_specialists = build_hosted_specialist_runtime(
             root, provider_runtime.adapter, provider_manager=provider_runtime.manager,
@@ -89,13 +121,16 @@ def build_local_brain_application_runtime(
             activation_registry=hosted_specialists.activation_registry,
             agent_health_store=hosted_specialists.health_store,
             provider_health_store=hosted_specialists.provider_health_store,
+            allow_cloud=allow_cloud,
         )
         planner = SpecialistIntentPlanner(Planner(max_steps=max_steps))
         brain = BrainRuntime(planner, workers)
         return LocalBrainApplicationRuntime(provider_runtime, workers, brain)
-    except Exception:
-        try:
-            provider_runtime.close()
-        except Exception:
-            pass
+    except Exception as startup_error:
+        # Workers borrow the provider: reverse-order rollback stops workers first.
+        # Failed closes remain attached to the original exception for retry.
+        resources = (provider_runtime,) if workers is None else (
+            provider_runtime, workers.supervisor,
+        )
+        rollback_resources(startup_error, resources)
         raise

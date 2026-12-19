@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from time import monotonic
 from concurrent.futures import ThreadPoolExecutor
-from threading import BoundedSemaphore, Lock
+from threading import BoundedSemaphore, Event, Lock, Thread
 from typing import Callable, Mapping
 from uuid import uuid4
 
@@ -278,7 +278,7 @@ def build_handlers_from_provider_manager(
                 # No explicit per-agent preference means follow the manager's
                 # live selection. Pinning the provider name observed at startup
                 # would silently defeat administrator-driven provider switches.
-                cache[cache_key] = selected_factory()
+                cache[cache_key] = selected_factory(allow_cloud=allow_cloud)
             if cache[cache_key] is None:
                 raise RuntimeError("no provider is available for a specialist agent.")
         role_handlers = build_provider_specialist_handlers(cache[cache_key])
@@ -309,6 +309,9 @@ class SpecialistTaskWorker:
         handlers: Mapping[str, Callable[[str], str]],
         activation_registry: AgentActivationRegistry | None = None,
         owner_id_provider: Callable[[], str | None] | None = None,
+        lease_seconds: int = 60,
+        heartbeat_interval_seconds: float | None = None,
+        workload_credential_provider: Callable[[str, str, str], str] | None = None,
     ):
         if not isinstance(runtime, TaskRuntime):
             raise TypeError("runtime must be a TaskRuntime.")
@@ -322,6 +325,21 @@ class SpecialistTaskWorker:
             raise TypeError("activation_registry must be an AgentActivationRegistry")
         if owner_id_provider is not None and not callable(owner_id_provider):
             raise TypeError("owner_id_provider must be callable.")
+        if workload_credential_provider is not None and not callable(workload_credential_provider):
+            raise TypeError("workload_credential_provider must be callable.")
+        if runtime.workload_credential_verifier is not None and workload_credential_provider is None:
+            raise ValueError("authenticated_worker_requires_credential_provider")
+        if workload_credential_provider is not None and runtime.workload_credential_verifier is None:
+            raise ValueError("credential_provider_requires_workload_verifier")
+        if type(lease_seconds) is not int or not 5 <= lease_seconds <= 3600:
+            raise ValueError("lease_seconds must be an integer from 5 to 3600.")
+        if heartbeat_interval_seconds is None:
+            heartbeat_interval_seconds = max(1.0, lease_seconds / 3)
+        if (isinstance(heartbeat_interval_seconds, bool)
+                or not isinstance(heartbeat_interval_seconds, (int, float))
+                or heartbeat_interval_seconds <= 0
+                or heartbeat_interval_seconds >= lease_seconds):
+            raise ValueError("heartbeat_interval_seconds must be positive and shorter than the lease.")
         validated = {}
         for agent_id, handler in handlers.items():
             if not isinstance(agent_id, str) or not _AGENT_ID.fullmatch(agent_id):
@@ -335,9 +353,13 @@ class SpecialistTaskWorker:
         self.handlers = validated
         self.activation_registry = activation_registry
         self.owner_id_provider = owner_id_provider
+        self.workload_credential_provider = workload_credential_provider
+        self.lease_seconds = lease_seconds
+        self.heartbeat_interval_seconds = float(heartbeat_interval_seconds)
 
     def run_concurrently(
         self, *, max_workers: int = 4, max_tasks: int = 20,
+        task_ids: tuple[str, ...] | None = None,
     ) -> tuple[TaskRecord, ...]:
         """Execute a bounded batch using independent leased worker identities.
 
@@ -365,9 +387,11 @@ class SpecialistTaskWorker:
                 service_actor_id=self.service_actor_id, handlers=self.handlers,
                 activation_registry=self.activation_registry,
                 owner_id_provider=self.owner_id_provider,
+                lease_seconds=self.lease_seconds,
+                heartbeat_interval_seconds=self.heartbeat_interval_seconds,
             )
             while permits.acquire(blocking=False):
-                result = worker.run_once()
+                result = worker.run_once(task_ids=task_ids)
                 if result is None:
                     permits.release()
                     return
@@ -380,8 +404,19 @@ class SpecialistTaskWorker:
                 future.result()
         return tuple(results)
 
-    def run_once(self) -> TaskRecord | None:
-        """Claim and execute at most one task; returns None if no approved task is ready."""
+    def _workload_credential(self, action: str, task_id: str) -> str | None:
+        if self.workload_credential_provider is None:
+            return None
+        try:
+            credential = self.workload_credential_provider(action, task_id, self.worker_id)
+        except Exception:
+            raise PermissionError("workload credential could not be issued.") from None
+        if not isinstance(credential, str) or not credential:
+            raise PermissionError("workload credential provider returned no credential.")
+        return credential
+
+    def run_once(self, *, task_ids: tuple[str, ...] | None = None) -> TaskRecord | None:
+        """Claim one eligible task, optionally restricted to a supervisor-owned task set."""
         owner_id = None
         if self.owner_id_provider is not None:
             owner_id = self.owner_id_provider()
@@ -392,27 +427,95 @@ class SpecialistTaskWorker:
                 raise ValueError("worker owner identity is invalid.")
         claimed = self.runtime.store.claim_next(
             worker_id=self.worker_id, owner_id=owner_id,
+            lease_seconds=self.lease_seconds, allowed_run_ids=task_ids,
         )
         if claimed is None:
             return None
 
         agent_id = self._agent_id(claimed.workflow_name, self.handlers.keys())
         handler = self.handlers.get(agent_id)
+        activation_pin = None
         if self.activation_registry is not None:
+            # Capture the exact activation generation around resolution. A
+            # handler resolved from a pin that changed during catalog lookup
+            # must not be allowed to start.
+            initial_pin = self.activation_registry.get_active(agent_id=agent_id)
             active_binding = self.activation_registry.resolve(agent_id=agent_id)
-            handler = active_binding.handler if active_binding is not None else None
+            resolved_pin = self.activation_registry.get_active(agent_id=agent_id)
+            same_pin = (
+                initial_pin is not None and resolved_pin is not None
+                and all(initial_pin.get(key) == resolved_pin.get(key)
+                        for key in ("version", "digest", "activated_at", "activation_id"))
+            )
+            if same_pin and active_binding is not None:
+                activation_pin = resolved_pin
+                handler = active_binding.handler
+            else:
+                handler = None
         if handler is None:
             return self.runtime.fail(
                 actor_id=self.service_actor_id, task_id=claimed.run_id,
                 expected_version=claimed.version, worker_id=self.worker_id,
+                expected_lease_generation=claimed.lease_generation,
+                workload_credential=self._workload_credential("task:fail", claimed.run_id),
                 error_code=("agent_activation_required" if self.activation_registry is not None else "unknown_specialist"),
+                learning_owner_id=owner_id,
             )
 
+        heartbeat_stop = Event()
+        heartbeat_lock = Lock()
+        heartbeat_version = [claimed.version]
+        heartbeat_generation = [claimed.lease_generation]
+        heartbeat_failed = [False]
+
+        def renew_while_running() -> None:
+            while not heartbeat_stop.wait(self.heartbeat_interval_seconds):
+                try:
+                    with heartbeat_lock:
+                        renewed = self.runtime.renew_lease(
+                            actor_id=self.service_actor_id, task_id=claimed.run_id,
+                            worker_id=self.worker_id, expected_version=heartbeat_version[0],
+                            expected_lease_generation=heartbeat_generation[0],
+                            workload_credential=self._workload_credential("task:lease:renew", claimed.run_id),
+                            lease_seconds=self.lease_seconds,
+                        )
+                        heartbeat_version[0] = renewed.version
+                        heartbeat_generation[0] = renewed.lease_generation
+                except Exception:
+                    heartbeat_failed[0] = True
+                    heartbeat_stop.set()
+                    return
+
+        heartbeat = Thread(
+            target=renew_while_running, name=f"yuki-lease-{self.worker_id[:48]}",
+            daemon=True,
+        )
+        heartbeat.start()
         try:
             if len(claimed.definition) != 1 or claimed.definition[0].get("action") != "emit":
                 raise ValueError("unsupported specialist task definition.")
             argument = claimed.definition[0].get("argument", "")
             output = handler(argument)
+            if self.activation_registry is not None:
+                # Specialist provider calls are not interruptible once in
+                # flight. Revalidate the exact activation generation before
+                # accepting or persisting their result; revocation or
+                # replacement during generation discards the output.
+                if (
+                    activation_pin is None
+                    or not self.activation_registry.is_active_pin(
+                        agent_id=agent_id,
+                        version=activation_pin["version"],
+                        digest=activation_pin["digest"],
+                        activated_at=activation_pin["activated_at"],
+                        activation_id=activation_pin["activation_id"],
+                    )
+                ):
+                    raise RuntimeError("specialist activation changed during execution.")
+            heartbeat_stop.set()
+            heartbeat.join(timeout=max(1.0, self.heartbeat_interval_seconds + 1.0))
+            if heartbeat.is_alive() or heartbeat_failed[0]:
+                raise RuntimeError("worker lease heartbeat failed.")
             # A running handler may not be interruptible (for example, an in-flight
             # provider request). If an operator cancels while it runs, do not try to
             # complete the now-terminal task or turn cancellation into a pool error.
@@ -427,12 +530,29 @@ class SpecialistTaskWorker:
                 raise ValueError("specialist returned an empty result.")
             output = output[:_MAX_OUTPUT_CHARS]
             envelope = SpecialistResult(specialist=agent_id, output=output).to_payload()
+            # Last point-in-time revocation check immediately before the
+            # separate task-journal completion transaction.
+            if self.activation_registry is not None and (
+                activation_pin is None
+                or not self.activation_registry.is_active_pin(
+                    agent_id=agent_id,
+                    version=activation_pin["version"],
+                    digest=activation_pin["digest"],
+                    activated_at=activation_pin["activated_at"],
+                    activation_id=activation_pin["activation_id"],
+                )
+            ):
+                raise RuntimeError("specialist activation changed before result commit.")
             return self.runtime.complete(
                 actor_id=self.service_actor_id, task_id=claimed.run_id,
-                expected_version=claimed.version, worker_id=self.worker_id,
-                result=envelope,
+                expected_version=current.version, worker_id=self.worker_id,
+                expected_lease_generation=heartbeat_generation[0],
+                workload_credential=self._workload_credential("task:complete", claimed.run_id),
+                result=envelope, learning_owner_id=owner_id,
             )
         except Exception:
+            heartbeat_stop.set()
+            heartbeat.join(timeout=max(1.0, self.heartbeat_interval_seconds + 1.0))
             # Redact provider/handler details; never persist secrets or prompt contents
             # from exception messages into task error state.
             current = self.runtime.store.get(claimed.run_id)
@@ -441,7 +561,10 @@ class SpecialistTaskWorker:
             return self.runtime.fail(
                 actor_id=self.service_actor_id, task_id=claimed.run_id,
                 expected_version=current.version, worker_id=self.worker_id,
+                expected_lease_generation=heartbeat_generation[0],
+                workload_credential=self._workload_credential("task:fail", claimed.run_id),
                 error_code="specialist_handler_failed",
+                learning_owner_id=owner_id,
             )
 
     @staticmethod

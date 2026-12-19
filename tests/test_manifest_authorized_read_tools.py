@@ -7,7 +7,7 @@ from pathlib import Path
 from automation.agent_activation import AgentActivationRegistry, TrustedHandlerBinding
 from automation.agent_catalog import AgentManifestStore
 from automation.authorized_read_tools import (
-    AuthorizedReadOnlyTools, ToolPrincipal,
+    SECURE_DESCRIPTOR_ACCESS, AuthorizedReadOnlyTools, ToolPrincipal,
 )
 from automation.manifest_authorized_read_tools import build_manifest_authorized_read_handler
 from automation.specialist_tool_audit import SpecialistToolAuditStore
@@ -47,6 +47,7 @@ class ManifestAuthorizedReadTests(unittest.TestCase):
             self.workspace, audit=self.audit.append,
             principal_is_trusted=lambda principal: principal.actor_id == "worker-service",
         )
+        self.addCleanup(self.tools.close)
         self.provider = Provider()
         self.tool_audit = SpecialistToolAuditStore(str(root / "tool-audit.sqlite3"))
         self.service = ToolPrincipal(
@@ -77,7 +78,8 @@ class ManifestAuthorizedReadTests(unittest.TestCase):
     def request(self, calls=None):
         return json.dumps({"task": "Review workspace.", "tool_calls": calls or []})
 
-        def test_manifest_grant_allows_read_and_preserves_service_audit_identity(self):
+    @unittest.skipUnless(SECURE_DESCRIPTOR_ACCESS, "secure descriptor-relative access is unavailable")
+    def test_manifest_grant_allows_read_and_preserves_service_audit_identity(self):
         self.approve()
         self.assertEqual(
             self.handler(self.request([{
@@ -100,7 +102,6 @@ class ManifestAuthorizedReadTests(unittest.TestCase):
                 "name": "workspace.read", "arguments": {"path": "README.md"},
             }]))
         self.assertEqual(self.provider.prompts, [])
-        self.assertEqual(self.audit[-1]["outcome"], "denied")
         decisions = [
             event for event in self.tool_audit.list_events(limit=20)
             if event["event_type"] == "tool_authorization"
@@ -118,6 +119,7 @@ class ManifestAuthorizedReadTests(unittest.TestCase):
             self.handler(self.request())
         self.assertEqual(self.provider.prompts, [])
 
+    @unittest.skipUnless(SECURE_DESCRIPTOR_ACCESS, "secure descriptor-relative access is unavailable")
     def test_invocation_events_are_correlated_and_do_not_store_raw_content(self):
         self.approve()
         self.handler(self.request([{

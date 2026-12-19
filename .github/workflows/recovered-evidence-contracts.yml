@@ -1,0 +1,51 @@
+name: Recovered evidence contract tests
+
+on:
+  pull_request:
+    paths:
+      - "automation/execution_evidence_stager.py"
+      - "automation/task_runtime.py"
+      - "automation/successor_review_manifest.py"
+      - "automation/successor_review_evidence_verifier.py"
+      - "tests/test_execution_evidence_stager.py"
+      - "tests/test_task_runtime.py"
+      - "tests/test_successor_review_evidence_verifier.py"
+      - "core/sqlite_file_security.py"
+      - ".github/workflows/recovered-evidence-contracts.yml"
+  push:
+    paths:
+      - "automation/execution_evidence_stager.py"
+      - "automation/successor_review_manifest.py"
+      - "automation/successor_review_evidence_verifier.py"
+      - "tests/test_execution_evidence_stager.py"
+      - "tests/test_successor_review_evidence_verifier.py"
+      - "core/sqlite_file_security.py"
+      - ".github/workflows/recovered-evidence-contracts.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: recovered-evidence-contracts-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contracts:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.11"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Run recovered evidence contract tests
+        run: |
+          python -m unittest discover -s tests -p "test_execution_evidence_stager.py" -v
+          python -m unittest discover -s tests -p "test_task_runtime.py" -v
+          python -m unittest discover -s tests -p "test_successor_review_evidence_verifier.py" -v

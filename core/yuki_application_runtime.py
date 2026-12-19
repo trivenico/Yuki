@@ -11,7 +11,8 @@ from pathlib import Path
 import uuid
 from typing import Any, Callable
 
-from companion.memory import MemoryConsentStore, OwnerMemoryContextFactory
+from companion.memory import MemoryConsentStore
+from core.owner_memory_service import OwnerMemoryService
 from core.agent_execution_loop import AgentExecutionLoop
 from core.approved_skill_runtime import ApprovedSkillRuntime
 from core.approved_skill_wiring import SkillApprovalStore
@@ -26,7 +27,8 @@ from core.local_brain_application_runtime import (
     build_local_brain_application_runtime,
 )
 from core.local_owner_identity import load_or_create_local_owner_id
-from core.resource_lifecycle import ResourceLifecycle
+from core.portable_paths import ensure_private_directory
+from core.resource_lifecycle import ResourceLifecycle, rollback_resources
 from core.structured_tool_protocol import StructuredToolProtocol
 from providers.agent_adapter import ProviderAgentAdapter
 
@@ -46,6 +48,7 @@ class YukiApplicationRuntime:
         brain_runtime: LocalBrainApplicationRuntime,
         conversation_runtime: ConversationApplicationRuntime,
         memory_consent_store: MemoryConsentStore,
+        memory_service: OwnerMemoryService,
         agent: Any | None = None,
         approved_skill_runtime: ApprovedSkillRuntime | None = None,
         skill_approval_audit: SQLiteApprovalAuditLog | None = None,
@@ -57,9 +60,12 @@ class YukiApplicationRuntime:
             raise TypeError("conversation_runtime must expose close().")
         if not isinstance(memory_consent_store, MemoryConsentStore):
             raise TypeError("memory_consent_store must be a MemoryConsentStore.")
+        if not isinstance(memory_service, OwnerMemoryService):
+            raise TypeError("memory_service must be an OwnerMemoryService.")
         self.brain_runtime = brain_runtime
         self.conversation_runtime = conversation_runtime
         self.memory_consent_store = memory_consent_store
+        self.memory_service = memory_service
         self.agent = agent
         self.approved_skill_runtime = approved_skill_runtime
         self.skill_approval_audit = skill_approval_audit
@@ -68,24 +74,33 @@ class YukiApplicationRuntime:
         # the provider borrowed by its model adapter.
         self._lifecycle = ResourceLifecycle((brain_runtime, conversation_runtime))
 
+    def _ensure_open(self) -> None:
+        if self.closed:
+            raise RuntimeError("yuki_application_runtime_closed")
+
     @property
     def brain(self):
+        self._ensure_open()
         return self.brain_runtime.brain
 
     @property
     def workers(self):
+        self._ensure_open()
         return self.brain_runtime.workers
 
     @property
     def provider(self):
+        self._ensure_open()
         return self.brain_runtime.provider
 
     @property
     def conversations(self):
+        self._ensure_open()
         return self.conversation_runtime.conversations
 
     @property
     def owner_id(self) -> str:
+        self._ensure_open()
         owner_id = self.conversation_runtime.owner_id
         if not isinstance(owner_id, str) or not owner_id:
             raise RuntimeError("local_conversation_owner_unavailable")
@@ -119,9 +134,9 @@ def build_yuki_application_runtime(
     if type(max_turns) is not int or not 1 <= max_turns <= 10:
         raise ValueError("max_agent_steps must be an integer from 1 to 10.")
 
-    workspace = Path(workspace_value).expanduser()
-    workspace.mkdir(parents=True, exist_ok=True)
+    workspace = ensure_private_directory(Path(workspace_value).expanduser())
     brain_runtime = build_local_brain_application_runtime(resolved, workspace=workspace)
+    conversation_runtime = None
     try:
         owner_id = load_or_create_local_owner_id(workspace)
         provider_adapter = ProviderAgentAdapter(brain_runtime.provider)
@@ -194,10 +209,11 @@ def build_yuki_application_runtime(
                 approved_skill_runtime=approved_skill_runtime,
             )
         consent_store = MemoryConsentStore(workspace / "memory-consent.json")
-        memory_for_owner = OwnerMemoryContextFactory(
-            workspace / "owner-memory",
-            consent_for_owner=consent_store.is_enabled,
+        memory_service = OwnerMemoryService(
+            workspace / "owner-memory", consent_store,
+            legacy_path=workspace / "yuki_memory.json",
         )
+        memory_for_owner = memory_service.context_for_owner
         conversation_runtime = build_conversation_application_runtime(
             resolved,
             agent_loop=agent_loop,
@@ -205,14 +221,16 @@ def build_yuki_application_runtime(
             memory_for_owner=memory_for_owner,
         )
         return YukiApplicationRuntime(
-            brain_runtime, conversation_runtime, consent_store, agent=agent,
+            brain_runtime, conversation_runtime, consent_store, memory_service, agent=agent,
             approved_skill_runtime=approved_skill_runtime,
             skill_approval_audit=skill_approval_audit,
             external_skill_catalog=external_skill_catalog,
         )
-    except Exception:
-        try:
-            brain_runtime.close()
-        except Exception:
-            pass
+    except Exception as startup_error:
+        # Construction order is Brain/provider then conversation storage;
+        # rollback_resources closes in reverse order and retains failed handles.
+        resources = (brain_runtime,) + (
+            (conversation_runtime,) if conversation_runtime is not None else ()
+        )
+        rollback_resources(startup_error, resources)
         raise

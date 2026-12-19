@@ -82,6 +82,69 @@ class GuardedToolRuntimeTests(unittest.TestCase):
                 context_required_tools={"protected"},
             )
 
+
+    def test_protected_tool_arguments_cannot_override_trusted_identity(self):
+        from core.tool_execution_context import ToolExecutionContext
+
+        class ContextHandler:
+            def __init__(self):
+                self.calls = []
+            def __call__(self, argument):
+                raise AssertionError("legacy dispatch must not run")
+            def invoke_with_context(self, argument, context):
+                self.calls.append(argument)
+                return "read"
+
+        handler = ContextHandler()
+        runtime = GuardedToolRuntime(
+            {"protected": handler}, Policy(), context_required_tools={"protected"},
+        )
+        context = ToolExecutionContext("actor", "session-secret", "request")
+        for argument in (
+            '{"workspace_id":"attacker-workspace"}',
+            '{"nested":{"session_token":"attacker-token"}}',
+            '["not","an","object"]',
+        ):
+            with self.subTest(argument=argument):
+                self.assertIn("cannot select identity", runtime.invoke(
+                    "protected", argument, execution_context=context,
+                ))
+        self.assertEqual(handler.calls, [])
+
+    def test_session_bound_handler_rechecks_authorization_version_after_read(self):
+        from types import SimpleNamespace
+        from core.guarded_tool_runtime import SessionBoundToolHandler
+        from core.tool_execution_context import ToolExecutionContext
+
+        class Auth:
+            def __init__(self):
+                self.calls = 0
+            def resolve_session(self, token):
+                self.calls += 1
+                version = 1 if self.calls == 1 else 2
+                return SimpleNamespace(user_id="actor", authorization_version=version)
+
+        auth = Auth()
+        handler = SessionBoundToolHandler(auth, lambda argument, principal: "private content")
+        context = ToolExecutionContext("actor", "session-secret", "request")
+        self.assertEqual(handler.invoke_with_context("{}", context),
+                         "Protected data access denied.")
+        self.assertEqual(auth.calls, 2)
+
+    def test_session_bound_handler_denies_missing_or_mismatched_principal(self):
+        from types import SimpleNamespace
+        from core.guarded_tool_runtime import SessionBoundToolHandler
+        from core.tool_execution_context import ToolExecutionContext
+
+        class Auth:
+            def resolve_session(self, token):
+                return SimpleNamespace(user_id="different-actor", authorization_version=1)
+
+        handler = SessionBoundToolHandler(Auth(), lambda *_: "must not read")
+        context = ToolExecutionContext("actor", "session-secret", "request")
+        self.assertEqual(handler.invoke_with_context("{}", context),
+                         "Protected data access denied.")
+
     def test_denied_tool_does_not_execute(self):
         runtime = GuardedToolRuntime(
             {"echo": lambda argument: self.calls.append(argument) or argument},

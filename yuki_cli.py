@@ -32,9 +32,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     doctor = sub.add_parser("doctor", help="Report local runtime and selected-provider setup readiness")
     doctor.add_argument("--strict", action="store_true", help="Return non-zero when the selected provider is not configured")
-    sub.add_parser("setup", help="Choose OpenAI, Ollama, Gemini CLI, or explicit Hybrid routing")
+    sub.add_parser("setup", help="Choose deterministic offline mode, OpenAI, Ollama, Unsloth-compatible local inference, loopback llama.cpp, Gemini CLI, or explicit Hybrid routing")
     sub.add_parser("provider-status", help="Check the configured provider")
-    sub.add_parser("provider-test", help="Send a minimal live request to verify provider connectivity")
+    sub.add_parser("provider-test", help="Verify a live provider request or report deterministic offline availability")
 
     ask = sub.add_parser("ask", help="Send one prompt to the configured provider")
     ask.add_argument("prompt", help="Prompt text")
@@ -552,6 +552,9 @@ def run_cli(
     if args.command == "knowledge":
         database_path = desktop_data_root() / "knowledge" / "knowledge.sqlite3"
         if args.knowledge_command == "status":
+            if database_path.parent.is_symlink() or database_path.is_symlink():
+                output_fn("Yuki Knowledge Core status refused an unsafe symlink path.")
+                return 4
             if not database_path.is_file():
                 _write_json({
                     "status": "not_initialized",
@@ -564,7 +567,7 @@ def run_cli(
             connection = None
             try:
                 connection = sqlite3.connect(
-                    f"file:{database_path.as_posix()}?mode=ro", uri=True,
+                    database_path.resolve().as_uri() + "?mode=ro", uri=True,
                     timeout=5.0,
                 )
                 version = connection.execute("PRAGMA user_version").fetchone()[0]
@@ -585,6 +588,9 @@ def run_cli(
                 if connection is not None:
                     connection.close()
         if args.knowledge_command == "verify":
+            if database_path.parent.is_symlink() or database_path.is_symlink():
+                output_fn("Yuki Knowledge Core verification refused an unsafe symlink path.")
+                return 4
             if not database_path.is_file():
                 _write_json({
                     "status": "not_initialized",
@@ -835,6 +841,15 @@ def run_cli(
                         "verified": False,
                     }, output_fn)
                     return 3
+                availability_scope = getattr(provider, "availability_scope", "provider_defined")
+                if availability_scope == "local_deterministic":
+                    _write_json({
+                        "provider": type(provider).__name__,
+                        "status": "offline_mode_available",
+                        "verified": False,
+                        "detail": "Deterministic offline mode is available; no model inference or remote connection was tested.",
+                    }, output_fn)
+                    return 0
                 # Explicit, fixed probe; never display or persist model output.
                 answer = provider.generate("Reply with exactly: YUKI_CONNECTION_OK")
                 if not isinstance(answer, str) or not answer.strip():
@@ -867,6 +882,8 @@ def run_cli(
                 status = "installed_authentication_unverified"
             elif availability_scope == "api_key_present_only":
                 status = "configured_connection_unverified"
+            elif availability_scope == "local_deterministic":
+                status = "offline_mode_available"
             else:
                 status = "ready"
             _write_json({
@@ -875,7 +892,7 @@ def run_cli(
                 "availability_scope": availability_scope,
                 "status": status,
             }, output_fn)
-            return 0 if status == "ready" else 3
+            return 0 if status in {"ready", "offline_mode_available"} else 3
 
         if args.command == "ask":
             answer, status = _safe_ask(provider, args.prompt)

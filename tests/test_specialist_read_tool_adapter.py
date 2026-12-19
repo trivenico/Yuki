@@ -50,6 +50,7 @@ class SpecialistReadToolAdapterTests(unittest.TestCase):
     def request(self, task="Review the source tree.", calls=None):
         return json.dumps({"task": task, "tool_calls": calls or []})
 
+    @unittest.skipUnless(__import__("automation.authorized_read_tools", fromlist=["SECURE_DESCRIPTOR_ACCESS"]).SECURE_DESCRIPTOR_ACCESS, "secure descriptor-relative access is unavailable")
     def test_reads_allowlisted_workspace_file_and_passes_untrusted_evidence(self):
         output = self.handler(self.request(calls=[
             {"name": "workspace.read", "arguments": {"path": "README.md"}},
@@ -62,6 +63,7 @@ class SpecialistReadToolAdapterTests(unittest.TestCase):
         self.assertIn("Never claim files were changed", prompt)
         self.assertEqual([event["outcome"] for event in self.audit_events], ["started", "succeeded"])
 
+    @unittest.skipUnless(__import__("automation.authorized_read_tools", fromlist=["SECURE_DESCRIPTOR_ACCESS"]).SECURE_DESCRIPTOR_ACCESS, "secure descriptor-relative access is unavailable")
     def test_search_tool_is_available_to_specialist(self):
         self.handler(self.request(calls=[
             {"name": "workspace.search", "arguments": {"query": "greet", "path": "src"}},

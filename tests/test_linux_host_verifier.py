@@ -26,6 +26,7 @@ def make_host_fixture(root: Path, *, uid=1000, seccomp=2, nnp=1, caps="000000000
     (task / "cgroup").write_text("0::/yuki/task-1\n", encoding="ascii")
 
     cg = root / "cgroup"
+    cg.mkdir(parents=True)
     (cg / "cgroup.controllers").write_text("cpu memory pids\n", encoding="ascii")
     leaf = cg / "yuki" / "task-1"
     leaf.mkdir(parents=True)
