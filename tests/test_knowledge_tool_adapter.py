@@ -304,7 +304,7 @@ class KnowledgeSearchToolHandlerTests(unittest.TestCase):
         # results. The fifth result must not leave a dangling citation.
         self.assertEqual(len(payload["results"]), 4)
         self.assertEqual(len(payload["citation_context"]["citations"]), 4)
-        self.assertIn("notes/note-3.md", payload["citation_context"]["footnotes"])
+        self.assertIn(r"notes/note\\-3\\.md", payload["citation_context"]["footnotes"])
         self.assertNotIn("notes/note-4.md", payload["citation_context"]["footnotes"])
 
 
