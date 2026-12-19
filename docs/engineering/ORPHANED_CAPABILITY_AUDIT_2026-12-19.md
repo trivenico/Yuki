@@ -413,3 +413,25 @@ Exact-head workflow refresh for documentation commit
 dependency manifest audit completed successfully. The other six workflows
 were queued at the time of inspection; no complete quality-gate result was
 available. No merge was performed.
+
+
+### Correction — OAuth owner-wide deletion API already integrated
+
+A deeper read of the current `core/oauth_erasure_service.py` and its callers
+corrects the preliminary #1600 comparison above: the current integration
+already calls request-bound `vault.delete_owner(owner_id, request_id)` and
+`registry.delete_owner(owner_id, request_id)` methods. These are stronger than
+the simpler historical #1600 patch, which proposed unbound owner-wide deletes.
+The current service first requires the matching conversation-store work fence,
+persists request-specific tombstones in both stores, captures key references,
+requires confirmed remote revocation receipts for every known account, deletes
+local credentials and metadata, verifies both stores are empty, and completes
+both tombstones. The restart-recovery test reconstructs the stores and verifies
+the confirmed provider revocation is not repeated. Therefore #1600's basic
+`delete_owner` methods and tests are superseded by the request-bound
+implementation already on this integration branch; do not cherry-pick them.
+
+The remaining #1600 review is limited to any unique key-destruction evidence,
+registry/vault hardening or tests not covered by current request-bound erasure
+and recovery contracts. The local OAuth path is not a substitute for the
+separate owner-memory durable consent/fence integration gap.
