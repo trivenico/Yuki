@@ -10,6 +10,7 @@ from core.auth import BuiltInAuthService
 from core.conversation_store import ConversationStore
 from core.owner_memory_service import OwnerMemoryService
 from learning.service import OwnerLearningService
+from core.oauth_erasure_service import OAuthErasureService
 from api.runtime import ConversationRuntime
 from unittest.mock import AsyncMock, Mock
 from types import SimpleNamespace
@@ -175,6 +176,55 @@ class AccountErasureRuntimeCompositionTests(unittest.TestCase):
                     worker_id="host-yuki-erasure",
                 )
             runtime.close()
+
+
+    def test_runtime_uses_host_owned_oauth_erasure_service(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite3"), password_iterations=100_000)
+            ledger = AccountErasureLedger(root / "erasure.sqlite3")
+            conversations = ConversationStore(root / "conversations.sqlite3")
+            oauth_service = Mock(spec=OAuthErasureService)
+            oauth_service.work_fence_store = conversations
+            runtime = ConversationRuntime(
+                AsyncMock(),
+                SimpleNamespace(store=conversations, close=Mock()),
+                rate_limit_database_path=auth.database_path,
+                rate_limit_bucket_hasher=auth.rate_limit_bucket_hash,
+                auth_service=auth,
+                account_erasure_ledger=ledger,
+                oauth_erasure_service=oauth_service,
+            )
+            scheduler = runtime.configure_account_erasure_supervision(
+                worker_id="host-yuki-erasure",
+            )
+            coordinator = scheduler.supervisor.coordinator_for_owner("alice")
+            self.assertIs(coordinator.oauth_erasure_service, oauth_service)
+            asyncio.run(runtime.aclose())
+
+    def test_runtime_rejects_oauth_erasure_service_with_foreign_fence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite3"), password_iterations=100_000)
+            ledger = AccountErasureLedger(root / "erasure.sqlite3")
+            conversations = ConversationStore(root / "conversations.sqlite3")
+            foreign = ConversationStore(root / "foreign.sqlite3")
+            oauth_service = Mock(spec=OAuthErasureService)
+            oauth_service.work_fence_store = foreign
+            with self.assertRaisesRegex(
+                ValueError,
+                "oauth_erasure_requires_same_trusted_conversation_fence_store",
+            ):
+                ConversationRuntime(
+                    AsyncMock(),
+                    SimpleNamespace(store=conversations, close=Mock()),
+                    rate_limit_database_path=auth.database_path,
+                    rate_limit_bucket_hasher=auth.rate_limit_bucket_hash,
+                    auth_service=auth,
+                    account_erasure_ledger=ledger,
+                    oauth_erasure_service=oauth_service,
+                )
+
 
 if __name__ == "__main__":
     unittest.main()
