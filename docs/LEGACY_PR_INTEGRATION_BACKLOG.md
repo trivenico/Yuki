@@ -2341,3 +2341,12 @@ The latest Knowledge runtime helper is still a host-composition seam. It does no
 - Root causes were: claimed outbox rows read `expires_at` although the projection omitted that column; an expired-started-inbox test fixture omitted `started_by` and therefore correctly failed the identity fence before expiry handling; and a terminal-cancellation fixture referenced nonexistent `TaskRecord.owner_hash` rather than deriving the owner digest from the store.
 - Repairs pushed to PR #1585: `48ef6647a53c7518c37fcda9b960679e6071eb20` (include expiry in claimed dispatch projection) and `ad2e523863ed6feee1f4449f653b83224f662698` (repair owner/recipient test fixtures).
 - New exact-head push checks are queued/pending; do not mark this integration green until the relevant focused jobs and full quality gate complete successfully. The execution receipt path still does not execute a specialist handler or deliver its output artifact.
+
+
+### 2026-12-19 — strict Knowledge search API composition
+
+- PR #1590 now has an explicit `knowledge_search_enabled` switch in `api/runtime.py`. It is rejected unless strict central authorization is enabled; caller-supplied `tools_for_user` remains prohibited in strict mode.
+- When enabled, the API advertises one fixed function schema with only `query` and bounded `limit`; no model-supplied owner, workspace, source, or scope selectors are exposed.
+- The strict owner-loop wrapper verifies that the loop's guarded runtime actually registers `knowledge_search`, in addition to existing gateway, human-principal, policy-revision, and authorized-provider checks. `GuardedToolRuntime.tool_names` exposes names only, not handlers.
+- Regression coverage verifies schema exposure with a guarded context-required handler, rejection when the owner loop omits that handler, and refusal to enable Knowledge search outside strict mode.
+- This closes the API-schema/strict-composition blocker but still requires the deployment-owned `agent_loop_for_owner` factory to construct the per-owner runtime with `build_production_knowledge_tool_runtime`, the trusted workspace resolver, and request-safe repository provider. No live deployed wiring or end-to-end API request has yet been verified.
