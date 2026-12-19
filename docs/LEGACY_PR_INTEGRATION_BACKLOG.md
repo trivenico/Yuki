@@ -2387,3 +2387,9 @@ The latest Knowledge runtime helper is still a host-composition seam. It does no
 
 
 #1590 follow-up: commit 182cab1ce0d43f9826f2957f8d88188dbbb62479 adds an explicit optional `knowledge_tool_runtime_for_owner` injection point to the canonical launcher. It is accepted only in strict production mode; each returned `GuardedToolRuntime` must match the authenticated owner's principal, exact shared AuthorizationGateway and current policy revision, and expose only `knowledge_search` as a context-required tool. The launcher enables the API schema only when this trusted host factory is explicitly supplied. Commit `4ae1b361e29cefcf8fc1cb04c25b4215351eda7d` adds launcher regression coverage. This is a host injection seam, not a concrete Knowledge DB/workspace/parser deployment adapter; default launch remains Knowledge-disabled. Exact-head CI is required before treating the change as validated.
+
+
+### 2026-12-19 — lease-expiry and Knowledge launcher CI corrections
+
+- #1585 exact-head CI exposed a timing assertion that contradicted the handoff contract: the recipient execution lease was already capped at the source handoff's earlier expiry, so requesting a longer renewal correctly preserved the same deadline. Commit `e59a2449111370f14b0b4db137dc920682ee968b` updates the regression to assert the exact immutable handoff deadline rather than requiring an extension beyond it. Exact-head rerun workflows are queued; no pass claimed yet.
+- #1590 canonical launcher CI exposed a test-only missing import (`Path`) in the new strict Knowledge runtime injection regression on both Windows and macOS. Commit `251c62b9569b72cb11822dbff67ddfbf3395f182` adds the local import. The preceding run's other launcher tests passed; rerun exact head to verify this and any subsequent assertions. No pass claimed.
