@@ -111,6 +111,16 @@ class GuardedToolRuntime:
         self._max_result_chars = max_result_chars
 
     @property
+    def tool_names(self) -> frozenset[str]:
+        """Return the immutable set of registered tool names."""
+        return frozenset(self._tools)
+
+    @property
+    def context_required_tool_names(self) -> frozenset[str]:
+        """Return tools that require a trusted out-of-band execution context."""
+        return self._context_required_tools
+
+    @property
     def authorization_gateway(self):
         """Return the central audited gateway when configured."""
         return self._policy if self._authorization_gateway else None
