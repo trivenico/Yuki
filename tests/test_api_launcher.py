@@ -316,6 +316,7 @@ class ApiLauncherTests(unittest.TestCase):
         from core.authorization_gateway import AuthorizationGateway
         from core.guarded_tool_runtime import GuardedToolRuntime
         from core.production_security import ProductionSecurityContext
+        from core.structured_tool_protocol import StructuredToolProtocol
         from core.agent_execution_loop import AgentExecutionLoop
 
         class Policy:
