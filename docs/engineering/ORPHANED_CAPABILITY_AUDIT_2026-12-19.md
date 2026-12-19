@@ -67,8 +67,15 @@ which itself depends on additions to:
 The current integration branch now exposes
 `TaskRuntime.reconcile_learning_events` behind a separate trusted host
 authorization callback. The durable event query and cursor are owner-scoped,
-and experience writes are idempotent by source event ID. The worker, supervisor and lease modules are now present and their tests are
-registered in the learning CI workflow. The local specialist runtime also now
+and experience/preference writes are idempotent by source event ID.
+Terminal-task feedback is atomically appended to the workflow journal, is
+owner-bound and single-submission, and is replayed after learning-ledger
+outages. Task creation can persist validated task-family/strategy labels;
+completion/failure records strategy-specific outcomes and the owner-scoped
+service exposes evidence-thresholded advisory recommendations. Authenticated
+preference/feedback and recommendation endpoints are restored. The worker,
+supervisor and lease modules are present and their tests are registered in the
+learning CI workflow. The local specialist runtime also now
 injects an owner-scoped learning service into TaskRuntime; local learning
 remains disabled until explicit consent and does not imply model training. They remain intentionally unstarted:
 the canonical launcher does not yet inject a trusted owner enumerator and
