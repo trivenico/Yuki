@@ -23,6 +23,8 @@ from core.authorization import AuthorizationRequest, Principal
 from core.authorization_gateway import AuthorizationGateway
 from core.production_security import ProductionSecurityContext
 from core.auth import BuiltInAuthService
+from api.account_erasure import AuthenticatedAccountErasureAPI
+from core.account_erasure_ledger import AccountErasureLedger
 from core.owner_memory_service import OwnerMemoryService
 from automation.sandbox_execution_runtime import SandboxExecutionRuntime
 from automation.agent_coordinator import SpecialistAgentCoordinator
@@ -428,6 +430,17 @@ def build_conversation_runtime(
             )
         if event_inbox_store is not None:
             app = AuthenticatedEventInboxAPI(app, auth_service, event_inbox_store)
+        workspace_value = config.get("workspace")
+        if not isinstance(workspace_value, (str, Path)) or not str(workspace_value).strip():
+            raise ValueError("workspace is required for the account-erasure ledger")
+        erasure_ledger = AccountErasureLedger(
+            Path(workspace_value).expanduser() / "account-erasure.sqlite3"
+        )
+        # The intake is mounted only after authenticated conversation APIs have
+        # been composed. It records owner-bound requests and revokes local
+        # sessions; later stages remain the responsibility of the trusted
+        # service-identity supervisor, never a public HTTP dispatch route.
+        app = AuthenticatedAccountErasureAPI(app, auth_service, erasure_ledger)
         return ConversationRuntime(
             app, application,
             rate_limit_database_path=auth_service.database_path,
