@@ -564,5 +564,19 @@ class AccountErasureLedgerTests(unittest.TestCase):
             self.ledger.list_dispatchable_requests(include_failed=1)
 
 
+    def test_internal_dispatch_queue_advances_only_after_prior_stage_completion(self):
+        claim = self._claim_first()
+        self.ledger.complete_stage(
+            owner_id=self.owner, request_id=self.request["request_id"],
+            stage_name=ERASURE_STAGES[0], worker_id="worker-a",
+            lease_token=claim["lease_token"], adapter_version="sessions-v1",
+            evidence_ref="auth-session-revocation:verified",
+        )
+        rows = self.ledger.list_dispatchable_requests()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["stage_name"], ERASURE_STAGES[1])
+        self.assertEqual(rows[0]["stage_status"], "pending")
+
+
 if __name__ == "__main__":
     unittest.main()
