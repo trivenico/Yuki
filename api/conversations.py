@@ -406,7 +406,14 @@ class YukiConversationAPI:
                     return await self._respond(send, 404, {"error": "not_found"})
                 payload = await self._body(receive)
                 required = {"content", "request_id", "expected_version"}
-                if set(payload) != required or not isinstance(payload.get("content"), str) or not isinstance(payload.get("request_id"), str) or type(payload.get("expected_version")) is not int:
+                if (set(payload) != required
+                        or not isinstance(payload.get("content"), str)
+                        or not isinstance(payload.get("request_id"), str)
+                        or not payload["request_id"].strip()
+                        or len(payload["request_id"]) > 160
+                        or "\x00" in payload["request_id"]
+                        or type(payload.get("expected_version")) is not int
+                        or payload["expected_version"] < 0):
                     return await self._respond(send, 400, {"error": "invalid_request"})
                 tools = self.tools_for_user(user)
                 if not isinstance(tools, list) or len(tools) > 32:
@@ -421,10 +428,22 @@ class YukiConversationAPI:
                 )
 
             if match and method == "GET":
-                query = self._query(scope)
-                after = query.get("after_sequence")
                 try:
-                    after_sequence = int(after) if after is not None else None
+                    query = self._query(scope)
+                    after = query.get("after_sequence")
+                    if after is None:
+                        after_sequence = None
+                    elif (
+                        not isinstance(after, str)
+                        or not after.isascii()
+                        or not after.isdecimal()
+                        or len(after) > 19
+                    ):
+                        raise ValueError("invalid sequence")
+                    else:
+                        after_sequence = int(after)
+                        if after_sequence > 9_223_372_036_854_775_807:
+                            raise ValueError("sequence exceeds storage integer range")
                 except (TypeError, ValueError):
                     return await self._respond(send, 400, {"error": "invalid_pagination"})
                 messages = await asyncio.to_thread(
@@ -441,9 +460,13 @@ class YukiConversationAPI:
                 required = {"content", "request_id", "expected_version"}
                 if set(payload) != required:
                     return await self._respond(send, 400, {"error": "invalid_request"})
-                if not isinstance(payload["content"], str) or not isinstance(payload["request_id"], str):
-                    return await self._respond(send, 400, {"error": "invalid_request"})
-                if type(payload["expected_version"]) is not int:
+                if (not isinstance(payload["content"], str)
+                        or not isinstance(payload["request_id"], str)
+                        or not payload["request_id"].strip()
+                        or len(payload["request_id"]) > 160
+                        or "\x00" in payload["request_id"]
+                        or type(payload["expected_version"]) is not int
+                        or payload["expected_version"] < 0):
                     return await self._respond(send, 400, {"error": "invalid_request"})
                 tools = self.tools_for_user(user)
                 if not isinstance(tools, list) or len(tools) > 32:
@@ -603,9 +626,17 @@ class YukiConversationAPI:
     @staticmethod
     def _query(scope):
         from urllib.parse import parse_qs
-        raw = scope.get("query_string", b"").decode("ascii", "ignore")
-        parsed = parse_qs(raw, keep_blank_values=False, max_num_fields=8)
-        return {key: values[-1] for key, values in parsed.items() if values}
+        raw_bytes = scope.get("query_string", b"")
+        if not isinstance(raw_bytes, bytes) or len(raw_bytes) > 2048:
+            raise ValueError("invalid query string")
+        raw = raw_bytes.decode("utf-8", "strict")
+        parsed = parse_qs(
+            raw, keep_blank_values=True, strict_parsing=True,
+            encoding="utf-8", errors="strict", max_num_fields=8,
+        )
+        if any(len(values) != 1 for values in parsed.values()):
+            raise ValueError("duplicate query parameter")
+        return {key: values[0] for key, values in parsed.items()}
 
     @staticmethod
     async def _respond(send, status, payload, *, headers=()):
