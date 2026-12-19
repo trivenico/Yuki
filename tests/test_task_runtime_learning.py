@@ -228,5 +228,88 @@ class TaskRuntimeLearningTests(unittest.TestCase):
         )
 
 
+    def test_task_strategy_labels_are_validated_and_recorded_as_aggregates(self):
+        self.learning.set_consent(
+            "alice", local_learning=True, model_training=False, confirm=True,
+        )
+        task_ids = []
+        for index in range(2):
+            task = self.runtime.enqueue(
+                actor_id="alice", idempotency_key=f"strategy-task-{index}",
+                name="coding workflow", steps=self.steps,
+                learning_task_type="coding",
+                learning_strategy_id="plan_then_test",
+            )
+            claimed = self.store.claim_next(
+                worker_id=f"worker-{index}", owner_id="alice",
+            )
+            self.runtime.complete(
+                actor_id="alice", task_id=task.task_id,
+                expected_version=claimed.version,
+                expected_lease_generation=claimed.lease_generation,
+                worker_id=f"worker-{index}", result={"ok": True},
+                learning_owner_id="alice",
+            )
+            task_ids.append(task.task_id)
+        recommendation = self.learning.strategy_recommendation(
+            "alice", task_type="coding", min_samples=2,
+        )
+        self.assertEqual(recommendation["strategy_id"], "plan_then_test")
+        self.assertEqual(recommendation["sample_count"], 2)
+        self.assertTrue(recommendation["recommendation_only"])
+        with self.assertRaises(ValueError):
+            self.runtime.enqueue(
+                actor_id="alice", idempotency_key="invalid-learning-label",
+                name="bad", steps=self.steps,
+                learning_task_type="coding",
+            )
+        self.runtime.enqueue(
+            actor_id="alice", idempotency_key="learning-label-conflict",
+            name="coding workflow", steps=self.steps,
+            learning_task_type="coding", learning_strategy_id="plan_first",
+        )
+        with self.assertRaises(WorkflowConflict):
+            self.runtime.enqueue(
+                actor_id="alice", idempotency_key="learning-label-conflict",
+                name="coding workflow", steps=self.steps,
+                learning_task_type="coding", learning_strategy_id="direct_edit",
+            )
+
+    def test_strategy_outcome_replay_uses_persisted_task_labels(self):
+        from unittest.mock import patch
+        self.learning.set_consent(
+            "alice", local_learning=True, model_training=False, confirm=True,
+        )
+        task = self.runtime.enqueue(
+            actor_id="alice", idempotency_key="strategy-replay",
+            name="coding workflow", steps=self.steps,
+            learning_task_type="coding", learning_strategy_id="plan_then_test",
+        )
+        claimed = self.store.claim_next(worker_id="worker-a", owner_id="alice")
+        with patch.object(
+            self.learning, "record_strategy_outcome",
+            side_effect=OSError("temporary strategy ledger failure"),
+        ):
+            completed = self.runtime.complete(
+                actor_id="alice", task_id=task.task_id,
+                expected_version=claimed.version,
+                expected_lease_generation=claimed.lease_generation,
+                worker_id="worker-a", result={"ok": True},
+                learning_owner_id="alice",
+            )
+        self.assertEqual(completed.state, "succeeded")
+        recovered = self._reconciliation_runtime().reconcile_learning_events(
+            actor_id="alice", limit=100,
+        )
+        self.assertEqual(recovered["recorded"], 1)
+        recommendation = self.learning.strategy_recommendation(
+            "alice", task_type="coding", min_samples=2,
+        )
+        self.assertIsNone(recommendation)
+        performance = self.learning._experience_store_for_owner("alice").strategy_performance("coding")
+        self.assertEqual(performance[0]["strategy_id"], "plan_then_test")
+        self.assertEqual(performance[0]["sample_count"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()
