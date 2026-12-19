@@ -267,7 +267,7 @@ class ProviderRuntimeManagerTests(unittest.TestCase):
                 provider_factory=lambda cfg, environ: Provider(cfg["provider"]),
                 catalog_factory=_catalog,
             )
-            selected = manager.create_selected_adapter()
+            selected = manager.create_selected_adapter(allow_cloud=True)
             self.assertEqual(selected.provider_id, "openai")
             selected.begin_generation_observation()
             self.assertTrue(selected.probe())
