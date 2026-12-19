@@ -83,9 +83,8 @@ class YukiConversationAPI:
         if learning_service is not None and not all(
             callable(getattr(learning_service, name, None))
             for name in (
-                "get_consent", "set_consent", "record_user_feedback", "summary",
-                "insights", "delete_all", "record_preference", "preference_summary",
-                "preference_recommendation",
+                "get_consent", "set_consent", "record_user_feedback",
+                "summary", "insights", "delete_all",
             )
         ):
             raise TypeError("learning_service must expose consent, summary and deletion operations.")
@@ -308,7 +307,8 @@ class YukiConversationAPI:
                 return await self._respond(send, 200, summary)
 
             if path == "/v1/learning/preferences" and method == "GET":
-                if self.learning_service is None:
+                if (self.learning_service is None
+                        or not callable(getattr(self.learning_service, "preference_summary", None))):
                     return await self._respond(send, 503, {"error": "learning_unavailable"})
                 try:
                     summary = await asyncio.to_thread(
@@ -319,7 +319,8 @@ class YukiConversationAPI:
                 return await self._respond(send, 200, summary)
 
             if method == "GET" and path.startswith("/v1/learning/recommendations/"):
-                if self.learning_service is None:
+                if (self.learning_service is None
+                        or not callable(getattr(self.learning_service, "preference_recommendation", None))):
                     return await self._respond(send, 503, {"error": "learning_unavailable"})
                 match = re.fullmatch(
                     r"/v1/learning/recommendations/([a-z][a-z0-9_]{0,39})", path,
@@ -338,7 +339,8 @@ class YukiConversationAPI:
                 return await self._respond(send, 200, {"recommendation": recommendation})
 
             if path == "/v1/learning/preferences" and method == "POST":
-                if self.learning_service is None:
+                if (self.learning_service is None
+                        or not callable(getattr(self.learning_service, "record_preference", None))):
                     return await self._respond(send, 503, {"error": "learning_unavailable"})
                 payload = await self._body(receive)
                 expected = {
