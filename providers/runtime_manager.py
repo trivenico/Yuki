@@ -175,6 +175,7 @@ class ProviderRuntimeManager:
                         raise RuntimeError("selected_provider_text_generation_unsupported")
                     return generate(prompt)
 
+        require_route_permission()
         return SelectedProviderTextAdapter()
 
     def catalog(self) -> list[dict[str, Any]]:
