@@ -101,7 +101,8 @@ def build_provider_application_runtime(
         raise TypeError("cloud authorization requires gateway, principal and policy revision together.")
 
     def provider_factory(provider_config, *, environ):
-        if cloud_authorization_gateway is None:
+        selected = str(provider_config.get("provider", "openai")).strip().lower()
+        if cloud_authorization_gateway is None or selected != "hybrid":
             return create_provider(provider_config, environ=environ)
         return create_provider(
             provider_config, environ=environ,
