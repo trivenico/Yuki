@@ -49,7 +49,7 @@ class ReadinessCommandTests(unittest.TestCase):
             readiness_builder=FakeReadinessReport,
             output_fn=output.append,
         )
-        self.assertEqual(code, 0)
+        self.assertEqual(code, 2)
         report = json.loads(output[0])
         self.assertEqual(report["provider"]["status"], "configuration_error")
         self.assertNotIn("private config details", output[0])
