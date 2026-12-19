@@ -1,4 +1,5 @@
 import hashlib
+import json
 import sqlite3
 import unittest
 from types import SimpleNamespace
@@ -75,7 +76,7 @@ class KnowledgeGenerationRepositoryTests(unittest.TestCase):
     def tearDown(self):
         self.db.close()
 
-    def stage(self, token="live-session", data=None):
+    def stage(self, token="live-session", data=None, created_at="2026-12-02T12:00:00Z"):
         data = self.source_bytes if data is None else data
         return self.repo.stage_generation(
             session_token=token, workspace_id="workspace-a", source_id="source-a",
@@ -83,8 +84,25 @@ class KnowledgeGenerationRepositoryTests(unittest.TestCase):
             source_bytes=data, parser_id="plain", parser_version="1",
             chunker_id="fixed", chunker_version="1",
             chunks=[{"text": data.decode("utf-8"), "byte_start": 0, "byte_end": len(data)}],
-            created_at="2026-12-02T12:00:00Z",
+            created_at=created_at,
         )
+
+    def test_stage_rejects_timestamps_without_timezone_or_valid_iso_format(self):
+        for value in ("not-a-time", "2026-12-02T12:00:00"):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(KnowledgeGenerationError, "invalid_created_at"):
+                    self.stage(created_at=value)
+
+    def test_activation_rejects_timestamps_without_timezone_or_valid_iso_format(self):
+        candidate = self.stage()
+        for value in ("not-a-time", "2026-12-02T12:01:00"):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(KnowledgeGenerationError, "invalid_activated_at"):
+                    self.repo.activate_generation(
+                        session_token="live-session", workspace_id="workspace-a",
+                        source_id="source-a", generation_id=candidate.generation_id,
+                        activated_at=value,
+                    )
 
     def test_stage_is_invisible_until_atomic_activation(self):
         candidate = self.stage()
@@ -139,7 +157,42 @@ class KnowledgeGenerationRepositoryTests(unittest.TestCase):
         self.assertEqual(len(results), 1)
         self.assertEqual(results[0]["text"], self.source_bytes.decode("utf-8"))
         self.assertEqual(results[0]["generation_id"], candidate.generation_id)
+        self.assertEqual(results[0]["generation_created_at"], "2026-12-02T12:00:00+00:00")
+        self.assertEqual(results[0]["generation_activated_at"], "2026-12-02T12:01:00+00:00")
+        self.assertEqual(results[0]["citation_format"], "yuki-knowledge-citation-v1")
+        self.assertRegex(results[0]["citation_id"], r"^[0-9a-f]{64}$")
+        citation_material = {
+            "format": "yuki-knowledge-citation-v1",
+            "source_id": results[0]["source_id"],
+            "generation_id": results[0]["generation_id"],
+            "content_sha256": results[0]["content_sha256"],
+            "chunk_id": results[0]["chunk_id"],
+            "chunk_sha256": results[0]["chunk_sha256"],
+            "byte_start": results[0]["byte_start"],
+            "byte_end": results[0]["byte_end"],
+        }
+        expected_citation_id = hashlib.sha256(
+            json.dumps(
+                citation_material, sort_keys=True, separators=(",", ":"),
+                ensure_ascii=False,
+            ).encode("utf-8")
+        ).hexdigest()
+        self.assertEqual(results[0]["citation_id"], expected_citation_id)
+        repeated = self.repo.search_published(
+            session_token="live-session", workspace_id="workspace-a", query="alpha beta"
+        )
+        self.assertEqual(repeated[0]["citation_id"], results[0]["citation_id"])
         self.assertEqual(results[0]["content_sha256"], hashlib.sha256(self.source_bytes).hexdigest())
+        self.assertEqual(results[0]["scope_id"], "scope-a")
+        self.assertTrue(results[0]["chunk_id"])
+        self.assertEqual(results[0]["chunk_sha256"], hashlib.sha256(self.source_bytes).hexdigest())
+        self.assertEqual(results[0]["chunk_ordinal"], 0)
+        self.assertEqual(results[0]["byte_start"], 0)
+        self.assertEqual(results[0]["byte_end"], len(self.source_bytes))
+        self.assertEqual(results[0]["parser_id"], "plain")
+        self.assertEqual(results[0]["parser_version"], "1")
+        self.assertEqual(results[0]["chunker_id"], "fixed")
+        self.assertEqual(results[0]["chunker_version"], "1")
         self.assertEqual(self.verifications[-1][-1], "knowledge:read")
         self.assertEqual(self.db.execute(
             "SELECT outcome FROM knowledge_authorization_audit WHERE action='knowledge:read'"

@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 
+from core.authorization import Principal
 from core.workspace_session_authorizer import FreshWorkspaceAuthorizer
 from knowledge.posix_source_verifier import PosixKnowledgeSourceVerifier
 from knowledge.runtime_dependencies import (
@@ -11,6 +12,16 @@ from knowledge.runtime_dependencies import (
 )
 from knowledge.sqlite_generation_repository import KnowledgeGenerationRepository
 from knowledge.sqlite_repository import initialize_knowledge_schema
+
+
+class TrackingConnection(sqlite3.Connection):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.was_closed = False
+
+    def close(self):
+        self.was_closed = True
+        super().close()
 
 
 class KnowledgeRuntimeDependencyFactoryTests(unittest.TestCase):
@@ -96,6 +107,62 @@ class KnowledgeRuntimeDependencyFactoryTests(unittest.TestCase):
                 "user-a", "workspace-a", "source-a", "knowledge:read", "policy-1"
             ))
 
+    def test_workspace_resolver_requires_exactly_one_active_membership(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = f"{directory}/knowledge.sqlite"
+            setup = sqlite3.connect(path)
+            initialize_knowledge_schema(setup)
+            callbacks = build_sqlite_knowledge_authorization_callbacks(
+                lambda: sqlite3.connect(path)
+            )
+            self.assertIsNone(callbacks.workspace_resolver(SimpleNamespace(user_id="user-a")))
+            self.assertIsNone(callbacks.workspace_resolver(Principal("user-a", "human")))
+            self.assertIsNone(callbacks.workspace_resolver("user-a"))
+            self.assertIsNone(callbacks.workspace_resolver(SimpleNamespace(user_id="")))
+
+            class BrokenPrincipal:
+                @property
+                def user_id(self):
+                    raise RuntimeError("identity backend unavailable")
+
+            self.assertIsNone(callbacks.workspace_resolver(BrokenPrincipal()))
+            self.assertIsNone(callbacks.workspace_resolver(
+                SimpleNamespace(user_id="x" * 201)
+            ))
+            self.assertIsNone(callbacks.workspace_resolver(
+                SimpleNamespace(user_id="user\x00a")
+            ))
+
+            setup.executemany(
+                "INSERT INTO knowledge_workspace_memberships VALUES (?,?,?,?,?,?)",
+                [
+                    ("workspace-a", "user-a", "member", "active", "now", "now"),
+                    ("workspace-b", "user-a", "member", "active", "now", "now"),
+                ],
+            )
+            setup.commit()
+            self.assertIsNone(callbacks.workspace_resolver(SimpleNamespace(user_id="user-a")))
+            self.assertIsNone(callbacks.workspace_resolver(Principal("user-a", "human")))
+
+            setup.execute(
+                "UPDATE knowledge_workspace_memberships SET status='revoked' "
+                "WHERE workspace_id='workspace-b' AND user_id='user-a'"
+            )
+            setup.commit()
+            self.assertEqual(callbacks.workspace_resolver(SimpleNamespace(user_id="user-a")), "workspace-a")
+            self.assertEqual(callbacks.workspace_resolver(Principal("user-a", "human")), "workspace-a")
+            self.assertIsNone(callbacks.workspace_resolver(Principal("user-a", "workload")))
+            self.assertIsNone(callbacks.workspace_resolver(Principal("user-a", "service")))
+
+            setup.execute(
+                "UPDATE knowledge_workspace_memberships SET status='revoked' "
+                "WHERE workspace_id='workspace-a' AND user_id='user-a'"
+            )
+            setup.commit()
+            self.assertIsNone(callbacks.workspace_resolver(SimpleNamespace(user_id="user-a")))
+            self.assertIsNone(callbacks.workspace_resolver(Principal("user-a", "human")))
+            setup.close()
+
     def test_sqlite_authorization_callbacks_fail_closed_on_connection_factory_error(self):
         callbacks = build_sqlite_knowledge_authorization_callbacks(
             lambda: (_ for _ in ()).throw(sqlite3.OperationalError("offline"))
@@ -104,6 +171,34 @@ class KnowledgeRuntimeDependencyFactoryTests(unittest.TestCase):
             callbacks.membership_check(
                 "user-a", "workspace-a", "source-a", "knowledge:read", "policy-1"
             )
+
+    def test_workspace_resolver_denies_when_database_is_unavailable(self):
+        callbacks = build_sqlite_knowledge_authorization_callbacks(
+            lambda: (_ for _ in ()).throw(sqlite3.OperationalError("offline"))
+        )
+        self.assertIsNone(
+            callbacks.workspace_resolver(SimpleNamespace(user_id="user-a"))
+        )
+
+    def test_workspace_resolver_denies_when_schema_is_not_current(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = f"{directory}/knowledge.sqlite"
+            setup = sqlite3.connect(path)
+            setup.execute("PRAGMA user_version=3")
+            setup.commit()
+            setup.close()
+            opened = []
+            def connect():
+                connection = sqlite3.connect(path, factory=TrackingConnection)
+                opened.append(connection)
+                return connection
+
+            callbacks = build_sqlite_knowledge_authorization_callbacks(connect)
+            self.assertIsNone(
+                callbacks.workspace_resolver(SimpleNamespace(user_id="user-a"))
+            )
+            self.assertEqual(len(opened), 1)
+            self.assertTrue(opened[0].was_closed)
 
     def test_factory_composes_repository_authorizer_and_secure_source_verifier(self):
         dependencies = build_knowledge_core_read_dependencies(
@@ -162,6 +257,27 @@ class KnowledgeRuntimeDependencyFactoryTests(unittest.TestCase):
                 )
         finally:
             self.db.rollback()
+
+
+    def test_denial_audit_failure_does_not_escape_backend_exception(self):
+        authorizer = FreshWorkspaceAuthorizer(
+            resolve_session=lambda token: None,
+            membership_check=lambda actor, workspace, source, action, revision: False,
+            audit=lambda event: (_ for _ in ()).throw(
+                RuntimeError("private audit backend detail")
+            ),
+        )
+        with self.assertRaisesRegex(
+            PermissionError, "workspace authorization unavailable"
+        ) as raised:
+            authorizer.authorize(
+                session_token="session-token",
+                workspace_id="workspace-a",
+                resource_id="source-a",
+                action="knowledge:read",
+                policy_revision="policy-1",
+            )
+        self.assertNotIn("private audit backend detail", str(raised.exception))
 
 
 if __name__ == "__main__":
