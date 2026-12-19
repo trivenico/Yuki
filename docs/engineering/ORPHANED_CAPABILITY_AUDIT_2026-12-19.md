@@ -489,3 +489,36 @@ mostly queued, with the macOS Python 3.12 installed-CLI job successful.
 Consent-aware learning, inference payload security and execution-evidence
 workflows were queued. This is partial evidence only, not a complete green
 CI run.
+
+
+### Owner-operation contract implementation slice — 19 December 2026
+
+The integration branch now contains a typed contract layer:
+
+- `core/owner_operation_protocol.py` defines immutable `OwnerOperationLease`
+  and `OwnerErasureFence` values plus a runtime-checkable
+  `OwnerOperationCoordinator` protocol.
+- Lease construction rejects blank identities/purposes, Boolean or negative
+  generations, non-positive/non-finite expiries, NaN, and Infinity.
+- Fence construction accepts only positive generations and the explicit
+  `fencing` or `erased` states.
+- `tests/test_owner_operation_protocol.py` covers valid values and malformed
+  metadata, including Boolean-as-integer and non-finite expiry edge cases.
+- `docs/engineering/OWNER_OPERATION_PROTOCOL.md` defines the required
+  linearization, resource commit-boundary validation, consent/context lease,
+  erasure drain, restart, migration-role, and acceptance-test contract.
+
+This is deliberately a **contract-only implementation slice**. No concrete
+durable coordinator is present in this branch yet, and the current
+`ConversationStore.owner_work_fences` remains its own SQLite transaction
+boundary. Do not describe the protocol as a completed shared-fence runtime,
+and do not enable strict production memory from this interface alone.
+
+Commits: `97c636d` (protocol types), `6898a35` (lease validation hardening),
+`5dd4907` (contract tests).
+
+At commit `5dd49070b223fbe9b4afe21cd6a665d920281e54`, CI was still queued or
+pending: durable workflow-store tests, workflow-engine safety tests, quality
+gate matrix, dependency audit, authentication matrix, and inference-payload
+security matrix. One macOS inference-security job was in progress. No complete
+green result was available at audit time.
