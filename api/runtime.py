@@ -88,7 +88,9 @@ class ConversationRuntime:
         self.store = application.store
         # Close the application first, then API-owned dependencies in reverse
         # construction order. The shared owner retains failed closes for retry.
-        self._lifecycle = ResourceLifecycle((*owned_resources, application))
+        self._lifecycle = ResourceLifecycle(
+            (*owned_resources, application), stop_on_error=True,
+        )
 
     def configure_account_erasure_supervision(
         self,
@@ -588,7 +590,7 @@ def build_conversation_runtime(
         )
     except Exception as startup_error:
         resources = tuple(owned_resources) + ((application,) if application is not None else ())
-        rollback_resources(startup_error, resources)
+        rollback_resources(startup_error, resources, stop_on_error=True)
         # Tell the outer launcher that ownership was accepted and rollback was
         # attempted here, including when cleanup had to be retained for retry.
         try:
