@@ -177,13 +177,12 @@ class LearningConsentAPITests(unittest.TestCase):
             self.assertEqual((status, body), (201, {"recorded": True}))
         self.assertEqual(self.learning.summary(owner_id)["total"], 1)
 
-        conflicting = dict(payload, outcome="failure", rating=1)
-        # The route rejects rating/outcome inconsistency before reaching the ledger.
+        conflicting = dict(payload, task_type="research")
         status, body = self.request(
             "POST", "/v1/learning/feedback", self.alice.token, conflicting,
         )
-        self.assertEqual(status, 400)
-        self.assertEqual(body["error"], "feedback_outcome_rating_mismatch")
+        self.assertEqual(status, 409)
+        self.assertEqual(body["error"], "feedback_event_conflict")
         self.assertEqual(self.learning.summary(owner_id)["total"], 1)
 
 
