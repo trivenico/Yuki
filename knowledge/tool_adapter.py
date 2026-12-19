@@ -187,6 +187,7 @@ class KnowledgeSearchToolHandler:
         except Exception:
             return "Protected Knowledge access denied."
 
+
 def build_production_knowledge_tool_runtime(
     *,
     actor_id: str,
