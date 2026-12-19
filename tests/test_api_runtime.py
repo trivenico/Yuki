@@ -1,8 +1,9 @@
 import os
+import asyncio
 import tempfile
 import sys
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, Mock
 import json
 import subprocess
 from pathlib import Path
@@ -31,6 +32,8 @@ from core.auth import BuiltInAuthService
 from core.owner_memory_service import OwnerMemoryService
 from learning.service import OwnerLearningService
 from core.conversation_store import ConversationStore
+from core.account_erasure_scheduler import AccountErasureScheduler
+from core.account_erasure_supervisor import AccountErasureSupervisor
 from core.guarded_tool_runtime import GuardedToolRuntime
 from core.oauth_connection_registry import SQLiteOAuthConnectionRegistry
 from core.oauth_provider_registry import OAuthProviderPresentation, PreparedOAuthProviderRegistry
@@ -83,6 +86,55 @@ class ConversationRuntimeTests(unittest.TestCase):
             self.assertIsNotNone(lifecycle)
             lifecycle.close()
             self.assertEqual(resource.calls, 2)
+
+    def test_runtime_requires_async_shutdown_for_injected_erasure_scheduler(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            supervisor = Mock(spec=AccountErasureSupervisor)
+            scheduler = AccountErasureScheduler(supervisor)
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                account_erasure_scheduler=scheduler,
+            )
+            with self.assertRaisesRegex(
+                RuntimeError, "async_runtime_shutdown_required_for_background_services"
+            ):
+                runtime.close()
+            asyncio.run(runtime.aclose())
+            supervisor.close.assert_called_once_with()
+            self.assertTrue(runtime._closed)
+
+    def test_asgi_lifespan_starts_and_drains_injected_erasure_scheduler(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            supervisor = Mock(spec=AccountErasureSupervisor)
+            scheduler = AccountErasureScheduler(supervisor, interval_seconds=3600)
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                account_erasure_scheduler=scheduler,
+            )
+            messages = asyncio.Queue()
+            messages.put_nowait({"type": "lifespan.startup"})
+            sent = []
+
+            async def send(message):
+                sent.append(message)
+                if message["type"] == "lifespan.startup.complete":
+                    # Give the newly-started scheduler a chance to begin its first
+                    # bounded cycle before simulating the host shutdown event.
+                    await asyncio.sleep(0.02)
+                    messages.put_nowait({"type": "lifespan.shutdown"})
+
+            asyncio.run(runtime({"type": "lifespan"}, messages.get, send))
+            self.assertTrue(supervisor.run_service_cycle.called)
+            supervisor.close.assert_called_once_with()
+            self.assertEqual(
+                [message["type"] for message in sent],
+                ["lifespan.startup.complete", "lifespan.shutdown.complete"],
+            )
+            self.assertTrue(runtime._closed)
 
     def test_runtime_uses_configured_store_and_closes_idempotently(self):
         with tempfile.TemporaryDirectory() as directory:
