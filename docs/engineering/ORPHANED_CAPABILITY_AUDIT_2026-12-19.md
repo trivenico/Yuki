@@ -316,3 +316,53 @@ safety, durable workflow-store, and authentication/login-abuse checks. The
 quality matrix, execution-evidence staging, dependency audit, consent-aware
 learning and inference-payload encryption workflows remained queued/pending.
 This is partial evidence only, not a full green release gate.
+
+
+### Exact-head CI and memory-lineage refresh — 19 December 2026, 16:45 UTC+4
+
+Reviewed push-triggered workflows for integration commit
+`ea806463c651fc59ddc4bb8f02a304c4add690eb`.
+
+- Successful workflows: workflow engine safety (`50488605215`), durable
+  workflow store (`50488605198`), authentication/login-abuse regressions
+  (`50488605180`).
+- Cancelled workflows: Yuki quality gates (`50488605266`), execution evidence
+  staging (`50488605172`), dependency manifest audit (`50488605179`),
+  consent-aware learning (`50488605164`), inference payload encryption
+  (`50488605171`). The quality-gate job listing shows only a subset completed;
+  most platform/unit-test matrix jobs were cancelled. Cancellation is neither
+  a pass nor a demonstrated test failure. Exact-head full CI is not green.
+
+A patch-level re-review of #1599's proposed memory integration found a second
+reason not to cherry-pick it wholesale:
+
+- Its launcher constructs the PostgreSQL owner coordinator only in non-strict
+  mode, and only when a separate coordinator DSN is present. It removes the
+  local JSON consent fallback, which is safer for multi-worker web use, but
+  leaves strict production with memory consent/context unset.
+- Its runtime patch explicitly rejects memory context, consent store, owner
+  coordinator and learning service whenever central authorization is enabled.
+  Therefore the proposed branch does not deliver authenticated production
+  memory even after its launcher changes.
+- The coordinator currently performs schema DDL from its constructor. This
+  conflicts with the current explicit operator-controlled migration design
+  unless schema provisioning is split from runtime pool creation and all
+  required tables/indexes are added to the registered migration manifest.
+- Its coordinator uses a separate owner-operation state/fence domain. The
+  current conversation store's exact shared fence is already required for
+  OAuth erasure. A memory-only lease is not proof of atomic exclusion across
+  conversation writes, memory files, learning events and account erasure.
+- The current `OwnerMemoryService` exposes a `work_fence_store` seam, but
+  does not yet receive it from the canonical launcher. The implementation
+  must use the same durable owner-operation admission contract across every
+  resource-owning boundary, with the erasure path holding the fence through
+  destructive cleanup.
+
+Next implementation gate: define one host-owned durable owner-operation
+contract and its migration/role model first; then compose authenticated
+memory consent and CRUD/context APIs against the authenticated principal and
+that exact fence. Add canonical launcher/API tests for cross-process owner
+isolation, consent revocation, context-read races, erasure races, restart
+recovery, pool shutdown and migration privilege separation. Until those pass,
+strict production memory remains unavailable rather than silently falling
+back to process-local consent. No historical PR is merged by this update.
