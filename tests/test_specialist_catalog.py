@@ -55,7 +55,8 @@ class SpecialistCatalogTests(unittest.TestCase):
             ("Research sustainability impacts", "research", "sustainability_research"),
             ("Assess geopolitical risks", "research", "geopolitical_research"),
             ("Map the process workflow", "research", "process_analysis"),
-            ("Define product requirements", "research", "requirements_analysis"),
+            ("Define product requirements", "research", "product_research"),
+            ("Define acceptance criteria", "research", "requirements_analysis"),
             ("Build an LLM integration", "implementation", "ai_engineering"),
             ("Prepare workforce planning", "summary", "people_operations"),
         )
