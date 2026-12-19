@@ -18,6 +18,7 @@ from companion.memory import MemoryContextAdapter, MemoryStore
 from companion.secure_memory import EncryptedMemoryStore, _SERVICE as _MEMORY_KEYRING_SERVICE
 from core.json_file_store import atomic_write_json, file_lock
 from core.portable_paths import ensure_private_directory
+from core.semantic_memory import rank_semantic_memories
 
 
 class OwnerMemoryStoreAdapter:
@@ -57,7 +58,29 @@ class OwnerMemoryStoreAdapter:
                 self._service._assert_not_erased(self._owner_id)
                 if not self._service.consent.is_enabled(self._owner_id):
                     return []
-                return self._service._store(self._owner_id).context_entries(query=query, limit=limit)
+                lexical = self._service._store(self._owner_id).context_entries(
+                    query=query, limit=limit,
+                )
+                provider_factory = self._service.semantic_embedder_for_owner
+                if not lexical or provider_factory is None:
+                    return lexical
+                try:
+                    embedder = provider_factory(self._owner_id)
+                    if embedder is None:
+                        return lexical
+                    lexical_scores = {
+                        item["id"]: float(len(lexical) - position)
+                        for position, item in enumerate(lexical)
+                        if isinstance(item.get("id"), str)
+                    }
+                    return rank_semantic_memories(
+                        query, lexical, embedder=embedder,
+                        lexical_scores=lexical_scores, limit=limit,
+                    )
+                except Exception:
+                    # Semantic ranking is an optional reranker, never a reason
+                    # to lose otherwise valid consented lexical results.
+                    return lexical
 
 
 class OwnerMemoryContextAdapter:
@@ -89,6 +112,7 @@ class OwnerMemoryService:
         keyring_module: Any | None = None, aesgcm_class: Any | None = None,
         legacy_path: str | Path | None = None,
         work_fence_store: Any | None = None,
+        semantic_embedder_for_owner: Any | None = None,
     ):
         if not all(callable(getattr(consent_store, name, None))
                    for name in ("is_enabled", "set_enabled")):
@@ -113,6 +137,9 @@ class OwnerMemoryService:
         ):
             raise TypeError("work_fence_store must verify durable owner work fences.")
         self.work_fence_store = work_fence_store
+        if semantic_embedder_for_owner is not None and not callable(semantic_embedder_for_owner):
+            raise TypeError("semantic_embedder_for_owner_must_be_callable")
+        self.semantic_embedder_for_owner = semantic_embedder_for_owner
 
     def _owner_work_guard(self, owner_id: str):
         """Serialize memory operations with the canonical durable owner fence."""
