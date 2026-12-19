@@ -22,6 +22,11 @@ from core.authorization_gateway import AuthorizationGateway
 
 _EVENT_KINDS = frozenset({"task.created", "task.approved", "task.progress", "task.handoff", "task.handoff.accepted", "task.artifact", "task.completed", "task.failed", "task.cancelled", "task.interrupted"})
 _CODE = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
+_LEARNING_TASK_TYPES = frozenset({
+    "coding", "research", "writing", "planning", "file_management",
+    "question_answering", "workflow", "other",
+})
+_LEARNING_STRATEGY = re.compile(r"^[a-z][a-z0-9_.-]{0,63}$")
 
 
 @dataclass(frozen=True)
@@ -259,18 +264,45 @@ class TaskRuntime:
         )
 
     def _record_experience(
-        self, actor: str, outcome: str, *, source_event_id: str | None = None,
+        self, actor: str, outcome: str, *, task_type: str | None = None,
+        strategy_id: str | None = None, source_event_id: str | None = None,
     ) -> None:
-        """Record a content-free, replay-idempotent signal after task commit."""
+        """Record bounded, content-free strategy outcomes after task commit."""
         if self.learning_service is None:
             return
         try:
-            self.learning_service.record_task_outcome(
-                actor, outcome, source_event_id=source_event_id,
-            )
+            if (task_type is not None and strategy_id is not None
+                    and callable(getattr(self.learning_service, "record_strategy_outcome", None))):
+                self.learning_service.record_strategy_outcome(
+                    actor, task_type=task_type, strategy_id=strategy_id,
+                    outcome=outcome, source_event_id=source_event_id,
+                )
+            else:
+                self.learning_service.record_task_outcome(
+                    actor, outcome, source_event_id=source_event_id,
+                )
         except Exception:
             # The durable workflow event is the recovery source of truth.
             return
+
+    def _learning_context(self, run: WorkflowRun) -> tuple[str | None, str | None]:
+        """Read only validated task-family and strategy labels from task creation."""
+        if self.learning_service is None:
+            return None, None
+        try:
+            events = self.store.list_task_events(run.run_id, limit=1)
+            if not events or events[0].kind != "task.created":
+                return None, None
+            payload = events[0].payload
+            task_type = payload.get("learning_task_type")
+            strategy_id = payload.get("learning_strategy_id")
+            if (isinstance(task_type, str) and task_type in _LEARNING_TASK_TYPES
+                    and isinstance(strategy_id, str)
+                    and _LEARNING_STRATEGY.fullmatch(strategy_id)):
+                return task_type, strategy_id
+        except Exception:
+            return None, None
+        return None, None
 
     def submit_feedback(
         self, *, actor_id: str, task_id: str, rating: int,
@@ -287,6 +319,8 @@ class TaskRuntime:
             task_id, owner_id=actor, actor_id=actor, rating=rating,
             corrected=corrected, expected_version=run.version,
         )
+        task_type, strategy_id = self._learning_context(run)
+        task_type = task_type or "workflow"
         outcome = "user_corrected" if corrected else (
             "success" if rating >= 4 else "partial" if rating == 3 else "failure"
         )
@@ -304,6 +338,7 @@ class TaskRuntime:
         return {
             "task_id": task_id, "rating": rating, "corrected": corrected,
             "learning_recorded": recorded, "event_sequence": event.sequence,
+            "strategy_id": strategy_id,
         }
 
     def reconcile_learning_events(self, *, actor_id: str, limit: int = 100) -> dict[str, int]:
@@ -333,6 +368,12 @@ class TaskRuntime:
             if event.kind not in {"task.completed", "task.failed", "task.feedback"}:
                 skipped += 1
                 continue
+            run = self.store.get_for_owner(event.task_id, owner_id=actor)
+            if run is None:
+                skipped += 1
+                continue
+            task_type, strategy_id = self._learning_context(run)
+            task_type = task_type or "workflow"
             if event.kind == "task.feedback":
                 rating = event.payload.get("rating")
                 corrected = event.payload.get("corrected")
@@ -343,7 +384,7 @@ class TaskRuntime:
                 )
                 source_event_id = f"{event.task_id}:feedback:{event.sequence}"
                 if self.learning_service.record_user_feedback(
-                    actor, task_type="workflow", outcome=outcome, rating=rating,
+                    actor, task_type=task_type, outcome=outcome, rating=rating,
                     source_event_id=source_event_id,
                 ) is True:
                     recorded += 1
@@ -355,9 +396,17 @@ class TaskRuntime:
                 raise ValueError("terminal task event is missing a valid state version.")
             outcome = "success" if event.kind == "task.completed" else "failure"
             source_event_id = f"{event.task_id}:{event.kind.removeprefix('task.')}:v{version}"
-            if self.learning_service.record_task_outcome(
-                actor, outcome, source_event_id=source_event_id,
-            ) is True:
+            if (strategy_id is not None
+                    and callable(getattr(self.learning_service, "record_strategy_outcome", None))):
+                recorded_signal = self.learning_service.record_strategy_outcome(
+                    actor, task_type=task_type, strategy_id=strategy_id,
+                    outcome=outcome, source_event_id=source_event_id,
+                )
+            else:
+                recorded_signal = self.learning_service.record_task_outcome(
+                    actor, outcome, source_event_id=source_event_id,
+                )
+            if recorded_signal is True:
                 recorded += 1
             else:
                 # Consent was off when this event was processed; do not backfill it later.
@@ -533,8 +582,21 @@ class TaskRuntime:
         digest = hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()
         return f"{owner_hash}:{digest}"
 
-    def enqueue(self, *, actor_id: str, idempotency_key: str, name: str, steps: list[dict[str, Any]]) -> TaskRecord:
+    def enqueue(
+        self, *, actor_id: str, idempotency_key: str, name: str,
+        steps: list[dict[str, Any]], learning_task_type: str | None = None,
+        learning_strategy_id: str | None = None,
+    ) -> TaskRecord:
         actor = self._actor(actor_id)
+        if (learning_task_type is None) != (learning_strategy_id is None):
+            raise ValueError("learning_task_type_and_strategy_id_must_be_provided_together")
+        if learning_task_type is not None and (
+            not isinstance(learning_task_type, str)
+            or learning_task_type not in _LEARNING_TASK_TYPES
+            or not isinstance(learning_strategy_id, str)
+            or not _LEARNING_STRATEGY.fullmatch(learning_strategy_id)
+        ):
+            raise ValueError("learning_strategy_metadata_invalid")
         if not self._allowed(actor, "task:create", ""):
             raise PermissionError("task creation is not authorized.")
         run = self.store.create(
@@ -546,9 +608,22 @@ class TaskRuntime:
         )
         existing = self.store.list_task_events(run.run_id, limit=1)
         if not existing:
-            self.store.append_task_event(run.run_id, kind="task.created", actor_id=actor,
-                                         payload={"name": run.workflow_name, "step_count": len(run.definition)},
-                                         expected_version=run.version)
+            payload = {"name": run.workflow_name, "step_count": len(run.definition)}
+            if learning_task_type is not None:
+                payload.update({
+                    "learning_task_type": learning_task_type,
+                    "learning_strategy_id": learning_strategy_id,
+                })
+            self.store.append_task_event(
+                run.run_id, kind="task.created", actor_id=actor,
+                payload=payload, expected_version=run.version,
+            )
+        elif learning_task_type is not None:
+            prior = existing[0].payload
+            if (prior.get("learning_task_type"), prior.get("learning_strategy_id")) != (
+                learning_task_type, learning_strategy_id,
+            ):
+                raise WorkflowConflict("idempotent_task_learning_metadata_conflict")
         return self._record(self.store.get(run.run_id))
 
     def list_tasks(
@@ -907,8 +982,10 @@ class TaskRuntime:
             delegation_fence=delegation_fence,
         )
         if learning_owner is not None:
+            task_type, strategy_id = self._learning_context(run)
             self._record_experience(
-                learning_owner, "success",
+                learning_owner, "success", task_type=task_type,
+                strategy_id=strategy_id,
                 source_event_id=f"{task_id}:completed:v{completed.version}",
             )
         return self._record(completed)
@@ -950,8 +1027,10 @@ class TaskRuntime:
             delegation_fence=delegation_fence,
         )
         if learning_owner is not None:
+            task_type, strategy_id = self._learning_context(run)
             self._record_experience(
-                learning_owner, "failure",
+                learning_owner, "failure", task_type=task_type,
+                strategy_id=strategy_id,
                 source_event_id=f"{task_id}:failed:v{failed.version}",
             )
         return self._record(failed)
