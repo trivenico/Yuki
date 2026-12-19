@@ -22,6 +22,34 @@ class KnowledgeAuthorizationRepository:
             raise ValueError(f"{name} must be bounded non-empty text")
         return value
 
+    def resolve_unique_active_workspace(self, user_id: str) -> str | None:
+        """Resolve one active workspace for an actor, denying zero or ambiguity.
+
+        This is a conservative default for hosts without an explicit selected-
+        workspace session claim. Multiple memberships are never resolved by
+        arbitrary ordering; the host must supply an explicit trusted selection.
+        """
+        try:
+            user = self._text(user_id, "user_id")
+            rows = self._connection.execute(
+                """
+                SELECT workspace_id
+                FROM knowledge_workspace_memberships
+                WHERE user_id=? AND status='active'
+                ORDER BY workspace_id
+                LIMIT 2
+                """,
+                (user,),
+            ).fetchall()
+            if len(rows) != 1:
+                return None
+            workspace = rows[0][0]
+            if not isinstance(workspace, str) or not workspace.strip():
+                return None
+            return workspace
+        except (ValueError, sqlite3.Error, TypeError):
+            return None
+
     def is_authorized(
         self,
         user_id: str,

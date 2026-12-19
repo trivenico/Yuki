@@ -11,6 +11,7 @@ import sqlite3
 from typing import Any, Callable
 import uuid
 
+from core.authorization import Principal
 from core.workspace_session_authorizer import FreshWorkspaceAuthorizer
 from knowledge.posix_source_reader import PosixSecureSourceReader
 from knowledge.posix_source_verifier import PosixKnowledgeSourceVerifier
@@ -23,6 +24,7 @@ class KnowledgeSQLiteAuthorizationCallbacks:
     """Fresh-connection callbacks backed by the Knowledge Core authorization tables."""
 
     membership_check: Callable[[str, str, str, str, str], bool]
+    workspace_resolver: Callable[[Any], str | None]
     authorization_audit: Callable[[dict[str, Any]], None]
     policy_revision_resolver: Callable[[str, str], str]
 
@@ -51,6 +53,38 @@ def build_sqlite_knowledge_authorization_callbacks(
             return operation(connection)
         finally:
             connection.close()
+
+    def workspace_resolver(principal: Any) -> str | None:
+        """Resolve scope from the authenticated principal used by tool adapters."""
+        try:
+            # Knowledge workspace memberships represent human users. A
+            # workload/service Principal must not inherit a human workspace
+            # merely because its principal_id collides with a user_id.
+            if isinstance(principal, Principal) and principal.kind != "human":
+                return None
+            # Keep user_id as a compatibility path for authenticated session
+            # objects used by older local adapters; never accept a bare string.
+            actor_id = getattr(principal, "principal_id", None)
+            if actor_id is None:
+                actor_id = getattr(principal, "user_id", None)
+        except Exception:
+            # Principal implementations may be lazy proxies; a broken identity
+            # accessor must deny scope resolution rather than escape the guard.
+            return None
+        if not isinstance(actor_id, str) or not actor_id.strip():
+            return None
+        try:
+            return with_connection(
+                lambda connection: KnowledgeAuthorizationRepository(
+                    connection
+                ).resolve_unique_active_workspace(actor_id)
+            )
+        except (sqlite3.Error, RuntimeError, TypeError, ValueError):
+            # Invalid actor identifiers (including NULs) are ordinary scope
+            # resolution denials, not errors that should escape the adapter.
+            # Database unavailability or an incompatible schema must not
+            # prevent the adapter from returning a normal authorization denial.
+            return None
 
     def membership_check(
         actor_id: str, workspace_id: str, source_id: str,
@@ -115,6 +149,7 @@ def build_sqlite_knowledge_authorization_callbacks(
 
     return KnowledgeSQLiteAuthorizationCallbacks(
         membership_check=membership_check,
+        workspace_resolver=workspace_resolver,
         authorization_audit=authorization_audit,
         policy_revision_resolver=policy_revision_resolver,
     )

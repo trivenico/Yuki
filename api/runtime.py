@@ -157,6 +157,7 @@ def build_conversation_runtime(
     authorization_gateway: AuthorizationGateway | None = None,
     production_security: ProductionSecurityContext | None = None,
     require_central_authorization: bool = False,
+    knowledge_search_enabled: bool = False,
     owned_resources: tuple[Any, ...] = (),
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
@@ -166,6 +167,10 @@ def build_conversation_runtime(
     """
     if type(require_central_authorization) is not bool:
         raise TypeError("require_central_authorization must be a boolean")
+    if type(knowledge_search_enabled) is not bool:
+        raise TypeError("knowledge_search_enabled must be a boolean")
+    if knowledge_search_enabled and not require_central_authorization:
+        raise ValueError("knowledge_search_requires_central_authorization")
     if authorization_gateway is not None and not isinstance(authorization_gateway, AuthorizationGateway):
         raise TypeError("authorization_gateway must be an AuthorizationGateway")
     if production_security is not None and not isinstance(production_security, ProductionSecurityContext):
@@ -197,6 +202,24 @@ def build_conversation_runtime(
         )):
             raise ValueError("production_runtime_feature_requires_shared_central_authorization")
         trusted_loop_factory = agent_loop_for_owner
+        if knowledge_search_enabled:
+            # This fixed schema exposes no owner, workspace, source or scope selector.
+            tools_for_user = lambda _user: [{
+                "type": "function",
+                "function": {
+                    "name": "knowledge_search",
+                    "description": "Search published Knowledge sources available to the authenticated owner.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "query": {"type": "string", "minLength": 1, "maxLength": 1000},
+                            "limit": {"type": "integer", "minimum": 1, "maximum": 10},
+                        },
+                        "required": ["query"],
+                        "additionalProperties": False,
+                    },
+                },
+            }]
 
         def agent_loop_for_owner(owner_id: str) -> AgentExecutionLoop:
             loop = trusted_loop_factory(owner_id)
@@ -205,6 +228,11 @@ def build_conversation_runtime(
             guarded = loop.guarded_tool_runtime
             if guarded.authorization_gateway is not authorization_gateway:
                 raise ValueError("owner_agent_loop_not_bound_to_shared_authorization_gateway")
+            if knowledge_search_enabled and (
+                "knowledge_search" not in guarded.tool_names
+                or "knowledge_search" not in guarded.context_required_tool_names
+            ):
+                raise ValueError("owner_agent_loop_missing_context_required_knowledge_search")
             principal = guarded.principal
             expected_principal = production_security.require_actor(owner_id)
             if not isinstance(principal, Principal) or principal != expected_principal:
