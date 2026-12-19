@@ -7,6 +7,7 @@ implementations must provide durable cross-process semantics.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 from typing import Protocol, runtime_checkable
 
 
@@ -33,7 +34,8 @@ class OwnerOperationLease:
             raise ValueError("owner_operation_lease_generation_invalid")
         if not isinstance(self.purpose, str) or not self.purpose.strip():
             raise ValueError("owner_operation_lease_purpose_invalid")
-        if type(self.expires_at) not in (int, float) or self.expires_at <= 0:
+        if (type(self.expires_at) not in (int, float)
+                or not math.isfinite(self.expires_at) or self.expires_at <= 0):
             raise ValueError("owner_operation_lease_expiry_invalid")
 
 
@@ -53,7 +55,7 @@ class OwnerErasureFence:
             raise ValueError("owner_erasure_fence_request_invalid")
         if type(self.generation) is not int or self.generation < 1:
             raise ValueError("owner_erasure_fence_generation_invalid")
-        if self.state not in {"fencing", "erased"}:
+        if not isinstance(self.state, str) or self.state not in {"fencing", "erased"}:
             raise ValueError("owner_erasure_fence_state_invalid")
 
 
