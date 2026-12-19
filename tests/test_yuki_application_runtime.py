@@ -328,10 +328,7 @@ class YukiApplicationRuntimeTests(unittest.TestCase):
         ) as build_brain, patch(
             "core.yuki_application_runtime.build_conversation_application_runtime",
             return_value=conversation,
-        ), patch(
-            "core.yuki_application_runtime.OwnerMemoryService",
-        ) as memory_service_type:
-            memory_service_type.return_value = Mock()
+        ):
             build_yuki_application_runtime(
                 {"workspace": directory, "max_agent_steps": 4},
                 cloud_authorization_gateway=gateway,
