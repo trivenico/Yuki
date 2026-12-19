@@ -336,7 +336,7 @@ class SpecialistWorkerTests(unittest.TestCase):
 
     def test_selected_provider_manager_is_wired_to_registered_agent_roles(self):
         class Manager:
-            def create_selected_adapter(self):
+            def create_selected_adapter(self, *, allow_cloud=False):
                 return FakeProvider(output="provider result")
 
         handlers = build_handlers_from_provider_manager(
@@ -351,7 +351,7 @@ class SpecialistWorkerTests(unittest.TestCase):
                 self.calls = []
                 self.selected = FakeProvider(output="selected")
                 self.cloud = FakeProvider(output="cloud-routed")
-            def create_selected_adapter(self):
+            def create_selected_adapter(self, *, allow_cloud=False):
                 return self.selected
             def create_routed_adapter(self, *, required, preference, allow_cloud):
                 self.calls.append((required, preference, allow_cloud))
@@ -372,7 +372,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         class RoutedManager:
             def __init__(self):
                 self.selected = FakeProvider(output="must-not-be-used")
-            def create_selected_adapter(self):
+            def create_selected_adapter(self, *, allow_cloud=False):
                 return self.selected
             def create_routed_adapter(self, **kwargs):
                 raise RuntimeError("no eligible route")
@@ -397,7 +397,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             build_handlers_from_provider_manager(MissingManager(), {"agent": "coding"})
         class EmptyManager:
-            def create_selected_adapter(self):
+            def create_selected_adapter(self, *, allow_cloud=False):
                 return None
         with self.assertRaises(RuntimeError):
             build_handlers_from_provider_manager(EmptyManager(), {"agent": "coding"})
@@ -495,7 +495,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         health.record_probe(provider_id="provider-a", available=True)
 
         class Manager:
-            def create_selected_adapter(self):
+            def create_selected_adapter(self, *, allow_cloud=False):
                 return FakeProvider(output="healthy result")
 
         handlers = build_handlers_from_provider_manager(
@@ -515,7 +515,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         called = []
 
         class Manager:
-            def create_selected_adapter(self):
+            def create_selected_adapter(self, *, allow_cloud=False):
                 return FakeProvider(output="must not run", available=False)
 
         handlers = build_handlers_from_provider_manager(
@@ -536,7 +536,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         health.record_probe(provider_id="provider-a", available=True)
 
         class Manager:
-            def create_selected_adapter(self):
+            def create_selected_adapter(self, *, allow_cloud=False):
                 return FakeProvider(available=False)
 
         handlers = build_handlers_from_provider_manager(
@@ -562,7 +562,7 @@ class SpecialistWorkerTests(unittest.TestCase):
                 self.routed_calls = 0
             def current(self):
                 return type("Selection", (), {"name": self.current_name})()
-            def create_selected_adapter(self):
+            def create_selected_adapter(self, *, allow_cloud=False):
                 self.selected_calls += 1
                 return self.adapter
             def create_routed_adapter(self, **_kwargs):
@@ -655,7 +655,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         provider = FakeProvider(output="fresh result", available=True)
 
         class Manager:
-            def create_selected_adapter(self):
+            def create_selected_adapter(self, *, allow_cloud=False):
                 return provider
 
         handlers = build_handlers_from_provider_manager(
@@ -673,7 +673,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         provider = FakeProvider(output="must not execute", available=False)
 
         class Manager:
-            def create_selected_adapter(self):
+            def create_selected_adapter(self, *, allow_cloud=False):
                 return provider
 
         handlers = build_handlers_from_provider_manager(
@@ -692,7 +692,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         health = ProviderHealthStore(str(Path(self.tmp.name) / "provider-config.sqlite3"))
 
         class Manager:
-            def create_selected_adapter(self):
+            def create_selected_adapter(self, *, allow_cloud=False):
                 return FakeProvider()
 
         with self.assertRaises(ValueError):
