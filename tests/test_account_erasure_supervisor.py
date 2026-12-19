@@ -264,9 +264,19 @@ class AccountErasureSupervisorTests(unittest.TestCase):
         self.owner_provider.return_value = None
         self.ledger.list_dispatchable_requests.return_value = [{
             "owner_id": "owner-a", "request_id": "request-a",
-            "request_status": "in_progress", "stage_name": ERASURE_STAGES[0],
+            "request_status": "in_progress", "stage_name": ERASURE_STAGES[1],
             "stage_status": "pending",
         }]
+        self.ledger.get_request.return_value = {
+            "stages": [
+                {"stage_name": name,
+                 "status": "completed" if index == 0 else "pending"}
+                for index, name in enumerate(ERASURE_STAGES)
+            ],
+        }
+        self.coordinator.run_active_work_fence_stage = Mock(return_value={
+            "stage_name": ERASURE_STAGES[1], "status": "completed",
+        })
         report = self.supervisor.run_service_cycle()
         self.assertEqual(report.request_ids, ("request-a",))
         self.assertEqual(report.dispatched_count, 1)
@@ -275,7 +285,7 @@ class AccountErasureSupervisorTests(unittest.TestCase):
             limit=2, include_failed=False,
         )
         self.factory.assert_called_once_with("owner-a")
-        self.coordinator.run_session_revocation_stage.assert_called_once_with(
+        self.coordinator.run_active_work_fence_stage.assert_called_once_with(
             owner_id="owner-a", request_id="request-a",
         )
 
