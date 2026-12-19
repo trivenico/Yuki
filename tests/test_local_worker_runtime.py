@@ -50,6 +50,36 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
             self.assertIsNone(built.provider_health_store)
 
 
+    def test_local_task_learning_is_owner_scoped_and_disabled_until_consent(self):
+        with tempfile.TemporaryDirectory() as directory:
+            built = build_local_worker_runtime(directory, FakeProvider())
+            self.assertIs(built.runtime.learning_service, built.learning_service)
+            consent = built.learning_service.get_consent(LOCAL_OPERATOR_ACTOR)
+            self.assertEqual(consent, {
+                "local_learning": False, "model_training": False,
+            })
+            self.assertFalse(
+                built.learning_service.record_task_outcome(
+                    LOCAL_OPERATOR_ACTOR, "success",
+                    source_event_id="local-task:complete:v1",
+                )
+            )
+            built.learning_service.set_consent(
+                LOCAL_OPERATOR_ACTOR,
+                local_learning=True, model_training=False, confirm=True,
+            )
+            self.assertTrue(
+                built.learning_service.record_task_outcome(
+                    LOCAL_OPERATOR_ACTOR, "success",
+                    source_event_id="local-task:complete:v1",
+                )
+            )
+            self.assertEqual(
+                built.learning_service.summary(LOCAL_OPERATOR_ACTOR)["total"], 1,
+            )
+            built.supervisor.close()
+
+
     def test_worker_uses_shared_approved_activation_and_health_stores(self):
         class Manager:
             def create_selected_adapter(self, *, allow_cloud=False):
