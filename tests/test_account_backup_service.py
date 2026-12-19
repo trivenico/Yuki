@@ -5,7 +5,7 @@ from pathlib import Path
 
 from core.account_backup_service import AccountBackupError, AccountBackupService
 from core.account_erasure_ledger import AccountErasureLedger
-from ui.desktop.backup import BackupError
+from ui.desktop.backup import BackupError, create_encrypted_backup
 
 
 @unittest.skipUnless(importlib.util.find_spec("cryptography"), "cryptography optional extra is not installed")
@@ -62,6 +62,20 @@ class AccountBackupServiceTests(unittest.TestCase):
                 self.passphrase, owner_id="owner-b",
             )
         self.assertFalse((Path(self.temp.name) / "wrong-owner").exists())
+
+    def test_legacy_unscoped_backup_is_rejected_by_account_restore(self):
+        legacy = Path(self.temp.name) / "legacy.yukibak"
+        create_encrypted_backup(
+            self.source, legacy, self.passphrase,
+        )
+        destination = Path(self.temp.name) / "legacy-restore"
+        with self.assertRaisesRegex(
+            BackupError, "Legacy unscoped backups cannot be restored"
+        ):
+            self.service.restore_backup(
+                legacy, destination, self.passphrase, owner_id="owner-a",
+            )
+        self.assertFalse(destination.exists())
 
     def test_untrusted_tombstone_checker_override_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "owner_erasure_check_is_bound"):
