@@ -78,6 +78,44 @@ class ControllerTests(unittest.TestCase):
                     )
                 restore.assert_not_called()
 
+    def test_restore_import_uses_live_authenticated_actor_identity(self):
+        profile = Path(self.temp.name) / "active-profile"
+        profile.mkdir()
+        destination = Path(self.temp.name) / "restored-profile"
+        backup = Path(self.temp.name) / "profile.yukibak"
+        keyring = self.sessions.keyring
+        with patch("ui.desktop.controller.desktop_data_root", return_value=profile):
+            with patch("ui.desktop.auth.load_os_keyring", return_value=keyring) as load_keyring:
+                with patch("ui.desktop.controller.restore_encrypted_backup", return_value={"file_count": 1}) as restore:
+                    result = self.controller.restore_backup(
+                        backup, destination, "a sufficiently long passphrase",
+                        import_memory_key=True,
+                    )
+        self.assertEqual(result["file_count"], 1)
+        load_keyring.assert_called_once_with()
+        kwargs = restore.call_args.kwargs
+        self.assertIs(kwargs["keyring_module"], keyring)
+        self.assertTrue(kwargs["import_memory_key"])
+        self.assertEqual(kwargs["memory_actor_id"], self.identity.actor_id)
+
+    def test_restore_without_opt_in_does_not_load_keyring_or_bind_memory_actor(self):
+        profile = Path(self.temp.name) / "active-profile"
+        profile.mkdir()
+        destination = Path(self.temp.name) / "restored-profile"
+        backup = Path(self.temp.name) / "profile.yukibak"
+        with patch("ui.desktop.controller.desktop_data_root", return_value=profile):
+            with patch("ui.desktop.auth.load_os_keyring") as load_keyring:
+                with patch("ui.desktop.controller.restore_encrypted_backup", return_value={"file_count": 1}) as restore:
+                    self.controller.restore_backup(
+                        backup, destination, "a sufficiently long passphrase",
+                        import_memory_key=False,
+                    )
+        load_keyring.assert_not_called()
+        kwargs = restore.call_args.kwargs
+        self.assertIsNone(kwargs["keyring_module"])
+        self.assertFalse(kwargs["import_memory_key"])
+        self.assertIsNone(kwargs["memory_actor_id"])
+
     def test_chat_uses_shared_application_service(self):
         self.assertEqual(self.controller.respond("hello"), "Yuki reply")
         self.assertEqual(self.app.session.conversation_turns, 1)
