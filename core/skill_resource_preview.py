@@ -17,6 +17,19 @@ _MAX_FILE_BYTES = 256 * 1024
 _MAX_TOTAL_BYTES = 1024 * 1024
 _MAX_DEPTH = 16
 _ALLOWED_SUFFIXES = {".md", ".markdown", ".txt", ".json", ".yaml", ".yml", ".toml", ".csv", ".tsv"}
+# These well-known manifests describe executable runtimes, package managers,
+# build systems, or dependency resolution. Yuki currently imports data-only
+# resources and must not imply that such requirements are satisfied.
+_DEPENDENCY_MANIFEST_NAMES = {
+    "pyproject.toml", "setup.py", "setup.cfg", "pipfile", "pipfile.lock",
+    "poetry.lock", "uv.lock", "pdm.lock", "conda-lock.yml", "environment.yml",
+    "package.json", "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml",
+    "yarn.lock", "bun.lock", "bun.lockb", "cargo.toml", "cargo.lock",
+    "go.mod", "go.sum", "gemfile", "gemfile.lock", "composer.json",
+    "composer.lock", "pom.xml", "build.gradle", "build.gradle.kts",
+    "gradle.properties", "dockerfile", "containerfile", "makefile", "justfile",
+    ".tool-versions", ".python-version", ".node-version",
+}
 _SKILL_ID_RE = re.compile(r"^[A-Za-z0-9_.@/-]{1,240}$")
 _SHA_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 
@@ -144,9 +157,18 @@ def preview_skill_tree(
         if mode == "100755":
             unsupported.append(relative + " (executable file)")
             continue
-        suffix = "." + relative.rsplit(".", 1)[-1].lower() if "." in relative.rsplit("/", 1)[-1] else ""
+        basename = relative.rsplit("/", 1)[-1].casefold()
         if relative == "SKILL.md":
             found_manifest = True
+        if (
+            basename in _DEPENDENCY_MANIFEST_NAMES
+            or (basename.startswith("requirements") and basename.endswith(".txt"))
+        ):
+            unsupported.append(
+                relative + " (runtime/dependency manifest; requirements are not installed or executed)"
+            )
+            continue
+        suffix = "." + basename.rsplit(".", 1)[-1] if "." in basename else ""
         if suffix not in _ALLOWED_SUFFIXES:
             unsupported.append(relative + " (unsupported resource type)")
             continue

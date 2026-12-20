@@ -122,6 +122,38 @@ class SkillResourcePreviewTests(unittest.TestCase):
             ["bin/model.bin (unsupported resource type)"],
         )
 
+    def test_reports_known_runtime_and_dependency_manifests_as_incomplete(self):
+        manifest_paths = (
+            "requirements.txt",
+            "requirements-dev.txt",
+            "pyproject.toml",
+            "package.json",
+            "pnpm-lock.yaml",
+            "Cargo.toml",
+            "go.mod",
+            "Gemfile",
+            "composer.json",
+            "Dockerfile",
+            "build.gradle.kts",
+            ".python-version",
+        )
+        for path in manifest_paths:
+            with self.subTest(path=path):
+                result = self.preview([
+                    blob("skills/research/SKILL.md"),
+                    blob("skills/research/" + path),
+                ])
+                value = result.to_dict()
+                self.assertFalse(value["installable"])
+                self.assertEqual(value["resources"], [
+                    {"path": "SKILL.md", "sha": SHA, "size": 10, "resource_type": "md"}
+                ])
+                self.assertIn(
+                    "runtime/dependency manifest",
+                    value["unsupported"][0],
+                )
+                self.assertIn("not installed or executed", value["unsupported"][0])
+
     def test_rejects_excessive_tree_depth_and_file_count(self):
         deep = "skills/research/" + "/".join(["d"] * 16) + "/x.md"
         with self.assertRaisesRegex(ValueError, "depth_limit"):
