@@ -265,6 +265,60 @@ class DurableSkillWorkerTests(unittest.TestCase):
         self.assertNotIn("secret heartbeat backend detail", str(outcomes[0]))
         self.assertNotIn("must-not-be-published", str(outcomes[0]))
 
+    def test_hung_heartbeat_discards_result_after_bounded_join(self):
+        import threading
+
+        started = threading.Event()
+        release_runtime = threading.Event()
+        heartbeat_started = threading.Event()
+        release_heartbeat = threading.Event()
+
+        class SlowRuntime:
+            def invoke(self, _skill_name, _argument):
+                started.set()
+                if not release_runtime.wait(timeout=5):
+                    raise RuntimeError("test invocation timed out")
+                return type("Result", (), {
+                    "ok": True, "status": "completed",
+                    "message": "must-not-be-published",
+                })()
+
+        task = self.submit("read_demo", "hung-heartbeat", key="hung-heartbeat")
+        original_heartbeat = self.engine.heartbeat
+
+        def hang_heartbeat(task_id, worker_id, *, lease_seconds=60):
+            heartbeat_started.set()
+            if not release_heartbeat.wait(timeout=5):
+                raise RuntimeError("test heartbeat timed out")
+            return original_heartbeat(
+                task_id, worker_id, lease_seconds=lease_seconds,
+            )
+
+        self.engine.heartbeat = hang_heartbeat
+        worker = DurableSkillWorker(
+            self.engine,
+            SlowRuntime(),
+            worker_id="hung-heartbeat-worker",
+            lease_seconds=10,
+            heartbeat_interval_seconds=0.02,
+        )
+        outcomes = []
+        thread = threading.Thread(target=lambda: outcomes.append(worker.run_once()))
+        thread.start()
+        self.assertTrue(started.wait(timeout=2))
+        self.assertTrue(heartbeat_started.wait(timeout=2))
+        try:
+            release_runtime.set()
+            thread.join(timeout=4)
+            self.assertFalse(thread.is_alive(), "worker did not fail closed after heartbeat hang")
+            self.assertEqual(self.engine.get_task(task["id"])["state"], "failed")
+            self.assertIsNone(self.engine.get_task(task["id"])["result"])
+            self.assertEqual(outcomes[0]["status"], "worker_error")
+            self.assertNotIn("must-not-be-published", str(outcomes[0]))
+        finally:
+            release_heartbeat.set()
+            self.engine.heartbeat = original_heartbeat
+
     def test_worker_reports_committed_success_if_followup_response_fails(self):
         task = self.submit("read_demo", "commit-then-error", key="commit-response-error")
         self.approve_invocation("read_demo", "commit-then-error")
