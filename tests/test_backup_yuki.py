@@ -138,6 +138,32 @@ class YukiBackupTests(unittest.TestCase):
                 create_backup(self.source, self.destination)
         self.assertEqual(list(self.destination.glob('yuki-data-*.zip')), [])
 
+    @unittest.skipUnless(__import__('os').name == 'posix', 'POSIX directory fsync semantics')
+    def test_directory_fsync_failure_reports_published_archive_as_uncertain(self):
+        import os
+        from unittest.mock import patch
+        from scripts.verify_yuki_backup import verify_backup
+
+        original_fsync = os.fsync
+        calls = 0
+
+        def fail_directory_fsync(descriptor):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise OSError("simulated directory durability failure")
+            return original_fsync(descriptor)
+
+        with patch("scripts.backup_yuki.os.fsync", side_effect=fail_directory_fsync):
+            with self.assertRaisesRegex(OSError, "simulated directory durability failure"):
+                create_backup(self.source, self.destination)
+
+        published = list(self.destination.glob("yuki-data-*.zip"))
+        self.assertEqual(len(published), 1)
+        self.assertTrue(verify_backup(published[0])["verified"])
+        self.assertEqual(list(self.destination.glob(".yuki-backup-*.zip.tmp")), [])
+
+
     def test_retention_is_bounded(self):
         with self.assertRaisesRegex(ValueError, "retention_days_invalid"):
             create_backup(self.source, self.destination, retention_days=0)
