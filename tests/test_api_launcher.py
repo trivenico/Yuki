@@ -453,6 +453,7 @@ class ApiLauncherTests(unittest.TestCase):
         runtime = SimpleNamespace(
             configure_device_revocation_supervision=Mock(),
             configure_device_capacity_recovery=Mock(),
+            configure_inference_reservation_recovery=Mock(),
         )
         captured = {}
 
@@ -497,6 +498,7 @@ class ApiLauncherTests(unittest.TestCase):
         self.assertIs(build_jobs.call_args.kwargs["reservation_service"], reservations)
         runtime.configure_device_revocation_supervision.assert_called_once_with()
         runtime.configure_device_capacity_recovery.assert_called_once_with()
+        runtime.configure_inference_reservation_recovery.assert_called_once_with()
 
     def test_default_bind_is_loopback_and_uses_configured_port(self):
         app = object()
