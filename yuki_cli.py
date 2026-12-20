@@ -95,9 +95,13 @@ def build_parser() -> argparse.ArgumentParser:
     external_install = external_commands.add_parser(
         "install", help="Acquire and install one pinned GitHub skill after explicit local approval"
     )
-    external_install.add_argument("--repository", required=True)
-    external_install.add_argument("--commit", required=True, help="Immutable 40- or 64-character Git commit SHA")
-    external_install.add_argument("--skill-path", required=True, help="Explicit repository-relative skill directory")
+    external_update = external_commands.add_parser(
+        "update", help="Install a newer pinned version while retaining prior versions for rollback"
+    )
+    for version_command in (external_install, external_update):
+        version_command.add_argument("--repository", required=True)
+        version_command.add_argument("--commit", required=True, help="Immutable 40- or 64-character Git commit SHA")
+        version_command.add_argument("--skill-path", required=True, help="Explicit repository-relative skill directory")
     external_commands.add_parser("installed-list", aliases=["list-installed"], help="List verified installed skill versions for this local owner")
     external_show_installed = external_commands.add_parser("installed-show", aliases=["inspect"], help="Inspect one installed skill and verify its resource hashes")
     external_show_installed.add_argument("install_id")
@@ -219,7 +223,7 @@ def _run_external_skill_command(args, *, config_loader, input_fn, output_fn) -> 
             }, output_fn)
             return 0
 
-        if args.external_command == "install":
+        if args.external_command in {"install", "update"}:
             from core.github_https_transport import GitHubHTTPSJSONTransport
             from core.github_skill_source import (
                 GitHubSkillAcquisitionError, GitHubSkillSource,
@@ -227,6 +231,22 @@ def _run_external_skill_command(args, *, config_loader, input_fn, output_fn) -> 
             from core.skill_install_approval import LocalSkillInstallApprovalStore
             from core.skill_packs import read_skill_pack_bytes
             from core.verified_skill_installer import install_verified_skill, verified_skill_tree_digest
+
+            from core.installed_skill_registry import list_installed_skills
+
+            installed_root = workspace / "external_skills" / "installed"
+            prior_versions = list_installed_skills(installed_root, owner_id=actor)
+            matching_versions = tuple(
+                item for item in prior_versions
+                if item.repository == args.repository and item.skill_path == args.skill_path
+            )
+            if args.external_command == "update":
+                if not matching_versions:
+                    output_fn("Yuki: No verified installed version matches this repository and skill path; use install first.")
+                    return 2
+                if any(item.commit == args.commit for item in matching_versions):
+                    output_fn("Yuki: This exact commit is already installed; no update is needed.")
+                    return 2
 
             token = os.environ.get("GITHUB_TOKEN")
             transport = GitHubHTTPSJSONTransport(token=token if token else None)
@@ -264,11 +284,21 @@ def _run_external_skill_command(args, *, config_loader, input_fn, output_fn) -> 
                 "total_bytes": preview.total_bytes,
                 "execution_enabled": False,
             }, output_fn)
-            confirmation = input_fn(
-                "Install this exact pinned skill as untrusted data-only content? [y/N] "
-            )
+            if args.external_command == "update":
+                output_fn({
+                    "update_mode": "versioned",
+                    "previous_versions_retained": [
+                        {"commit": item.commit, "install_id": item.install_id}
+                        for item in matching_versions
+                    ],
+                    "rollback_note": "Previous immutable versions remain installed and can be selected from the inventory.",
+                })
+                prompt = "Install this newer pinned version and retain every previous version? [y/N] "
+            else:
+                prompt = "Install this exact pinned skill as untrusted data-only content? [y/N] "
+            confirmation = input_fn(prompt)
             if not isinstance(confirmation, str) or confirmation.strip().lower() not in {"y", "yes"}:
-                output_fn("Yuki: External skill installation cancelled; no files were installed.")
+                output_fn("Yuki: External skill operation cancelled; no files were installed.")
                 return 2
 
             approval_store = LocalSkillInstallApprovalStore(
@@ -292,9 +322,13 @@ def _run_external_skill_command(args, *, config_loader, input_fn, output_fn) -> 
                 owner_id=actor,
                 confirm=True,
                 verify_owner_approval=verify_local_owner_approval,
-                directory=workspace / "external_skills" / "installed",
+                directory=installed_root,
             )
             _write_json({
+                "operation": args.external_command,
+                "previous_versions_retained": [
+                    item.install_id for item in matching_versions
+                ] if args.external_command == "update" else [],
                 "install_id": installed.install_id,
                 "directory": str(installed.directory),
                 "repository": preview.repository,

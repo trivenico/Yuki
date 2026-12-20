@@ -1448,6 +1448,72 @@ class YukiCliTests(unittest.TestCase):
                 ["issued", "consumed"],
             )
 
+    def test_external_skill_update_retains_previous_verified_version(self):
+        import hashlib
+        from core.skill_resource_preview import SkillResource, SkillTreePreview
+        from core.skill_resource_verification import verify_skill_tree_blobs
+        from core.local_owner_identity import load_or_create_local_owner_id
+        from core.installed_skill_registry import list_installed_skills
+
+        def make_tree(commit, body):
+            manifest = (
+                b"---\\nname: versioned-skill\\ndescription: Versioned guidance\\n---\\n"
+                + body
+            )
+            blob_sha = hashlib.sha1(
+                b"blob " + str(len(manifest)).encode() + b"\\0" + manifest
+            ).hexdigest()
+            preview = SkillTreePreview(
+                repository="example/skills", commit=commit,
+                skill_path="skills/versioned",
+                resources=(SkillResource("SKILL.md", blob_sha, len(manifest), "md"),),
+                unsupported=(), total_bytes=len(manifest), tree_complete=True,
+            )
+            return preview, verify_skill_tree_blobs(preview, {"SKILL.md": manifest})
+
+        first_preview, first_tree = make_tree("a" * 40, b"Version one.\\n")
+        second_preview, second_tree = make_tree("b" * 40, b"Version two.\\n")
+
+        with tempfile.TemporaryDirectory() as workspace:
+            class FakeSource:
+                def acquire(self, repository, commit, skill_path):
+                    self.request = (repository, commit, skill_path)
+                    if commit == first_preview.commit:
+                        return first_preview, first_tree
+                    if commit == second_preview.commit:
+                        return second_preview, second_tree
+                    raise AssertionError("unexpected commit requested")
+
+            source = FakeSource()
+            with patch("core.github_skill_source.GitHubSkillSource", return_value=source):
+                code = run_cli(
+                    ["skills", "external", "install", "--repository", "example/skills",
+                     "--commit", "a" * 40, "--skill-path", "skills/versioned"],
+                    config_loader=lambda: {"workspace": workspace},
+                    input_fn=lambda _prompt: "yes", output_fn=lambda _value: None,
+                )
+                self.assertEqual(code, 0)
+
+                output = []
+                code = run_cli(
+                    ["skills", "external", "update", "--repository", "example/skills",
+                     "--commit", "b" * 40, "--skill-path", "skills/versioned"],
+                    config_loader=lambda: {"workspace": workspace},
+                    input_fn=lambda _prompt: "yes", output_fn=output.append,
+                )
+
+            self.assertEqual(code, 0)
+            owner = load_or_create_local_owner_id(workspace)
+            root = Path(workspace) / "external_skills" / "installed"
+            records = list_installed_skills(root, owner_id=owner)
+            self.assertEqual({item.commit for item in records}, {"a" * 40, "b" * 40})
+            self.assertEqual(len(records), 2)
+            payload = json.loads(output[-1])
+            self.assertEqual(payload["operation"], "update")
+            self.assertEqual(len(payload["previous_versions_retained"]), 1)
+            self.assertFalse(payload["execution_enabled"])
+            self.assertEqual(source.request, ("example/skills", "b" * 40, "skills/versioned"))
+
     def test_external_skill_cli_lists_and_uninstalls_owner_owned_versions(self):
         import hashlib
         from core.skill_resource_preview import SkillResource, SkillTreePreview
@@ -1516,8 +1582,11 @@ class YukiCliTests(unittest.TestCase):
         external = skills["external"]._subparsers._group_actions[0].choices
         self.assertEqual(
             set(external),
-            {"install", "installed-list", "list-installed", "installed-show", "inspect", "uninstall", "remove", "stage", "list", "show", "review", "enable", "disable", "revoke"},
+            {"install", "update", "installed-list", "list-installed", "installed-show", "inspect", "uninstall", "remove", "stage", "list", "show", "review", "enable", "disable", "revoke"},
         )
+        parsed = parser.parse_args(["skills", "external", "update", "--repository", "example/skills", "--commit", "b" * 40, "--skill-path", "skills/research"])
+        self.assertEqual(parsed.external_command, "update")
+        self.assertEqual(parsed.commit, "b" * 40)
         parsed = parser.parse_args(["skills", "external", "installed-show", "a" * 64])
         self.assertEqual(parsed.install_id, "a" * 64)
         parsed = parser.parse_args(["skills", "external", "uninstall", "a" * 64])
