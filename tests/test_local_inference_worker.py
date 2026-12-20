@@ -127,6 +127,47 @@ class LocalWorkerTests(unittest.TestCase):
   self.assertTrue(all(item[0]==job.job_id and item[1] for item in renewals))
   self.assertEqual(self.jobs.get_job("owner",job.job_id).result_text,"local answer")
 
+ def test_long_reserved_inference_renews_resource_lease_with_job_claim(self):
+  import time
+  from core.device_resource_reservations import DeviceResourceReservationService
+  root=Path(self.tmp.name)
+  reservations=DeviceResourceReservationService(
+   root/"reservations.sqlite", lease_seconds=5,
+   pairing_service=self.jobs.pairing,
+  )
+  reservations.publish_capacity(
+   "owner", self.device.device.device_id,
+   memory_bytes=1024*1024, cpu_millicores=2000,
+  )
+  self.jobs=InferenceJobService(
+   self.jobs.database_path, self.jobs.pairing,
+   lease_seconds=15, reservation_service=reservations,
+  )
+  job=self.jobs.create_reserved_job(
+   "owner", model_id="local/model", device_id=self.device.device.device_id,
+   input_text="reserved inference", memory_bytes=1024, cpu_millicores=250,
+   idempotency_key="worker-reservation-heartbeat",
+  )
+  reservation=reservations.get_reservation_by_idempotency_key(
+   "owner", "worker-reservation-heartbeat",
+  )
+  self.assertIsNotNone(reservation)
+  before=reservation["expires_at"]
+  original_generate=self.provider.generate_chat
+  def slow_generate(**kwargs):
+   time.sleep(0.16)
+   return original_generate(**kwargs)
+  self.provider.generate_chat=slow_generate
+  worker=self.make_worker(heartbeat_interval=0.02, execution_timeout=10)
+  result=worker.run_once()
+  self.assertEqual(result.status,"succeeded")
+  after=reservations.get_reservation_by_id(
+   "owner", reservation["reservation_id"],
+  )
+  self.assertGreater(after["expires_at"],before)
+  self.assertEqual(after["status"],"released")
+  self.assertEqual(self.jobs.get_job("owner",job.job_id).result_text,"local answer")
+
  def test_renewal_failure_discards_late_provider_output(self):
   import time
   job=self.submit()
