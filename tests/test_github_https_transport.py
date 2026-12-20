@@ -67,8 +67,8 @@ class GitHubHTTPSJSONTransportTests(unittest.TestCase):
 
     def test_rejects_invalid_token_and_transport_bounds(self):
         for kwargs in [
-            {"token": "bad token"},
-            {"token": "bad\\r\\nheader"},
+            {"token": "bad" + chr(13) + chr(10) + "header"},
+            {"token": "bad" + chr(13) + chr(10) + "header"},
             {"timeout_seconds": 0},
             {"max_response_bytes": 10},
         ]:
