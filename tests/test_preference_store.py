@@ -3,6 +3,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from learning.preference_store import PreferenceStore, PreferenceStoreError
+
 
 def _record_preference_batch(path: str, worker: str, result_queue) -> None:
     """Write distinct consented comparisons from an independent process."""
@@ -19,7 +21,6 @@ def _record_preference_batch(path: str, worker: str, result_queue) -> None:
     else:
         result_queue.put((worker, "ok"))
 
-from learning.preference_store import PreferenceStore, PreferenceStoreError
 
 
 class PreferenceStoreTests(unittest.TestCase):
