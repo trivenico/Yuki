@@ -141,7 +141,7 @@ class LocalWorkerTests(unittest.TestCase):
   )
   self.jobs=InferenceJobService(
    self.jobs.database_path, self.jobs.pairing,
-   lease_seconds=15, reservation_service=reservations,
+   lease_seconds=30, reservation_service=reservations,
   )
   job=self.jobs.create_reserved_job(
    "owner", model_id="local/model", device_id=self.device.device.device_id,
@@ -158,8 +158,8 @@ class LocalWorkerTests(unittest.TestCase):
    time.sleep(0.16)
    return original_generate(**kwargs)
   self.provider.generate_chat=slow_generate
-  # This fixture uses a 15-second job lease; keep the provider timeout
-  # below the worker's required 15-second lease safety margin.
+  # Keep the 30-second job lease above provider timeout plus the required
+  # 15-second safety margin while the shorter reservation lease is renewed.
   self.provider.timeout=1
   worker=self.make_worker(heartbeat_interval=0.02, execution_timeout=10)
   result=worker.run_once()
