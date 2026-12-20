@@ -171,7 +171,7 @@ def _cleanup_failed_desktop_initialization(
 def _build_services():
     from core.auth import BuiltInAuthService, task_permission_authorizer
     from core.config import load_config
-    from core.portable_paths import desktop_data_root
+    from core.portable_paths import desktop_data_root, workspace_path
     from core.provider_application_runtime import build_provider_application_runtime
     from companion.conversation import ConversationSession
     from ui.desktop.memory import create_desktop_memory
@@ -206,7 +206,7 @@ def _build_services():
             "authentication": root / "auth.sqlite3",
             "task_workflow": root / "tasks.sqlite3",
             "provider_health": root / "provider-health.sqlite3",
-            "conversation_history": Path(config["workspace"]) / "conversations.sqlite3",
+            "conversation_history": workspace_path(str(config["workspace"])) / "conversations.sqlite3",
         },
     )
     auth = BuiltInAuthService(str(root / "auth.sqlite3"))
