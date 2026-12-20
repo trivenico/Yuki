@@ -36,7 +36,10 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def request(self, method, path, payload=None, token=None, *, client=("127.0.0.1", 43210)):
+    def request(
+        self, method, path, payload=None, token=None, *,
+        client=("127.0.0.1", 43210), extra_headers=(),
+    ):
         async def run():
             body = json.dumps(payload).encode() if payload is not None else b""
             consumed = False
@@ -51,6 +54,7 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
                 sent.append(message)
             tokens = token if isinstance(token, (list, tuple)) else ([token] if token else [])
             headers = [(b"authorization", f"Bearer {value}".encode()) for value in tokens]
+            headers.extend(extra_headers)
             await self.app({
                 "type": "http", "method": method, "path": path,
                 "headers": headers, "query_string": b"",
@@ -123,6 +127,7 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
         # per-peer issuance budget by rotating authenticated accounts.
         status, body = self.request(
             "POST", "/v1/devices/pairing-challenges", {}, self.owner_two.token,
+            extra_headers=[(b"x-forwarded-for", b"203.0.113.77")],
         )
         self.assertEqual((status, body["error"]), (429, "pairing_rate_limited"))
         status, body = self.request(
