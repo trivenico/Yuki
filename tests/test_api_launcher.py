@@ -736,12 +736,12 @@ class ApiLauncherTests(unittest.TestCase):
             ):
                 launcher.create_app()
 
-        service = captured["skill_proposal_service"]
-        self.assertIsInstance(service, AuthorizedSkillProposalService)
-        self.assertIsInstance(service.auth, BuiltInAuthService)
-        self.assertTrue((Path(directory) / "skill-proposals.sqlite3").is_file())
-        self.assertTrue((Path(directory) / "skill-artifacts").is_dir())
-        self.assertTrue((Path(directory) / "skill-evidence").is_dir())
+            service = captured["skill_proposal_service"]
+            self.assertIsInstance(service, AuthorizedSkillProposalService)
+            self.assertIsInstance(service.auth, BuiltInAuthService)
+            self.assertTrue((Path(directory) / "skill-proposals.sqlite3").is_file())
+            self.assertTrue((Path(directory) / "skill-artifacts").is_dir())
+            self.assertTrue((Path(directory) / "skill-evidence").is_dir())
 
 if __name__ == "__main__":
     unittest.main()
