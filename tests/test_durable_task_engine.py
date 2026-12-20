@@ -280,10 +280,10 @@ class DurableTaskEngineTests(unittest.TestCase):
         for index, (event_type, operation) in enumerate(cases):
             with self.subTest(operation=operation):
                 task = self.engine.submit(
-                    self.goal, "work", {}, idempotency_key=f"audit-rollback-{index}"
+                    self.goal, f"audit-work-{index}", {}, idempotency_key=f"audit-rollback-{index}"
                 )
                 if operation != "claim":
-                    self.engine.claim(f"audit-worker-{index}")
+                    self.engine.claim(f"audit-worker-{index}", task_types=[f"audit-work-{index}"])
                 with sqlite3.connect(self.db) as connection:
                     connection.execute("DROP TRIGGER IF EXISTS reject_mutation_audit")
                     connection.execute(
@@ -294,7 +294,7 @@ class DurableTaskEngineTests(unittest.TestCase):
 
                 with self.assertRaises(sqlite3.IntegrityError):
                     if operation == "claim":
-                        self.engine.claim(f"audit-worker-{index}")
+                        self.engine.claim(f"audit-worker-{index}", task_types=[f"audit-work-{index}"])
                     elif operation == "heartbeat":
                         self.engine.heartbeat(task["id"], f"audit-worker-{index}")
                     elif operation == "complete":
