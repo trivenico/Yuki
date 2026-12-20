@@ -8,6 +8,7 @@ from typing import Any
 
 from core.device_pairing import DevicePairingError, DevicePairingService
 from core.inference_jobs import InferenceJobService
+from core.device_agent import DeviceAgentService, heartbeat_to_dict
 
 _MAX_BODY = 70_000
 _JOB_ID = re.compile(r"^[0-9a-f]{32}$")
@@ -22,7 +23,7 @@ class AuthenticatedInferenceAPI:
     """
 
     def __init__(self, app, auth_service, pairing: DevicePairingService,
-                 jobs: InferenceJobService):
+                 jobs: InferenceJobService, device_agent: DeviceAgentService | None = None):
         if not isinstance(pairing, DevicePairingService):
             raise TypeError("pairing must be a DevicePairingService")
         if not isinstance(jobs, InferenceJobService):
@@ -30,7 +31,14 @@ class AuthenticatedInferenceAPI:
         self.app = app
         self.auth = auth_service
         self.pairing = pairing
+        if device_agent is not None and not isinstance(device_agent, DeviceAgentService):
+            raise TypeError("device_agent_must_be_device_agent_service")
+        if device_agent is not None and (
+            device_agent.pairing is not pairing or device_agent.reservation_service is not jobs.reservation_service
+        ):
+            raise ValueError("device_agent_must_share_pairing_and_reservation_services")
         self.jobs = jobs
+        self.device_agent = device_agent
 
     def __getattr__(self, name):
         """Preserve the wrapped conversation API's existing runtime surface."""
@@ -45,6 +53,43 @@ class AuthenticatedInferenceAPI:
             await self.app(scope, receive, send)
             return
         try:
+            if path == "/v1/devices/heartbeat" and method == "POST":
+                if self.device_agent is None:
+                    return await self._respond(send, 404, {"error": "not_found"})
+                token = self._bearer(scope)
+                if token is None:
+                    return await self._respond(send, 401, {"error": "device_authentication_required"})
+                payload = await self._body(receive)
+                if set(payload) != {"sequence", "status", "capabilities"}:
+                    return await self._respond(send, 400, {"error": "invalid_request"})
+                try:
+                    heartbeat = await asyncio.to_thread(
+                        self.device_agent.heartbeat, token,
+                        sequence=payload["sequence"], status=payload["status"],
+                        capabilities=payload["capabilities"],
+                    )
+                except PermissionError:
+                    return await self._respond(send, 401, {"error": "invalid_device_credential"})
+                except ValueError as exc:
+                    status = 409 if str(exc) == "stale_heartbeat" else 400
+                    return await self._respond(send, status, {"error": str(exc)[:80]})
+                return await self._respond(send, 200, {"heartbeat": heartbeat_to_dict(heartbeat)})
+
+            if path == "/v1/devices/capacity/reconcile" and method == "POST":
+                if self.device_agent is None:
+                    return await self._respond(send, 404, {"error": "not_found"})
+                token = self._bearer(scope)
+                if token is None:
+                    return await self._respond(send, 401, {"error": "device_authentication_required"})
+                payload = await self._body(receive)
+                if payload:
+                    return await self._respond(send, 400, {"error": "invalid_request"})
+                try:
+                    replayed = await asyncio.to_thread(self.device_agent.retry_pending_capacity, token)
+                except PermissionError:
+                    return await self._respond(send, 401, {"error": "invalid_device_credential"})
+                return await self._respond(send, 200, {"replayed": replayed})
+
             if path == "/v1/devices/pair" and method == "POST":
                 payload = await self._body(receive)
                 if set(payload) != {"code", "name"} or not all(
@@ -130,6 +175,14 @@ class AuthenticatedInferenceAPI:
                 devices = await asyncio.to_thread(self.pairing.list_devices, user.user_id)
                 return await self._respond(send, 200, {
                     "devices": [self._device(d) for d in devices],
+                })
+
+            if path == "/v1/devices/heartbeats" and method == "GET":
+                if self.device_agent is None:
+                    return await self._respond(send, 404, {"error": "not_found"})
+                heartbeats = await asyncio.to_thread(self.device_agent.list_devices, user.user_id)
+                return await self._respond(send, 200, {
+                    "heartbeats": [heartbeat_to_dict(item) for item in heartbeats],
                 })
 
             match = re.fullmatch(r"/v1/devices/([^/]+)", path)
