@@ -121,6 +121,36 @@ class AuthenticatedCloudConsentAPITests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["error"], "cloud_consent_unavailable")
         self.assertEqual(self.audit_events, [])
 
+    async def test_stale_or_unavailable_audit_anchor_blocks_revoke(self):
+        payload = {
+            "task_id": "summarize-public-report",
+            "classification": "public",
+            "prompt_digest": "a" * 64,
+            "destination_digest": "b" * 64,
+            "approval_reference": "approval-ref-1",
+        }
+        status, result = await _request(self.app, "/v1/cloud-consent/grants", payload)
+        self.assertEqual(status, 201)
+        grant = result["grant"]
+        event_count = len(self.audit_events)
+        object.__setattr__(
+            self.app.security, "verify_audit_integrity",
+            lambda: (_ for _ in ()).throw(RuntimeError("audit_anchor_unavailable")),
+        )
+        status, result = await _request(
+            self.app, "/v1/cloud-consent/grants/revoke", {"grant": grant},
+        )
+        self.assertEqual(status, 503)
+        self.assertEqual(result["error"], "cloud_consent_unavailable")
+        self.assertEqual(len(self.audit_events), event_count)
+        # Restoring the trusted check allows the owner to revoke the still-live grant.
+        object.__setattr__(self.app.security, "verify_audit_integrity", lambda: None)
+        status, result = await _request(
+            self.app, "/v1/cloud-consent/grants/revoke", {"grant": grant},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(result, {"revoked": True})
+
     async def test_missing_session_is_rejected(self):
         status, result = await _request(
             self.app, "/v1/cloud-consent/grants", {}, token=None
