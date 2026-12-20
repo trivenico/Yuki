@@ -1057,3 +1057,20 @@ A second source-level check against #1606 head `4698fe6b2377791bba31cb008052ae0c
 This means importing only the historical reservation ledger would still be unsafe: it would not prevent the current API/worker path from dispatching unbound jobs, nor provide crash-safe cross-database recovery. Do not add a decorative reservation table or a best-effort preflight check. The first code slice must introduce a trusted reservation-service interface and transaction/lock contract, then wire it into job creation/binding, claim, renewal, completion, cancellation, revocation and startup recovery as one compatible lifecycle. Until that lifecycle exists, #576 remains open and reservation-backed dispatch must not be described as implemented.
 
 At this head, PR #1606 has 30 visible check runs: 29 queued and one in progress when checked; none had completed in the returned check-run page. The earlier run summary for the same SHA showed the broader matrix was still queued/pending. This is not a release pass. The PR remains open/draft and has not been merged.
+
+
+## 20 December — historical #1088 Windows CI failure isolation
+
+Re-fetched the complete Windows Python 3.11 job log for historical PR #1088 run `44981403094` / job `137082476092`. The job's setup, dependency installation, `pip check`, Python compilation, and both targeted inference regressions completed successfully. The broad `python -m unittest discover -s tests -v` step failed. This narrows the issue: the failure is in the full suite, not checkout, dependency installation, compilation, or the two targeted regression commands.
+
+The full-suite output explicitly records:
+- `test_owner_cancel_endpoint_releases_bound_reservation` — FAIL.
+- `test_revocation_between_reserve_and_bind_cannot_leave_orphan_capacity` — ERROR.
+- `test_revoked_device_cannot_claim_jobs_and_owner_cannot_revoke_another_device` — ERROR.
+- Device-agent revocation tests `test_heartbeat_is_blocked_while_device_revocation_is_pending`, `test_legacy_cpu_cores_do_not_publish_capacity_without_opt_in`, `test_revocation_invalidates_active_reservations`, and `test_revocation_recovery_drains_more_than_one_batch` — ERROR.
+- Reservation suite errors include owner/device capacity binding, owner-scoped authenticated capacity, idempotency binding, and deriving reservation owner from the authenticated session; heartbeat watermark tests also report FAIL.
+- The unittest loader reports `test_device_pairing_revocation_locks` as an import ERROR, although the test file exists at the historical PR head and contains four revocation-lock tests.
+
+The downloaded job log does not contain the unittest traceback / assertion-detail section for these entries. Therefore no root cause is assigned. Do not patch based only on test names. Required next evidence is the full traceback output for the failed full-suite step (or a rerun with `python -m unittest discover -s tests -p <test-file> -v` for each failing module), then repair the actual exception/assertion and rerun the full Windows matrix. The two targeted regression steps passing does not override the full-suite failure.
+
+For the current #1606 head before this audit append, the exact-head pull-request workflow run list showed all 32 checks queued/pending (no completed conclusions in that run snapshot). Continue to gate release on the exact latest head; do not transfer success from historical PRs or earlier commits.
