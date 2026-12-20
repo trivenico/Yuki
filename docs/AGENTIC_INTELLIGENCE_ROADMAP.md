@@ -11,9 +11,9 @@ A large model is not, by itself, a complete assistant. Yuki's intelligence shoul
 
 ## 2. Read-only capability status
 
-Run `python yuki_cli.py intelligence status` (or the packaged CLI equivalent) to inspect the sanitized provider catalog, conservative resource profile, and repository-level intelligence foundations. The command does not initialize a provider, perform network requests, or execute tools. A listed repository component is explicitly reported as present but not end-to-end production-verified; use the dedicated CI, integration, security, and operational acceptance evidence before enabling it.
+Run `python main.py intelligence status` (or the packaged CLI equivalent) to inspect the sanitized provider catalog, conservative resource profile, and repository-level intelligence foundations. The command does not initialize a provider, perform network requests, or execute tools. A listed repository component is explicitly reported as present but not end-to-end production-verified; use the dedicated CI, integration, security, and operational acceptance evidence before enabling it.
 
-Run `python yuki_cli.py intelligence benchmarks` to inspect the unscored capability dimensions and the evidence required for future evaluation. Neither command assigns an AGI/ASI score or expands autonomy.
+Run `python main.py intelligence benchmarks` to inspect the unscored capability dimensions and the evidence required for future evaluation. Neither command assigns an AGI/ASI score or expands autonomy.
 
 ## 2. Learning without silently retraining model weights
 
