@@ -94,6 +94,11 @@ def build_parser() -> argparse.ArgumentParser:
     external_install.add_argument("--repository", required=True)
     external_install.add_argument("--commit", required=True, help="Immutable 40- or 64-character Git commit SHA")
     external_install.add_argument("--skill-path", required=True, help="Explicit repository-relative skill directory")
+    external_commands.add_parser("installed-list", help="List verified installed skill versions for this local owner")
+    external_show_installed = external_commands.add_parser("installed-show", help="Inspect one installed skill and verify its resource hashes")
+    external_show_installed.add_argument("install_id")
+    external_uninstall = external_commands.add_parser("uninstall", help="Remove one exact owner-owned installed skill version")
+    external_uninstall.add_argument("install_id")
     external_stage = external_commands.add_parser("stage", help="Import a bounded skill pack into quarantine")
     external_stage.add_argument("source_file")
     external_stage.add_argument("--id", required=True, dest="skill_id")
@@ -144,6 +149,71 @@ def _run_external_skill_command(args, *, config_loader, input_fn, output_fn) -> 
         workspace.mkdir(parents=True, exist_ok=True)
         actor = load_or_create_local_owner_id(workspace)
         catalog = ExternalSkillCatalog(workspace / "external_skill_catalog")
+
+        if args.external_command in {"installed-list", "installed-show", "uninstall"}:
+            from core.installed_skill_registry import (
+                get_installed_skill, list_installed_skills, uninstall_skill,
+            )
+            installed_root = workspace / "external_skills" / "installed"
+            if args.external_command == "installed-list":
+                records = list_installed_skills(installed_root, owner_id=actor)
+                _write_json({
+                    "execution_enabled": False,
+                    "count": len(records),
+                    "installed": [
+                        {
+                            "install_id": item.install_id,
+                            "repository": item.repository,
+                            "commit": item.commit,
+                            "skill_path": item.skill_path,
+                            "tree_digest": item.tree_digest,
+                            "installed_at": item.installed_at,
+                            "resource_count": item.resource_count,
+                            "total_bytes": item.total_bytes,
+                            "trust_state": "installed_untrusted",
+                        }
+                        for item in records
+                    ],
+                }, output_fn)
+                return 0
+            if args.external_command == "installed-show":
+                item = get_installed_skill(
+                    installed_root, owner_id=actor, install_id=args.install_id,
+                )
+                _write_json({
+                    "install_id": item.install_id,
+                    "directory": str(item.directory),
+                    "repository": item.repository,
+                    "commit": item.commit,
+                    "skill_path": item.skill_path,
+                    "tree_digest": item.tree_digest,
+                    "installed_at": item.installed_at,
+                    "resource_count": item.resource_count,
+                    "total_bytes": item.total_bytes,
+                    "trust_state": "installed_untrusted",
+                    "execution_enabled": False,
+                }, output_fn)
+                return 0
+            confirmation = input_fn(
+                f"Remove this exact installed skill version {args.install_id}? [y/N] "
+            )
+            if not isinstance(confirmation, str) or confirmation.strip().lower() not in {"y", "yes"}:
+                output_fn("Yuki: Installed skill removal cancelled.")
+                return 2
+            removed = uninstall_skill(
+                installed_root, owner_id=actor,
+                install_id=args.install_id, confirmed=True,
+            )
+            _write_json({
+                "install_id": removed.install_id,
+                "removed": True,
+                "repository": removed.repository,
+                "commit": removed.commit,
+                "skill_path": removed.skill_path,
+                "tree_digest": removed.tree_digest,
+                "execution_enabled": False,
+            }, output_fn)
+            return 0
 
         if args.external_command == "install":
             from core.github_https_transport import GitHubHTTPSJSONTransport
