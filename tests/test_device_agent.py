@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import pytest
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 
 from core.device_agent import DeviceAgentService
 from core.device_pairing import DevicePairingService
@@ -99,6 +101,50 @@ def test_revoked_device_cannot_heartbeat_or_replay_outbox(tmp_path):
     with pytest.raises(PermissionError, match="invalid_device_credential"):
         agent.retry_pending_capacity(credential.token)
     assert ledger.capacity_sequence("owner-1", credential.device.device_id) is None
+
+
+def test_heartbeat_capacity_publication_serializes_with_device_revocation(tmp_path, monkeypatch):
+    pairing, credential, _, ledger, _, agent = _services(tmp_path)
+    entered = Event()
+    release = Event()
+    revoke_started = Event()
+    original_publish = ledger._publish_sequenced_capacity_unfenced
+    original_revoke = pairing.revoke_device
+
+    def paused_publish(*args, **kwargs):
+        entered.set()
+        if not release.wait(timeout=5):
+            raise TimeoutError("test_capacity_publish_release_timeout")
+        return original_publish(*args, **kwargs)
+
+    def tracked_revoke(*args, **kwargs):
+        revoke_started.set()
+        return original_revoke(*args, **kwargs)
+
+    monkeypatch.setattr(ledger, "_publish_sequenced_capacity_unfenced", paused_publish)
+    monkeypatch.setattr(pairing, "revoke_device", tracked_revoke)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        heartbeat = pool.submit(
+            agent.heartbeat, credential.token, sequence=1,
+            status="idle", capabilities=_capabilities(),
+        )
+        assert entered.wait(timeout=5)
+        revocation = pool.submit(
+            pairing.revoke_device, "owner-1", credential.device.device_id,
+        )
+        assert revoke_started.wait(timeout=5)
+        assert not revocation.done(), "revocation must wait behind the heartbeat pairing fence"
+        release.set()
+        assert heartbeat.result(timeout=5).sequence == 1
+        assert revocation.result(timeout=5) is True
+
+    assert agent.list_devices("owner-1")[0].revoked is True
+    with pytest.raises(PermissionError, match="invalid_device_credential"):
+        agent.heartbeat(
+            credential.token, sequence=2, status="idle",
+            capabilities=_capabilities(),
+        )
 
 
 def test_capacity_publication_requires_complete_bounded_metrics(tmp_path):
