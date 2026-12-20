@@ -1544,3 +1544,13 @@ This closes the previously documented reserve-before-bind orphan window at the s
 - Added API regression coverage for required resource fields, capacity-backed creation, owner identity, stable retry behavior and changed-payload rejection.
 
 Remote dispatch remains gated. This endpoint is not a replacement for cloud consent, model/provider authorization, user quota policy, or a complete production operations review. Exact-head CI and the reservation/revocation concurrency matrix must pass before enabling hosted execution.
+
+### Secret-bound idempotent reservation retry — 20 December 2026
+
+- `DeviceResourceReservationService.reserve()` now accepts an optional caller-generated `reservation_secret`. Callers opting in must generate a high-entropy URL-safe value (e.g. `secrets.token_urlsafe(32)`) and retain it securely for retry.
+- The ledger persists only SHA-256 of the secret. A retry returns the original active reservation only when owner, idempotency key, device, task, resource vector and secret hash all match. Comparisons use constant-time `hmac.compare_digest`.
+- A missing or different recovery secret cannot recover the token. Changed request data remains an idempotency conflict. Expired/released reservations cannot be revived through retry. Existing callers that omit the optional secret keep the previous non-recoverable-token behavior.
+- The inference job saga continues to use owner-scoped non-secret metadata lookup and exact reservation ID/fencing generation; it does not persist or reconstruct the bearer token.
+- Added regression tests for same-secret retry, mismatched/missing secrets, token-hash-only persistence, and malformed recovery secrets.
+
+Callers must treat the recovery secret as a credential: do not log it, put it in URLs, or persist it in plaintext. The API endpoint has not yet been extended to expose raw reservation-token recovery; this is a service-level capability pending an authenticated lifecycle API and exact-head CI.
