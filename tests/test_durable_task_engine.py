@@ -148,6 +148,25 @@ class DurableTaskEngineTests(unittest.TestCase):
                 with self.assertRaisesRegex(TaskEngineError, "task store contains invalid JSON"):
                     self.engine.get_task(task["id"])
 
+    def test_corrupt_task_result_json_is_rejected_without_ambiguous_decoding(self):
+        task = self.engine.submit(
+            self.goal, "work", {}, idempotency_key="corrupt-task-result"
+        )
+        claimed = self.engine.claim("result-corruption-worker")
+        self.assertEqual(claimed["id"], task["id"])
+        self.engine.complete(task["id"], "result-corruption-worker", {"safe": True})
+        connection = sqlite3.connect(self.db)
+        try:
+            connection.execute(
+                "UPDATE tasks SET result_json=? WHERE id=?",
+                ('{"result":"ok","result":"tampered"}', task["id"]),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        with self.assertRaisesRegex(TaskEngineError, "task store contains invalid JSON"):
+            self.engine.get_task(task["id"])
+
     def test_corrupt_event_json_is_rejected_without_ambiguous_decoding(self):
         for index, malformed in enumerate((
             '{"actor":"alice","actor":"mallory"}',
