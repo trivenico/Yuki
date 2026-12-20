@@ -32,7 +32,8 @@ class FakeHandle:
 
     def join(self, timeout):
         self.join_calls.append(timeout)
-        if getattr(self, "stop_event", None) and self.stop_event.stopped:
+        if (getattr(self, "stop_event", None) and self.stop_event.stopped
+                and not getattr(self, "defer_stop", False)):
             self.alive = False
 
 
@@ -149,6 +150,26 @@ class WorkerProcessManagerTests(unittest.TestCase):
             "worker_id": "research-worker", "status": "stopped", "graceful": True,
         })
         self.assertTrue(self.adapter.handles[0].stop_event.stopped)
+        self.assertEqual(self.manager.snapshot(worker_id="research-worker")["status"], "not_managed")
+
+    def test_stop_timeout_retains_handle_for_a_later_cooperative_retry(self):
+        self.manager.start(worker_id="research-worker", supervisor=self.supervisor)
+        handle = self.adapter.handles[0]
+        handle.defer_stop = True
+
+        first = self.manager.request_stop(worker_id="research-worker")
+        self.assertEqual(first, {
+            "worker_id": "research-worker", "status": "stopping", "graceful": False,
+        })
+        self.assertEqual(self.manager.snapshot(worker_id="research-worker")["status"], "running")
+        self.assertEqual(len(handle.join_calls), 1)
+
+        handle.defer_stop = False
+        second = self.manager.request_stop(worker_id="research-worker")
+        self.assertEqual(second, {
+            "worker_id": "research-worker", "status": "stopped", "graceful": True,
+        })
+        self.assertEqual(len(handle.join_calls), 2)
         self.assertEqual(self.manager.snapshot(worker_id="research-worker")["status"], "not_managed")
 
     def test_exited_processes_are_pruned_without_restart(self):
