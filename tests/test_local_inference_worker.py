@@ -49,7 +49,11 @@ class LocalWorkerTests(unittest.TestCase):
  def test_runs_allowlisted_model(self):
   job=self.submit(); result=self.worker.run_once()
   self.assertEqual(result.status,"succeeded"); self.assertEqual(self.jobs.get_job("owner",job.job_id).result_text,"local answer")
-  self.assertEqual(self.provider.calls,[{"messages":[{"role":"user","content":"hello"}],"tools":[],"tool_choice":"none"}])
+  self.assertEqual(len(self.provider.calls),1)
+  self.assertEqual(self.provider.calls[0]["messages"],[{"role":"user","content":"hello"}])
+  self.assertEqual(self.provider.calls[0]["tools"],[])
+  self.assertEqual(self.provider.calls[0]["tool_choice"],"none")
+  self.assertIsInstance(self.provider.calls[0]["deadline_monotonic"],float)
  def test_unlisted_model_fails_without_provider_call(self):
   job=self.submit("untrusted/model"); result=self.worker.run_once()
   self.assertEqual(result.error_code,"model_not_allowlisted"); self.assertEqual(self.provider.calls,[])
