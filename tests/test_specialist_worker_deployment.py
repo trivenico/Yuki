@@ -5,7 +5,7 @@ from pathlib import Path
 from automation.agent_activation import AgentActivationRegistry, TrustedHandlerBinding
 from automation.agent_catalog import AgentManifestStore
 from automation.agent_health import AgentHealthStore
-from automation.specialist_worker_deployment import build_specialist_worker_deployment
+from automation.specialist_worker_deployment import (\n    SpecialistWorkerFleet, WorkerFleetStartupError, build_specialist_worker_deployment,\n)
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
 from core.authorization import AuthorizationDecision, Principal
@@ -199,6 +199,69 @@ class SpecialistWorkerDeploymentTests(unittest.TestCase):
                 workload_credential_provider=self.credential_provider,
             )
         self.assertEqual(self.adapter.started, [])
+
+
+    def _build_deployment(self, worker_id, adapter=None):
+        return build_specialist_worker_deployment(
+            runtime=self.runtime, worker_id=worker_id,
+            service_actor_id="worker", handlers={"research": lambda value: value},
+            activation_registry=self.registry, agent_health_store=self.health,
+            process_adapter=adapter or self.adapter,
+            workload_credential_provider=self.credential_provider,
+        )
+
+    def test_fleet_starts_in_declared_order_and_stops_in_reverse(self):
+        fleet = SpecialistWorkerFleet((
+            self._build_deployment("research-a"),
+            self._build_deployment("research-b"),
+        ))
+        started = fleet.start_all()
+        self.assertEqual([item["status"] for item in started], ["running", "running"])
+        self.assertEqual([item[1] for item in self.adapter.started], ["research-a", "research-b"])
+        stopped = fleet.stop_all()
+        self.assertEqual([item["worker_id"] for item in stopped], ["research-b", "research-a"])
+        self.assertTrue(all(item["status"] == "stopped" for item in stopped))
+
+    def test_fleet_start_failure_rolls_back_prior_workers_cooperatively(self):
+        class FailingAdapter(FakeProcessAdapter):
+            def start(self, target, *, stop_event, worker_id):
+                if worker_id == "research-b":
+                    raise RuntimeError("simulated_start_failure")
+                return super().start(target, stop_event=stop_event, worker_id=worker_id)
+
+        adapter = FailingAdapter()
+        fleet = SpecialistWorkerFleet((
+            self._build_deployment("research-a", adapter),
+            self._build_deployment("research-b", adapter),
+        ))
+        with self.assertRaises(WorkerFleetStartupError) as raised:
+            fleet.start_all()
+        error = raised.exception
+        self.assertEqual(error.failed_worker_id, "research-b")
+        self.assertEqual(error.started_worker_ids, ("research-a",))
+        self.assertEqual(error.stopped_worker_ids, ("research-a",))
+        self.assertEqual(error.unresolved_worker_ids, ())
+        self.assertEqual(fleet.health()[0]["status"], "not_managed")
+
+    def test_fleet_preflight_rejects_revoked_specialist_before_any_start(self):
+        fleet = SpecialistWorkerFleet((
+            self._build_deployment("research-a"),
+            self._build_deployment("research-b"),
+        ))
+        self.registry.deactivate(
+            actor_id="admin", agent_id="research", expected_version="1.0.0",
+            expected_digest=self.catalog.get(agent_id="research", version="1.0.0")["digest"],
+        )
+        with self.assertRaisesRegex(ValueError, "worker_agent_not_activatable"):
+            fleet.start_all()
+        self.assertEqual(self.adapter.started, [])
+
+    def test_fleet_rejects_duplicate_worker_ids(self):
+        with self.assertRaisesRegex(ValueError, "worker_fleet_duplicate_id"):
+            SpecialistWorkerFleet((
+                self._build_deployment("research-a"),
+                self._build_deployment("research-a"),
+            ))
 
 
 if __name__ == "__main__":

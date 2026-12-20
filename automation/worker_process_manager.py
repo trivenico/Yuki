@@ -62,6 +62,10 @@ class WorkerProcessManager:
             if self.activation_registry.resolve(agent_id=agent_id) is None:
                 raise ValueError("worker_agent_not_activatable:" + agent_id)
 
+    def validate_supervisor(self, supervisor: WorkerSupervisor) -> None:
+        """Public, side-effect-free preflight used by fleet composition."""
+        self._validate_supervisor(supervisor)
+
     def start(self, *, worker_id: str, supervisor: WorkerSupervisor):
         if not isinstance(worker_id, str) or not _WORKER_ID.fullmatch(worker_id):
             raise ValueError("worker_id_invalid")
