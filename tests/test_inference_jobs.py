@@ -329,6 +329,30 @@ class InferenceJobReservationFenceTests(unittest.TestCase):
         self.assertEqual(stored.status, "failed")
         self.assertEqual(stored.error_code, "reservation_invalid")
 
+    def test_cancel_succeeds_after_exact_reservation_generation_expires(self):
+        reservation, _ = self._reserve_and_bind()
+        with closing(sqlite3.connect(self.reservations.path)) as db:
+            db.execute(
+                "UPDATE resource_reservations SET expires_at=? WHERE reservation_id=?",
+                ("2000-01-01T00:00:00+00:00", reservation.reservation_id),
+            )
+            db.commit()
+        self.assertTrue(self.jobs.cancel_job("owner", self.job.job_id))
+        stored_job = self.jobs.get_job("owner", self.job.job_id)
+        self.assertEqual(stored_job.status, "cancelled")
+        stored_reservation = self.reservations.get_reservation_by_id(
+            "owner", reservation.reservation_id,
+        )
+        # Never claim a stale reservation was released: it remains an expired
+        # ledger record and cannot pass the active-generation fence.
+        self.assertEqual(stored_reservation["status"], "active")
+        with self.assertRaisesRegex(StaleReservation, "fence_not_active"):
+            self.reservations.with_active_reservation(
+                "owner", self.device.device.device_id, self.job.job_id,
+                reservation.reservation_id, reservation.fencing_token,
+                lambda row: self.fail("expired reservation callback must not run"),
+            )
+
     def test_reservation_release_callback_failure_rolls_back_both_states(self):
         reservation, _ = self._reserve_and_bind()
         with self.assertRaisesRegex(RuntimeError, "simulated_job_write_failure"):
