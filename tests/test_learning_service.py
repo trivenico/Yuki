@@ -69,49 +69,6 @@ class OwnerLearningServiceTests(unittest.TestCase):
         self.assertEqual(self.service.summary("bob")["total"], 1)
 
 
-
-class OwnerLearningWorkFenceTests(unittest.TestCase):
-    def test_learning_reads_and_writes_are_blocked_after_owner_fence(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            fence = ConversationStore(root / "conversations.sqlite3")
-            service = OwnerLearningService(
-                root / "learning", work_fence_store=fence,
-            )
-            fence.fence_owner_work(owner_id="alice", request_id="erase-learning-1")
-
-            for operation in (
-                lambda: service.get_consent("alice"),
-                lambda: service.set_consent(
-                    "alice", local_learning=True, model_training=False, confirm=True,
-                ),
-                lambda: service.record_task_outcome("alice", "success"),
-                lambda: service.summary("alice"),
-                lambda: service.record_preference(
-                    "alice", task_type="planning", preferred_strategy="a",
-                    rejected_strategy="b",
-                ),
-            ):
-                with self.assertRaises(PermissionError):
-                    operation()
-
-            # The same durable fence must not affect a different owner.
-            service.set_consent(
-                "bob", local_learning=True, model_training=False, confirm=True,
-            )
-            self.assertTrue(service.record_task_outcome("bob", "success"))
-            self.assertEqual(service.summary("bob")["total"], 1)
-
-    def test_learning_without_optional_fence_remains_compatible(self):
-        with tempfile.TemporaryDirectory() as directory:
-            service = OwnerLearningService(Path(directory) / "learning")
-            self.assertEqual(
-                service.get_consent("alice"),
-                {"local_learning": False, "model_training": False},
-            )
-
-
-
     def test_task_outcome_source_event_id_is_idempotent_and_owner_scoped(self):
         self.service.set_consent(
             "alice", local_learning=True, model_training=False, confirm=True,
@@ -167,4 +124,48 @@ class OwnerLearningWorkFenceTests(unittest.TestCase):
         self.assertIsNone(self.service.strategy_recommendation(
             "bob", task_type="coding", min_samples=2,
         ))
+
+
+class OwnerLearningWorkFenceTests(unittest.TestCase):
+    def test_learning_reads_and_writes_are_blocked_after_owner_fence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fence = ConversationStore(root / "conversations.sqlite3")
+            service = OwnerLearningService(
+                root / "learning", work_fence_store=fence,
+            )
+            fence.fence_owner_work(owner_id="alice", request_id="erase-learning-1")
+
+            for operation in (
+                lambda: service.get_consent("alice"),
+                lambda: service.set_consent(
+                    "alice", local_learning=True, model_training=False, confirm=True,
+                ),
+                lambda: service.record_task_outcome("alice", "success"),
+                lambda: service.summary("alice"),
+                lambda: service.record_preference(
+                    "alice", task_type="planning", preferred_strategy="a",
+                    rejected_strategy="b",
+                ),
+            ):
+                with self.assertRaises(PermissionError):
+                    operation()
+
+            # The same durable fence must not affect a different owner.
+            service.set_consent(
+                "bob", local_learning=True, model_training=False, confirm=True,
+            )
+            self.assertTrue(service.record_task_outcome("bob", "success"))
+            self.assertEqual(service.summary("bob")["total"], 1)
+
+    def test_learning_without_optional_fence_remains_compatible(self):
+        with tempfile.TemporaryDirectory() as directory:
+            service = OwnerLearningService(Path(directory) / "learning")
+            self.assertEqual(
+                service.get_consent("alice"),
+                {"local_learning": False, "model_training": False},
+            )
+
+
+if __name__ == "__main__":
     unittest.main()
