@@ -1,65 +1,37 @@
-# Daily backup scripts
+# Yuki data backup and restore
 
-These scripts make timestamped archives of Yuki's **local data directory**. They do not upload data, install software, encrypt archives, or guarantee that an application-specific database is transactionally consistent. Stop Yuki before backing up if its JSON files may be changing.
-
-## Linux / macOS
-
-From the repository root:
+Use the database-aware backup command while Yuki is running or stopped:
 
 ```sh
-sh scripts/daily_backup.sh
+python scripts/backup_yuki.py "/path/to/YukiData" "/path/to/backup-drive" --retention-days 14
 ```
 
-Defaults:
-- Source: `YUKI_HOME` if set, otherwise `./YukiData`
-- Destination: `YUKI_BACKUP_DIR` if set, otherwise `./BACKUP/YukiData`
-- Retention: 14 days
-
-Override source and destination with positional arguments:
-
-```sh
-sh scripts/daily_backup.sh "/media/my-ssd/YukiData" "/media/backup-drive/YukiBackups"
-```
-
-Optional retention setting: `YUKI_BACKUP_RETENTION_DAYS=30`.
-
-The script requires standard `tar`, `find`, and shell utilities. It validates the archive before publishing it and deletes only matching Yuki archive files older than the configured retention period.
-
-## Windows
-
-Double-click `scripts/daily_backup.bat` or run it from Command Prompt:
+Windows:
 
 ```bat
-scripts\daily_backup.bat
+python scripts\backup_yuki.py "D:\YukiData" "E:\YukiBackups" --retention-days 14
 ```
 
-You can pass source and destination directories:
+The daily wrapper scripts delegate to this command. Defaults remain `YUKI_HOME` (or the repository's `YukiData` directory), `YUKI_BACKUP_DIR` (or `BACKUP/YukiData`), and `YUKI_BACKUP_RETENTION_DAYS=14`. Retention is bounded to 1–3650 days.
 
-```bat
-scripts\daily_backup.bat "E:\YukiData" "F:\YukiBackups"
-```
+## Consistency and safety
 
-Defaults and environment overrides match the Unix script: `YUKI_HOME`, `YUKI_BACKUP_DIR`, and `YUKI_BACKUP_RETENTION_DAYS`. The script uses the Windows-provided PowerShell `Compress-Archive` command and does not install packages.
+- SQLite databases (`.db`, `.sqlite`, `.sqlite3`) are snapshotted through Python's SQLite backup API. Committed WAL transactions are included; raw WAL/SHM/journal sidecars are not copied independently.
+- Each SQLite snapshot passes `PRAGMA quick_check` before it is archived.
+- Ordinary files are copied into a private staging directory. Symlinks, hard-linked files and special files fail closed.
+- The ZIP archive is integrity-tested before atomic publication. A failed snapshot does not publish a completed archive.
+- The manifest records relative paths, file sizes, SHA-256 digests and whether a file is a SQLite snapshot.
+- Retention deletes only old files matching `yuki-data-*.zip` in the selected destination.
+- Backups are local only. Nothing is uploaded or encrypted by Yuki; use an encrypted destination volume and keep a separate copy.
 
-## Schedule it daily
+## Restore drill
 
-Scheduling is intentionally **not automatic**.
+1. Verify the archive with `python -m zipfile -t BACKUP_FILE.zip`.
+2. Extract it into a new, empty directory; do not overwrite a live Yuki workspace.
+3. Check the extracted `_YUKI_BACKUP_MANIFEST.json` and verify file hashes before using the data.
+4. Stop Yuki before replacing any live data. Keep the original workspace untouched until the restored copy has passed startup and application-level checks.
+5. Run a restore drill regularly. A successful archive creation is not proof that the entire application can be restored.
 
-- Linux/macOS: use your user crontab or OS scheduler to run the script once daily. Use absolute paths and log output to a private file. Example cron entry (edit paths for your machine):
+Encrypted desktop memory uses an OS keyring-held key. The backup contains encrypted memory ciphertext but does not export the keyring secret. Use the account-bound desktop backup/export workflow and its explicit key-export consent when a portable memory restore is required. Without the matching key, ciphertext cannot be decrypted.
 
-  ```cron
-  0 3 * * * /bin/sh "/absolute/path/to/Yuki/scripts/daily_backup.sh" >> "$HOME/yuki-backup.log" 2>&1
-  ```
-
-- Windows: create a Task Scheduler task that runs `cmd.exe` with arguments `/c "C:\absolute\path\to\Yuki\scripts\daily_backup.bat"`. Set the correct working directory and choose a time when the SSD is connected and unlocked.
-
-Neither scheduler can back up an SSD that is disconnected. Test a manual backup and restore before scheduling unattended runs.
-
-## Security and restore
-
-- Prefer an encrypted SSD/backup volume. These scripts create archives but do not encrypt them.
-- Keep at least one separate backup copy; do not use the same physical drive as the only backup.
-- Never store backups in the Git repository; `BACKUP/` is ignored by Git.
-- Archives may contain sensitive memories, health/habit data, reminders and other private records. Protect access and remove old backups securely according to your device's storage policy.
-- Test restoration into a **new empty directory** before relying on backups. On Unix, inspect with `tar -tzf backup.tar.gz` and extract with `tar -xzf backup.tar.gz -C /path/to/restore`. On Windows, use File Explorer or PowerShell `Expand-Archive` into a new folder.
-- These scripts archive files as they are found. Stop Yuki first to avoid copying files while they are being updated. They do not perform database-aware snapshots.
+This tool snapshots SQLite files and copies other regular files; it does not make external provider data, OS keyrings, secrets stored outside the selected source directory, or disconnected devices part of the backup. Keep credentials and encryption keys under their separate recovery procedures.
