@@ -19,7 +19,7 @@ class DeviceRevocationScheduler:
         *,
         interval_seconds: float = 15.0,
     ) -> None:
-        if not isinstance(reconciler, DeviceRevocationReconciler):
+        if not callable(getattr(reconciler, "run_once", None)):
             raise TypeError("device_revocation_reconciler_required")
         if (
             isinstance(interval_seconds, bool)
