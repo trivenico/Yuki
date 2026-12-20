@@ -77,6 +77,21 @@ class YukiBackupVerificationTests(unittest.TestCase):
         with self.assertRaisesRegex(BackupVerificationError, "unsafe_member"):
             verify_backup(unsafe)
 
+    def test_rejects_ambiguous_or_non_finite_manifest_json(self):
+        malformed_manifests = (
+            b'{"schema_version":1,"schema_version":1,"source_name":"YukiData","files":[]}',
+            b'{"schema_version":1,"source_name":"YukiData","files":[],"extra":NaN}',
+            b'{"schema_version":1,"source_name":"YukiData","files":[],"extra":1e999}',
+            b'{"schema_version":true,"source_name":"YukiData","files":[]}',
+        )
+        for index, payload in enumerate(malformed_manifests):
+            with self.subTest(index=index):
+                malformed = self.root / f"malformed-manifest-{index}.zip"
+                with zipfile.ZipFile(malformed, "w") as bundle:
+                    bundle.writestr("_YUKI_BACKUP_MANIFEST.json", payload)
+                with self.assertRaises(BackupVerificationError):
+                    verify_backup(malformed)
+
     def test_rejects_duplicate_archive_members(self):
         duplicate = self.root / "duplicate.zip"
         with zipfile.ZipFile(self.archive) as source, zipfile.ZipFile(duplicate, "w") as target:
