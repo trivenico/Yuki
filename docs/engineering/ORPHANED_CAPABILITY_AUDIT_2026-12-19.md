@@ -1110,3 +1110,29 @@ PR #1606 was refreshed to head `20ad639c61c3110373ab69935bbe5ddbbb17e1c2`. The r
 ### Reservation lifecycle remains the next integrated code priority
 
 Rechecked the live #1606 API/runtime composition and historical #1088 changed-file inventory. The active API/runtime still composes pairing and encrypted inference jobs without a reservation service or reservation saga. Historical #1088 provides the missing service/API/test surfaces, but its implementation is coupled to its old pairing/jobs schema and revocation transactions. The compatibility sequence already documented above remains required; do not transplant the historical files wholesale or allow provider dispatch for unbound jobs.
+
+
+## 20 December — reservation lineage compatibility review and refreshed consent CI
+
+### Reservation implementation lineage
+
+Compared the current integration head with the historical reservation integration branches `feat/resource-reservation-core-integration`, `feat/reservation-pairing-lock-integration-20261121`, and `fix/reservation-revocation-api-integration-20261121`.
+
+The active branch still has no `core/device_resource_reservations.py`. The newer historical reservation branch adds a reservation ledger, authenticated device-capacity publication, monotonic source-sequence watermarks, idempotent reservation creation, token-hash validation, fencing tokens, lease renewal/release, and revocation-aware transitions. It also adds an API binding route and reservation-specific tests.
+
+However, these branches are not safe cherry-pick candidates:
+- The reservation branches are deeply divergent from the current integration history (the compare endpoint reports over two thousand commits of divergence).
+- Their `DevicePairingService` adds `with_authenticated_device` and `with_active_device` transaction callbacks. The current integration instead exposes `authenticate_device_in_transaction` and `owns_active_device_in_transaction`, with the pairing/jobs database serving as the current transaction authority.
+- Their inference-job schema is an older plaintext payload design; current `core/inference_jobs.py` encrypts payloads and has its own exact-token lease fences.
+- Their API composition does not include the current conversation runtime, owner-erasure fence, and canonical launcher composition.
+- The reservation ledger is a second SQLite database. A correct integration needs a durable operation journal and explicit lock order, not an assumption of cross-database atomicity.
+
+Therefore no historical reservation code was copied. The next implementation must first add reservation ID plus reservation fencing generation to the current encrypted job schema and migration; then implement a durable jobs-database operation journal with a fixed jobs DB -> reservation ledger lock order, owner-authenticated binding, claim/renew/complete/cancel coupling, revocation cleanup, and bounded startup recovery. Interrupted inference must never be automatically replayed.
+
+### Fresh cloud-consent CI snapshot
+
+Refreshed PR #1610's exact-head workflow runs for `e2dd9be8dca34f2da0435a26713b28c65e39f43e`. The worker service, specialist handler, built-in authentication, capability contract, workflow safety, approved activation/workspace, specialist coordinator, dependency audit, execution evidence, authentication abuse, provider worker, engineering workflow, and durable workflow store checks are passing. Authorized task retries, quality gates, inference encryption, read-only tools, unified task runtime, learning regressions, specialist audit, and supervised recovery were still queued or running at the time of this snapshot. This is not yet a complete green matrix.
+
+PR #1611's inspected run `50492783078` remains a stale validation of merge ref `95c8599f8549488f849e645e62a72e5c20871587`, whose #1610 base was `77af48dda753355d86f23ae5e031ed495b815a37`. Its quality-gate failure must not be treated as a current-head result after #1610's test corrections. A fresh exact merged-head run is still required.
+
+No local tests, cross-platform reruns, or clean-install validation were performed during this review.
