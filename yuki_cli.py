@@ -72,6 +72,10 @@ def build_parser() -> argparse.ArgumentParser:
     capability_commands = capabilities.add_subparsers(dest="capability_command", required=True)
     capability_commands.add_parser("list", help="List capability manifest entries and evidence status")
 
+    intelligence = sub.add_parser("intelligence", help="Inspect measurable intelligence evaluation foundations")
+    intelligence_commands = intelligence.add_subparsers(dest="intelligence_command", required=True)
+    intelligence_commands.add_parser("benchmarks", help="Show unscored capability dimensions and evidence requirements")
+
     skills = sub.add_parser("skills", help="Inspect local skill candidates safely")
     skill_commands = skills.add_subparsers(dest="skill_command", required=True)
     skill_commands.add_parser("scan", help="Statically scan skills without importing or executing them")
@@ -543,6 +547,15 @@ def run_cli(
     password_input: Callable[[str], str] | None = None,
 ) -> int:
     args = build_parser().parse_args(argv)
+
+    if args.command == "intelligence" and args.intelligence_command == "benchmarks":
+        try:
+            from intelligence.benchmark_catalog import build_capability_benchmark_catalog
+            _write_json(build_capability_benchmark_catalog(), output_fn)
+            return 0
+        except Exception as exc:
+            output_fn(f"Yuki intelligence benchmark catalog failed ({type(exc).__name__}).")
+            return 4
 
     if args.command == "agents" and args.agent_command == "catalog":
         try:
