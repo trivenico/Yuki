@@ -1315,3 +1315,14 @@ The current encrypted integration branch now has a first-stage revocation recove
 This is deliberately a primitive, not a complete production reconciler. There is not yet a canonical device-agent supervisor that drains all pending intents on startup and during operation, nor are heartbeat/capacity publication and every inference claim/renew/complete path yet wired to the pending-revocation fence. Direct reservation service calls must remain behind an authenticated, revocation-aware composition boundary. Do not enable remote dispatch on the basis of this slice alone.
 
 The cross-database operation is recoverable only if the release callback is idempotent and the host actually runs reconciliation. Full crash/restart tests, concurrent revoke/admit/claim tests, Windows/macOS CI, authenticated API wiring, device-agent restoration and canonical runtime composition remain required. No local tests or exact-head CI pass is claimed.
+
+## 20 December follow-up — bounded device revocation host lifecycle
+
+The current integration branch now contains:
+- `core/device_revocation_reconciler.py`: bounded pending-intent drain; invokes the idempotent reservation release callback and leaves failed operations pending.
+- `core/device_revocation_scheduler.py`: explicitly started async scheduler; finite work runs off the event loop; exceptions are reduced to a stable non-sensitive error code; close waits for the current cycle.
+- `api/runtime.py`: runtime-owned pairing/reservation dependencies and opt-in `configure_device_revocation_supervision()`; ASGI lifespan starts the scheduler and shutdown awaits it before closing application resources.
+- `tests/test_device_revocation_reconciler.py`, `tests/test_device_revocation_scheduler.py`, and a runtime lifespan regression in `tests/test_api_runtime.py`.
+- `.github/workflows/device-revocation-saga.yml`: 9-cell OS/Python matrix now includes runtime compile and targeted regression execution.
+
+This closes the missing scheduler/lifecycle composition slice only when the embedding host explicitly calls the configure method before ASGI startup. It does not yet fence all device heartbeat/capacity/admission operations, and it does not establish an authenticated remote device API. The exact new head must pass the updated workflow and broader quality/security gates before release. No local tests or exact-head CI pass is claimed.
