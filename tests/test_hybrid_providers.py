@@ -25,6 +25,7 @@ class FakeProvider:
 class Response:
     def __init__(self, body):
         self.body = body
+        self.offset = 0
 
     def __enter__(self):
         return self
@@ -33,7 +34,11 @@ class Response:
         return False
 
     def read(self, size=-1):
-        return self.body[:size]
+        if size is None or size < 0:
+            size = len(self.body) - self.offset
+        chunk = self.body[self.offset:self.offset + size]
+        self.offset += len(chunk)
+        return chunk
 
 
 class HybridProviderTests(unittest.TestCase):
