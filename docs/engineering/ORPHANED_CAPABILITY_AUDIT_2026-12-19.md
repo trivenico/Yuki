@@ -1338,3 +1338,6 @@ Added directly to the existing integration branch:
 - The 9-cell revocation workflow now compiles and executes the new admission tests.
 
 This closes the admission race only for reservation services bound through canonical runtime composition. Standalone unbound ledger instances retain the low-level behavior for existing internal/test uses; they must not be exposed as a production admission API. Device heartbeat/capacity-outbox registration and authenticated remote worker lifecycle remain outstanding. No local tests or exact-head CI pass is claimed.
+
+
+Concurrency regression added for revocation-fenced admission: the test pauses reservation creation while the pairing write lock is held, starts revocation on a second thread, verifies revocation cannot overtake admission, then runs the durable reconciler and asserts the just-created reservation is released. This exercises the documented pairing DB → reservation ledger ordering without relying on sleeps for the admission boundary.
