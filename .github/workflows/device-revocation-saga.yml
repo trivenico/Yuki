@@ -7,6 +7,8 @@ on:
       - "api/launcher.py"
       - "core/inference_runtime.py"
       - "core/inference_jobs.py"
+      - "core/inference_reservation_scheduler.py"
+      - "tests/test_inference_reservation_scheduler.py"
       - "tests/test_inference_jobs.py"
       - "tests/test_api_launcher.py"
       - "api/inference.py"
