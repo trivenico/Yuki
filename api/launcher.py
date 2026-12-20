@@ -29,6 +29,7 @@ from automation.hosted_specialist_runtime import build_hosted_specialist_runtime
 from learning.service import OwnerLearningService
 from core.resource_lifecycle import rollback_resources
 from core.portable_paths import ensure_private_directory
+from core.sqlite_recovery import require_healthy_sqlite_stores
 from core.account_erasure_scheduler import AccountErasureScheduler
 from core.account_erasure_ledger import AccountErasureLedger
 from core.oauth_erasure_service import OAuthErasureService
@@ -90,6 +91,22 @@ def create_app(*, production_security: ProductionSecurityContext | None = None,
         raise RuntimeError("production_web_requires_trusted_central_security_bootstrap")
     config = load_config()
     workspace = ensure_private_directory(Path(config["workspace"]).expanduser())
+
+    # Inspect existing databases before any constructor can initialize or migrate
+    # them. Missing paths are normal first-run state; damaged/unsafe existing
+    # stores stop startup without modifying their bytes.
+    sqlite_stores = {
+        "authentication": workspace / "auth.sqlite3",
+        "skill_proposals": workspace / "skill-proposals.sqlite3",
+    }
+    if not strict_mode:
+        sqlite_stores.update({
+            "inference": workspace / "inference.sqlite3",
+            "device_reservations": workspace / "device-reservations.sqlite3",
+            "device_agent": workspace / "device-agent.sqlite3",
+            "income_opportunities": workspace / "income-opportunities.sqlite3",
+        })
+    require_healthy_sqlite_stores(sqlite_stores)
 
     startup_resources = []
     provider_runtime = None
