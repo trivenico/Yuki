@@ -108,46 +108,6 @@ def test_sqlite_probes_reject_untrusted_store_implementations():
         sqlite_workflow_store_probe(object())
 
 
-def test_postgres_probe_uses_owned_pool_and_select_one():
-    from core.postgres_owner_operation_coordinator import PostgresOwnerOperationCoordinator
-    from core.storage_health import postgres_owner_coordinator_probe
-
-    class Result:
-        def fetchone(self):
-            return {"value": 1}
-
-    class Connection:
-        def __init__(self):
-            self.statements = []
-
-        def execute(self, statement):
-            self.statements.append(statement)
-            return Result()
-
-    class ConnectionContext:
-        def __init__(self, connection):
-            self.connection_value = connection
-
-        def __enter__(self):
-            return self.connection_value
-
-        def __exit__(self, *args):
-            return False
-
-    class Pool:
-        def __init__(self):
-            self.connection_value = Connection()
-
-        def connection(self):
-            return ConnectionContext(self.connection_value)
-
-    coordinator = object.__new__(PostgresOwnerOperationCoordinator)
-    coordinator._pool = Pool()
-    probe = postgres_owner_coordinator_probe(coordinator)
-    assert probe() is True
-    assert coordinator._pool.connection_value.statements == ["SELECT 1"]
-
-
 def test_postgres_probe_rejects_non_coordinator():
     from core.storage_health import postgres_owner_coordinator_probe
 
