@@ -1457,11 +1457,11 @@ class YukiCliTests(unittest.TestCase):
 
         def make_tree(commit, body):
             manifest = (
-                b"---\\nname: versioned-skill\\ndescription: Versioned guidance\\n---\\n"
+                b"---\nname: versioned-skill\ndescription: Versioned guidance\n---\n"
                 + body
             )
             blob_sha = hashlib.sha1(
-                b"blob " + str(len(manifest)).encode() + b"\\0" + manifest
+                b"blob " + str(len(manifest)).encode() + b"\0" + manifest
             ).hexdigest()
             preview = SkillTreePreview(
                 repository="example/skills", commit=commit,
@@ -1471,8 +1471,8 @@ class YukiCliTests(unittest.TestCase):
             )
             return preview, verify_skill_tree_blobs(preview, {"SKILL.md": manifest})
 
-        first_preview, first_tree = make_tree("a" * 40, b"Version one.\\n")
-        second_preview, second_tree = make_tree("b" * 40, b"Version two.\\n")
+        first_preview, first_tree = make_tree("a" * 40, b"Version one.\n")
+        second_preview, second_tree = make_tree("b" * 40, b"Version two.\n")
 
         with tempfile.TemporaryDirectory() as workspace:
             class FakeSource:
