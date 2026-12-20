@@ -59,6 +59,16 @@ class YukiBackupVerificationTests(unittest.TestCase):
         with self.assertRaisesRegex(BackupVerificationError, "sqlite_integrity_check_failed"):
             verify_backup(tampered)
 
+    def test_rejects_non_regular_zip_members(self):
+        unsafe = self.root / "fifo-member.zip"
+        with zipfile.ZipFile(unsafe, "w") as bundle:
+            item = zipfile.ZipInfo("YukiData/pipe")
+            item.external_attr = (0o010600 << 16)
+            bundle.writestr(item, b"not a regular file")
+            bundle.writestr("_YUKI_BACKUP_MANIFEST.json", b"{}")
+        with self.assertRaisesRegex(BackupVerificationError, "unsafe_member"):
+            verify_backup(unsafe)
+
     def test_rejects_archive_path_traversal(self):
         unsafe = self.root / "unsafe.zip"
         with zipfile.ZipFile(unsafe, "w") as bundle:
