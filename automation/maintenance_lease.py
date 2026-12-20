@@ -105,7 +105,6 @@ class SQLiteMaintenanceLeaseStore:
         if not math.isfinite(expires):
             raise ValueError("lease_clock_invalid")
         holder_hash = self._holder_hash(holder_id)
-        expires = float(current) + float(ttl_seconds)
         with closing(self._connect()) as db:
             try:
                 db.execute("BEGIN IMMEDIATE")
@@ -177,6 +176,7 @@ class SQLiteMaintenanceLeaseStore:
         """
         if not isinstance(lease, MaintenanceLease):
             raise TypeError("maintenance_lease_required")
+        self._validate(lease.name, lease.holder_id, 5)
         current = time.time() if now is None else now
         self._validate_lease_generation(lease)
         self._validate_clock(current)
