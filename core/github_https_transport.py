@@ -7,7 +7,6 @@ response bodies are capped before JSON parsing.
 from __future__ import annotations
 
 import json
-import re
 import ssl
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -71,14 +70,21 @@ class GitHubHTTPSJSONTransport:
         )
 
     def __call__(self, url: str) -> dict[str, Any]:
-        parsed = urlsplit(url) if isinstance(url, str) else None
+        if not isinstance(url, str) or len(url) > 2048:
+            raise ValueError("github_transport_url_rejected")
+        try:
+            parsed = urlsplit(url)
+            port = parsed.port
+        except ValueError:
+            raise ValueError("github_transport_url_rejected") from None
         if (
             parsed is None
             or parsed.scheme != "https"
             or parsed.hostname != "api.github.com"
             or parsed.username is not None
             or parsed.password is not None
-            or parsed.port not in (None, 443)
+            or port not in (None, 443)
+            or not parsed.path.startswith("/repos/")
             or parsed.query not in ("", "recursive=1")
             or parsed.fragment
         ):
