@@ -55,6 +55,15 @@ class DeviceAgentClientTests(unittest.TestCase):
         ipv6 = self.client(endpoint="http://[::1]:8000")
         self.assertTrue(ipv6.endpoint.startswith("http://"))
 
+    def test_device_credential_must_be_urlsafe_bearer_token(self):
+        for token in ("short", "x" * 20 + "\\n", "x" * 19 + " "):
+            with self.subTest(token=repr(token)):
+                with self.assertRaisesRegex(ValueError, "invalid device credential"):
+                    DeviceAgentClient(
+                        "https://yuki.example.test", token,
+                        sequence_path=self.sequence,
+                    )
+
     def test_endpoint_rejects_userinfo_query_fragment_and_bad_forms(self):
         invalid = (
             "https://user:password@example.test",
