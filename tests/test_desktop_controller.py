@@ -287,11 +287,12 @@ class ControllerTests(unittest.TestCase):
         restored = Path(self.temp.name) / "restored-profile"
         with patch("ui.desktop.controller.desktop_data_root", return_value=profile):
             created = self.controller.create_backup(backup, "a secure backup passphrase")
-            self.assertEqual(created["file_count"], 1)
+            # Profile identity is persisted alongside the user settings.
+            self.assertEqual(created["file_count"], 2)
             result = self.controller.restore_backup(
                 backup, restored, "a secure backup passphrase"
             )
-        self.assertEqual(result["file_count"], 1)
+        self.assertEqual(result["file_count"], 2)
         self.assertEqual((restored / ".yuki" / "settings.json").read_text(), '{"theme":"dark"}')
         self.assertTrue((profile / "settings.json").exists())
 
