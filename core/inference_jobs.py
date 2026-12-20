@@ -242,6 +242,28 @@ class InferenceJobService:
                                  (row["job_id"],)).fetchone()
         return self._job(claimed, lease_token=lease_token)
 
+    def renew_job_lease(self, device_token, job_id, *, lease_token):
+        """Renew only the currently active claim using its exact secret token."""
+        if not isinstance(job_id, str) or not re.fullmatch(r"[0-9a-f]{32}", job_id):
+            raise ValueError("invalid_job_id")
+        if not isinstance(lease_token, str) or not re.fullmatch(r"[A-Za-z0-9_-]{40,64}", lease_token):
+            raise ValueError("invalid_lease_token")
+        now = _now()
+        stamp = _stamp(now)
+        expiry = _stamp(now + timedelta(seconds=self.lease_seconds))
+        token_hash = hashlib.sha256(lease_token.encode("ascii")).hexdigest()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            device = self.pairing.authenticate_device_in_transaction(db, device_token)
+            if device is None:
+                raise PermissionError("invalid_device_credential")
+            changed = db.execute("""UPDATE inference_jobs SET
+                lease_expires_at=?,updated_at=?
+                WHERE job_id=? AND device_id=? AND status='running'
+                  AND lease_expires_at>? AND lease_token_hash=?""",
+                (expiry, stamp, job_id, device.device_id, stamp, token_hash)).rowcount
+            return changed == 1
+
     def complete_job(self, device_token, job_id, *, lease_token, result_text=None, error_code=None):
         if not isinstance(job_id, str) or not re.fullmatch(r"[0-9a-f]{32}", job_id):
             raise ValueError("invalid_job_id")
