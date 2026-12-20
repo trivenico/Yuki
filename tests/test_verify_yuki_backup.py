@@ -37,7 +37,7 @@ class YukiBackupVerificationTests(unittest.TestCase):
             for item in source.infolist():
                 payload = source.read(item.filename)
                 if item.filename == "YukiData/notes.txt":
-                    payload = b"modified after backup"
+                    payload = b"modified owner data"
                 target.writestr(item, payload)
         with self.assertRaisesRegex(BackupVerificationError, "digest_mismatch"):
             verify_backup(tampered)
