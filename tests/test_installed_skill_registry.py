@@ -1,3 +1,4 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -76,6 +77,21 @@ class InstalledSkillRegistryTests(unittest.TestCase):
         manifest.write_bytes(next(r.content for r in self.tree.resources if r.path == "SKILL.md"))
         (self.installed.directory / "unexpected.txt").write_text("unexpected")
         with self.assertRaisesRegex(ValueError, "resource_set_mismatch"):
+            get_installed_skill(
+                self.root, owner_id=self.owner,
+                install_id=self.installed.install_id,
+            )
+
+    def test_rejects_hard_linked_installed_resource(self):
+        resource = self.installed.directory / "references" / "notes.md"
+        external_link = Path(self.temp.name) / "external-notes.md"
+        try:
+            os.link(resource, external_link)
+            resource.unlink()
+            os.link(external_link, resource)
+        except (OSError, NotImplementedError):
+            self.skipTest("hard links unavailable")
+        with self.assertRaisesRegex(ValueError, "resource_hardlink_or_special_file"):
             get_installed_skill(
                 self.root, owner_id=self.owner,
                 install_id=self.installed.install_id,
