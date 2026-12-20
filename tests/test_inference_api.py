@@ -179,7 +179,8 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
         }, token)
         self.assertEqual((status, body["error"]), (409, "stale_heartbeat"))
 
-        self.pairing.revoke_device("owner-one", paired["device"]["device_id"])
+        device = self.pairing.authenticate_device(token)
+        self.pairing.revoke_device(device.owner_id, paired["device"]["device_id"])
         status, body = self.request("POST", "/v1/devices/heartbeat", {
             "sequence": 2,
             "status": "idle",
