@@ -125,6 +125,42 @@ class GitHubSkillSourceTests(unittest.TestCase):
         with self.assertRaisesRegex(GitHubSkillAcquisitionError, "blob_size_mismatch|blob_verification_failed"):
             source.acquire("example/skills", COMMIT, "skills/research")
 
+    def test_unsupported_resources_return_metadata_only_compatibility_preview(self):
+        unsupported_content = b"#!/bin/sh\\necho must-not-run\\n"
+        unsupported_sha = hashlib.sha1(
+            b"blob " + str(len(unsupported_content)).encode("ascii")
+            + b"\\0" + unsupported_content
+        ).hexdigest()
+        unsupported_entry = {
+            "path": "skills/research/run.sh", "mode": "100755",
+            "type": "blob", "sha": unsupported_sha,
+            "size": len(unsupported_content),
+        }
+
+        def mutate(responses):
+            tree_url = (
+                f"https://api.github.com/repos/example/skills/git/trees/"
+                f"{self.tree_sha}?recursive=1"
+            )
+            responses[tree_url] = {
+                **responses[tree_url],
+                "tree": [*responses[tree_url]["tree"], unsupported_entry],
+            }
+
+        source, requested = self.source(mutate)
+        with self.assertRaisesRegex(
+            GitHubSkillAcquisitionError, "unsupported_resources"
+        ) as raised:
+            source.acquire("example/skills", COMMIT, "skills/research")
+
+        preview = raised.exception.preview
+        self.assertIsNotNone(preview)
+        self.assertEqual(
+            preview.unsupported, ("run.sh (executable file)",)
+        )
+        self.assertFalse(preview.to_dict()["installable"])
+        self.assertFalse(any("/git/blobs/" in url for url in requested))
+
     def test_rejects_invalid_base64_and_untrusted_transport_errors(self):
         item = self.entries[0]
         url = f"https://api.github.com/repos/example/skills/git/blobs/{item['sha']}"
