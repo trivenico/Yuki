@@ -86,18 +86,21 @@ class DesktopMemoryTests(unittest.TestCase):
             bob_path = root / account_memory_filename(profile_id, "bob")
             self.assertNotEqual(alice_path, bob_path)
             alice.enable()
-            alice.remember("alice private memory")
+            alice_entry = alice.remember("alice private memory")
             alice.enable_context()
             bob.enable()
-            bob.remember("bob private memory")
+            bob_entry = bob.remember("bob private memory")
             bob.enable_context()
-            # Exercise the public retrieval facade, not only path/key
-            # inequality: neither authenticated account may retrieve the
-            # other account's private content in the shared desktop profile.
+            # Exercise the public facade, not only path/key inequality:
+            # neither account can retrieve, delete or clear the other's data.
             self.assertTrue(alice.context_entries(query="alice private memory"))
             self.assertFalse(alice.context_entries(query="bob private memory"))
             self.assertTrue(bob.context_entries(query="bob private memory"))
             self.assertFalse(bob.context_entries(query="alice private memory"))
+            self.assertFalse(bob.forget(alice_entry["id"]))
+            self.assertEqual(bob.clear(), 1)
+            self.assertTrue(alice.list_memories())
+            self.assertFalse(bob.list_memories())
             self.assertTrue(alice_path.exists())
             self.assertTrue(bob_path.exists())
             self.assertNotEqual(
