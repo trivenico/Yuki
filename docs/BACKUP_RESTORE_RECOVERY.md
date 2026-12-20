@@ -14,7 +14,7 @@ The creator:
 
 The verifier checks archive membership, path safety, manifest schema, file sizes and hashes, and SQLite `PRAGMA quick_check`. The first-party restore command re-verifies the archive, extracts into a private sibling staging directory, rechecks each extracted digest and SQLite database, and activates only into a previously absent destination directory.
 
-**Important limitations:** SQLite files are individually consistent snapshots; the entire data directory is not a single cross-database transaction snapshot. Ordinary files can change while a backup is running; detected changes to an individual file abort that copy, but this is not a global application quiescence protocol. Backups do not include symlinks, special files, external secrets, OS credential stores, provider credentials, model weights stored outside the selected source directory, or files outside that directory. There is currently no first-party restore command, migration runner, or automated rollback coordinator.
+**Important limitations:** SQLite files are individually consistent snapshots; the entire data directory is not a single cross-database transaction snapshot. Ordinary files can change while a backup is running; detected changes to an individual file abort that copy, but this is not a global application quiescence protocol. Backups do not include symlinks, special files, external secrets, OS credential stores, provider credentials, model weights stored outside the selected source directory, or files outside that directory. Restore does not run schema migrations, restore external credentials, or coordinate application-wide shutdown and rollback.
 
 ## Create a backup
 
@@ -46,9 +46,19 @@ Do not restore an archive unless verification exits successfully. Preserve the o
 
 Verification establishes archive integrity against its embedded manifest and checks SQLite structural integrity. It does not establish that the backup is recent, that the application can open every file, that external credentials remain valid, or that the data is semantically compatible with the currently installed Yuki version.
 
+## Restore a verified backup
+
+Stop all Yuki writers before restoring. Restore only into a new destination directory; the command refuses to replace an existing destination. Its basename must match the source directory name recorded in the archive.
+
+```bash
+python scripts/restore_yuki_backup.py /path/to/Backups/yuki-data-<timestamp>_<token>.zip /path/to/recovery/YukiData
+```
+
+The destination parent must already exist. Restore verifies the archive, stages the extracted files in a private sibling directory, rechecks each digest and SQLite database, fsyncs files/directories on POSIX, and publishes with an atomic no-replace directory rename on supported platforms. If the final parent-directory fsync fails after publication, the destination may already exist while crash durability is uncertain; inspect and verify it before retrying. The command does not migrate schemas, restore OS credential stores or provider secrets, or coordinate application-wide quiescence.
+
 ## Manual recovery procedure (operator-controlled)
 
-There is no supported automated restore command yet. Use this conservative procedure only when an operator can inspect the target and accept the downtime:
+Use this procedure for operator-controlled cutover, release migration, and rollback:
 
 1. Stop all Yuki desktop, API, worker, scheduler, and background processes that can write to the data directory. Confirm no process is holding the databases open.
 2. Preserve the current data directory as a separate rollback copy. Do not overwrite it in place.
