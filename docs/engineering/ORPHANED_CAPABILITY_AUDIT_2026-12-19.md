@@ -1723,3 +1723,40 @@ The command fetches only from the pinned GitHub API source, previews the complet
 This approval store is deliberately local-CLI-only. The local owner ID is not an authentication credential and must not be reused as a hosted/web/desktop trust anchor. A separate authenticated host-owned approval service is still required for those surfaces.
 
 The command does not register or execute imported instructions, scripts or dependencies. Installed content remains untrusted and execution-disabled. The installed-version list/update/rollback/remove/revoke commands and desktop integration remain outstanding. The existing external catalog lifecycle is a separate metadata quarantine and must not be confused with installed resource trees.
+
+
+### Specialist worker fleet recovery — 20 December 2026
+
+The active integration already contains the production-oriented single-worker
+composition in `automation/specialist_worker_deployment.py` and the
+host-injected process manager in `automation/worker_process_manager.py`.
+The earlier note that the fleet type was absent from the deployment module was
+accurate for the historical PR branch comparison, but should not be read as a
+claim that the single-worker foundation is missing from the current branch.
+
+The current integration now adds `SpecialistWorkerFleet` and
+`WorkerFleetStartupError` on top of those existing contracts:
+
+- Validate every deployment and its activation registry before starting any
+  process, so a known inactive specialist cannot cause a partial fleet start.
+- Start workers in declared order and request cooperative rollback in reverse
+  order after a startup failure; report started, stopped and unresolved worker
+  IDs separately.
+- Stop workers in reverse order and return explicit per-worker outcomes.
+- Expose a side-effect-free public process-manager preflight method and reject
+  duplicate worker IDs or already-managed fleet members.
+
+Regression tests cover ordered startup/shutdown, duplicate IDs, revocation
+preflight and cooperative rollback. The change is committed as
+`6210dab7e1101d68d725716344afeb9be1e179fd` on the existing #1606 branch.
+It has not yet been validated by exact-head CI at the time this note is written.
+
+This is a lifecycle primitive, not a complete operator feature. The legacy
+`api/worker_fleet.py`, hash-chained audit store and observability API have not
+been ported. In particular, the old API's privileged stop action does not
+persist an authenticated operator identity in its audit record, and the old
+SQLite audit store performs schema DDL in its constructor. Do not expose the
+stop route until actor attribution is derived from the authenticated session,
+audit schema changes are handled by an explicit migration, and the audit sink
+has a documented single-host or shared-durable deployment contract. The
+canonical launcher/ASGI host also does not yet compose or start a fleet.
