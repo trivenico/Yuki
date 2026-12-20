@@ -9,6 +9,7 @@ import math
 import re
 import sqlite3
 import tempfile
+import unicodedata
 from pathlib import Path, PurePosixPath
 import zipfile
 
@@ -17,10 +18,39 @@ _MAX_MANIFEST_BYTES = 8 * 1024 * 1024
 _MAX_FILES = 100_000
 _MAX_TOTAL_BYTES = 1 << 40  # 1 TiB safety ceiling; archives remain local inputs.
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
+_WINDOWS_RESERVED_NAMES = {
+    "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
+    *(f"COM{i}" for i in range(1, 10)),
+    *(f"LPT{i}" for i in range(1, 10)),
+    *(f"COM{i}" for i in ("¹", "²", "³")),
+    *(f"LPT{i}" for i in ("¹", "²", "³")),
+}
+_WINDOWS_FORBIDDEN = set('<>:"\\\\|?*')
 
 
 class BackupVerificationError(ValueError):
     """The archive is malformed, incomplete, or fails its integrity checks."""
+
+
+def _portable_path_key(name: str) -> tuple[str, ...]:
+    """Validate a ZIP path on Windows and POSIX and return its collision key."""
+    if (
+        not isinstance(name, str) or not name or name.startswith("/")
+        or "\\\\" in name or "\\x00" in name
+    ):
+        raise BackupVerificationError("backup_archive_contains_unsafe_member")
+    parts = name.split("/")
+    if any(part in {"", ".", ".."} for part in parts):
+        raise BackupVerificationError("backup_archive_contains_unsafe_member")
+    for part in parts:
+        if (
+            part.endswith((".", " "))
+            or unicodedata.normalize("NFC", part) != part
+            or any(ord(char) < 32 or char in _WINDOWS_FORBIDDEN for char in part)
+            or part.split(".", 1)[0].upper() in _WINDOWS_RESERVED_NAMES
+        ):
+            raise BackupVerificationError("backup_archive_contains_unsafe_member")
+    return tuple(part.casefold() for part in parts)
 
 
 def _unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -57,14 +87,14 @@ def _safe_member(info: zipfile.ZipInfo) -> None:
     name = info.filename
     path = PurePosixPath(name)
     if (
-        not name or name.startswith("/") or "\\" in name
-        or path.is_absolute() or str(path) != name or any(part in {"", ".", ".."} for part in path.parts)
-        or any(":" in part for part in path.parts)
-        or info.is_dir()
+        not name or name.startswith("/") or "\\\\" in name
+        or path.is_absolute() or str(path) != name
         or ((info.external_attr >> 16) & 0o170000 not in {0, 0o100000})
+        or info.is_dir()
         or info.flag_bits & 0x1
     ):
         raise BackupVerificationError("backup_archive_contains_unsafe_member")
+    _portable_path_key(name)
 
 
 def _check_sqlite(stream, expected_size: int) -> None:
@@ -115,6 +145,9 @@ def verify_backup(archive_path: str | Path) -> dict[str, object]:
         names = [info.filename for info in infos]
         if len(names) != len(set(names)):
             raise BackupVerificationError("backup_archive_duplicate_member")
+        portable_names = [_portable_path_key(name) for name in names]
+        if len(portable_names) != len(set(portable_names)):
+            raise BackupVerificationError("backup_archive_portable_path_collision")
         for info in infos:
             _safe_member(info)
         if _MANIFEST not in names:
@@ -137,10 +170,11 @@ def verify_backup(archive_path: str | Path) -> dict[str, object]:
         records = manifest.get("files")
         if (
             not isinstance(source_name, str) or not source_name
-            or "/" in source_name or "\\" in source_name or ":" in source_name or source_name in {".", ".."}
+            or "/" in source_name or "\\\\" in source_name or ":" in source_name or source_name in {".", ".."}
             or not isinstance(records, list) or len(records) > _MAX_FILES
         ):
             raise BackupVerificationError("backup_manifest_invalid")
+        _portable_path_key(source_name)
         expected_names = {_MANIFEST}
         total_size = 0
         verified = 0
@@ -153,7 +187,7 @@ def verify_backup(archive_path: str | Path) -> dict[str, object]:
             digest = record.get("sha256")
             if (
                 not isinstance(relative, str) or not relative
-                or "\\" in relative or ":" in relative or PurePosixPath(relative).is_absolute()
+                or "\\\\" in relative or ":" in relative or PurePosixPath(relative).is_absolute()
                 or PurePosixPath(relative).as_posix() != relative
                 or any(part in {"", ".", ".."} for part in PurePosixPath(relative).parts)
                 or kind not in {"file", "sqlite_snapshot"}
@@ -162,6 +196,7 @@ def verify_backup(archive_path: str | Path) -> dict[str, object]:
             ):
                 raise BackupVerificationError("backup_manifest_record_invalid")
             member_name = f"{source_name}/{relative}"
+            _portable_path_key(member_name)
             if member_name in expected_names:
                 raise BackupVerificationError("backup_manifest_duplicate_path")
             expected_names.add(member_name)
