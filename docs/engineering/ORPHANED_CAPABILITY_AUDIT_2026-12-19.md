@@ -992,3 +992,8 @@ Regression coverage is extended for renewal exceptions and concurrent callers. T
 ## 20 December — inference availability deadline regression
 
 Added a deterministic worker regression proving that a slow model-availability probe cannot cross the monotonic execution deadline and then proceed into generation. The fake availability check advances the injected monotonic clock beyond the absolute deadline; the worker must fail the job with the stable `inference_deadline_exceeded` code and make zero generation calls. This complements the existing late-generation-result test and covers both provider stages. Source and test changes are committed; no local test execution is claimed.
+
+
+## 20 December — Ollama streaming deadline enforcement
+
+The non-streaming Ollama path already enforced the worker's absolute monotonic deadline, but `generate_chat_stream` did not accept or enforce one. Added an optional `deadline_monotonic` argument; each NDJSON read now recalculates remaining time and applies it to the underlying socket. Deadline-aware streaming fails closed if the transport does not expose a socket timeout control, and deadline expiry propagates as `TimeoutError` rather than being hidden inside a generic provider error. Added focused provider tests for socket timeout application and unsupported transports. These tests have been committed but not executed locally; exact-head CI is pending.

@@ -2,6 +2,7 @@ import json
 import os
 import unittest
 from unittest.mock import patch
+from types import SimpleNamespace
 
 from providers.hybrid import HybridProvider
 from providers.ollama import OllamaProvider
@@ -39,6 +40,23 @@ class Response:
         chunk = self.body[self.offset:self.offset + size]
         self.offset += len(chunk)
         return chunk
+
+
+class StreamSocket:
+    def __init__(self):
+        self.timeouts = []
+
+    def settimeout(self, value):
+        self.timeouts.append(value)
+
+
+class StreamResponse(Response):
+    def __init__(self, lines, sock):
+        self.lines = list(lines)
+        self.fp = SimpleNamespace(raw=SimpleNamespace(_sock=sock))
+
+    def readline(self, size=-1):
+        return self.lines.pop(0) if self.lines else b""
 
 
 class HybridProviderTests(unittest.TestCase):
@@ -94,6 +112,42 @@ class HybridProviderTests(unittest.TestCase):
         with patch("providers.ollama.urllib.request.build_opener") as mocked_builder:
             mocked_builder.return_value.open.side_effect = OSError("offline")
             self.assertFalse(provider.is_available())
+
+    def test_ollama_stream_applies_deadline_to_each_socket_read(self):
+        provider = OllamaProvider(model="local-model", timeout=30)
+        sock = StreamSocket()
+        clock = [100.0]
+        body = json.dumps({"message": {"content": "partial"}, "done": False}).encode() + b"\\n"
+        response = StreamResponse([body], sock)
+
+        def read_then_expire(*args, **kwargs):
+            clock[0] = 105.0
+            return response
+
+        with patch("providers.ollama.time.monotonic", side_effect=lambda: clock[0]):
+            with patch("providers.ollama.urllib.request.build_opener") as builder:
+                builder.return_value.open.side_effect = read_then_expire
+                stream = provider.generate_chat_stream(
+                    messages=[{"role": "user", "content": "hi"}],
+                    tools=[], tool_choice="none", deadline_monotonic=104.0,
+                )
+                with self.assertRaisesRegex(TimeoutError, "deadline"):
+                    next(stream)
+        self.assertEqual(len(sock.timeouts), 1)
+        self.assertLessEqual(sock.timeouts[0], 4.0)
+
+    def test_ollama_stream_rejects_deadline_without_socket_timeout_support(self):
+        provider = OllamaProvider(model="local-model")
+        response = Response(b"")
+        response.fp = SimpleNamespace(raw=SimpleNamespace(_sock=object()))
+        with patch("providers.ollama.urllib.request.build_opener") as builder:
+            builder.return_value.open.return_value = response
+            stream = provider.generate_chat_stream(
+                messages=[{"role": "user", "content": "hi"}],
+                tools=[], tool_choice="none", deadline_monotonic=9999999999.0,
+            )
+            with self.assertRaisesRegex(TimeoutError, "transport_unsupported"):
+                next(stream)
 
     def test_cloud_provider_uses_env_key_and_parses_response(self):
         provider = OpenAICompatibleProvider("cloud-model")
