@@ -85,12 +85,16 @@ class InstalledSkillRegistryTests(unittest.TestCase):
     def test_rejects_ambiguous_or_non_finite_provenance_json(self):
         provenance = self.installed.directory / "YUKI_PROVENANCE.json"
         original = provenance.read_text(encoding="utf-8")
-        for malformed in (
+        malformed_variants = (
             original.replace('"schema_version": 1', '"schema_version": 1, "schema_version": 1', 1),
             original.replace('"schema_version": 1', '"schema_version": NaN', 1),
             original.replace('"schema_version": 1', '"schema_version": 1e999', 1),
-        ):
+        )
+        # Guard the fixture itself: a changed provenance schema must not turn
+        # these corruption cases into no-op writes that falsely pass.
+        for malformed in malformed_variants:
             with self.subTest(provenance=malformed[:100]):
+                self.assertNotEqual(malformed, original)
                 provenance.write_text(malformed, encoding="utf-8")
                 with self.assertRaisesRegex(ValueError, "provenance_invalid"):
                     get_installed_skill(
