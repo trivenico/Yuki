@@ -1461,3 +1461,18 @@ Required implementation sequence:
 
 No code was changed by this audit entry. This is a confirmed integration gap,
 not a claim that the existing service implementations are defective.
+
+### Local launcher device-agent composition — 20 December 2026
+
+The previously recorded launcher gap has now been addressed on the integration branch:
+
+- The non-strict local launcher creates the private reservation ledger and device-agent SQLite stores beneath the already-private Yuki workspace.
+- The reservation service is bound to the exact `DevicePairingService`. `DeviceAgentService` receives that same pairing and reservation instance.
+- `build_inference_job_service` now accepts the typed optional reservation service and passes it into `InferenceJobService`; the canonical launcher supplies the exact same ledger instance.
+- `build_conversation_runtime` receives `device_reservations` and `device_agent`, where its existing identity checks reject mismatched dependencies.
+- Before returning the local runtime, the launcher opts into the runtime-owned device-revocation reconciler and capacity-outbox recovery scheduler. ASGI lifespan remains responsible for starting and draining them; imports and construction do not start background work.
+- Strict production mode continues not to construct or expose these hosted device execution services until the central authorization composition is completed.
+
+Regression coverage was added to `tests/test_api_launcher.py` for shared service identity and both scheduler configuration calls. The existing device-revocation cross-platform workflow now includes launcher/factory compilation and launcher tests on its Ubuntu/macOS/Windows × Python 3.10–3.12 matrix.
+
+This is a source-level implementation and test addition only. No local test execution, exact-head CI pass, clean-install result, or production deployment has been established yet. Remote inference dispatch remains gated on the separate durable reservation-operation saga and authenticated dispatch API.
