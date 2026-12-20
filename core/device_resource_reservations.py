@@ -14,7 +14,7 @@ from typing import Callable
 
 from core.sqlite_file_security import prepare_private_sqlite_path
 
-_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+_ID = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9._:-]{0,127}$")
 _MAX = 2**60
 
 
