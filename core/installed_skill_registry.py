@@ -9,6 +9,7 @@ from pathlib import Path
 import shutil
 import uuid
 
+from core.portable_paths import validate_portable_relative_path
 from core.verified_skill_installer import _installation_lock
 
 _PROVENANCE = "YUKI_PROVENANCE.json"
@@ -80,29 +81,54 @@ def _record(root: Path, target: Path, owner_id: str) -> InstalledSkillRecord:
     if not isinstance(resources, list) or not isinstance(digest, str) or len(digest) != 64:
         raise ValueError("installed_skill_resource_manifest_invalid")
     expected_paths = {_PROVENANCE}
+    folded_paths = {_PROVENANCE.casefold()}
+    canonical_resources = []
+    object_format = "sha1" if len(commit) == 40 else "sha256"
+    if not isinstance(commit, str) or len(commit) not in {40, 64} or any(
+        char not in "0123456789abcdef" for char in commit
+    ):
+        raise ValueError("installed_skill_commit_invalid")
     total = 0
     for item in resources:
         if not isinstance(item, dict):
             raise ValueError("installed_skill_resource_manifest_invalid")
         path, size, content_hash = item.get("path"), item.get("size"), item.get("content_sha256")
+        sha = item.get("sha")
+        try:
+            validate_portable_relative_path(path, max_length=1024, max_depth=16)
+        except (TypeError, ValueError):
+            raise ValueError("installed_skill_resource_manifest_invalid") from None
         if (
-            not isinstance(path, str) or not path or path.startswith("/")
-            or "\\" in path or any(part in {"", ".", ".."} for part in path.split("/"))
-            or isinstance(size, bool) or not isinstance(size, int) or size < 0
+            isinstance(size, bool) or not isinstance(size, int) or size < 0
             or not isinstance(content_hash, str) or len(content_hash) != 64
             or any(c not in "0123456789abcdef" for c in content_hash)
+            or not isinstance(sha, str) or len(sha) != len(commit)
+            or any(c not in "0123456789abcdef" for c in sha)
         ):
             raise ValueError("installed_skill_resource_manifest_invalid")
-        if path in expected_paths:
+        if path in expected_paths or path.casefold() in folded_paths:
             raise ValueError("installed_skill_resource_duplicate")
         expected_paths.add(path)
+        folded_paths.add(path.casefold())
         file_path = target.joinpath(*path.split("/"))
         if file_path.is_symlink() or not file_path.is_file():
             raise ValueError("installed_skill_resource_missing_or_unsafe")
         content = file_path.read_bytes()
-        if len(content) != size or hashlib.sha256(content).hexdigest() != content_hash:
+        blob_header = b"blob " + str(len(content)).encode("ascii") + b"\\0"
+        git_digest = (
+            hashlib.sha1(blob_header + content).hexdigest()
+            if object_format == "sha1"
+            else hashlib.sha256(blob_header + content).hexdigest()
+        )
+        if (
+            len(content) != size or hashlib.sha256(content).hexdigest() != content_hash
+            or git_digest != sha
+        ):
             raise ValueError("installed_skill_resource_integrity_failed")
         total += size
+        canonical_resources.append({
+            "path": path, "sha": sha, "size": size, "content_sha256": content_hash,
+        })
     actual_paths = {_PROVENANCE}
     for current, dirs, files in os.walk(target, topdown=True, followlinks=False):
         current_path = Path(current)
@@ -117,6 +143,16 @@ def _record(root: Path, target: Path, owner_id: str) -> InstalledSkillRecord:
             actual_paths.add(candidate.relative_to(target).as_posix())
     if actual_paths != expected_paths:
         raise ValueError("installed_skill_resource_set_mismatch")
+    canonical_identity = {
+        "repository": repository, "commit": commit, "skill_path": skill_path,
+        "resources": sorted(canonical_resources, key=lambda value: value["path"]),
+        "total_bytes": total,
+    }
+    encoded_identity = json.dumps(
+        canonical_identity, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+    ).encode("utf-8")
+    if hashlib.sha256(encoded_identity).hexdigest() != digest:
+        raise ValueError("installed_skill_tree_digest_mismatch")
     installed_at = provenance.get("installed_at")
     if not isinstance(installed_at, str) or not installed_at:
         raise ValueError("installed_skill_timestamp_invalid")
@@ -153,6 +189,8 @@ def list_installed_skills(
 def get_installed_skill(
     directory: str | Path, *, owner_id: str, install_id: str,
 ) -> InstalledSkillRecord:
+    if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 160:
+        raise ValueError("installed_skill_owner_required")
     if not isinstance(install_id, str) or len(install_id) != 64 or any(
         c not in "0123456789abcdef" for c in install_id
     ):
