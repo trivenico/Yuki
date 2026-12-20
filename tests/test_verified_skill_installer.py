@@ -161,6 +161,25 @@ class VerifiedSkillInstallerTests(unittest.TestCase):
                 self.install()
         self.assertFalse(any(path.name.startswith(".skill-stage-") for path in self.root.iterdir()))
 
+    def test_rejects_windows_alternate_data_stream_and_reserved_paths(self):
+        from dataclasses import replace
+        from core.skill_resource_verification import VerifiedSkillResource
+        for unsafe_path in ("notes:secret.md", "CON.txt", "trailing-dot."):
+            with self.subTest(path=unsafe_path):
+                unsafe = replace(
+                    self.tree,
+                    resources=(self.tree.resources[0], VerifiedSkillResource(
+                        unsafe_path, self.tree.resources[1].sha,
+                        self.tree.resources[1].size, self.tree.resources[1].content,
+                    )),
+                )
+                with self.assertRaisesRegex(ValueError, "path_invalid"):
+                    install_verified_skill(
+                        unsafe, owner_id="owner-123", confirm=True,
+                        verify_owner_approval=self.approval, directory=self.root,
+                    )
+        self.assertEqual(self.calls, [])
+
     def test_rejects_unsafe_verified_paths_before_approval(self):
         from dataclasses import replace
         from core.skill_resource_verification import VerifiedSkillResource
