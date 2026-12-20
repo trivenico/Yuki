@@ -20,6 +20,8 @@ See [release readiness and validation](docs/RELEASE_READINESS.md) for the curren
 
 See [legacy PR integration backlog](docs/LEGACY_PR_INTEGRATION_BACKLOG.md) for the capability stacks being reconciled into the canonical runtime, their dependencies, and the safe delivery order.
 
+See [backup, restore, and recovery operations](docs/BACKUP_RESTORE_RECOVERY.md) for the verified backup workflow, guarded manual recovery procedure, and remaining production restore acceptance gates.
+
 ## Minimal project structure and navigation
 
 Keep the repository easy to navigate by giving each responsibility one clear home. The current codebase still has legacy root-level Python modules; they are kept in place during the first cleanup pass to avoid breaking imports, scripts, and Windows launchers. **Do not bulk-move files until the import graph and packaging tests are in place.**
