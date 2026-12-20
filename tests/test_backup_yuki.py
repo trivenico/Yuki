@@ -1,11 +1,12 @@
 import json
+import os
 import sqlite3
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
 
-from scripts.backup_yuki import create_backup
+from scripts.backup_yuki import _copy_regular_file, create_backup
 
 
 class YukiBackupTests(unittest.TestCase):
@@ -75,6 +76,19 @@ class YukiBackupTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "separate"):
             create_backup(self.source, self.source / "backups")
 
+    def test_rejects_source_mutation_during_copy_and_removes_partial_output(self):
+        from unittest.mock import patch
+        source = self.source / 'mutable.txt'
+        source.write_text('before', encoding='utf-8')
+        expected = source.lstat()
+        destination = self.root / 'partial.txt'
+        def mutate_during_copy(source_stream, target_stream, length):
+            target_stream.write(source_stream.read())
+            source.write_text('after!', encoding='utf-8')
+        with patch('scripts.backup_yuki.shutil.copyfileobj', side_effect=mutate_during_copy):
+            with self.assertRaisesRegex(RuntimeError, 'source_changed_during_snapshot'):
+                _copy_regular_file(source, destination, expected)
+        self.assertFalse(destination.exists())
     def test_same_second_backups_publish_distinct_archives(self):
         first = create_backup(self.source, self.destination)
         second = create_backup(self.source, self.destination)
