@@ -376,7 +376,13 @@ def create_encrypted_backup(
             profile_id = key_metadata["profile_id"]
             profile_memory_keyring_account(profile_id)
             identity = strict_json_loads((root / "profile_identity.json").read_text(encoding="utf-8"))
-            if identity.get("schema_version") != 1 or identity.get("profile_id") != profile_id:
+            identity_version = identity.get("schema_version")
+            if (
+                isinstance(identity_version, bool)
+                or not isinstance(identity_version, int)
+                or identity_version != 1
+                or identity.get("profile_id") != profile_id
+            ):
                 raise ValueError("profile identity mismatch")
             schema_version = key_metadata.get("schema_version")
             if isinstance(schema_version, bool) or not isinstance(schema_version, int):
@@ -711,7 +717,9 @@ def restore_encrypted_backup(
                             not isinstance(identity_payload, dict)
                             or isinstance(identity_payload.get("schema_version"), bool)
                             or not isinstance(identity_payload.get("schema_version"), int)
-                            or identity_payload.get("schema_version") != 1
+                            or isinstance(identity_payload.get("schema_version"), bool)
+                        or not isinstance(identity_payload.get("schema_version"), int)
+                        or identity_payload.get("schema_version") != 1
                             or not isinstance(identity_payload.get("profile_id"), str)
                         ):
                             raise ValueError("invalid restored profile identity")
