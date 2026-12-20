@@ -1600,3 +1600,12 @@ At the exact preceding integration head, the approved-specialist-activation job 
 - Added API regression assertions for reservation expiry extension, stale token rejection and browser-session rejection. Existing idempotency assertions execute before a worker claims the job.
 - No raw reservation token or reservation secret is exposed by this API. This does not complete the reservation saga: reserve-intent recovery, expiry/revocation restart reconciliation, authenticated owner reservation inspection/renewal policy, and dispatch gating still require work. Remote inference dispatch remains disabled.
 - Existing device client security from issues #563/#564 is present on this branch: cross-process sequence lock and atomic durable state, URL user-info rejection, HTTPS/loopback validation, and a redirect-denying urllib opener. Cross-platform CI for these paths remains required before issue closure.
+
+
+### Inference reservation saga supervision — 20 December 2026
+
+- Added `core/inference_reservation_scheduler.py`, an explicitly started, bounded host scheduler for both reserve-before-bind intents and terminal-job reservation-release outbox rows.
+- Each cycle calls the existing idempotent `InferenceJobService.reconcile_pending_reservation_intents` and `reconcile_pending_reservation_operations` with a bounded batch. Exceptions are sanitized; durable pending rows remain available for retry.
+- Wired scheduler ownership into `ConversationRuntime` ASGI startup/shutdown and non-strict local launcher composition. Construction/import remain inert; startup and shutdown are owned by the host. Startup composition still performs the existing synchronous recovery before worker routes are exposed.
+- Added scheduler tests for bounded calls, idempotent start, graceful drain, sanitized errors, invalid bounds and ASGI lifecycle ownership. The existing device-revocation CI matrix now compiles and runs these tests.
+- This closes the gap where recovery ran only during startup or opportunistically on create/cancel/complete/claim. It does not make the reservation saga production-complete: distributed multi-process scheduling/leases, crash injection across both SQLite databases, expiry/renewal policy, operational metrics/alerts and remote-dispatch acceptance remain required. No remote dispatch is enabled by this change.
