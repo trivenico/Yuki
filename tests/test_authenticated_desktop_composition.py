@@ -6,6 +6,8 @@ import unittest
 from pathlib import Path
 
 from core.conversation_store import ConversationStore
+from companion.memory import MemoryStore
+from companion.memory_consent import CompanionMemory
 from ui.desktop.shared_conversation_session import build_authenticated_desktop_conversation
 
 
@@ -223,6 +225,24 @@ class AuthenticatedDesktopCompositionTests(unittest.TestCase):
         self.assertIsInstance(send_errors[0], PermissionError)
         self.assertEqual(self.provider.close_count, 0)
 
+    def test_session_close_irreversibly_invalidates_memory_and_write_consent(self):
+        memory = CompanionMemory(
+            MemoryStore(Path(self.tempdir.name) / "account-memory.json")
+        )
+        memory.enable()
+        memory.remember("session-owned preference")
+        memory.enable_context()
+        session = self.build(memory=memory)
+
+        session.close()
+
+        self.assertFalse(memory.enabled)
+        self.assertFalse(memory.context_enabled)
+        with self.assertRaisesRegex(RuntimeError, "invalidated"):
+            memory.remember("late write after logout")
+        with self.assertRaisesRegex(RuntimeError, "invalidated"):
+            memory.context_entries(query="session-owned preference")
+
     def test_memory_context_is_bound_to_verified_desktop_session(self):
         class Memory:
             context_enabled = True
@@ -230,6 +250,9 @@ class AuthenticatedDesktopCompositionTests(unittest.TestCase):
                 return [{"category": "preference", "text": "Use concise answers"}]
 
             def disable_context(self):
+                self.context_enabled = False
+
+            def invalidate(self):
                 self.context_enabled = False
 
         memory = Memory()
