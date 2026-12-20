@@ -15,6 +15,7 @@ This document describes the implementation on the integration branch. It is inte
 - Stage a single source file in an external metadata catalog with repository/path/immutable-commit provenance and a SHA-256 content digest.
 - Acquire one explicitly selected skill directory from GitHub using a pinned immutable commit, complete recursive tree, bounded resource preview and verified Git blob object IDs.
 - When a selected tree contains unsupported resources (including executable files), return a metadata-only compatibility report with the unsupported paths/reasons and `installable=false`; do not fetch unsupported blob contents, request install approval, or publish any files.
+- Recognize common runtime/package/build manifests by filename (Python, Node, Rust, Go, Ruby, PHP, Java/Gradle, Conda, Docker and common tool-version files) and report them as incomplete compatibility before fetching their blob contents. These files are not installed or executed.
 - Install supported data-only resources through the interactive local CLI command `yuki skills external install`. The CLI displays the pinned source/resource summary, requires confirmation, issues a short-lived single-use approval bound to the owner/source/full tree digest, and atomically publishes the files with provenance.
 - Update an existing repository/path through `yuki skills external update --repository OWNER/REPO --commit IMMUTABLE_SHA --skill-path PATH`. The command requires an already installed matching source, re-fetches and verifies the complete new pinned tree, repeats explicit owner confirmation and single-use approval, then installs the new immutable version alongside the old one. It never overwrites or deletes the previous version.
 - Inspect installed versions through `yuki skills external installed-list` and `yuki skills external installed-show INSTALL_ID`. Inventory verifies owner binding, provenance, exact resource membership, path safety, content hashes, Git blob IDs and the canonical tree digest.
@@ -28,7 +29,7 @@ This document describes the implementation on the integration branch. It is inte
 - Fetching a moving branch or resolving an unpinned repository revision at install time.
 - A hosted/web/desktop owner-approval flow; the current one-shot approval store is local-CLI-only and its local owner identifier is not a network authentication credential.
 - Updating an installed skill in place, atomic active-version switching, automatic runtime rollback, or desktop lifecycle parity. The current `update` command is a side-by-side immutable install only; because imported skills remain data-only and have no active pointer, it does not switch execution or activate a version.
-- Detecting all script/runtime dependencies across a repository and producing a complete compatibility report. The current report identifies unsupported tree entries and executable files, but does not infer every runtime dependency or claim complete ecosystem compatibility.
+- Exhaustively detecting runtime/dependency requirements expressed in natural-language instructions, arbitrary custom manifests, or dynamically referenced files. Filename-based detection covers common ecosystem manifests only; it is a conservative early warning, not a complete dependency analyzer or compatibility guarantee.
 - A unified installed-skill registry shared by the CLI and desktop UI.
 - Complete installed-skill lifecycle parity in desktop.
 - Automatic dependency installation, script execution, or shell/tool activation.
@@ -43,7 +44,7 @@ Yuki's `core.portable_paths.data_root()` uses these rules:
 - In a source checkout with repository-local `config.yaml`, the repository root remains the data root for developer compatibility.
 - Installed applications use the platform's per-user data directory by default.
 
-The current CLI external catalog is placed under the configured workspace as `external_skill_catalog`. The pinned GitHub installer publishes immutable version directories under `external_skills/installed` and records short-lived one-shot approvals in `skill-install-approvals.sqlite3`. Installed-version inventory and removal are available in the local CLI, but updates/rollback and desktop sharing are not yet implemented. The JSON skill-pack helper uses `data_root()/skill_packs`. These are not yet a single unified third-party skill registry.
+The current CLI external catalog is placed under the configured workspace as `external_skill_catalog`. The pinned GitHub installer publishes immutable version directories under `external_skills/installed` and records short-lived one-shot approvals in `skill-install-approvals.sqlite3`. Installed-version inventory and removal are available in the local CLI; `update` adds a side-by-side immutable version while preserving prior versions. Atomic active-version switching, automatic rollback, and desktop sharing are not yet implemented. The JSON skill-pack helper uses `data_root()/skill_packs`. These are not yet a single unified third-party skill registry.
 
 ## Security requirements for the remaining implementation
 
