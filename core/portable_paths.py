@@ -116,7 +116,7 @@ def workspace_path(configured_workspace: str) -> Path:
 
 
 _WINDOWS_RESERVED_COMPONENT = re.compile(
-    r"^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)",
+    r"^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)",
     re.IGNORECASE,
 )
 _WINDOWS_FORBIDDEN = frozenset('<>:"\\|?*')
