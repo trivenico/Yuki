@@ -12,7 +12,7 @@ The creator:
 - Publishes via a same-directory atomic replacement and fsyncs the archive and destination directory on POSIX.
 - Applies age-based retention after a new archive has been published.
 
-The verifier checks archive membership, path safety, manifest schema, file sizes and hashes, and SQLite `PRAGMA quick_check`. It does not extract files or perform a restore.
+The verifier checks archive membership, path safety, manifest schema, file sizes and hashes, and SQLite `PRAGMA quick_check`. The first-party restore command re-verifies the archive, extracts into a private sibling staging directory, rechecks each extracted digest and SQLite database, and activates only into a previously absent destination directory.
 
 **Important limitations:** SQLite files are individually consistent snapshots; the entire data directory is not a single cross-database transaction snapshot. Ordinary files can change while a backup is running; detected changes to an individual file abort that copy, but this is not a global application quiescence protocol. Backups do not include symlinks, special files, external secrets, OS credential stores, provider credentials, model weights stored outside the selected source directory, or files outside that directory. There is currently no first-party restore command, migration runner, or automated rollback coordinator.
 
@@ -76,7 +76,7 @@ Do not mix files from different backups or manually replace individual live SQLi
 
 Before this workflow is considered production-ready, add and pass:
 - An application-coordinated quiescence/snapshot contract for multiple stores.
-- A first-party restore implementation with safe extraction, staging, atomic activation, and rollback.
+- A coordinated application shutdown/quiescence contract and tested release-specific restore/rollback exercise; the restore command provides safe extraction and staged activation but does not coordinate multi-store quiescence or schema migrations.
 - Versioned schema migration/compatibility checks integrated with restore.
 - Automated restore acceptance tests covering permission errors, disk exhaustion, interrupted extraction, corrupt archives, stale schemas, and rollback after startup validation failure.
 - Cross-platform CI and an independent security review of archive creation and restore.
