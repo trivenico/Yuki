@@ -66,6 +66,7 @@ jobs:
         run: |
           python -m unittest discover -s tests -p 'test_backup_yuki.py' -v
           python -m unittest discover -s tests -p 'test_verify_yuki_backup.py' -v
+          python -m unittest discover -s tests -p 'test_restore_yuki_backup.py' -v
 
   workload-credentials:
     name: Workload credential and delegated task tests
