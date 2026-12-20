@@ -150,7 +150,7 @@ def _run_external_skill_command(args, *, config_loader, input_fn, output_fn) -> 
             from core.github_skill_source import GitHubSkillSource
             from core.skill_install_approval import LocalSkillInstallApprovalStore
             from core.skill_packs import read_skill_pack_bytes
-            from core.verified_skill_installer import install_verified_skill, _canonical_tree
+            from core.verified_skill_installer import install_verified_skill, verified_skill_tree_digest
 
             token = os.environ.get("GITHUB_TOKEN")
             transport = GitHubHTTPSJSONTransport(token=token if token else None)
@@ -187,7 +187,7 @@ def _run_external_skill_command(args, *, config_loader, input_fn, output_fn) -> 
                 repository=preview.repository,
                 commit=preview.commit,
                 skill_path=preview.skill_path,
-                tree_digest=_canonical_tree(verified)[1],
+                tree_digest=verified_skill_tree_digest(verified),
                 confirmed=True,
                 ttl_seconds=120,
             )
