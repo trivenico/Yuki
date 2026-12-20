@@ -1,0 +1,183 @@
+#!/usr/bin/env python3
+"""Verify a Yuki backup archive without extracting untrusted paths."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+import sqlite3
+import tempfile
+from pathlib import Path, PurePosixPath
+import zipfile
+
+_MANIFEST = "_YUKI_BACKUP_MANIFEST.json"
+_MAX_MANIFEST_BYTES = 8 * 1024 * 1024
+_MAX_FILES = 100_000
+_MAX_TOTAL_BYTES = 1 << 40  # 1 TiB safety ceiling; archives remain local inputs.
+_SHA256 = re.compile(r"^[0-9a-f]{64}$")
+
+
+class BackupVerificationError(ValueError):
+    """The archive is malformed, incomplete, or fails its integrity checks."""
+
+
+def _safe_member(info: zipfile.ZipInfo) -> None:
+    name = info.filename
+    path = PurePosixPath(name)
+    if (
+        not name or name.startswith("/") or "\\" in name
+        or path.is_absolute() or any(part in {"", ".", ".."} for part in path.parts)
+        or info.is_dir() or (info.external_attr >> 16) & 0o170000 == 0o120000
+        or info.flag_bits & 0x1
+    ):
+        raise BackupVerificationError("backup_archive_contains_unsafe_member")
+
+
+def _check_sqlite(stream, expected_size: int) -> None:
+    temp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(prefix="yuki-verify-", suffix=".sqlite", delete=False) as target:
+            temp_path = Path(target.name)
+            copied = 0
+            while True:
+                chunk = stream.read(1024 * 1024)
+                if not chunk:
+                    break
+                copied += len(chunk)
+                if copied > expected_size:
+                    raise BackupVerificationError("backup_member_size_mismatch")
+                target.write(chunk)
+            target.flush()
+        if copied != expected_size:
+            raise BackupVerificationError("backup_member_size_mismatch")
+        connection = sqlite3.connect(temp_path.resolve().as_uri() + "?mode=ro", uri=True, timeout=10.0)
+        try:
+            rows = connection.execute("PRAGMA quick_check").fetchall()
+            if not rows or any(not row or row[0] != "ok" for row in rows):
+                raise BackupVerificationError("backup_sqlite_integrity_check_failed")
+        finally:
+            connection.close()
+    finally:
+        if temp_path is not None:
+            temp_path.unlink(missing_ok=True)
+
+
+def verify_backup(archive_path: str | Path) -> dict[str, object]:
+    archive = Path(archive_path).expanduser()
+    if archive.is_symlink() or not archive.is_file():
+        raise BackupVerificationError("backup_archive_must_be_a_regular_file")
+    try:
+        bundle = zipfile.ZipFile(archive, "r")
+    except (OSError, zipfile.BadZipFile) as exc:
+        raise BackupVerificationError("backup_archive_unreadable") from exc
+
+    with bundle:
+        infos = bundle.infolist()
+        if not infos or len(infos) > _MAX_FILES + 1:
+            raise BackupVerificationError("backup_archive_file_count_invalid")
+        names = [info.filename for info in infos]
+        if len(names) != len(set(names)):
+            raise BackupVerificationError("backup_archive_duplicate_member")
+        for info in infos:
+            _safe_member(info)
+        if _MANIFEST not in names:
+            raise BackupVerificationError("backup_manifest_missing")
+        manifest_info = bundle.getinfo(_MANIFEST)
+        if manifest_info.file_size > _MAX_MANIFEST_BYTES:
+            raise BackupVerificationError("backup_manifest_too_large")
+        try:
+            manifest = json.loads(bundle.read(_MANIFEST).decode("utf-8"))
+        except (UnicodeError, json.JSONDecodeError, OSError) as exc:
+            raise BackupVerificationError("backup_manifest_invalid") from exc
+        if not isinstance(manifest, dict) or manifest.get("schema_version") != 1:
+            raise BackupVerificationError("backup_manifest_schema_unsupported")
+        source_name = manifest.get("source_name")
+        records = manifest.get("files")
+        if (
+            not isinstance(source_name, str) or not source_name
+            or "/" in source_name or "\\" in source_name or source_name in {".", ".."}
+            or not isinstance(records, list) or len(records) > _MAX_FILES
+        ):
+            raise BackupVerificationError("backup_manifest_invalid")
+        expected_names = {_MANIFEST}
+        total_size = 0
+        verified = 0
+        for record in records:
+            if not isinstance(record, dict):
+                raise BackupVerificationError("backup_manifest_record_invalid")
+            relative = record.get("path")
+            kind = record.get("kind")
+            size = record.get("size")
+            digest = record.get("sha256")
+            if (
+                not isinstance(relative, str) or not relative
+                or "\\" in relative or PurePosixPath(relative).is_absolute()
+                or any(part in {"", ".", ".."} for part in PurePosixPath(relative).parts)
+                or kind not in {"file", "sqlite_snapshot"}
+                or isinstance(size, bool) or not isinstance(size, int) or size < 0
+                or not isinstance(digest, str) or not _SHA256.fullmatch(digest)
+            ):
+                raise BackupVerificationError("backup_manifest_record_invalid")
+            member_name = f"{source_name}/{relative}"
+            if member_name in expected_names:
+                raise BackupVerificationError("backup_manifest_duplicate_path")
+            expected_names.add(member_name)
+            total_size += size
+            if total_size > _MAX_TOTAL_BYTES:
+                raise BackupVerificationError("backup_declared_size_limit_exceeded")
+            try:
+                info = bundle.getinfo(member_name)
+            except KeyError as exc:
+                raise BackupVerificationError("backup_manifest_member_missing") from exc
+            if info.file_size != size:
+                raise BackupVerificationError("backup_member_size_mismatch")
+            digest_state = hashlib.sha256()
+            with bundle.open(info, "r") as stream:
+                if kind == "sqlite_snapshot":
+                    # Verify bytes and SQLite structure from the same stream.
+                    class HashingReader:
+                        def read(self, amount=-1):
+                            chunk = stream.read(amount)
+                            digest_state.update(chunk)
+                            return chunk
+                    _check_sqlite(HashingReader(), size)
+                else:
+                    read_size = 0
+                    while True:
+                        chunk = stream.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        read_size += len(chunk)
+                        digest_state.update(chunk)
+                    if read_size != size:
+                        raise BackupVerificationError("backup_member_size_mismatch")
+            if digest_state.hexdigest() != digest:
+                raise BackupVerificationError("backup_member_digest_mismatch")
+            verified += 1
+        if set(names) != expected_names:
+            raise BackupVerificationError("backup_archive_manifest_membership_mismatch")
+        return {
+            "verified": True,
+            "file_count": verified,
+            "total_bytes": total_size,
+            "source_name": source_name,
+            "schema_version": 1,
+        }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Verify a Yuki backup manifest, hashes, archive safety and SQLite snapshots.")
+    parser.add_argument("archive", type=Path)
+    args = parser.parse_args()
+    try:
+        report = verify_backup(args.archive)
+    except Exception as exc:
+        print(f"Yuki backup verification failed ({type(exc).__name__}): {exc}")
+        return 1
+    print(json.dumps(report, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
