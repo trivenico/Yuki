@@ -4,9 +4,13 @@ on:
   pull_request:
     paths:
       - "core/cloud_consent_store.py"
+      - "api/cloud_consent.py"
+      - "api/runtime.py"
+      - "api/launcher.py"
       - "providers/hybrid.py"
       - "providers/routing_policy.py"
       - "tests/test_cloud_consent_store.py"
+      - "tests/test_cloud_consent_api.py"
       - "tests/test_hybrid_classified_routing.py"
       - ".github/workflows/cloud-consent-security.yml"
 permissions:
@@ -36,8 +40,10 @@ jobs:
           python -m pip install -e ".[test]"
       - name: Compile consent and routing modules
         run: |
-          python -m compileall -q core/cloud_consent_store.py providers/hybrid.py providers/routing_policy.py tests/test_cloud_consent_store.py tests/test_hybrid_classified_routing.py
+          python -m compileall -q core/cloud_consent_store.py api/cloud_consent.py api/runtime.py api/launcher.py providers/hybrid.py providers/routing_policy.py tests/test_cloud_consent_store.py tests/test_cloud_consent_api.py tests/test_hybrid_classified_routing.py
       - name: Run cloud consent store regressions
         run: python -m unittest discover -s tests -p "test_cloud_consent_store.py" -v
+      - name: Run authenticated cloud consent API regressions
+        run: python -m unittest discover -s tests -p "test_cloud_consent_api.py" -v
       - name: Run classified provider routing regressions
         run: python -m unittest discover -s tests -p "test_hybrid_classified_routing.py" -v
