@@ -50,18 +50,13 @@ The backend list is a contract allow-list, not proof that a specific adapter is 
 
 - Task lifecycle now has an explicit composition adapter in `core/storage_composition.py`. It registers the `TaskRuntime` facade (not its raw SQLite store), exposes only READ/WRITE, and defaults approval/health to false. It is not yet injected into the default launcher or task API request path.
 - Add adapters for specialist, Knowledge Core and conversation services without bypassing their existing APIs.
-- Compose the PostgreSQL owner coordinator and encrypted-memory service only after their respective security prerequisites are satisfied.
+- PostgreSQL owner-coordinator routing remains deferred until an explicit, reviewed migration/lifecycle implementation exists. Encrypted-memory routing must retain its owner consent and operation fencing.
 - Connect health state to actual startup probes and runtime failure monitoring.
 - Add API/task-runtime integration tests proving that classified requests resolve to the correct service and that unavailable stores do not trigger fallback.
 - Define outbox/reconciliation contracts before any cross-store propagation.
 - Validate the route policy in Linux OCI and Windows companion compositions independently.
 
 The task adapter is a composition primitive and regression-tested source change; it is not yet a live runtime route. Until launcher/API injection, route-health lifecycle, and request-path integration are complete, callers must continue using their current owning services directly. The registry must not be treated as a runtime-wide storage abstraction or as proof that every domain is production-ready.
-
-
-## Owner coordinator adapter
-
-`register_owner_coordinator_storage` registers an already-constructed `PostgresOwnerOperationCoordinator` as cloud PostgreSQL. It exposes the coordinator facade, never the connection pool, and permits only READ/WRITE/COORDINATE. Approval and health default to false. Unit tests use an uninitialized concrete instance to verify registration policy without opening a database connection; they do not validate PostgreSQL connectivity or schema health.
 
 
 ## Conversation storage adapter
