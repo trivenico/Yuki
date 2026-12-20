@@ -262,6 +262,10 @@ class InferenceJobReservationFenceTests(unittest.TestCase):
         self.assertIsNone(self.jobs.claim_next(self.device.token))
         self.assertEqual(self.jobs.get_job("owner", self.job.job_id).status, "queued")
 
+    def test_unbound_job_can_be_cancelled_without_a_ledger_release(self):
+        self.assertTrue(self.jobs.cancel_job("owner", self.job.job_id))
+        self.assertEqual(self.jobs.get_job("owner", self.job.job_id).status, "cancelled")
+
     def test_binding_requires_exact_owner_device_task_and_generation(self):
         reservation = self.reservations.reserve(
             "owner", self.device.device.device_id, self.job.job_id,
