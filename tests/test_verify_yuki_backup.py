@@ -102,5 +102,26 @@ class YukiBackupVerificationTests(unittest.TestCase):
             verify_backup(duplicate)
 
 
+    def test_rejects_nonportable_windows_archive_members(self):
+        for index, name in enumerate(("YukiData/CON.txt", "YukiData/trailing./file.txt", "YukiData/space /file.txt")):
+            with self.subTest(name=name):
+                unsafe = self.root / f"nonportable-{index}.zip"
+                with zipfile.ZipFile(unsafe, "w") as bundle:
+                    bundle.writestr(name, b"unsafe")
+                    bundle.writestr("_YUKI_BACKUP_MANIFEST.json", b"{}")
+                with self.assertRaisesRegex(BackupVerificationError, "unsafe_member"):
+                    verify_backup(unsafe)
+
+    def test_rejects_case_insensitive_archive_path_collisions(self):
+        colliding = self.root / "case-collision.zip"
+        with zipfile.ZipFile(self.archive) as source, zipfile.ZipFile(colliding, "w") as target:
+            for item in source.infolist():
+                target.writestr(item, source.read(item.filename))
+            target.writestr("YukiData/NOTES.TXT", b"second spelling")
+        with self.assertRaisesRegex(BackupVerificationError, "portable_path_collision"):
+            verify_backup(colliding)
+
+
+
 if __name__ == "__main__":
     unittest.main()
