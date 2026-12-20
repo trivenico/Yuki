@@ -230,5 +230,22 @@ class PreferenceStoreTests(unittest.TestCase):
             self.store.summary()
 
 
+    def test_rejects_duplicate_json_keys_in_persisted_ledger(self):
+        self.path.write_text(
+            '{"schema_version":2,"records":[{"task_type":"coding",'
+            '"task_type":"writing"}]}',
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(PreferenceStoreError, "invalid JSON"):
+            self.store.summary()
+
+    def test_rejects_non_finite_json_numbers_in_persisted_ledger(self):
+        self.path.write_text(
+            '{"schema_version":NaN,"records":[]}', encoding="utf-8",
+        )
+        with self.assertRaisesRegex(PreferenceStoreError, "invalid JSON"):
+            self.store.summary()
+
+
 if __name__ == "__main__":
     unittest.main()
