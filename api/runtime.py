@@ -49,6 +49,7 @@ from core.device_revocation_reconciler import DeviceRevocationReconciler
 from core.device_revocation_scheduler import DeviceRevocationScheduler
 from core.device_agent import DeviceAgentService
 from core.device_capacity_outbox_scheduler import DeviceCapacityOutboxScheduler
+from core.inference_reservation_scheduler import InferenceReservationRecoveryScheduler
 from core.http_rate_limit import SensitiveEndpointRateLimitMiddleware
 from core.oauth_connection_registry import SQLiteOAuthConnectionRegistry
 from core.oauth_erasure_service import OAuthErasureService
@@ -78,6 +79,8 @@ class ConversationRuntime:
         device_revocation_scheduler: DeviceRevocationScheduler | None = None,
         device_agent_service: DeviceAgentService | None = None,
         device_capacity_scheduler: DeviceCapacityOutboxScheduler | None = None,
+        inference_jobs: InferenceJobService | None = None,
+        inference_reservation_scheduler: InferenceReservationRecoveryScheduler | None = None,
     ):
         self.app = app
         limited_app = SensitiveEndpointRateLimitMiddleware(
@@ -124,11 +127,24 @@ class ConversationRuntime:
         self.device_reservation_service = device_reservation_service
         self.device_revocation_scheduler = device_revocation_scheduler
         self.device_agent_service = device_agent_service
+        if inference_jobs is not None and not isinstance(inference_jobs, InferenceJobService):
+            raise TypeError("inference_jobs_must_be_inference_job_service")
+        if inference_jobs is not None and inference_jobs.reservation_service is not device_reservation_service:
+            raise ValueError("inference_jobs_must_share_runtime_reservation_service")
+        if inference_reservation_scheduler is not None and not isinstance(
+            inference_reservation_scheduler, InferenceReservationRecoveryScheduler
+        ):
+            raise TypeError("inference_reservation_scheduler_must_be_trusted_scheduler")
+        if inference_reservation_scheduler is not None and inference_reservation_scheduler.jobs is not inference_jobs:
+            raise ValueError("inference_reservation_scheduler_service_mismatch")
         self.device_capacity_scheduler = device_capacity_scheduler
+        self.inference_jobs = inference_jobs
+        self.inference_reservation_scheduler = inference_reservation_scheduler
         self._background_services_closed = (
             account_erasure_scheduler is None
             and device_revocation_scheduler is None
             and device_capacity_scheduler is None
+            and inference_reservation_scheduler is None
         )
         self._started = False
         self.auth_service = auth_service
@@ -227,6 +243,23 @@ class ConversationRuntime:
         self._background_services_closed = False
         return scheduler
 
+    def configure_inference_reservation_recovery(
+        self, *, interval_seconds: float = 15.0, batch_size: int = 100,
+    ) -> InferenceReservationRecoveryScheduler:
+        """Attach bounded reservation saga recovery before ASGI startup."""
+        if self._started:
+            raise RuntimeError("inference_reservation_recovery_must_be_configured_before_startup")
+        if self.inference_reservation_scheduler is not None:
+            raise RuntimeError("inference_reservation_recovery_already_configured")
+        if self.inference_jobs is None or self.inference_jobs.reservation_service is None:
+            raise RuntimeError("inference_reservation_runtime_dependency_unavailable")
+        scheduler = InferenceReservationRecoveryScheduler(
+            self.inference_jobs, interval_seconds=interval_seconds, batch_size=batch_size,
+        )
+        self.inference_reservation_scheduler = scheduler
+        self._background_services_closed = False
+        return scheduler
+
     async def __call__(self, scope, receive, send):
         if scope.get("type") == "http":
             if (
@@ -267,6 +300,8 @@ class ConversationRuntime:
                         await self.device_revocation_scheduler.start()
                     if self.device_capacity_scheduler is not None:
                         await self.device_capacity_scheduler.start()
+                    if self.inference_reservation_scheduler is not None:
+                        await self.inference_reservation_scheduler.start()
                     self._started = True
                     await send({"type": "lifespan.startup.complete"})
                 except Exception:
@@ -293,7 +328,10 @@ class ConversationRuntime:
         """Drain async host services before closing application-owned resources."""
         scheduler_errors = []
         if not self._background_services_closed:
-            for scheduler in (self.device_capacity_scheduler, self.device_revocation_scheduler, self.account_erasure_scheduler):
+            for scheduler in (
+                self.inference_reservation_scheduler, self.device_capacity_scheduler,
+                self.device_revocation_scheduler, self.account_erasure_scheduler,
+            ):
                 if scheduler is None:
                     continue
                 try:
@@ -726,6 +764,7 @@ def build_conversation_runtime(
             device_pairing_service=device_pairing,
             device_reservation_service=device_reservations,
             device_agent_service=device_agent,
+            inference_jobs=inference_jobs,
         )
     except Exception as startup_error:
         resources = tuple(owned_resources) + ((application,) if application is not None else ())
