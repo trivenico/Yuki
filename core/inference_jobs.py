@@ -360,7 +360,7 @@ class InferenceJobService:
                         WHERE owner_id=? AND job_id=?""",
                         (intent["owner_id"], intent["job_id"])).fetchone()
                     if job is None:
-                        self._set_reservation_intent_status(intent["operation_id"], "blocked", "job_missing")
+                        self._set_reservation_intent_status(intent["operation_id"], "blocked", "job_missing", db=db)
                         continue
                     if job["status"] in ("cancelled", "failed", "succeeded"):
                         if metadata["status"] == "active" and datetime.fromisoformat(metadata["expires_at"]) > now:
@@ -368,7 +368,7 @@ class InferenceJobService:
                                 intent["owner_id"], intent["device_id"], intent["job_id"],
                                 metadata["reservation_id"], int(metadata["fencing_token"]),
                                 lambda _reservation: True)
-                        self._set_reservation_intent_status(intent["operation_id"], "completed", None)
+                        self._set_reservation_intent_status(intent["operation_id"], "completed", None, db=db)
                     elif (metadata["status"] == "active"
                           and datetime.fromisoformat(metadata["expires_at"]) > now
                           and job["reservation_id"] is None):
@@ -396,21 +396,26 @@ class InferenceJobService:
                             fencing_token=int(metadata["fencing_token"]))
                     else:
                         self._set_reservation_intent_status(
-                            intent["operation_id"], "blocked", "reservation_not_active_or_binding_conflict")
+                            intent["operation_id"], "blocked", "reservation_not_active_or_binding_conflict", db=db)
                 completed += 1
             except Exception:
                 continue
         return completed
 
     def _set_reservation_intent_status(self, operation_id, status, error_code,
-                                       *, reservation_id=None, fencing_token=None):
-        with self._connect() as db:
-            db.execute("""UPDATE inference_reservation_intents SET status=?,
+                                       *, reservation_id=None, fencing_token=None, db=None):
+        def update(connection):
+            connection.execute("""UPDATE inference_reservation_intents SET status=?,
                 last_error_code=?,reservation_id=COALESCE(?,reservation_id),
                 fencing_token=COALESCE(?,fencing_token),updated_at=?
                 WHERE operation_id=? AND status='pending'""",
                 (status, error_code, reservation_id, fencing_token,
                  _stamp(self._now()), operation_id))
+        if db is not None:
+            update(db)
+        else:
+            with self._connect() as connection:
+                update(connection)
 
     def bind_reservation(self, owner_id, job_id, *, reservation_id, fencing_token):
         """Bind a queued job to an exact active owner/device/task reservation."""
