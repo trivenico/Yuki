@@ -32,10 +32,15 @@ class PortablePathTests(unittest.TestCase):
         for value in (
             "../escape", "/absolute/path", "folder\\\\escape.txt",
             "C:drive-relative.txt", "folder/file:stream", "folder/CON.txt",
+            "folder/CONIN$.txt",
             "folder/name.", "folder/name ", "folder/bad?.txt",
         ):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 validate_portable_relative_path(value)
+
+    def test_portable_relative_paths_reject_noncanonical_unicode_normalization(self):
+        with self.assertRaisesRegex(ValueError, "component_unsafe"):
+            validate_portable_relative_path("references/nai\\u0308ve.md")
 
     def test_portable_relative_paths_accept_nested_unicode_data_files(self):
         self.assertEqual(
