@@ -6,7 +6,28 @@ from core.installed_skill_registry import (
     get_installed_skill, list_installed_skills, uninstall_skill,
 )
 from core.verified_skill_installer import install_verified_skill
-from tests.test_verified_skill_installer import make_verified_tree
+import hashlib
+
+from core.skill_resource_preview import SkillResource, SkillTreePreview
+from core.skill_resource_verification import verify_skill_tree_blobs
+
+
+def make_verified_tree():
+    manifest = b"---\nname: test-research\ndescription: Research guidance\n---\nUse reliable sources.\n"
+    extra = b"Keep notes in a structured format.\n"
+    def blob_sha(content):
+        return hashlib.sha1(b"blob " + str(len(content)).encode() + b"\0" + content).hexdigest()
+    preview = SkillTreePreview(
+        repository="example/skills", commit="a" * 40,
+        skill_path="skills/research",
+        resources=(
+            SkillResource("SKILL.md", blob_sha(manifest), len(manifest), "md"),
+            SkillResource("references/notes.md", blob_sha(extra), len(extra), "md"),
+        ), unsupported=(), total_bytes=len(manifest) + len(extra), tree_complete=True,
+    )
+    return verify_skill_tree_blobs(preview, {
+        "SKILL.md": manifest, "references/notes.md": extra,
+    })
 
 
 class InstalledSkillRegistryTests(unittest.TestCase):
