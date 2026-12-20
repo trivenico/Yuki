@@ -44,6 +44,14 @@ def _fsync_directory(path: Path) -> None:
         os.close(descriptor)
 
 
+def _fsync_tree_directories(root: Path) -> None:
+    if os.name != "posix":
+        return
+    directories = [Path(current) for current, _dirs, _files in os.walk(root)]
+    for directory in reversed(directories):
+        _fsync_directory(directory)
+
+
 def _regular_archive(path: Path) -> tuple[os.stat_result, int]:
     if path.is_symlink():
         raise ValueError("restore_archive_must_be_a_regular_file")
@@ -194,7 +202,7 @@ def restore_backup(archive_path: str | Path, destination: str | Path) -> Path:
                 # the verifier already proved exact manifest membership.
                 if len(seen) != report["file_count"]:
                     raise BackupVerificationError("backup_manifest_membership_mismatch")
-                _fsync_directory(root)
+                _fsync_tree_directories(root)
         # Atomic activation only to a previously absent sibling destination.
         if target.exists() or target.is_symlink():
             raise FileExistsError("restore_destination_already_exists")
