@@ -1476,3 +1476,18 @@ The previously recorded launcher gap has now been addressed on the integration b
 Regression coverage was added to `tests/test_api_launcher.py` for shared service identity and both scheduler configuration calls. The existing device-revocation cross-platform workflow now includes launcher/factory compilation and launcher tests on its Ubuntu/macOS/Windows × Python 3.10–3.12 matrix.
 
 This is a source-level implementation and test addition only. No local test execution, exact-head CI pass, clean-install result, or production deployment has been established yet. Remote inference dispatch remains gated on the separate durable reservation-operation saga and authenticated dispatch API.
+
+### Device-agent workflow coverage correction — 20 December 2026
+
+A follow-up review of `.github/workflows/device-revocation-saga.yml` found two concrete CI wiring defects after launcher composition:
+
+- The `push.paths` filter omitted `api/launcher.py`, `core/inference_runtime.py`, and `tests/test_api_launcher.py`, so a direct push affecting only those paths would not trigger this focused workflow.
+- The compile step referenced `api/inference_runtime.py`, but the factory module lives at `core/inference_runtime.py`. That would make the focused compile command target a nonexistent path.
+
+Both defects are corrected in commit `e6d17b79aef2e9b236a65dd5382e53912d14b570`: push path filters now include all three launcher/factory paths, and the compile target uses `core/inference_runtime.py`. Source-level verification confirms the wrong path is absent. No workflow run is currently reported for this exact commit, so the correction is not yet CI-verified.
+
+### Reservation/job cross-database crash boundary — still a release blocker
+
+The reservation ledger and inference jobs share no SQLite transaction. Existing callbacks preserve the normal lock order and roll back both states when a callback raises, but a process crash after the reservation database commits and before the jobs database commits can still leave a terminal reservation with a non-terminal job (or the inverse for other transitions). Reserve-then-bind can also leave an active reservation if the process exits between the two operations. Exact-generation fencing prevents stale generations from authorizing work, but it does not itself provide durable saga recovery.
+
+Do not enable remote inference dispatch or mark the reservation lifecycle production-complete until a durable prepare/commit journal and idempotent restart reconciler cover reserve/bind, cancel, complete/release, expiry, and revocation. Recovery must verify owner, device, job, reservation ID, and fencing generation; it must never release a newer generation. This gap remains intentionally open rather than papered over with a best-effort cross-database transaction.
