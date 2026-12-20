@@ -365,6 +365,48 @@ class DevicePairingService:
             return True
 
 
+    def with_authenticated_device(self, token: str, operation):
+        """Authenticate a device and run its heartbeat transition under the revocation fence.
+
+        The callback receives the authenticated PairedDevice. It must acquire
+        dependent stores only after this pairing/jobs SQLite write lock.
+        """
+        if not callable(operation):
+            raise TypeError("operation_must_be_callable")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            device = self.authenticate_device_in_transaction(db, token)
+            if device is None:
+                return None
+            return operation(device)
+
+    def with_active_device_ids(self, owner_id: str, operation):
+        """Run a bounded read callback with a consistent active-device snapshot."""
+        owner_id = self._owner(owner_id)
+        if not callable(operation):
+            raise TypeError("operation_must_be_callable")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            rows = db.execute("""
+                SELECT p.device_id FROM paired_devices p
+                WHERE p.owner_id=? AND p.revoked_at IS NULL
+                  AND NOT EXISTS (
+                    SELECT 1 FROM device_revocation_operations r
+                    WHERE r.owner_id=p.owner_id AND r.device_id=p.device_id
+                      AND r.status='pending'
+                  )
+                ORDER BY p.created_at DESC LIMIT 100
+            """, (owner_id,)).fetchall()
+            return operation({row["device_id"] for row in rows})
+
+    def is_device_revocation_pending(self, owner_id: str, device_id: str) -> bool:
+        """Check the durable revocation journal without exposing its contents."""
+        with self._connect() as db:
+            return self.is_device_revocation_pending_in_transaction(
+                db, owner_id, device_id,
+            )
+
+
 class _Connection:
     def __init__(self, connection):
         self.connection = connection
