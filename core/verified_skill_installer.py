@@ -46,6 +46,7 @@ def _canonical_tree(tree: VerifiedSkillTree) -> tuple[dict, str]:
         or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", tree.commit)
         or not isinstance(tree.skill_path, str)
         or not tree.skill_path
+        or len(tree.skill_path) > 240
         or tree.skill_path.startswith("/")
         or "\\" in tree.skill_path
         or any(part in {"", ".", ".."} for part in tree.skill_path.split("/"))
@@ -69,6 +70,9 @@ def _canonical_tree(tree: VerifiedSkillTree) -> tuple[dict, str]:
         if (
             not isinstance(path, str)
             or not path
+            or len(path) > 1024
+            or len(path.split("/")) > 16
+            or any(len(part.encode("utf-8")) > 255 for part in path.split("/"))
             or "\\" in path
             or path.startswith("/")
             or any(part in {"", ".", ".."} for part in path.split("/"))
@@ -226,6 +230,12 @@ def install_verified_skill(
                     finally:
                         os.close(directory_fd)
                 os.rename(staging, target)
+                if os.name == "posix":
+                    root_fd = os.open(root, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+                    try:
+                        os.fsync(root_fd)
+                    finally:
+                        os.close(root_fd)
             except Exception:
                 shutil.rmtree(staging, ignore_errors=True)
                 raise
