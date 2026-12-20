@@ -146,6 +146,44 @@ class LocalWorkerTests(unittest.TestCase):
   self.assertEqual(results[0].error_code,"inference_lease_lost")
   self.assertIsNone(self.jobs.get_job("owner",job.job_id).result_text)
 
+ def test_renewal_exception_discards_late_provider_output(self):
+  import time
+  job=self.submit()
+  def slow_generate(**kwargs):
+   time.sleep(0.08)
+   return {"text":"must not publish"}
+  self.provider.generate_chat=slow_generate
+  def fail_renewal(*args,**kwargs):
+   raise RuntimeError("private database detail")
+  self.jobs.renew_job_lease=fail_renewal
+  worker=self.make_worker(heartbeat_interval=0.01)
+  result=worker.run_once()
+  self.assertEqual(result.error_code,"inference_lease_lost")
+  persisted=self.jobs.get_job("owner",job.job_id)
+  self.assertIsNone(persisted.result_text)
+
+ def test_concurrent_run_once_does_not_claim_second_job(self):
+  import threading
+  entered=threading.Event(); release=threading.Event()
+  first=self.submit(text="first")
+  second=self.submit(text="second")
+  def blocked_generate(**kwargs):
+   entered.set(); release.wait(2)
+   return {"text":"first answer"}
+  self.provider.generate_chat=blocked_generate
+  worker=self.make_worker(heartbeat_interval=0.01)
+  results=[]
+  runner=threading.Thread(target=lambda:results.append(worker.run_once()))
+  runner.start()
+  self.assertTrue(entered.wait(1))
+  concurrent=worker.run_once()
+  self.assertEqual(concurrent.status,"busy")
+  self.assertEqual(self.jobs.get_job("owner",second.job_id).status,"queued")
+  release.set(); runner.join(2)
+  self.assertFalse(runner.is_alive())
+  self.assertEqual(results[0].status,"succeeded")
+  self.assertEqual(self.jobs.get_job("owner",first.job_id).result_text,"first answer")
+
  def test_shutdown_before_run_does_not_claim_queued_job(self):
   job=self.submit()
   worker=self.make_worker()

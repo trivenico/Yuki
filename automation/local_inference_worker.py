@@ -1,7 +1,8 @@
 """Bounded local Ollama worker for authenticated, lease-fenced inference jobs.
 
 The worker is deliberately pull-based: callers invoke run_once from an
-application-managed process. It creates no threads, subprocesses or listeners.
+application-managed process. It uses at most one bounded heartbeat thread for
+the active claim and creates no subprocesses or listeners.
 """
 from __future__ import annotations
 
@@ -104,6 +105,7 @@ class LocalInferenceWorker:
             raise ValueError("heartbeat_interval_must_be_positive_and_below_half_lease")
         self.heartbeat_interval = float(heartbeat_interval)
         self._shutdown_event = threading.Event()
+        self._run_lock = threading.Lock()
 
     def _principal(self):
         device = self.jobs.pairing.authenticate_device(self.device_token)
@@ -208,6 +210,11 @@ class LocalInferenceWorker:
         finally:
             stop.set()
             heartbeat.join(timeout=max(6.0, self.heartbeat_interval * 2.0))
+        if heartbeat.is_alive():
+            # A heartbeat that outlives its bounded join is an unsafe worker
+            # state. Poison this instance so it cannot claim more jobs while
+            # an orphaned renewal call may still be in flight.
+            self._shutdown_event.set()
         if heartbeat.is_alive() or lost.is_set() or self._shutdown_event.is_set():
             raise _InferenceLeaseLost("inference_lease_lost")
         if operation_error is not None:
@@ -215,6 +222,16 @@ class LocalInferenceWorker:
         return response
 
     def run_once(self) -> WorkerRun:
+        # Prevent concurrent callers from creating overlapping provider calls
+        # or multiple heartbeat threads on one worker instance.
+        if not self._run_lock.acquire(blocking=False):
+            return WorkerRun(False, None, "busy")
+        try:
+            return self._run_once()
+        finally:
+            self._run_lock.release()
+
+    def _run_once(self) -> WorkerRun:
         if self._shutdown_event.is_set():
             return WorkerRun(False, None, "shutdown")
         # Authenticate and authorize the paired device before it can consume work.
