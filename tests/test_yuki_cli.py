@@ -1,4 +1,5 @@
 import json
+import os
 import unittest
 from contextlib import closing
 import sys
@@ -1335,6 +1336,65 @@ class YukiCliTests(unittest.TestCase):
             catalog = ExternalSkillCatalog(Path(workspace) / "external_skill_catalog")
             self.assertEqual(catalog.get("example.test-external")["trust_state"], "quarantined")
 
+    def test_external_skill_cli_installs_exact_pinned_tree_after_local_approval(self):
+        import hashlib
+        from core.skill_resource_preview import SkillResource, SkillTreePreview
+        from core.skill_resource_verification import verify_skill_tree_blobs
+        from core.skill_install_approval import LocalSkillInstallApprovalStore
+        from core.local_owner_identity import load_or_create_local_owner_id
+
+        with tempfile.TemporaryDirectory() as workspace:
+            manifest = (
+                b"---\nname: test-research\ndescription: Research guidance\n"
+                b"license: Apache-2.0\n---\nUse reliable sources.\n"
+            )
+            extra = b"Keep structured notes.\n"
+            def blob_sha(content):
+                return hashlib.sha1(b"blob " + str(len(content)).encode() + b"\0" + content).hexdigest()
+            preview = SkillTreePreview(
+                repository="example/skills", commit="a" * 40,
+                skill_path="skills/research",
+                resources=(
+                    SkillResource("SKILL.md", blob_sha(manifest), len(manifest), "md"),
+                    SkillResource("notes.md", blob_sha(extra), len(extra), "md"),
+                ), unsupported=(), total_bytes=len(manifest) + len(extra),
+                tree_complete=True,
+            )
+            verified = verify_skill_tree_blobs(preview, {
+                "SKILL.md": manifest, "notes.md": extra,
+            })
+            class FakeSource:
+                def acquire(self, repository, commit, skill_path):
+                    self.request = (repository, commit, skill_path)
+                    return preview, verified
+            output = []
+            answers = iter(["yes"])
+            with patch("core.github_skill_source.GitHubSkillSource", return_value=FakeSource()) as source:
+                with patch.dict(os.environ, {"GITHUB_TOKEN": "test-token"}):
+                    code = run_cli(
+                        [
+                            "skills", "external", "install",
+                            "--repository", "example/skills",
+                            "--commit", "a" * 40,
+                            "--skill-path", "skills/research",
+                        ],
+                        config_loader=lambda: {"workspace": workspace},
+                        input_fn=lambda _prompt: next(answers),
+                        output_fn=output.append,
+                    )
+            self.assertEqual(code, 0)
+            source.assert_called_once()
+            payload = json.loads(output[-1])
+            self.assertEqual(payload["trust_state"], "installed_untrusted")
+            self.assertFalse(payload["execution_enabled"])
+            self.assertTrue((Path(payload["directory"]) / "SKILL.md").is_file())
+            approvals = LocalSkillInstallApprovalStore(Path(workspace) / "skill-install-approvals.sqlite3")
+            owner = load_or_create_local_owner_id(workspace)
+            self.assertEqual(
+                [event["action"] for event in approvals.audit_events(owner_id=owner)],
+                ["issued", "consumed"],
+            )
+
     def test_external_skill_cli_lifecycle_commands_are_exposed(self):
         parser = build_parser()
         choices = parser._subparsers._group_actions[0].choices
@@ -1342,7 +1402,7 @@ class YukiCliTests(unittest.TestCase):
         external = skills["external"]._subparsers._group_actions[0].choices
         self.assertEqual(
             set(external),
-            {"stage", "list", "show", "review", "enable", "disable", "revoke"},
+            {"install", "stage", "list", "show", "review", "enable", "disable", "revoke"},
         )
         for command in ("enable", "disable", "revoke"):
             parsed = parser.parse_args(["skills", "external", command, "example.skill"])
