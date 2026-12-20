@@ -16,7 +16,6 @@ on:
       - "tests/test_device_revocation_scheduler.py"
       - "tests/test_device_reservation_admission_fence.py"
       - "tests/test_device_pairing_agent_contracts.py"
-      - "tests/test_device_pairing_agent_contracts.py"
       - ".github/workflows/device-revocation-saga.yml"
   push:
     paths:
