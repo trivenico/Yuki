@@ -59,6 +59,8 @@ def verify_skill_tree_blobs(
     object_format = {40: "sha1", 64: "sha256"}.get(len(preview.commit))
     if object_format is None:
         raise ValueError("skill_tree_commit_must_be_immutable_sha")
+    if preview.unsupported:
+        raise ValueError("skill_tree_contains_unsupported_resources")
 
     expected = {item.path: item for item in preview.resources}
     supplied = set(blobs)
