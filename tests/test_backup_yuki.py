@@ -75,6 +75,13 @@ class YukiBackupTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "separate"):
             create_backup(self.source, self.source / "backups")
 
+    def test_same_second_backups_publish_distinct_archives(self):
+        first = create_backup(self.source, self.destination)
+        second = create_backup(self.source, self.destination)
+        self.assertNotEqual(first.name, second.name)
+        self.assertTrue(first.is_file())
+        self.assertTrue(second.is_file())
+
     def test_retention_is_bounded(self):
         with self.assertRaisesRegex(ValueError, "retention_days_invalid"):
             create_backup(self.source, self.destination, retention_days=0)
