@@ -231,6 +231,39 @@ class DesktopBackupTests(unittest.TestCase):
                 restore_encrypted_backup(backup, destination, "a sufficiently long passphrase")
             self.assertEqual((destination / "keep.txt").read_text(), "keep")
 
+    def test_restore_rejects_ambiguous_or_non_finite_manifest_json(self):
+        from ui.desktop import backup as backup_module
+
+        AESGCM, Scrypt = backup_module._crypto()
+        passphrase = "a sufficiently long passphrase"
+        malformed_manifests = (
+            b'{"schema_version":1,"schema_version":1,"files":[]}',
+            b'{"schema_version":1,"files":[],"extra":NaN}',
+            b'{"schema_version":1,"files":[],"extra":1e999}',
+            b'{"schema_version":true,"files":[]}',
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for index, manifest in enumerate(malformed_manifests):
+                with self.subTest(index=index):
+                    archive_file = BytesIO()
+                    with tarfile.open(fileobj=archive_file, mode="w:") as archive:
+                        item = tarfile.TarInfo("YUKI_BACKUP_MANIFEST.json")
+                        item.size = len(manifest)
+                        archive.addfile(item, BytesIO(manifest))
+                    salt = os.urandom(backup_module.SALT_BYTES)
+                    nonce = os.urandom(backup_module.NONCE_BYTES)
+                    key = backup_module._derive(passphrase, salt, Scrypt)
+                    encrypted = AESGCM(key).encrypt(
+                        nonce, archive_file.getvalue(), backup_module.MAGIC,
+                    )
+                    backup = root / f"malformed-{index}.yukibak"
+                    backup.write_bytes(backup_module.MAGIC + salt + nonce + encrypted)
+                    destination = root / f"restored-{index}"
+                    with self.assertRaises(BackupError):
+                        restore_encrypted_backup(backup, destination, passphrase)
+                    self.assertFalse(destination.exists())
+
     def test_legacy_schema_one_backup_restores_into_yuki_home_layout(self):
         from ui.desktop import backup as backup_module
         AESGCM, Scrypt = backup_module._crypto()
