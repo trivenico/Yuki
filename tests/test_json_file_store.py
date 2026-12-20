@@ -1,6 +1,7 @@
 import concurrent.futures
 import fnmatch
 import json
+import multiprocessing
 import os
 import stat
 import tempfile
@@ -9,6 +10,13 @@ from pathlib import Path
 
 from companion.memory import MemoryStore
 from core.json_file_store import atomic_write_json, file_lock
+
+
+def _append_memory_batch(path: str, batch: int) -> None:
+    """Child-process target used to verify the on-disk transaction lock."""
+    store = MemoryStore(path)
+    for index in range(12):
+        store.add(f"process-{batch}-item-{index}")
 
 
 class JsonFileStoreTests(unittest.TestCase):
@@ -37,6 +45,34 @@ class JsonFileStoreTests(unittest.TestCase):
             entries = MemoryStore(path).list(limit=200)
             self.assertEqual(len(entries), 120)
             self.assertEqual(len({item["id"] for item in entries}), 120)
+
+    def test_independent_processes_do_not_lose_concurrent_memory_updates(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "memory.json"
+            context = multiprocessing.get_context("spawn")
+            workers = [
+                context.Process(target=_append_memory_batch, args=(str(path), batch))
+                for batch in range(4)
+            ]
+            for worker in workers:
+                worker.start()
+            try:
+                for worker in workers:
+                    worker.join(timeout=30)
+                    if worker.is_alive():
+                        worker.terminate()
+                        worker.join(timeout=5)
+                        self.fail("memory writer process timed out")
+                    self.assertEqual(worker.exitcode, 0)
+            finally:
+                for worker in workers:
+                    if worker.is_alive():
+                        worker.terminate()
+                        worker.join(timeout=5)
+
+            entries = MemoryStore(path).list(limit=200)
+            self.assertEqual(len(entries), 48)
+            self.assertEqual(len({item["id"] for item in entries}), 48)
 
     @unittest.skipUnless(os.name == "posix", "POSIX symlink semantics")
     def test_lock_file_symlink_is_rejected(self):
