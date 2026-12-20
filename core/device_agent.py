@@ -337,7 +337,12 @@ class DeviceAgentService:
                 )
             except PermissionError:
                 # Revocation already won the pairing fence. Never resurrect its
-                # capacity; the revocation saga owns reservation cleanup.
+                # capacity; remove only this immutable device's stale outbox row.
+                with self._connect() as db:
+                    db.execute(
+                        "DELETE FROM device_capacity_outbox WHERE owner_id=? AND device_id=?",
+                        (owner_id, device_id),
+                    )
                 report["skipped"] += 1
             except Exception:
                 # Preserve the durable outbox row for a later bounded retry.
