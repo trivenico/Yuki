@@ -40,10 +40,13 @@ def create_provider(
 ):
     """Build the configured real provider without implicit fallback.
 
-    OpenAI is the default. Hybrid routing keeps general tasks local and only
-    routes explicitly allow-listed task names to cloud. API keys are read from
-    the process environment, never from YAML or committed files. The mock
-    adapter remains available only to tests that call this factory explicitly.
+    OpenAI is the default. Hybrid routing remains local unless a public-data
+    task is allow-listed, has explicit per-request consent, and passes the
+    trusted host AuthorizationGateway decision bound to the principal,
+    consent reference, policy revision, prompt digest and provider destination.
+    An allowlist is not authorization. API keys are read from the process
+    environment, never from YAML or committed files. The mock adapter remains
+    available only to tests that call this factory explicitly.
     """
     cfg = dict(config or {})
     env = os.environ if environ is None else environ
