@@ -4,6 +4,7 @@ import sqlite3
 import tempfile
 import threading
 import unittest
+from unittest.mock import MagicMock, patch
 from pathlib import Path
 
 from core.durable_task_engine import DurableTaskEngine, TaskConflict, TaskNotFound
@@ -39,6 +40,28 @@ class DurableTaskEngineTests(unittest.TestCase):
         self.assertTrue(engine.acquire_worker_lock(
             "sandbox-execution", "worker-two", lease_seconds=60,
         ))
+
+    def test_failed_in_memory_initialization_closes_anchor_connection(self):
+        anchor = MagicMock()
+        with patch("core.durable_task_engine.sqlite3.connect", return_value=anchor), patch.object(
+            DurableTaskEngine, "_connect",
+            side_effect=sqlite3.OperationalError("schema initialization failed"),
+        ):
+            with self.assertRaises(sqlite3.OperationalError):
+                DurableTaskEngine(":memory:")
+        anchor.close.assert_called_once_with()
+
+    def test_connection_setup_failure_closes_new_sqlite_handle(self):
+        connection = MagicMock()
+        connection.execute.side_effect = sqlite3.OperationalError("pragma failed")
+        engine = DurableTaskEngine.__new__(DurableTaskEngine)
+        engine._closed = False
+        engine.db_path = "unused.sqlite"
+        engine._memory_uri = False
+        with patch("core.durable_task_engine.sqlite3.connect", return_value=connection):
+            with self.assertRaises(sqlite3.OperationalError):
+                engine._connect()
+        connection.close.assert_called_once_with()
 
     def test_engine_close_is_idempotent_and_blocks_future_operations(self):
         engine = DurableTaskEngine(":memory:")
