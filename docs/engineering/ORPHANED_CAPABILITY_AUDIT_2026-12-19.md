@@ -1411,3 +1411,13 @@ No branch was rebased, force-pushed, merged, or cherry-picked during this audit.
 - PR #1606 remains draft and unmerged. No new PR, branch rebase, force-push or merge was performed during this audit.
 - Extraction order: (1) finish device outbox host recovery and exact-head tests; (2) reconcile #1610 cloud consent and then #1611 provider composition; (3) extract missing storage health/routing and PostgreSQL coordination from #1599 after owner-fence and migration contracts are settled; (4) finish semantic review of #1595 consent-aware learning and lease/reconciliation integration.
 - Keep Python as canonical orchestration and policy. Add Rust/CUDA/C++/Triton/JAX/Mojo/MAX only where profiling demonstrates a concrete bottleneck or isolation boundary.
+
+
+## 20 December follow-up — reservation cancellation semantics
+
+- Added host-owned device capacity-outbox recovery and ASGI lifecycle integration in the current branch (see the earlier scheduler follow-up in the integration PR). This closes the previously documented startup-recovery gap at the runtime API level; production launcher opt-in and exact-head CI remain required.
+- Reconciled one concrete lifecycle edge case from historical reservation work: cancelling a queued/running job whose exact bound reservation generation has already expired must still cancel the job. The cancellation transition now treats a stale active-generation fence as proof that the exact generation cannot be released; it cancels only the job row while leaving the stale ledger record untouched. It never attempts to release a newer or unrelated generation.
+- Added a regression proving the job becomes cancelled after reservation expiry, while the ledger record is not falsely reported as released and the old generation still fails its active fence.
+- Commits: `2c855218fbce36586cc1c2354a7fa60e4c0260f3` and `adb0cc8882c7d26bdb8bd5e8c600e44c70d70915`.
+- The existing `.github/workflows/tests.yml` discovers `tests/test_inference_jobs.py` in its bounded unit-test shards; no additional workflow or PR was created.
+- Exact-head workflow results for this latest commit were not yet returned by the GitHub query. No local test run or clean-install verification is claimed.
