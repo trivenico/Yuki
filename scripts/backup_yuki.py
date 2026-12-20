@@ -45,6 +45,35 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _copy_regular_file(source: Path, destination: Path, expected: os.stat_result) -> None:
+    flags = os.O_RDONLY | getattr(os, 'O_BINARY', 0) | getattr(os, 'O_NOFOLLOW', 0)
+    descriptor = os.open(source, flags)
+    try:
+        opened = os.fstat(descriptor)
+        if not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1:
+            raise RuntimeError('backup_source_changed_during_snapshot')
+        if (opened.st_dev, opened.st_ino) != (expected.st_dev, expected.st_ino):
+            raise RuntimeError('backup_source_changed_during_snapshot')
+        with os.fdopen(descriptor, 'rb', closefd=False) as source_stream:
+            with destination.open('xb') as target_stream:
+                shutil.copyfileobj(source_stream, target_stream, length=1024 * 1024)
+        after = os.fstat(descriptor)
+        if (after.st_size, after.st_mtime_ns) != (opened.st_size, opened.st_mtime_ns):
+            destination.unlink(missing_ok=True)
+            raise RuntimeError('backup_source_changed_during_snapshot')
+    finally:
+        os.close(descriptor)
+
+
+def _fsync_directory(directory: Path) -> None:
+    if os.name != 'posix':
+        return
+    descriptor = os.open(directory, os.O_RDONLY | getattr(os, 'O_DIRECTORY', 0))
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
 def _copy_sqlite(source: Path, destination: Path) -> None:
     source_uri = source.resolve(strict=True).as_uri() + "?mode=ro"
     reader = sqlite3.connect(source_uri, uri=True, timeout=10.0)
@@ -94,7 +123,7 @@ def _snapshot_tree(source: Path, staging: Path) -> list[dict[str, object]]:
                 # must never be copied independently into the archive.
                 continue
             else:
-                shutil.copyfile(entry, output)
+                _copy_regular_file(entry, output, info)
                 if os.name == "posix":
                     output.chmod(0o600)
                 kind = "file"
@@ -156,7 +185,10 @@ def create_backup(source: str | Path, destination: str | Path, *, retention_days
                     raise RuntimeError("backup_manifest_missing")
         if os.name == "posix":
             temporary.chmod(0o600)
+            with temporary.open("rb") as completed_archive:
+                os.fsync(completed_archive.fileno())
         os.replace(temporary, archive)
+        _fsync_directory(destination_path)
         cutoff = time.time() - retention_days * 86400
         for candidate in destination_path.glob(_ARCHIVE_PREFIX + "*.zip"):
             try:
