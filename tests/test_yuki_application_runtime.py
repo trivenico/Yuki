@@ -8,6 +8,7 @@ from unittest.mock import Mock, patch
 from companion.memory import MemoryConsentStore
 from core.owner_memory_service import OwnerMemoryService
 from core.agent_execution_loop import AgentExecutionLoop
+from core.resource_lifecycle import ResourceShutdownError
 from core.yuki_application_runtime import (
     YukiApplicationRuntime,
     build_yuki_application_runtime,
@@ -252,9 +253,13 @@ class YukiApplicationRuntimeTests(unittest.TestCase):
             self.assertIsNotNone(lifecycle)
             # A failed borrower close must retain the provider dependency.
             self.assertEqual(events, ["conversation"])
-            lifecycle.close()
+            with self.assertRaises(ResourceShutdownError):
+                lifecycle.close()
             self.assertEqual(events, ["conversation", "conversation", "brain"])
-            self.assertEqual((conversation_calls["count"], brain_calls["count"]), (2, 1))
+            # The provider dependency remains owned until its own close succeeds.
+            lifecycle.close()
+            self.assertEqual(events, ["conversation", "conversation", "brain", "brain"])
+            self.assertEqual((conversation_calls["count"], brain_calls["count"]), (2, 2))
 
     def test_close_releases_conversation_store_before_brain_provider(self):
         with tempfile.TemporaryDirectory() as directory:
