@@ -1243,3 +1243,8 @@ A second, narrow capability has been ported from historical PR #1086:
 - Tests cover the lock being held against a competing writer, owner/device/task/generation mismatch, released/expired leases and callback failure.
 
 The new primitive is not yet called by `InferenceJobService`, `AuthenticatedInferenceAPI`, the device-agent revocation path, or canonical runtime composition. It therefore does not yet fence actual dispatch, renewal, completion or cancellation. The next port must adapt the historical #1087/#1088 schema and saga to the current encrypted payload and lease-token contracts; do not enable reservation-aware dispatch until durable intent/recovery, device revocation and all cross-database crash windows are covered.
+
+
+## Owner-scoped reservation recovery metadata — 2026-12-20
+
+The reservation service now exposes `get_reservation_by_id(owner_id, reservation_id)` and `get_reservation_by_idempotency_key(owner_id, idempotency_key)`. Both return only non-secret reservation metadata; neither returns the raw reservation token nor its stored hash. Queries are owner-scoped, and tests cover cross-owner invisibility and secret-field absence. These are read primitives for the upcoming durable saga/reconciler, not a replacement for authenticated API authorization or operation journaling.
