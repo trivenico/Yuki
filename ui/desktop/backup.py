@@ -606,10 +606,16 @@ def restore_encrypted_backup(
                     seen.add(member.name)
                     seen_portable.add(portable_name)
                     if member.name == "YUKI_BACKUP_MANIFEST.json":
-                        if not member.isfile():
-                            raise BackupError("Backup manifest is not a regular file.")
+                        manifest_limit = 2 * 1024 * 1024
+                        if not member.isfile() or member.size > manifest_limit:
+                            raise BackupError("Backup manifest is not a bounded regular file.")
                         stream = archive.extractfile(member)
-                        manifest = strict_json_loads(stream.read(2 * 1024 * 1024).decode("utf-8"))
+                        if stream is None:
+                            raise BackupError("Backup manifest cannot be read.")
+                        manifest_bytes = stream.read(manifest_limit + 1)
+                        if len(manifest_bytes) != member.size or len(manifest_bytes) > manifest_limit:
+                            raise BackupError("Backup manifest is truncated or oversized.")
+                        manifest = strict_json_loads(manifest_bytes.decode("utf-8"))
                         continue
                     if _portable_archive_key(name) == (".yuki", "memory_key_export.json"):
                         if member.name != ".yuki/memory_key_export.json":
@@ -713,13 +719,16 @@ def restore_encrypted_backup(
                         identity_payload = strict_json_loads(
                             (stage / ".yuki" / "profile_identity.json").read_text(encoding="utf-8")
                         )
+                        identity_version = (
+                            identity_payload.get("schema_version")
+                            if isinstance(identity_payload, dict)
+                            else None
+                        )
                         if (
                             not isinstance(identity_payload, dict)
-                            or isinstance(identity_payload.get("schema_version"), bool)
-                            or not isinstance(identity_payload.get("schema_version"), int)
-                            or isinstance(identity_payload.get("schema_version"), bool)
-                        or not isinstance(identity_payload.get("schema_version"), int)
-                        or identity_payload.get("schema_version") != 1
+                            or isinstance(identity_version, bool)
+                            or not isinstance(identity_version, int)
+                            or identity_version != 1
                             or not isinstance(identity_payload.get("profile_id"), str)
                         ):
                             raise ValueError("invalid restored profile identity")
