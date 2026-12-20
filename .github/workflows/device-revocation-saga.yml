@@ -29,6 +29,8 @@ on:
       - "tests/test_device_revocation_scheduler.py"
       - "tests/test_device_reservation_admission_fence.py"
       - ".github/workflows/device-revocation-saga.yml"
+      - "api/inference.py"
+      - "tests/test_inference_api.py"
   workflow_dispatch:
 
 permissions:
