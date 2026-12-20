@@ -153,6 +153,11 @@ class DurableTaskEngine:
         for k in ("payload_json", "result_json"):
             if d.get(k) is not None:
                 d[k.removesuffix("_json")] = json.loads(d.pop(k))
+            else:
+                d.pop(k, None)
+        # Keep the public task shape stable for terminal and non-terminal rows.
+        # A missing result is explicitly represented as null, not an absent key.
+        d.setdefault("result", None)
         return d
 
     def _event(self, c, goal, task, kind, detail):
