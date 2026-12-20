@@ -180,6 +180,8 @@ class DeviceAgentService:
             raise ValueError("invalid_status")
         safe = self._validate_capabilities(capabilities)
         capacity = self._capacity(safe)
+        if self.reservation_service is not None and capacity is None:
+            raise ValueError("capacity_metrics_required")
 
         def record(device):
             now = _now()
@@ -236,6 +238,7 @@ class DeviceAgentService:
         return result
 
     def _retry_pending_capacity_for_device(self, device) -> bool:
+        """Publish a durable outbox row while caller holds the pairing write fence."""
         if self.reservation_service is None:
             return False
         with self._connect() as db:
@@ -247,17 +250,19 @@ class DeviceAgentService:
             return False
         sequence = int(row["sequence"])
         try:
-            self.reservation_service.publish_authenticated_capacity(
-                self._credential_for_device(device), sequence=sequence,
+            # The caller already holds the pairing transaction; acquiring it
+            # again would self-deadlock. Acquire only the ledger lock second.
+            self.reservation_service._publish_sequenced_capacity_unfenced(
+                device.owner_id, device.device_id, sequence=sequence,
                 memory_bytes=int(row["memory_bytes"]),
                 cpu_millicores=int(row["cpu_millicores"]),
                 gpu_memory_bytes=int(row["gpu_memory_bytes"]),
             )
         except StaleCapacitySequence:
-            # A newer sequence was already published. This row is superseded.
-            if self.reservation_service.capacity_sequence(
+            watermark = self.reservation_service.capacity_sequence(
                 device.owner_id, device.device_id
-            ) < sequence:
+            )
+            if watermark is None or watermark < sequence:
                 raise
         with self._connect() as db:
             db.execute("""
@@ -265,12 +270,6 @@ class DeviceAgentService:
                 WHERE device_id=? AND owner_id=? AND sequence=?
             """, (device.device_id, device.owner_id, sequence))
         return True
-
-    def _credential_for_device(self, device) -> str:
-        # The device token is intentionally not stored in this service. The
-        # authenticated path below supplies it directly; this method is never
-        # used as a token recovery mechanism.
-        raise RuntimeError("device_token_required_for_capacity_retry")
 
     def retry_pending_capacity(self, token: str) -> bool:
         if self.reservation_service is None:
@@ -286,8 +285,9 @@ class DeviceAgentService:
                 return False
             sequence = int(row["sequence"])
             try:
-                self.reservation_service.publish_authenticated_capacity(
-                    token, sequence=sequence, memory_bytes=int(row["memory_bytes"]),
+                self.reservation_service._publish_sequenced_capacity_unfenced(
+                    device.owner_id, device.device_id, sequence=sequence,
+                    memory_bytes=int(row["memory_bytes"]),
                     cpu_millicores=int(row["cpu_millicores"]),
                     gpu_memory_bytes=int(row["gpu_memory_bytes"]),
                 )
