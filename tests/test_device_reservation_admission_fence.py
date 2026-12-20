@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
+
 import pytest
 
 from core.device_pairing import DevicePairingService
 from core.device_resource_reservations import DeviceResourceReservationService
+from core.device_revocation_reconciler import DeviceRevocationReconciler
 
 
 def _services(tmp_path):
@@ -70,3 +74,50 @@ def test_reservation_authority_cannot_be_rebound_to_another_pairing_service(tmp_
         reservations.bind_pairing_service(other)
 
     assert reservations.pairing_service is pairing
+
+
+
+def test_concurrent_revocation_waits_for_inflight_admission_then_reconciles(tmp_path, monkeypatch):
+    pairing, device, reservations = _services(tmp_path)
+    reservations.publish_capacity(
+        "owner-1", device.device_id,
+        memory_bytes=4096, cpu_millicores=2000,
+    )
+    admission_entered = Event()
+    allow_admission = Event()
+    revocation_started = Event()
+    original_reserve = reservations._reserve_unfenced
+    original_revoke = pairing.revoke_device
+
+    def paused_reserve(*args, **kwargs):
+        admission_entered.set()
+        if not allow_admission.wait(timeout=5):
+            raise TimeoutError("test_admission_release_timeout")
+        return original_reserve(*args, **kwargs)
+
+    def tracked_revoke(*args, **kwargs):
+        revocation_started.set()
+        return original_revoke(*args, **kwargs)
+
+    monkeypatch.setattr(reservations, "_reserve_unfenced", paused_reserve)
+    monkeypatch.setattr(pairing, "revoke_device", tracked_revoke)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        admission = pool.submit(
+            reservations.reserve,
+            "owner-1", device.device_id, "task-race",
+            memory_bytes=512, cpu_millicores=250,
+            idempotency_key="task-race",
+        )
+        assert admission_entered.wait(timeout=5)
+        revocation = pool.submit(pairing.revoke_device, "owner-1", device.device_id)
+        assert revocation_started.wait(timeout=5)
+        assert not revocation.done(), "revocation must wait behind the admission write fence"
+        allow_admission.set()
+        lease = admission.result(timeout=5)
+        assert revocation.result(timeout=5) is True
+
+    report = DeviceRevocationReconciler(pairing, reservations).run_once()
+    assert (report.attempted, report.completed, report.failed) == (1, 1, 0)
+    stored = reservations.get_reservation_by_id("owner-1", lease.reservation_id)
+    assert stored["status"] == "released"
