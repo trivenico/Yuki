@@ -1576,3 +1576,19 @@ Integration boundary: the canonical launcher currently does not construct a trus
 - Sequence allocation uses a cross-process advisory lock (`flock` on POSIX, `msvcrt.locking` on Windows), unique same-directory temporary files, file fsync, atomic replacement and POSIX directory fsync. Lock/state symlinks are rejected where the platform supports `O_NOFOLLOW`; sequence files fail closed when missing after initialization or corrupt.
 - Added tests for multi-process monotonic allocation, corrupt/missing state, symlink rejection, private file modes, HTTPS/loopback validation and same-/cross-origin redirect rejection. Added a Windows/macOS/Linux × Python 3.10–3.12 CI matrix and operational documentation.
 - The client is not yet composed into the launcher or device enrollment UX. Operators must securely provision the bearer token and sequence-file path; server-side monotonic sequence enforcement remains authoritative.
+
+### Owner-memory PR #1599: deterministic storage routing and health recovery — 20 December 2026
+
+Recovered the standalone, policy-only storage capability set into the current integration branch:
+
+- `core/storage_routing.py`: typed storage domains, local/cloud/device classifications, operation allowlists, single-authority registration, owner-scoped resolution and fail-closed route selection. It never opens connections, runs SQL, infers privacy from prompts or falls back to another backend.
+- `core/storage_health.py`: explicit health probes; only literal `True` marks a route healthy; failed/non-boolean probes fail closed; withdrawal serializes with probes. Includes read-only SQLite probes and a bounded PostgreSQL coordinator probe factory.
+- `core/storage_health_supervisor.py`: opt-in lifecycle supervisor with inert construction, bounded interval, synchronous initial checks, periodic monitoring and route withdrawal on stop.
+- `core/storage_composition.py`: explicit facade adapters for task runtime, conversation, knowledge, specialist control and owner coordination. Approval/health defaults remain false; adapters expose facades rather than raw connections.
+- Added four focused test modules, two operational documents and a Windows/macOS/Linux × Python 3.10–3.12 PR CI matrix.
+
+Important scope boundary: these are recovered, tested-by-CI-target policy/composition primitives, not a live application-wide storage router. They are not injected into the canonical launcher or request paths. Do not route production traffic through them until trusted runtime composition, real startup health probes, authorization checks and cross-platform CI have passed. The 918-line `PostgresOwnerOperationCoordinator` from #1599 was deliberately not copied: its constructor runs schema migrations, so it requires a separate explicit migration/lifecycle redesign before production composition. Owner-memory erasure/fencing changes from #1599 also require separate dependency review; no blind merge was performed.
+
+### Specialist cloud authorization regression
+
+At the exact preceding integration head, the approved-specialist-activation job failed one stale test that expected an allowlisted research role to call the cloud provider without a trusted authorization gateway. Updated `tests/test_specialist_worker.py` to assert compatibility handlers remain local and classified cloud execution fails closed without the gateway. This is a test correction to the new consent contract, not a relaxation of the cloud policy; the rerun is pending.
