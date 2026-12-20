@@ -217,7 +217,9 @@ def _run_external_skill_command(args, *, config_loader, input_fn, output_fn) -> 
 
         if args.external_command == "install":
             from core.github_https_transport import GitHubHTTPSJSONTransport
-            from core.github_skill_source import GitHubSkillSource
+            from core.github_skill_source import (
+                GitHubSkillAcquisitionError, GitHubSkillSource,
+            )
             from core.skill_install_approval import LocalSkillInstallApprovalStore
             from core.skill_packs import read_skill_pack_bytes
             from core.verified_skill_installer import install_verified_skill, verified_skill_tree_digest
@@ -225,9 +227,25 @@ def _run_external_skill_command(args, *, config_loader, input_fn, output_fn) -> 
             token = os.environ.get("GITHUB_TOKEN")
             transport = GitHubHTTPSJSONTransport(token=token if token else None)
             source = GitHubSkillSource(request_json=transport)
-            preview, verified = source.acquire(
-                args.repository, args.commit, args.skill_path,
-            )
+            try:
+                preview, verified = source.acquire(
+                    args.repository, args.commit, args.skill_path,
+                )
+            except GitHubSkillAcquisitionError as exc:
+                compatibility_preview = exc.preview
+                if compatibility_preview is None:
+                    raise
+                _write_json({
+                    **compatibility_preview.to_dict(),
+                    "compatibility_status": "incomplete",
+                    "reason": str(exc),
+                    "trust_state": "not_installed",
+                }, output_fn)
+                output_fn(
+                    "Yuki: This pinned skill contains unsupported resources; "
+                    "review the compatibility report. Nothing was installed."
+                )
+                return 2
             manifest = next(item for item in verified.resources if item.path == "SKILL.md")
             metadata = read_skill_pack_bytes(manifest.content, ".md")
             output_fn("Pinned external skill preview (untrusted; scripts and dependencies are never executed):")
