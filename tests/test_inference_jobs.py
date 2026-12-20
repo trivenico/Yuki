@@ -350,8 +350,13 @@ class InferenceJobReservationFenceTests(unittest.TestCase):
         self.assertEqual(state, "pending")
 
         self.reservations.release_active_reservation = original_release
+        # A newly constructed service models process restart: the pending
+        # operation is recovered from the durable jobs database, not memory.
+        restarted_jobs = InferenceJobService(
+            self.database, self.pairing, reservation_service=self.reservations,
+        )
         self.assertEqual(
-            self.jobs.reconcile_pending_reservation_operations(owner_id="owner"),
+            restarted_jobs.reconcile_pending_reservation_operations(owner_id="owner"),
             1,
         )
         with closing(sqlite3.connect(self.database)) as db:
