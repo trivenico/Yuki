@@ -977,6 +977,43 @@ class ReservationRuntimeCompositionTests(unittest.TestCase):
             )
 
 
+    def test_runtime_composes_skill_proposal_api_only_with_shared_auth(self):
+        from api.skill_proposals import AuthenticatedSkillProposalAPI
+        from core.authorized_skill_proposals import AuthorizedSkillProposalService
+        from core.skill_improvement_proposals import SkillImprovementProposalStore
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            store = SkillImprovementProposalStore(root / "proposals.sqlite3")
+            service = AuthorizedSkillProposalService(auth, store)
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                skill_proposal_service=service,
+            )
+            self.assertIsInstance(runtime.app, AuthenticatedSkillProposalAPI)
+            self.assertIs(runtime.app.service, service)
+            runtime.close()
+
+    def test_runtime_rejects_skill_proposal_service_with_different_auth(self):
+        from core.authorized_skill_proposals import AuthorizedSkillProposalService
+        from core.skill_improvement_proposals import SkillImprovementProposalStore
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            other_auth = BuiltInAuthService(str(root / "other-auth.sqlite"), password_iterations=100_000)
+            service = AuthorizedSkillProposalService(
+                other_auth, SkillImprovementProposalStore(root / "proposals.sqlite3"),
+            )
+            with self.assertRaisesRegex(ValueError, "runtime_auth_service"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(),
+                    skill_proposal_service=service,
+                )
+
 if __name__ == "__main__":
     unittest.main()
 
