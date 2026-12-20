@@ -79,6 +79,8 @@ jobs:
         run: python -m unittest discover -s tests -p "test_memory_consent_api.py" -v
       - name: Test model context validation and consent gate
         run: python -m unittest discover -s tests -p "test_memory_context.py" -v
+      - name: Test descriptor-relative owner memory erasure
+        run: python -m unittest discover -s tests -p "test_owner_memory_erasure.py" -v
       - name: Test shared durable erasure fence for owner memory
         run: python -m unittest discover -s tests -p "test_owner_memory_work_fence.py" -v
       - name: Test encrypted OS-keyring memory storage
