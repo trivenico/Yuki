@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+import sqlite3
 import zipfile
 from pathlib import Path
 
@@ -15,12 +16,17 @@ class YukiBackupVerificationTests(unittest.TestCase):
         self.source = self.root / "YukiData"
         self.source.mkdir()
         (self.source / "notes.txt").write_text("verified owner data", encoding="utf-8")
+        database = sqlite3.connect(self.source / "memory.sqlite3")
+        database.execute("CREATE TABLE facts (value TEXT)")
+        database.execute("INSERT INTO facts VALUES ('durable')")
+        database.commit()
+        database.close()
         self.archive = create_backup(self.source, self.root / "Backups")
 
     def test_verifies_manifest_hashes_and_sqlite_snapshots(self):
         report = verify_backup(self.archive)
         self.assertTrue(report["verified"])
-        self.assertEqual(report["file_count"], 1)
+        self.assertEqual(report["file_count"], 2)
         self.assertEqual(report["source_name"], "YukiData")
 
     def test_rejects_modified_member_even_when_zip_is_valid(self):
