@@ -4,10 +4,10 @@
 
 ## Verification contract
 
-- Accepts only a `SkillTreePreview` and an exact path-to-bytes mapping.
+- Accepts only a `SkillTreePreview` marked with the complete-tree proof by the preview constructor, plus an exact path-to-bytes mapping. Manually constructed or incomplete previews are rejected.
 - Requires the supplied path set to match every supported preview resource exactly; missing and extra resources are rejected.
 - Checks every byte length against the preview.
-- Recomputes the Git blob object ID, including the Git `blob <length>\0` header, using SHA-1 or SHA-256 according to the immutable commit ID format.
+- Accepts only standard Git object identifier lengths (40-character SHA-1 or 64-character SHA-256) and recomputes the Git blob object ID, including the Git `blob <length>\0` header, using SHA-1 or SHA-256 according to the immutable commit ID format.
 - Parses `SKILL.md` only after its bytes and blob ID have been verified.
 - Returns immutable verified-resource records. It does not persist files or grant execution approval.
 
