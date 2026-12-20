@@ -9,15 +9,6 @@ on:
       - "tests/test_cloud_consent_store.py"
       - "tests/test_hybrid_classified_routing.py"
       - ".github/workflows/cloud-consent-security.yml"
-  push:
-    paths:
-      - "core/cloud_consent_store.py"
-      - "providers/hybrid.py"
-      - "providers/routing_policy.py"
-      - "tests/test_cloud_consent_store.py"
-      - "tests/test_hybrid_classified_routing.py"
-      - ".github/workflows/cloud-consent-security.yml"
-
 permissions:
   contents: read
 
