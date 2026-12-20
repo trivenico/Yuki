@@ -123,6 +123,78 @@ class DeviceResourceReservationTests(unittest.TestCase):
                               gpu_memory_bytes=500)
         self.assertNotEqual(first.reservation_id, second.reservation_id)
 
+    def test_active_reservation_fence_holds_ledger_write_lock(self):
+        reservation = self.reserve(task="inference-task", key="inference-key")
+        observed = []
+
+        def verify_locked(row):
+            observed.append((row["status"], row["fencing_token"]))
+            competing = sqlite3.connect(self.service.path, timeout=0.01)
+            try:
+                with self.assertRaisesRegex(sqlite3.OperationalError, "locked"):
+                    competing.execute("BEGIN IMMEDIATE")
+            finally:
+                competing.close()
+            return "accepted"
+
+        result = self.service.with_active_reservation(
+            "owner-a", "device-a", "inference-task", reservation.reservation_id,
+            reservation.fencing_token, verify_locked,
+        )
+        self.assertEqual(result, "accepted")
+        self.assertEqual(observed, [("active", reservation.fencing_token)])
+
+    def test_active_reservation_fence_rejects_wrong_identity_or_generation(self):
+        reservation = self.reserve(task="inference-task", key="inference-key")
+        for owner, device, task, fence in (
+            ("owner-b", "device-a", "inference-task", reservation.fencing_token),
+            ("owner-a", "device-b", "inference-task", reservation.fencing_token),
+            ("owner-a", "device-a", "different-task", reservation.fencing_token),
+            ("owner-a", "device-a", "inference-task", reservation.fencing_token + 1),
+        ):
+            with self.subTest(owner=owner, device=device, task=task, fence=fence):
+                with self.assertRaisesRegex(StaleReservation, "fence_not_active"):
+                    self.service.with_active_reservation(
+                        owner, device, task, reservation.reservation_id, fence,
+                        lambda row: self.fail("stale callback must not execute"),
+                    )
+
+    def test_active_reservation_fence_rejects_released_and_expired_leases(self):
+        released = self.reserve(task="released-task", key="released-key")
+        self.assertTrue(self.service.release(
+            released.reservation_id, released.token,
+            fencing_token=released.fencing_token,
+        ))
+        with self.assertRaisesRegex(StaleReservation, "fence_not_active"):
+            self.service.with_active_reservation(
+                "owner-a", "device-a", "released-task", released.reservation_id,
+                released.fencing_token, lambda row: self.fail("released callback must not execute"),
+            )
+
+        expired = self.reserve(task="expired-task", key="expired-key")
+        self.clock.advance(31)
+        with self.assertRaisesRegex(StaleReservation, "fence_not_active"):
+            self.service.with_active_reservation(
+                "owner-a", "device-a", "expired-task", expired.reservation_id,
+                expired.fencing_token, lambda row: self.fail("expired callback must not execute"),
+            )
+
+    def test_active_reservation_fence_rolls_back_on_callback_failure(self):
+        reservation = self.reserve(task="rollback-task", key="rollback-key")
+        with self.assertRaisesRegex(RuntimeError, "dependent_transition_failed"):
+            self.service.with_active_reservation(
+                "owner-a", "device-a", "rollback-task", reservation.reservation_id,
+                reservation.fencing_token,
+                lambda row: (_ for _ in ()).throw(RuntimeError("dependent_transition_failed")),
+            )
+        self.assertEqual(
+            self.service.with_active_reservation(
+                "owner-a", "device-a", "rollback-task", reservation.reservation_id,
+                reservation.fencing_token, lambda row: row["status"],
+            ),
+            "active",
+        )
+
     def test_renew_and_release_require_token_and_fence(self):
         reservation = self.reserve()
         with self.assertRaises(StaleReservation):
