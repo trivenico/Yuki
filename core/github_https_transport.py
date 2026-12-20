@@ -23,7 +23,7 @@ from urllib.request import (
 _MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 _DEFAULT_TIMEOUT_SECONDS = 10.0
 _API_PATH_RE = re.compile(
-    r"^/repos/(?!\\.\\.?/)[A-Za-z0-9_.-]{1,100}/(?!\\.\\.?$)[A-Za-z0-9_.-]{1,100}/"
+    r"^/repos/(?!\.{1,2}/)[A-Za-z0-9_.-]{1,100}/(?!\.{1,2}/)[A-Za-z0-9_.-]{1,100}/"
     r"(?:commits/(?:[0-9a-f]{40}|[0-9a-f]{64})|"
     r"git/trees/(?:[0-9a-f]{40}|[0-9a-f]{64})|"
     r"git/blobs/(?:[0-9a-f]{40}|[0-9a-f]{64}))$"
