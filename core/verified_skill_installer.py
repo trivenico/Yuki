@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
+import re
 import shutil
 import tempfile
 from datetime import datetime, timezone
@@ -18,7 +19,7 @@ from threading import RLock
 from typing import Callable
 
 from core.portable_paths import data_root, ensure_private_directory
-from core.skill_resource_verification import VerifiedSkillTree
+from core.skill_resource_verification import VerifiedSkillResource, VerifiedSkillTree
 
 
 _INSTALL_LOCK = RLock()
@@ -40,16 +41,30 @@ def _canonical_tree(tree: VerifiedSkillTree) -> tuple[dict, str]:
         raise TypeError("verified_skill_tree_required")
     if (
         not isinstance(tree.repository, str)
+        or not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}", tree.repository)
         or not isinstance(tree.commit, str)
+        or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", tree.commit)
         or not isinstance(tree.skill_path, str)
-        or len(tree.resources) < 1
-        or len(tree.resources) > _MAX_RESOURCES
+        or not tree.skill_path
+        or tree.skill_path.startswith("/")
+        or "\\" in tree.skill_path
+        or any(part in {"", ".", ".."} for part in tree.skill_path.split("/"))
+        or not isinstance(tree.resources, tuple)
+        or not 1 <= len(tree.resources) <= _MAX_RESOURCES
+        or isinstance(tree.total_bytes, bool)
+        or not isinstance(tree.total_bytes, int)
     ):
         raise ValueError("verified_skill_tree_metadata_invalid")
+    items = list(tree.resources)
+    if any(not isinstance(item, VerifiedSkillResource) for item in items):
+        raise ValueError("verified_skill_resource_invalid")
+    items.sort(key=lambda resource: resource.path if isinstance(resource.path, str) else "")
+    object_format = "sha1" if len(tree.commit) == 40 else "sha256"
     resources = []
     seen = set()
     total = 0
-    for item in sorted(tree.resources, key=lambda resource: resource.path):
+    manifest_content = None
+    for item in items:
         path = item.path
         if (
             not isinstance(path, str)
@@ -64,23 +79,44 @@ def _canonical_tree(tree: VerifiedSkillTree) -> tuple[dict, str]:
         if folded in seen:
             raise ValueError("verified_skill_resource_path_collision")
         seen.add(folded)
-        if not isinstance(item.content, bytes) or len(item.content) != item.size:
+        if (
+            not isinstance(item.content, bytes)
+            or isinstance(item.size, bool)
+            or not isinstance(item.size, int)
+            or len(item.content) != item.size
+        ):
             raise ValueError("verified_skill_resource_content_invalid")
-        if len(item.sha) not in (40, 64) or any(c not in "0123456789abcdef" for c in item.sha):
+        if (
+            not isinstance(item.sha, str)
+            or len(item.sha) != len(tree.commit)
+            or any(c not in "0123456789abcdef" for c in item.sha)
+        ):
             raise ValueError("verified_skill_resource_sha_invalid")
+        header = b"blob " + str(len(item.content)).encode("ascii") + b"\0"
+        digest = (
+            hashlib.sha1(header + item.content).hexdigest()
+            if object_format == "sha1"
+            else hashlib.sha256(header + item.content).hexdigest()
+        )
+        if digest != item.sha:
+            raise ValueError("verified_skill_resource_digest_mismatch")
         total += len(item.content)
         if total > _MAX_TOTAL_BYTES:
             raise ValueError("verified_skill_tree_size_limit")
+        if path == "SKILL.md":
+            manifest_content = item.content
         resources.append({
             "path": path,
             "sha": item.sha,
             "size": item.size,
             "content_sha256": hashlib.sha256(item.content).hexdigest(),
         })
-    if "SKILL.md" not in seen:
+    if manifest_content is None:
         raise ValueError("verified_skill_manifest_missing")
     if total != tree.total_bytes:
         raise ValueError("verified_skill_tree_total_mismatch")
+    from core.skill_packs import read_skill_pack_bytes
+    read_skill_pack_bytes(manifest_content, ".md")
     identity = {
         "repository": tree.repository,
         "commit": tree.commit,
@@ -90,7 +126,6 @@ def _canonical_tree(tree: VerifiedSkillTree) -> tuple[dict, str]:
     }
     encoded = json.dumps(identity, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return identity, hashlib.sha256(encoded).hexdigest()
-
 
 def _write_file(path: Path, content: bytes) -> None:
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
