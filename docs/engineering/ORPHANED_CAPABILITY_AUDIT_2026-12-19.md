@@ -1421,3 +1421,43 @@ No branch was rebased, force-pushed, merged, or cherry-picked during this audit.
 - Commits: `2c855218fbce36586cc1c2354a7fa60e4c0260f3` and `adb0cc8882c7d26bdb8bd5e8c600e44c70d70915`.
 - The existing `.github/workflows/tests.yml` discovers `tests/test_inference_jobs.py` in its bounded unit-test shards; no additional workflow or PR was created.
 - Exact-head workflow results for this latest commit were not yet returned by the GitHub query. No local test run or clean-install verification is claimed.
+
+### Canonical device-agent launcher reachability — 20 December 2026
+
+A source-level review of the current canonical local web composition found that
+the device-agent recovery work is not yet reachable through `api/launcher.py`:
+
+- The non-strict launcher constructs `DevicePairingService` and encrypted
+  `InferenceJobService`, but does not construct or pass a
+  `DeviceResourceReservationService` or `DeviceAgentService`.
+- `build_conversation_runtime` accepts both services and validates that they
+  share the exact pairing and reservation instances. `ConversationRuntime`
+  exposes explicit pre-startup configuration for device-revocation supervision
+  and capacity-outbox recovery, and its ASGI lifespan owns scheduler startup
+  and shutdown.
+- The canonical launcher currently calls neither configuration method. Thus
+  the reservation/heartbeat/capacity-outbox recovery path added to the runtime
+  is not composed by the ordinary local web entry point. The existence of the
+  API endpoints and schedulers is not evidence that this path is active.
+- Strict production mode intentionally rejects the hosted device execution
+  feature set until it is composed under the central authorization gateway.
+  Do not weaken that restriction as part of the local launcher fix.
+
+Required implementation sequence:
+
+1. Extend the trusted inference-job factory to accept an explicit reservation
+   service; keep database paths, key custody and service identity explicit.
+2. In the non-strict local launcher, construct the private reservation ledger
+   and device-agent store under the configured private workspace, bind the
+   ledger to the exact pairing service, and pass the same instances to the
+   inference-job service and `build_conversation_runtime`.
+3. Configure device-revocation and capacity-outbox schedulers before ASGI
+   startup, with bounded defaults and the existing runtime-owned lifespan.
+4. Add launcher composition tests proving exact-instance identity, opt-in
+   lifecycle behavior, startup rollback and scheduler shutdown. Preserve strict
+   production-mode rejection tests and ensure no import-time/background startup.
+5. Run the focused device-agent, reservation, launcher and runtime suites on
+   the exact integration head before claiming this capability is usable.
+
+No code was changed by this audit entry. This is a confirmed integration gap,
+not a claim that the existing service implementations are defective.
