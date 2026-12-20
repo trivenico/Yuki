@@ -5,14 +5,13 @@ learning signal for retrieval/strategy analysis, not a model-training dataset.
 """
 from __future__ import annotations
 
-import json
 import re
 import os
 import stat
 from pathlib import Path
 from typing import Any
 
-from core.json_file_store import atomic_write_json, file_lock
+from core.json_file_store import atomic_write_json, file_lock, strict_json_loads
 
 _SCHEMA_VERSION = 2
 _MAX_RECORDS = 10_000
@@ -62,8 +61,8 @@ class ExperienceStore:
         if len(raw.encode("utf-8")) > 5_000_000:
             raise ExperienceStoreError("experience store exceeds its size limit")
         try:
-            data = json.loads(raw)
-        except (json.JSONDecodeError, RecursionError) as exc:
+            data = strict_json_loads(raw)
+        except (ValueError, RecursionError) as exc:
             raise ExperienceStoreError("experience store contains invalid JSON") from exc
         if (not isinstance(data, dict) or type(data.get("schema_version")) is not int
                 or data.get("schema_version") not in {1, _SCHEMA_VERSION}
