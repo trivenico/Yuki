@@ -187,7 +187,7 @@ class VerifiedSkillInstallerTests(unittest.TestCase):
         import hashlib
         from core.skill_resource_verification import VerifiedSkillResource
         def resource(path, content):
-            header = b"blob " + str(len(content)).encode("ascii") + b"\\0"
+            header = b"blob " + str(len(content)).encode("ascii") + b"\0"
             sha = hashlib.sha1(header + content).hexdigest()
             return VerifiedSkillResource(path, sha, len(content), content)
         manifest = self.tree.resources[0]
