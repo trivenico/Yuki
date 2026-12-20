@@ -95,6 +95,18 @@ class ExternalSkillCatalogTests(unittest.TestCase):
         revoked = self.catalog.revoke("google.test-research", actor="owner", confirm=True)
         self.assertEqual(revoked["trust_state"], "revoked")
 
+    def test_source_commit_rejects_noncanonical_hash_lengths(self):
+        for commit in ("a" * 39, "a" * 41, "a" * 63, "a" * 65):
+            with self.subTest(length=len(commit)), self.assertRaisesRegex(
+                ValueError, "immutable_git_sha"
+            ):
+                self.catalog.stage(
+                    self.source, skill_id="google.test-research",
+                    repository="google/skills",
+                    source_path="skills/research/test-research/SKILL.md",
+                    commit=commit, license_id="Apache-2.0",
+                )
+
     def test_unpinned_or_unsafe_source_metadata_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "immutable_git_sha"):
             self.catalog.stage(
