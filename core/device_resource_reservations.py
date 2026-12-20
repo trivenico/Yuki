@@ -11,6 +11,8 @@ import sqlite3
 from pathlib import Path
 from typing import Callable
 
+from core.sqlite_file_security import prepare_private_sqlite_path
+
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 _MAX = 2**60
 
@@ -66,7 +68,9 @@ class DeviceResourceReservationService:
             raise ValueError("invalid_lease_seconds")
         if type(capacity_max_age_seconds) is not int or not 1 <= capacity_max_age_seconds <= 3600:
             raise ValueError("invalid_capacity_max_age_seconds")
-        self.path = str(Path(database_path).expanduser())
+        # Reservation tokens and device capacity are security-sensitive state.
+        # Secure the database and its WAL/SHM parent before SQLite opens it.
+        self.path = prepare_private_sqlite_path(database_path)
         self.lease_seconds = lease_seconds
         self.capacity_max_age_seconds = capacity_max_age_seconds
         self.clock = clock or (lambda: datetime.now(timezone.utc))
