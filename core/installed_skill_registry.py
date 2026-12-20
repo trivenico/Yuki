@@ -10,6 +10,7 @@ import shutil
 import stat
 import uuid
 
+from core.json_file_store import strict_json_loads
 from core.portable_paths import validate_portable_relative_path
 from core.verified_skill_installer import _installation_lock
 
@@ -69,8 +70,8 @@ def _record(root: Path, target: Path, owner_id: str) -> InstalledSkillRecord:
         raw = provenance_path.read_bytes()
         if len(raw) > 64 * 1024:
             raise ValueError("installed_skill_provenance_oversized")
-        provenance = json.loads(raw.decode("utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError):
+        provenance = strict_json_loads(raw.decode("utf-8"))
+    except (OSError, UnicodeError, ValueError, RecursionError):
         raise ValueError("installed_skill_provenance_invalid") from None
     if not isinstance(provenance, dict):
         raise ValueError("installed_skill_provenance_invalid")
