@@ -1,0 +1,87 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from core.installed_skill_registry import (
+    get_installed_skill, list_installed_skills, uninstall_skill,
+)
+from core.verified_skill_installer import install_verified_skill
+from tests.test_verified_skill_installer import make_verified_tree
+
+
+class InstalledSkillRegistryTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name) / "installed"
+        self.owner = "owner-123"
+        self.tree = make_verified_tree()
+        self.installed = install_verified_skill(
+            self.tree, owner_id=self.owner, confirm=True,
+            verify_owner_approval=lambda **_kwargs: True,
+            directory=self.root,
+        )
+
+    def test_lists_and_gets_only_owner_bound_verified_install(self):
+        records = list_installed_skills(self.root, owner_id=self.owner)
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0].install_id, self.installed.install_id)
+        self.assertEqual(records[0].repository, "example/skills")
+        self.assertEqual(
+            get_installed_skill(
+                self.root, owner_id=self.owner,
+                install_id=self.installed.install_id,
+            ),
+            records[0],
+        )
+
+    def test_other_owner_cannot_inspect_installed_skill(self):
+        with self.assertRaisesRegex(ValueError, "inventory_invalid"):
+            list_installed_skills(self.root, owner_id="other-owner")
+        with self.assertRaisesRegex(ValueError, "owner_or_state_mismatch"):
+            get_installed_skill(
+                self.root, owner_id="other-owner",
+                install_id=self.installed.install_id,
+            )
+
+    def test_detects_modified_resource_and_unexpected_file(self):
+        manifest = self.installed.directory / "SKILL.md"
+        manifest.write_bytes(manifest.read_bytes() + b"tampered")
+        with self.assertRaisesRegex(ValueError, "integrity_failed"):
+            list_installed_skills(self.root, owner_id=self.owner)
+        manifest.write_bytes(next(r.content for r in self.tree.resources if r.path == "SKILL.md"))
+        (self.installed.directory / "unexpected.txt").write_text("unexpected")
+        with self.assertRaisesRegex(ValueError, "resource_set_mismatch"):
+            list_installed_skills(self.root, owner_id=self.owner)
+
+    def test_removal_requires_confirmation_and_removes_exact_verified_version(self):
+        with self.assertRaisesRegex(PermissionError, "confirmation_required"):
+            uninstall_skill(
+                self.root, owner_id=self.owner,
+                install_id=self.installed.install_id, confirmed=False,
+            )
+        removed = uninstall_skill(
+            self.root, owner_id=self.owner,
+            install_id=self.installed.install_id, confirmed=True,
+        )
+        self.assertEqual(removed.install_id, self.installed.install_id)
+        self.assertFalse(self.installed.directory.exists())
+        self.assertEqual(list_installed_skills(self.root, owner_id=self.owner), ())
+
+    def test_rejects_invalid_install_id_and_symlinked_resource(self):
+        with self.assertRaisesRegex(ValueError, "id_invalid"):
+            get_installed_skill(self.root, owner_id=self.owner, install_id="../escape")
+        resource = self.installed.directory / "references" / "notes.md"
+        moved = resource.with_suffix(".bak")
+        resource.rename(moved)
+        try:
+            resource.symlink_to(moved)
+        except (OSError, NotImplementedError):
+            moved.rename(resource)
+            self.skipTest("symlinks unavailable")
+        with self.assertRaisesRegex(ValueError, "resource_missing_or_unsafe"):
+            list_installed_skills(self.root, owner_id=self.owner)
+
+
+if __name__ == "__main__":
+    unittest.main()
