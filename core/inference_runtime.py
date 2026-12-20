@@ -14,6 +14,7 @@ def build_inference_job_service(
     key_provider: OSKeyringOAuthKeyProvider | None = None,
     lease_seconds: int = 120,
     max_jobs_per_owner: int = 1000,
+    reservation_service=None,
 ) -> InferenceJobService:
     """Build encrypted inference storage using an already initialized OS keyring.
 
@@ -29,4 +30,5 @@ def build_inference_job_service(
         lease_seconds=lease_seconds,
         max_jobs_per_owner=max_jobs_per_owner,
         cipher=cipher,
+        reservation_service=reservation_service,
     )
