@@ -88,6 +88,41 @@ class YukiBackupTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'source_changed_during_snapshot'):
                 _copy_regular_file(source, destination, expected)
         self.assertFalse(destination.exists())
+    def test_archive_verifier_must_accept_before_publication(self):
+        from unittest.mock import patch
+        with patch('scripts.verify_yuki_backup.verify_backup', side_effect=ValueError('rejected')):
+            with self.assertRaisesRegex(ValueError, 'rejected'):
+                create_backup(self.source, self.destination)
+        self.assertEqual(list(self.destination.glob('yuki-data-*.zip')), [])
+
+    @unittest.skipUnless(__import__('os').name == 'posix', 'POSIX symlink semantics')
+    def test_sqlite_source_replacement_during_open_aborts_backup(self):
+        from unittest.mock import patch
+        database = self.source / 'replace.sqlite3'
+        connection = sqlite3.connect(database)
+        connection.execute('CREATE TABLE facts (value TEXT)')
+        connection.execute("INSERT INTO facts VALUES ('source')")
+        connection.commit()
+        connection.close()
+        outside = self.root / 'outside.sqlite3'
+        connection = sqlite3.connect(outside)
+        connection.execute('CREATE TABLE facts (value TEXT)')
+        connection.execute("INSERT INTO facts VALUES ('outside')")
+        connection.commit()
+        connection.close()
+        original_connect = sqlite3.connect
+        replaced = False
+        def replace_before_sqlite_open(*args, **kwargs):
+            nonlocal replaced
+            if not replaced and kwargs.get('uri') is True:
+                replaced = True
+                database.unlink()
+                database.symlink_to(outside)
+            return original_connect(*args, **kwargs)
+        with patch('scripts.backup_yuki.sqlite3.connect', side_effect=replace_before_sqlite_open):
+            with self.assertRaisesRegex(RuntimeError, 'source_changed_during_snapshot'):
+                create_backup(self.source, self.destination)
+        self.assertEqual(list(self.destination.glob('yuki-data-*.zip')), [])
     def test_same_second_backups_publish_distinct_archives(self):
         first = create_backup(self.source, self.destination)
         second = create_backup(self.source, self.destination)
