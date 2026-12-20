@@ -98,7 +98,7 @@ _CONTRACTS = {
     ),
     StorageDomain.SPECIALIST_CONTROL: _DomainContract(
         "specialist_control_plane", frozenset({"sqlite"}), True,
-        frozenset({StorageOperation.READ, StorageOperation.WRITE, StorageOperation.DELETE}),
+        frozenset({StorageOperation.READ, StorageOperation.WRITE, StorageOperation.COORDINATE}),
     ),
     StorageDomain.DEVICE_INFERENCE: _DomainContract(
         "device_inference", frozenset({"device_local"}), True,
