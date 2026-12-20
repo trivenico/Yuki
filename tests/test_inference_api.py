@@ -7,6 +7,7 @@ from pathlib import Path
 from api.inference import AuthenticatedInferenceAPI
 from core.auth import BuiltInAuthService
 from core.device_pairing import DevicePairingService
+from core.device_agent import DeviceAgentService
 from core.inference_jobs import InferenceJobService
 
 
@@ -145,6 +146,45 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
             self.pairing.pending_device_revocations(limit=10), [],
         )
         status, body = self.request("POST", "/v1/inference/worker/jobs/claim", {}, device_token)
+        self.assertEqual((status, body["error"]), (401, "invalid_device_credential"))
+
+    def test_authenticated_device_heartbeat_and_owner_scoped_presence_api(self):
+        agent = DeviceAgentService(
+            Path(self.tmp.name) / "device-agent.sqlite", self.pairing,
+        )
+        self.app = AuthenticatedInferenceAPI(
+            _Downstream(), self.auth, self.pairing, self.jobs,
+            device_agent=agent,
+        )
+        paired = self._pair_device()
+        token = paired["device_token"]
+
+        status, body = self.request("POST", "/v1/devices/heartbeat", {
+            "sequence": 1,
+            "status": "idle",
+            "capabilities": {"os": "linux", "architecture": "x86_64"},
+        }, token)
+        self.assertEqual(status, 200)
+        self.assertEqual(body["heartbeat"]["sequence"], 1)
+        self.assertTrue(body["heartbeat"]["online"])
+
+        status, body = self.request("GET", "/v1/devices/heartbeats", token=self.owner_one.token)
+        self.assertEqual(status, 200)
+        self.assertEqual(body["heartbeats"][0]["device_id"], paired["device"]["device_id"])
+
+        status, body = self.request("POST", "/v1/devices/heartbeat", {
+            "sequence": 1,
+            "status": "idle",
+            "capabilities": {"os": "linux"},
+        }, token)
+        self.assertEqual((status, body["error"]), (409, "stale_heartbeat"))
+
+        self.pairing.revoke_device("owner-one", paired["device"]["device_id"])
+        status, body = self.request("POST", "/v1/devices/heartbeat", {
+            "sequence": 2,
+            "status": "idle",
+            "capabilities": {"os": "linux"},
+        }, token)
         self.assertEqual((status, body["error"]), (401, "invalid_device_credential"))
 
     def test_device_bearer_cannot_authenticate_owner_endpoints(self):
