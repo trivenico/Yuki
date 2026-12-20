@@ -79,7 +79,7 @@ class DurableTaskEngineTests(unittest.TestCase):
         target.write_bytes(b"do not modify")
         link = self.db.parent / "linked.sqlite"
         link.symlink_to(target)
-        with self.assertRaises(OSError):
+        with self.assertRaises(ValueError):
             DurableTaskEngine(link)
         self.assertEqual(target.read_bytes(), b"do not modify")
 
