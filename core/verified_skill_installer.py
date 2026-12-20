@@ -6,6 +6,7 @@ must provide a trusted approval verifier backed by durable owner consent.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 import hashlib
 import json
@@ -13,6 +14,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
+import stat
 import tempfile
 from datetime import datetime, timezone
 from threading import RLock
@@ -25,6 +27,55 @@ from core.skill_resource_verification import VerifiedSkillResource, VerifiedSkil
 _INSTALL_LOCK = RLock()
 _MAX_RESOURCES = 128
 _MAX_TOTAL_BYTES = 1024 * 1024
+
+
+@contextmanager
+def _installation_lock(root: Path):
+    """Hold a crash-released OS advisory lock across the publish transaction.
+
+    The lock file is intentionally persistent: unlinking a locked inode can
+    let another process create and lock a different inode at the same path.
+    The OS releases the advisory lock automatically if the process exits.
+    """
+    lock_path = root / ".install.lock"
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0)
+    flags |= getattr(os, "O_NOFOLLOW", 0)
+    descriptor = os.open(lock_path, flags, 0o600)
+    acquired = False
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise RuntimeError("skill_install_lock_not_regular_file")
+        if os.name == "nt":
+            import msvcrt
+            if os.fstat(descriptor).st_size == 0:
+                os.write(descriptor, b"\\0")
+                os.fsync(descriptor)
+            os.lseek(descriptor, 0, os.SEEK_SET)
+            try:
+                msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
+            except OSError:
+                raise RuntimeError("skill_install_transaction_busy") from None
+            acquired = True
+        elif os.name == "posix":
+            import fcntl
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                raise RuntimeError("skill_install_transaction_busy") from None
+            acquired = True
+        else:
+            raise RuntimeError("skill_install_os_lock_unsupported")
+        yield
+    finally:
+        if acquired:
+            if os.name == "nt":
+                import msvcrt
+                os.lseek(descriptor, 0, os.SEEK_SET)
+                msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
+            elif os.name == "posix":
+                import fcntl
+                fcntl.flock(descriptor, fcntl.LOCK_UN)
+        os.close(descriptor)
 
 
 @dataclass(frozen=True)
@@ -192,15 +243,7 @@ def install_verified_skill(
         (identity["repository"] + "\0" + identity["skill_path"] + "\0" + identity["commit"]).encode("utf-8")
     ).hexdigest()
     target = root / install_id
-    lock_path = root / ".install.lock"
-    with _INSTALL_LOCK:
-        try:
-            lock_fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-        except FileExistsError:
-            raise RuntimeError("skill_install_transaction_busy") from None
-        try:
-            os.write(lock_fd, f"{os.getpid()}\n".encode("ascii"))
-            os.fsync(lock_fd)
+    with _INSTALL_LOCK, _installation_lock(root):
             if target.exists() or target.is_symlink():
                 raise FileExistsError("external_skill_version_already_installed")
             staging = Path(tempfile.mkdtemp(prefix=".skill-stage-", dir=str(root)))
@@ -239,12 +282,6 @@ def install_verified_skill(
             except Exception:
                 shutil.rmtree(staging, ignore_errors=True)
                 raise
-        finally:
-            os.close(lock_fd)
-            try:
-                lock_path.unlink()
-            except FileNotFoundError:
-                pass
     return InstalledSkill(
         install_id=install_id,
         directory=target,
