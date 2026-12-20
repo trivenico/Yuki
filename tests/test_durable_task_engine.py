@@ -1,6 +1,8 @@
 import os
 import stat
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -760,6 +762,45 @@ class DurableTaskEngineTests(unittest.TestCase):
             self.engine.get_task("missing")
         with self.assertRaises(TaskNotFound):
             self.engine.submit("missing", "work", {}, idempotency_key="x")
+
+
+    def test_process_exit_rolls_back_uncommitted_task_mutation(self):
+        task = self.engine.submit(
+            self.goal, "crash-recovery-work", {},
+            idempotency_key="process-crash-rollback",
+        )
+        before_events = self.engine.list_events(self.goal)
+
+        # Simulate a worker process dying after its state UPDATE reaches
+        # SQLite's transaction but before the audit event and COMMIT. The
+        # operating system closes the process handles; SQLite must recover
+        # the last committed state rather than expose the partial mutation.
+        child = """
+import os
+import sqlite3
+import sys
+
+connection = sqlite3.connect(sys.argv[1], timeout=5.0)
+connection.execute("BEGIN IMMEDIATE")
+connection.execute(
+    "UPDATE tasks SET state='succeeded', result_json='{}' WHERE id=?",
+    (sys.argv[2],),
+)
+os._exit(73)
+"""
+        completed = subprocess.run(
+            [sys.executable, "-c", child, str(self.db), task["id"]],
+            capture_output=True,
+            timeout=10,
+            check=False,
+        )
+        self.assertEqual(completed.returncode, 73, completed.stderr.decode("utf-8", "replace"))
+
+        # Re-open through the engine after SQLite performs crash recovery.
+        recovered = self.engine.get_task(task["id"])
+        self.assertEqual(recovered["state"], "queued")
+        self.assertIsNone(recovered["result"])
+        self.assertEqual(self.engine.list_events(self.goal), before_events)
 
 
 if __name__ == "__main__":
