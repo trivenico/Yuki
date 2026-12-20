@@ -1136,3 +1136,35 @@ Refreshed PR #1610's exact-head workflow runs for `e2dd9be8dca34f2da0435a26713b2
 PR #1611's inspected run `50492783078` remains a stale validation of merge ref `95c8599f8549488f849e645e62a72e5c20871587`, whose #1610 base was `77af48dda753355d86f23ae5e031ed495b815a37`. Its quality-gate failure must not be treated as a current-head result after #1610's test corrections. A fresh exact merged-head run is still required.
 
 No local tests, cross-platform reruns, or clean-install validation were performed during this review.
+
+
+
+## 20 December — device-agent dependency chain and open security issues
+
+Re-inspected the historical device-agent PR chain (#531–#538) and the still-open device issues #563, #564 and #568 against the active #1606 integration branch.
+
+### Dependency and reachability findings
+
+- #531 (authenticated device registry) is still open and targets `main`; its source branch is `feature/device-agent-registry`.
+- #532 (device heartbeat API) is still open and is stacked on #531.
+- #533 (cross-platform paired-device heartbeat client) is closed as merged into the historical #532 branch, not demonstrated as integrated into the current #1606 tree. Its source branch contains `core/device_agent_client.py` and `tests/test_device_agent_client.py`.
+- #534 and #535 are marked merged into their historical feature-branch parents, but those parents are not the current #1606 integration base. #536 and #537 are closed without merge; #538 remains open on a separate remote-worker branch.
+- The active #1606 tree has `core/device_pairing.py`, `core/lan_devices.py`, and the encrypted inference-job API, but does not contain `core/device_agent_client.py` or the historical heartbeat registry/API modules. Do not infer that a closed-as-merged stacked PR reached the current application branch.
+
+### Open issue #563 — heartbeat sequence concurrency
+
+The historical #533 client allocates sequence numbers by reading a local file, writing a fixed sibling `.tmp` file, and replacing the state file. There is no inter-process lock. Two clients sharing a token and sequence path can allocate the same sequence; fixed temporary names can race. The issue requires a portable cross-process serialization strategy, unique same-directory temporary files, restrictive permissions, crash-safe state handling, and Linux/macOS/Windows concurrency tests. A missing or corrupt sequence must not silently reset a server-side high-water mark.
+
+### Open issue #564 — credential-safe endpoint handling
+
+The historical #533 client uses a default urllib opener that follows redirects, and its URL validation does not explicitly reject embedded user-info. The issue requires rejecting all redirects for authenticated heartbeat requests, rejecting URL user-info/query/fragment and unsupported URL forms, enforcing HTTPS except explicit loopback development, and proving that bearer credentials never reach a redirected request or error log.
+
+These issues are not fixed by the current #1606 tree because the client itself is absent. The safe implementation point is the client/registry/API dependency chain, not a speculative patch to the unrelated remote inference transport. First reconcile #531/#532 API contracts and current pairing ownership; then port the client with both issue fixes and a cross-platform test matrix. Do not revive #533 as a new PR or assume its old branch is current.
+
+### Open issue #568 — reservation before placement dispatch
+
+The issue correctly states that `DistributedModelScheduler.plan()` is read-only and cannot guarantee capacity after planning. Its required atomic reservation, owner/device quotas, idempotency, fencing, safety margins, and terminal cleanup remain tied to the reservation lifecycle gap documented above and #576. Placement must remain a plan-only advisory until reservation binding and worker-side fence validation are integrated.
+
+### Disposition
+
+No historical device-agent code was cherry-picked in this pass. No issue is marked fixed or closed. The next safe sequence is: reconcile registry/API ownership (#531/#532), implement sequence/endpoint protections (#563/#564) in the client, integrate capacity publication and reservation fences (#568/#576), then port the remote-worker transport only after the active encrypted job contract is preserved. Cross-platform exact-head CI and revocation/concurrency tests are mandatory.
