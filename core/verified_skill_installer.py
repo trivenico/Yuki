@@ -111,6 +111,7 @@ def _canonical_tree(tree: VerifiedSkillTree) -> tuple[dict, str]:
     object_format = "sha1" if len(tree.commit) == 40 else "sha256"
     resources = []
     seen = set()
+    folded_components: dict[str, str] = {}
     total = 0
     manifest_content = None
     for item in items:
@@ -123,6 +124,13 @@ def _canonical_tree(tree: VerifiedSkillTree) -> tuple[dict, str]:
         if folded in seen:
             raise ValueError("verified_skill_resource_path_collision")
         seen.add(folded)
+        parts = path.split("/")
+        for index in range(1, len(parts) + 1):
+            prefix = "/".join(parts[:index])
+            folded_prefix = prefix.casefold()
+            previous_prefix = folded_components.setdefault(folded_prefix, prefix)
+            if previous_prefix != prefix:
+                raise ValueError("verified_skill_resource_path_collision")
         if (
             not isinstance(item.content, bytes)
             or isinstance(item.size, bool)
