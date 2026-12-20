@@ -8,7 +8,8 @@ import json
 import subprocess
 from pathlib import Path
 
-from api.runtime import build_conversation_runtime
+from api.runtime import ConversationRuntime, build_conversation_runtime
+from core.conversation_application_runtime import ConversationApplicationRuntime
 from companion.memory import MemoryConsentStore
 from api.account_erasure import AuthenticatedAccountErasureAPI
 from api.sandbox_execution import AuthenticatedSandboxExecutionAPI
@@ -141,6 +142,68 @@ class ConversationRuntimeTests(unittest.TestCase):
             asyncio.run(runtime({"type": "lifespan"}, messages.get, send))
             self.assertTrue(supervisor.run_service_cycle.called)
             supervisor.close.assert_called_once_with()
+            self.assertEqual(
+                [message["type"] for message in sent],
+                ["lifespan.startup.complete", "lifespan.shutdown.complete"],
+            )
+            self.assertTrue(runtime._closed)
+
+
+    def test_runtime_lifespan_supervises_device_revocation_and_drains_on_shutdown(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            pairing = DevicePairingService(root / "pairing.sqlite")
+            reservations = DeviceResourceReservationService(root / "reservations.sqlite")
+            challenge = pairing.create_pairing_challenge("runtime-owner")
+            device = pairing.pair_device(challenge.code, "worker").device
+            reservations.publish_capacity(
+                "runtime-owner", device.device_id,
+                memory_bytes=4096, cpu_millicores=2000,
+            )
+            lease = reservations.reserve(
+                "runtime-owner", device.device_id, "task-1",
+                memory_bytes=512, cpu_millicores=250,
+                idempotency_key="runtime-task-1",
+            )
+            self.assertTrue(pairing.revoke_device("runtime-owner", device.device_id))
+            application = ConversationApplicationRuntime(
+                conversations=Mock(),
+                store=ConversationStore(root / "conversations.sqlite"),
+            )
+            runtime = ConversationRuntime(
+                lambda scope, receive, send: None,
+                application,
+                rate_limit_database_path=auth.database_path,
+                rate_limit_bucket_hasher=auth.rate_limit_bucket_hash,
+                device_pairing_service=pairing,
+                device_reservation_service=reservations,
+            )
+            scheduler = runtime.configure_device_revocation_supervision(
+                interval_seconds=3600, batch_size=10,
+            )
+            self.assertIs(scheduler.reconciler.pairing, pairing)
+            messages = asyncio.Queue()
+            messages.put_nowait({"type": "lifespan.startup"})
+            sent = []
+
+            async def send(message):
+                sent.append(message)
+                if message["type"] == "lifespan.startup.complete":
+                    for _ in range(100):
+                        if not await asyncio.to_thread(pairing.pending_device_revocations):
+                            break
+                        await asyncio.sleep(0.01)
+                    messages.put_nowait({"type": "lifespan.shutdown"})
+
+            asyncio.run(runtime({"type": "lifespan"}, messages.get, send))
+            self.assertEqual(pairing.pending_device_revocations(), [])
+            self.assertEqual(
+                reservations.get_reservation_by_id(
+                    "runtime-owner", lease.reservation_id,
+                )["status"],
+                "released",
+            )
             self.assertEqual(
                 [message["type"] for message in sent],
                 ["lifespan.startup.complete", "lifespan.shutdown.complete"],
