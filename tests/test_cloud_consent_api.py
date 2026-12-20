@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-import asyncio
 import json
 import tempfile
 import unittest
+from types import SimpleNamespace
 from pathlib import Path
 
 from api.cloud_consent import AuthenticatedCloudConsentAPI
@@ -14,11 +14,7 @@ from core.production_security import ProductionSecurityContext
 
 class _Auth:
     def resolve_session(self, token):
-        return {"user_id": "owner-1"} if token == "session-valid" else None
-
-
-class _Security:
-    pass
+        return SimpleNamespace(user_id="owner-1") if token == "session-valid" else None
 
 
 def _security_context():
