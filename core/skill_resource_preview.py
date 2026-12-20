@@ -16,7 +16,7 @@ _MAX_TOTAL_BYTES = 1024 * 1024
 _MAX_DEPTH = 16
 _ALLOWED_SUFFIXES = {".md", ".markdown", ".txt", ".json", ".yaml", ".yml", ".toml", ".csv", ".tsv"}
 _SKILL_ID_RE = re.compile(r"^[A-Za-z0-9_.@/-]{1,240}$")
-_SHA_RE = re.compile(r"^[0-9a-f]{40,64}$")
+_SHA_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 
 
 @dataclass(frozen=True)
@@ -35,6 +35,7 @@ class SkillTreePreview:
     resources: tuple[SkillResource, ...]
     unsupported: tuple[str, ...]
     total_bytes: int
+    tree_complete: bool = False
 
     def to_dict(self) -> dict:
         return {
@@ -45,6 +46,7 @@ class SkillTreePreview:
             "unsupported": list(self.unsupported),
             "file_count": len(self.resources) + len(self.unsupported),
             "total_bytes": self.total_bytes,
+            "tree_complete": self.tree_complete,
             "installable": not self.unsupported,
             "execution_enabled": False,
         }
@@ -121,7 +123,7 @@ def preview_skill_tree(
             continue
         if kind != "blob" or mode not in {"100644", "100755"}:
             raise ValueError("skill_tree_entry_type_rejected")
-        if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40,64}", sha):
+        if not isinstance(sha, str) or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", sha):
             raise ValueError("skill_tree_blob_sha_invalid")
         size = entry.get("size")
         if isinstance(size, bool) or not isinstance(size, int) or size < 0:
@@ -155,4 +157,5 @@ def preview_skill_tree(
         resources=tuple(resources),
         unsupported=tuple(unsupported),
         total_bytes=total,
+        tree_complete=True,
     )
