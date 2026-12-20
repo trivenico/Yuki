@@ -93,10 +93,10 @@ class DesktopMemoryTests(unittest.TestCase):
             bob.enable_context()
             # Exercise the public facade, not only path/key inequality:
             # neither account can retrieve, delete or clear the other's data.
-            self.assertTrue(alice.context_entries(query="alice private memory"))
-            self.assertFalse(alice.context_entries(query="bob private memory"))
-            self.assertTrue(bob.context_entries(query="bob private memory"))
-            self.assertFalse(bob.context_entries(query="alice private memory"))
+            self.assertTrue(alice.context_entries(query="alice"))
+            self.assertFalse(alice.context_entries(query="bob"))
+            self.assertTrue(bob.context_entries(query="bob"))
+            self.assertFalse(bob.context_entries(query="alice"))
             self.assertFalse(bob.forget(alice_entry["id"]))
             self.assertFalse(alice.forget(bob_entry["id"]))
             self.assertEqual(bob.clear(), 1)
