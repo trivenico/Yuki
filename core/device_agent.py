@@ -12,6 +12,7 @@ import json
 import re
 import sqlite3
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from core.device_pairing import DevicePairingService
@@ -308,6 +309,49 @@ class DeviceAgentService:
         if result is None:
             raise PermissionError("invalid_device_credential")
         return bool(result)
+
+    def reconcile_pending_capacity(self, *, limit: int = 100) -> dict[str, int]:
+        """Retry a bounded page of durable capacity observations for active devices.
+
+        Each publication runs under the pairing/revocation write fence and then
+        acquires the reservation ledger, preserving the global lock order.
+        Revoked devices are skipped; transient failures remain in the outbox.
+        """
+        if type(limit) is not int or not 1 <= limit <= 1000:
+            raise ValueError("invalid_capacity_reconciliation_limit")
+        if self.reservation_service is None:
+            return {"scanned": 0, "published": 0, "skipped": 0, "failed": 0}
+        with self._connect() as db:
+            rows = db.execute("""
+                SELECT device_id,owner_id FROM device_capacity_outbox
+                ORDER BY owner_id,device_id LIMIT ?
+            """, (limit,)).fetchall()
+        report = {"scanned": len(rows), "published": 0, "skipped": 0, "failed": 0}
+        for row in rows:
+            owner_id, device_id = str(row["owner_id"]), str(row["device_id"])
+            device = SimpleNamespace(owner_id=owner_id, device_id=device_id)
+            try:
+                published = self.pairing.with_active_device(
+                    owner_id, device_id,
+                    lambda device=device: self._retry_pending_capacity_for_device(device),
+                )
+            except PermissionError:
+                # Revocation already won the pairing fence. Never resurrect its
+                # capacity; the revocation saga owns reservation cleanup.
+                report["skipped"] += 1
+            except Exception:
+                # Preserve the durable outbox row for a later bounded retry.
+                report["failed"] += 1
+            else:
+                if published:
+                    report["published"] += 1
+                else:
+                    report["skipped"] += 1
+        return report
+
+    def run_once(self) -> dict[str, int]:
+        """Scheduler protocol: perform one finite bounded recovery cycle."""
+        return self.reconcile_pending_capacity(limit=100)
 
     def list_devices(self, owner_id: str) -> list[DeviceHeartbeat]:
         if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 128:
