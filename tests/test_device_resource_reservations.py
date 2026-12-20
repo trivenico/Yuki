@@ -124,6 +124,18 @@ class DeviceResourceReservationTests(unittest.TestCase):
                               gpu_memory_bytes=500)
         self.assertNotEqual(first.reservation_id, second.reservation_id)
 
+    def test_owner_scoped_recovery_lookups_never_return_secret_material(self):
+        reservation = self.reserve(task="saga-task", key="saga-key")
+        by_id = self.service.get_reservation_by_id("owner-a", reservation.reservation_id)
+        by_key = self.service.get_reservation_by_idempotency_key("owner-a", "saga-key")
+        self.assertEqual(by_id, by_key)
+        self.assertEqual(by_id["reservation_id"], reservation.reservation_id)
+        self.assertEqual(by_id["fencing_token"], reservation.fencing_token)
+        self.assertNotIn("token", by_id)
+        self.assertNotIn("token_hash", by_id)
+        self.assertIsNone(self.service.get_reservation_by_id("owner-b", reservation.reservation_id))
+        self.assertIsNone(self.service.get_reservation_by_idempotency_key("owner-b", "saga-key"))
+
     def test_active_reservation_fence_holds_ledger_write_lock(self):
         reservation = self.reserve(task="inference-task", key="inference-key")
         observed = []
