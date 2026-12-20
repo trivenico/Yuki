@@ -270,6 +270,58 @@ class DurableTaskEngineTests(unittest.TestCase):
         self.assertEqual(task_count, 0)
         self.assertEqual(event_types, ["goal.created"])
 
+    def test_task_mutations_roll_back_when_audit_insert_fails(self):
+        cases = (
+            ("task.claimed", "claim"),
+            ("task.heartbeat", "heartbeat"),
+            ("task.succeeded", "complete"),
+            ("task.retry_queued", "fail"),
+        )
+        for index, (event_type, operation) in enumerate(cases):
+            with self.subTest(operation=operation):
+                task = self.engine.submit(
+                    self.goal, "work", {}, idempotency_key=f"audit-rollback-{index}"
+                )
+                if operation != "claim":
+                    self.engine.claim(f"audit-worker-{index}")
+                with sqlite3.connect(self.db) as connection:
+                    connection.execute("DROP TRIGGER IF EXISTS reject_mutation_audit")
+                    connection.execute(
+                        "CREATE TRIGGER reject_mutation_audit BEFORE INSERT ON run_events "
+                        f"WHEN NEW.event_type = '{event_type}' "
+                        "BEGIN SELECT RAISE(ABORT, 'audit unavailable'); END"
+                    )
+
+                with self.assertRaises(sqlite3.IntegrityError):
+                    if operation == "claim":
+                        self.engine.claim(f"audit-worker-{index}")
+                    elif operation == "heartbeat":
+                        self.engine.heartbeat(task["id"], f"audit-worker-{index}")
+                    elif operation == "complete":
+                        self.engine.complete(
+                            task["id"], f"audit-worker-{index}", {"must_not_commit": True}
+                        )
+                    else:
+                        self.engine.fail(task["id"], f"audit-worker-{index}", "temporary")
+
+                with sqlite3.connect(self.db) as connection:
+                    row = connection.execute(
+                        "SELECT state, result_json, lease_owner, lease_until "
+                        "FROM tasks WHERE id=?", (task["id"],)
+                    ).fetchone()
+                    connection.execute("DROP TRIGGER reject_mutation_audit")
+
+                if operation == "claim":
+                    self.assertEqual(row[0], "queued")
+                    self.assertIsNone(row[2])
+                    self.assertIsNone(row[3])
+                else:
+                    self.assertEqual(row[0], "running")
+                    self.assertEqual(row[2], f"audit-worker-{index}")
+                    self.assertIsNotNone(row[3])
+                if operation == "complete":
+                    self.assertIsNone(row[1])
+
     def test_worker_error_details_are_not_persisted(self):
         task = self.engine.submit(self.goal, "work", {}, idempotency_key="redact", max_attempts=1)
         self.engine.claim("worker")
