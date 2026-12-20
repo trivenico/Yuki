@@ -118,9 +118,6 @@ def preview_skill_tree(
             continue
         if kind != "blob" or mode not in {"100644", "100755"}:
             raise ValueError("skill_tree_entry_type_rejected")
-        if mode == "100755":
-            unsupported.append(relative + " (executable file)")
-            continue
         if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40,64}", sha):
             raise ValueError("skill_tree_blob_sha_invalid")
         size = entry.get("size")
@@ -131,6 +128,9 @@ def preview_skill_tree(
         total += size
         if total > _MAX_TOTAL_BYTES:
             raise ValueError("skill_tree_total_size_limit")
+        if mode == "100755":
+            unsupported.append(relative + " (executable file)")
+            continue
         suffix = "." + relative.rsplit(".", 1)[-1].lower() if "." in relative.rsplit("/", 1)[-1] else ""
         if relative == "SKILL.md":
             found_manifest = True
