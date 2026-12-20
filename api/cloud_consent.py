@@ -113,13 +113,27 @@ class AuthenticatedCloudConsentAPI:
             return await self._respond(send, 503, {"error": "cloud_consent_unavailable"})
 
     async def _user(self, scope):
-        headers = {
-            key.lower(): value for key, value in scope.get("headers", [])
-            if isinstance(key, bytes) and isinstance(value, bytes)
-        }
-        authorization = headers.get(b"authorization", b"").decode("latin-1")
+        authorization_values = [
+            value for key, value in scope.get("headers", [])
+            if isinstance(key, bytes)
+            and isinstance(value, bytes)
+            and key.lower() == b"authorization"
+        ]
+        # Multiple Authorization fields have inconsistent handling across
+        # proxies and ASGI servers. Reject ambiguity instead of choosing one.
+        if len(authorization_values) != 1:
+            return None
+        authorization = authorization_values[0].decode("latin-1")
         scheme, separator, token = authorization.partition(" ")
-        if not separator or scheme.lower() != "bearer" or not token or len(token) > 256:
+        if (
+            not separator
+            or scheme.lower() != "bearer"
+            or not token
+            or len(token) > 256
+            or not token.isascii()
+            or any(character.isspace() for character in token)
+            or "," in token
+        ):
             return None
         return await asyncio.to_thread(self.auth.resolve_session, token)
 
