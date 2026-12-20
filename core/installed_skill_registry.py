@@ -13,6 +13,9 @@ from core.portable_paths import validate_portable_relative_path
 from core.verified_skill_installer import _installation_lock
 
 _PROVENANCE = "YUKI_PROVENANCE.json"
+_MAX_RESOURCES = 128
+_MAX_FILE_BYTES = 256 * 1024
+_MAX_TOTAL_BYTES = 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -82,11 +85,16 @@ def _record(root: Path, target: Path, owner_id: str) -> InstalledSkillRecord:
         raise ValueError("installed_skill_identity_mismatch")
     resources = provenance.get("resources")
     digest = provenance.get("tree_digest")
-    if not isinstance(resources, list) or not isinstance(digest, str) or len(digest) != 64:
+    if (
+        not isinstance(resources, list) or not 1 <= len(resources) <= _MAX_RESOURCES
+        or not isinstance(digest, str) or len(digest) != 64
+        or any(char not in "0123456789abcdef" for char in digest)
+    ):
         raise ValueError("installed_skill_resource_manifest_invalid")
     expected_paths = {_PROVENANCE}
     folded_paths = {_PROVENANCE.casefold()}
     canonical_resources = []
+    folded_components: dict[str, str] = {}
     object_format = "sha1" if len(commit) == 40 else "sha256"
     if not isinstance(commit, str) or len(commit) not in {40, 64} or any(
         char not in "0123456789abcdef" for char in commit
@@ -114,9 +122,28 @@ def _record(root: Path, target: Path, owner_id: str) -> InstalledSkillRecord:
             raise ValueError("installed_skill_resource_duplicate")
         expected_paths.add(path)
         folded_paths.add(path.casefold())
-        file_path = target.joinpath(*path.split("/"))
-        if file_path.is_symlink() or not file_path.is_file():
+        parts = path.split("/")
+        for index in range(1, len(parts) + 1):
+            prefix = "/".join(parts[:index])
+            folded_prefix = prefix.casefold()
+            previous_prefix = folded_components.setdefault(folded_prefix, prefix)
+            if previous_prefix != prefix:
+                raise ValueError("installed_skill_resource_path_collision")
+        file_path = target
+        for index, part in enumerate(parts):
+            file_path = file_path / part
+            if file_path.is_symlink():
+                raise ValueError("installed_skill_resource_missing_or_unsafe")
+            if index < len(parts) - 1 and not file_path.is_dir():
+                raise ValueError("installed_skill_resource_missing_or_unsafe")
+        if not file_path.is_file():
             raise ValueError("installed_skill_resource_missing_or_unsafe")
+        try:
+            file_size = file_path.stat().st_size
+        except OSError:
+            raise ValueError("installed_skill_resource_missing_or_unsafe") from None
+        if file_size != size or size > _MAX_FILE_BYTES or total + size > _MAX_TOTAL_BYTES:
+            raise ValueError("installed_skill_resource_size_limit")
         content = file_path.read_bytes()
         blob_header = b"blob " + str(len(content)).encode("ascii") + b"\0"
         git_digest = (
@@ -145,6 +172,8 @@ def _record(root: Path, target: Path, owner_id: str) -> InstalledSkillRecord:
             if candidate.is_symlink():
                 raise ValueError("installed_skill_symlink_detected")
             actual_paths.add(candidate.relative_to(target).as_posix())
+    if total > _MAX_TOTAL_BYTES:
+        raise ValueError("installed_skill_resource_size_limit")
     if actual_paths != expected_paths:
         raise ValueError("installed_skill_resource_set_mismatch")
     canonical_identity = {
@@ -210,6 +239,12 @@ def uninstall_skill(
 ) -> InstalledSkillRecord:
     if confirmed is not True:
         raise PermissionError("explicit_installed_skill_removal_confirmation_required")
+    if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 160:
+        raise ValueError("installed_skill_owner_required")
+    if not isinstance(install_id, str) or len(install_id) != 64 or any(
+        char not in "0123456789abcdef" for char in install_id
+    ):
+        raise ValueError("installed_skill_id_invalid")
     root = _root(directory)
     with _installation_lock(root):
         # Revalidate while holding the same inter-process lock as install and inventory.
