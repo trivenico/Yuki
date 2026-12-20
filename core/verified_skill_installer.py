@@ -171,6 +171,11 @@ def _canonical_tree(tree: VerifiedSkillTree) -> tuple[dict, str]:
     encoded = json.dumps(identity, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return identity, hashlib.sha256(encoded).hexdigest()
 
+def verified_skill_tree_digest(tree: VerifiedSkillTree) -> str:
+    """Return the canonical SHA-256 digest used to bind local install approval."""
+    return _canonical_tree(tree)[1]
+
+
 def _write_file(path: Path, content: bytes) -> None:
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
