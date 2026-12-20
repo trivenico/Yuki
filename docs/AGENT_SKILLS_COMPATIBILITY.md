@@ -13,16 +13,18 @@ This document describes the implementation on the integration branch. It is inte
 - Treat imported Markdown as high-risk by default; third-party metadata cannot lower its risk.
 - Parse bounded JSON skill packs with duplicate-key rejection.
 - Stage a single source file in an external metadata catalog with repository/path/immutable-commit provenance and a SHA-256 content digest.
+- Acquire one explicitly selected skill directory from GitHub using a pinned immutable commit, complete recursive tree, bounded resource preview and verified Git blob object IDs.
+- Install supported data-only resources through the interactive local CLI command yuki skills external install. The CLI displays the pinned source/resource summary, requires confirmation, issues a short-lived single-use approval bound to the owner/source/full tree digest, and atomically publishes the files with provenance.
 - Keep staged external entries quarantined until explicit security and license review. Record review, enable, disable, and revoke transitions with a bounded audit history.
 - Provide CLI inspection and lifecycle commands under `yuki skills`; external catalog operations explicitly report that they do not enable execution.
 - Remove locally installed JSON skill packs through the existing `remove_skill_pack` helper.
 
 ## Explicitly not supported yet
 
-- Fetching a remote GitHub repository or selecting a skill directory from a multi-skill repository.
-- Pinning and verifying a remote repository commit as part of a complete acquisition workflow.
-- Previewing every file in a selected skill directory before approval.
-- Installing sibling resources, templates, referenced Markdown, or bounded data files from a skill directory.
+- Fetching a moving branch or resolving an unpinned repository revision at install time.
+- A hosted/web/desktop owner-approval flow; the current one-shot approval store is local-CLI-only and its local owner identifier is not a network authentication credential.
+- Updating an installed skill in place, atomic version switching, rollback, or a complete installed-version inventory.
+- Removing installed resource trees and revoking installation approvals through a user-facing lifecycle command.
 - Detecting all script/runtime dependencies across a repository and producing a complete compatibility report.
 - A unified installed-skill registry shared by the CLI and desktop UI.
 - Complete list/inspect/update/remove lifecycle for installed third-party skills in both CLI and desktop.
@@ -38,11 +40,11 @@ Yuki's `core.portable_paths.data_root()` uses these rules:
 - In a source checkout with repository-local `config.yaml`, the repository root remains the data root for developer compatibility.
 - Installed applications use the platform's per-user data directory by default.
 
-The current CLI external catalog is placed under the configured workspace as `external_skill_catalog`. The JSON skill-pack helper uses `data_root()/skill_packs`. These are not yet a single unified third-party skill registry. Desktop sharing and packaged-install parity remain open work.
+The current CLI external catalog is placed under the configured workspace as external_skill_catalog. The pinned GitHub installer publishes immutable version directories under external_skills/installed and records short-lived one-shot approvals in skill-install-approvals.sqlite3. The JSON skill-pack helper uses data_root()/skill_packs. These are not yet a single unified third-party skill registry. Desktop sharing and packaged-install parity remain open work.
 
 ## Security requirements for the remaining implementation
 
-1. Acquire repository content from a trusted transport using an immutable commit SHA; do not resolve a moving branch at install time.
+1. Acquire repository content from the bounded GitHub HTTPS transport using an immutable commit SHA; do not resolve a moving branch at install time. The local CLI may use GITHUB_TOKEN from the process environment for API rate limits; credentials never belong in URLs or provenance.
 2. Require an explicit skill path when more than one skill is present.
 3. Enumerate and preview the complete selected file tree before approval.
 4. Reject path traversal, absolute paths, symlinks/reparse points escaping the selected root, hard links where they undermine containment, special files, and files or aggregate trees exceeding explicit limits.
