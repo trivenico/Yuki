@@ -373,6 +373,47 @@ class DurableTaskEngineTests(unittest.TestCase):
         self.assertEqual(row[1], "recovery-audit-worker")
         self.assertEqual(row[2], 105.0)
 
+    def test_goal_state_changes_roll_back_when_audit_insert_fails(self):
+        # Goal state and all task cancellation events must be committed as one
+        # unit; a failed audit write must not leave a partially cancelled goal.
+        with sqlite3.connect(self.db) as connection:
+            connection.execute(
+                "CREATE TRIGGER reject_goal_pause_audit BEFORE INSERT ON run_events "
+                "WHEN NEW.event_type = 'goal.paused' "
+                "BEGIN SELECT RAISE(ABORT, 'audit unavailable'); END"
+            )
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.engine.set_goal_state(self.goal, "paused")
+        with sqlite3.connect(self.db) as connection:
+            goal_state = connection.execute(
+                "SELECT state FROM goals WHERE id=?", (self.goal,)
+            ).fetchone()[0]
+            connection.execute("DROP TRIGGER reject_goal_pause_audit")
+        self.assertEqual(goal_state, "active")
+
+        task = self.engine.submit(
+            self.goal, "goal-cancel-audit-work", {},
+            idempotency_key="goal-cancel-audit-rollback",
+        )
+        with sqlite3.connect(self.db) as connection:
+            connection.execute(
+                "CREATE TRIGGER reject_goal_cancel_audit BEFORE INSERT ON run_events "
+                "WHEN NEW.event_type = 'task.cancelled' "
+                "BEGIN SELECT RAISE(ABORT, 'audit unavailable'); END"
+            )
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.engine.set_goal_state(self.goal, "cancelled")
+        with sqlite3.connect(self.db) as connection:
+            goal_state = connection.execute(
+                "SELECT state FROM goals WHERE id=?", (self.goal,)
+            ).fetchone()[0]
+            task_state = connection.execute(
+                "SELECT state FROM tasks WHERE id=?", (task["id"],)
+            ).fetchone()[0]
+            connection.execute("DROP TRIGGER reject_goal_cancel_audit")
+        self.assertEqual(goal_state, "active")
+        self.assertEqual(task_state, "queued")
+
     def test_worker_error_details_are_not_persisted(self):
         task = self.engine.submit(self.goal, "work", {}, idempotency_key="redact", max_attempts=1)
         self.engine.claim("worker")
