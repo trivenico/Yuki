@@ -45,7 +45,7 @@ class OllamaProvider:
         """Perform the bounded read-only server/model probe used by worker readiness."""
         return self.is_available()
 
-    def is_available(self):
+    def is_available(self, *, deadline_monotonic=None):
         """Return true only when the local server responds and the model is installed."""
         request = urllib.request.Request(
             self.base_url + "/api/tags",
@@ -55,11 +55,38 @@ class OllamaProvider:
         class RejectRedirects(urllib.request.HTTPRedirectHandler):
             def redirect_request(self, req, fp, code, msg, headers, newurl):
                 return None
+        def remaining_timeout():
+            if deadline_monotonic is None:
+                return min(float(self.timeout), 5.0)
+            remaining = deadline_monotonic - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("inference_execution_deadline_exceeded")
+            return min(float(self.timeout), 5.0, remaining)
+
         try:
             opener = urllib.request.build_opener(RejectRedirects())
-            with opener.open(request, timeout=min(self.timeout, 5)) as response:
-                raw = response.read(500_001)
-        except (urllib.error.URLError, TimeoutError, OSError):
+            with opener.open(request, timeout=remaining_timeout()) as response:
+                chunks = []
+                total = 0
+                while True:
+                    timeout = remaining_timeout()
+                    sock = getattr(getattr(getattr(response, "fp", None), "raw", None), "_sock", None)
+                    if deadline_monotonic is not None:
+                        if not callable(getattr(sock, "settimeout", None)):
+                            raise TimeoutError("inference_deadline_transport_unsupported")
+                        sock.settimeout(timeout)
+                    chunk = response.read(min(65_536, 500_001 - total))
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > 500_000:
+                        return False
+                    chunks.append(chunk)
+                    remaining_timeout()
+                raw = b"".join(chunks)
+        except TimeoutError:
+            raise
+        except (urllib.error.URLError, OSError):
             return False
         if len(raw) > 500_000:
             return False
@@ -145,7 +172,12 @@ class OllamaProvider:
                 chunks = []
                 total = 0
                 while True:
-                    remaining_timeout()
+                    timeout = remaining_timeout()
+                    sock = getattr(getattr(getattr(response, "fp", None), "raw", None), "_sock", None)
+                    if deadline_monotonic is not None:
+                        if not callable(getattr(sock, "settimeout", None)):
+                            raise TimeoutError("inference_deadline_transport_unsupported")
+                        sock.settimeout(timeout)
                     chunk = response.read(min(65_536, 2_000_001 - total))
                     if not chunk:
                         break
