@@ -8,6 +8,8 @@ validates restored SQLite databases, then atomically renames the staged tree.
 from __future__ import annotations
 
 import argparse
+import ctypes
+import errno
 import hashlib
 import json
 import os
@@ -15,6 +17,7 @@ from pathlib import Path, PurePosixPath
 import shutil
 import sqlite3
 import stat
+import sys
 import tempfile
 import zipfile
 
@@ -32,6 +35,42 @@ except ImportError:  # Direct: python scripts/restore_yuki_backup.py
         _strict_manifest_loads,
         verify_backup,
     )
+
+
+def _publish_directory_no_replace(source: Path, destination: Path) -> None:
+    """Atomically publish a directory without replacing any existing path."""
+    if os.name == "nt":
+        # Windows MoveFile semantics used by os.rename fail if destination exists.
+        os.rename(source, destination)
+        return
+    if sys.platform.startswith("linux"):
+        libc = ctypes.CDLL(None, use_errno=True)
+        renameat2 = getattr(libc, "renameat2", None)
+        if renameat2 is None:
+            raise OSError(errno.ENOTSUP, "atomic no-replace directory rename is unavailable")
+        renameat2.argtypes = (
+            ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint
+        )
+        renameat2.restype = ctypes.c_int
+        result = renameat2(
+            -100, os.fsencode(source), -100, os.fsencode(destination), 1
+        )  # AT_FDCWD, RENAME_NOREPLACE
+        if result != 0:
+            error = ctypes.get_errno()
+            raise OSError(error, os.strerror(error), str(destination))
+        return
+    if sys.platform == "darwin":
+        libc = ctypes.CDLL(None, use_errno=True)
+        renamex_np = getattr(libc, "renamex_np", None)
+        if renamex_np is None:
+            raise OSError(errno.ENOTSUP, "atomic no-replace directory rename is unavailable")
+        renamex_np.argtypes = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint)
+        renamex_np.restype = ctypes.c_int
+        if renamex_np(os.fsencode(source), os.fsencode(destination), 0x00000004) != 0:
+            error = ctypes.get_errno()
+            raise OSError(error, os.strerror(error), str(destination))
+        return
+    raise OSError(errno.ENOTSUP, "atomic no-replace directory rename is unsupported")
 
 
 def _fsync_directory(path: Path) -> None:
@@ -204,9 +243,7 @@ def restore_backup(archive_path: str | Path, destination: str | Path) -> Path:
                     raise BackupVerificationError("backup_manifest_membership_mismatch")
                 _fsync_tree_directories(root)
         # Atomic activation only to a previously absent sibling destination.
-        if target.exists() or target.is_symlink():
-            raise FileExistsError("restore_destination_already_exists")
-        os.rename(staging / target.name, target)
+        _publish_directory_no_replace(staging / target.name, target)
         _fsync_directory(parent)
         published = True
         return target
