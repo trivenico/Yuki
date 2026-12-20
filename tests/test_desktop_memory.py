@@ -185,6 +185,29 @@ class DesktopMemoryTests(unittest.TestCase):
                 keyring.get_password("yuki-companion-memory", "default"),
             )
 
+    def test_legacy_profile_memory_is_never_imported_into_first_account(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "profile"
+            root.mkdir(parents=True)
+            legacy_path = root / "memory.enc.json"
+            legacy_ciphertext = b'{"version":1,"nonce":"legacy","ciphertext":"shared"}'
+            legacy_path.write_bytes(legacy_ciphertext)
+            keyring = FakeKeyring()
+            legacy_key = "bGVnYWN5LXNoYXJlZC1rZXktcGxhY2Vob2xkZXI="
+            keyring.set_password("yuki-companion-memory", "default", legacy_key)
+
+            with patch("ui.desktop.memory.desktop_data_root", return_value=root):
+                memory = create_desktop_memory(keyring, actor_id="first-account")
+
+            # A pre-account-bound profile file/key must never be silently
+            # assigned to whichever account happens to sign in first.
+            self.assertEqual(memory.list_memories(), [])
+            self.assertEqual(legacy_path.read_bytes(), legacy_ciphertext)
+            self.assertEqual(
+                keyring.get_password("yuki-companion-memory", "default"),
+                legacy_key,
+            )
+
     def test_desktop_memory_requires_a_keyring_module(self):
         with self.assertRaises(TypeError):
             create_desktop_memory(object(), actor_id="alice")
