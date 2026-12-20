@@ -23,6 +23,8 @@ class AuthenticatedDesktopConversation:
             raise TypeError("sessions must provide current_identity().")
         if sessions.current_identity() != identity:
             raise PermissionError("The desktop session is no longer authenticated.")
+        if memory is not None and not callable(getattr(memory, "invalidate", None)):
+            raise TypeError("memory must support irreversible session invalidation.")
         self._identity = identity
         self._sessions = sessions
         self._memory = memory
@@ -151,7 +153,8 @@ class AuthenticatedDesktopConversation:
                 self._lifecycle.wait()
         errors = []
         try:
-            self.disable_memory_context()
+            if self._memory is not None:
+                self._memory.invalidate()
         except Exception as exc:
             errors.append(exc)
         try:
