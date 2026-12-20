@@ -104,6 +104,23 @@ class AuthenticatedCloudConsentAPITests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.audit_events[-2]["event"], "cloud_consent_grant_revoke_requested")
         self.assertEqual(self.audit_events[-1]["event"], "cloud_consent_grant_revoked")
 
+    async def test_stale_or_unavailable_audit_anchor_blocks_grant(self):
+        object.__setattr__(
+            self.app.security, "verify_audit_integrity",
+            lambda: (_ for _ in ()).throw(RuntimeError("audit_anchor_unavailable")),
+        )
+        payload = {
+            "task_id": "summarize-public-report",
+            "classification": "public",
+            "prompt_digest": "a" * 64,
+            "destination_digest": "b" * 64,
+            "approval_reference": "approval-ref-1",
+        }
+        status, result = await _request(self.app, "/v1/cloud-consent/grants", payload)
+        self.assertEqual(status, 503)
+        self.assertEqual(result["error"], "cloud_consent_unavailable")
+        self.assertEqual(self.audit_events, [])
+
     async def test_missing_session_is_rejected(self):
         status, result = await _request(
             self.app, "/v1/cloud-consent/grants", {}, token=None
