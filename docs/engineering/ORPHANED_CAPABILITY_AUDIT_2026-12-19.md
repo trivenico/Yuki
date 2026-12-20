@@ -1385,3 +1385,29 @@ No branch was rebased, force-pushed, merged, or cherry-picked during this audit.
 - `build_conversation_runtime` accepts an optional `DeviceAgentService` only when it shares the exact configured pairing and reservation service instances. It is passed into the existing authenticated inference API wrapper; no new listener or unauthenticated route is introduced.
 - Added API regressions for heartbeat, owner-scoped presence, stale sequence conflict and revoked credentials, plus a concurrent heartbeat/revocation race test. The focused workflow now compiles the API modules and runs both API and service tests.
 - The route is opt-in and the remote agent does not dispatch jobs. Production enablement still requires full CI, host startup recovery of pending outbox rows, revocation/outbox crash tests, and clean-install validation.
+
+
+## 20 December follow-up — legacy PR inventory and safe extraction order
+
+### Historical reservation/device-agent PR #1088
+- PR #1088 remains open/draft on the older inference-reservation lineage. Current integration contains an adapted heartbeat service, durable capacity outbox, sequence watermark, authenticated API routes, and pairing/revocation fences; it is not a wholesale integration of #1088.
+- Remaining gap: automatic host-startup reconciliation of pending capacity outbox entries is not composed into the runtime lifecycle. The explicit authenticated retry endpoint is available, but it is not equivalent to host-owned recovery. Keep remote dispatch disabled until startup recovery, crash/restart and revocation-race tests, and exact-head CI are complete.
+
+### Learning and preference PR #1595
+- PR #1595 remains open/draft and non-mergeable against an older approval-bound sandbox base. The current integration branch already contains the principal learning experience/preference stores, insight engine, learning service, reconciliation supervisor and maintenance lease modules. Matching filenames are not proof of semantic equivalence; review consent revocation, owner isolation, bounded retention, lease fencing and idempotent reconciliation before porting anything.
+- Preserve the distinction between conversational memory/preferences and explicit offline-training consent. Ordinary conversation is not permission to train model weights.
+
+### Owner-memory/storage PR #1599
+- PR #1599 remains open/draft and non-mergeable against the older approval-bound sandbox base. Current integration contains selected semantic-memory, memory-conflict, retrieval-metrics, owner-memory and authorization-audit maintenance capabilities.
+- These changed paths were not present on the current integration branch during this audit: `core/storage_health.py`, `core/storage_routing.py`, and `core/postgres_owner_operation_coordinator.py`. Treat them as candidates for dependency/security review, not blind file copies. The PostgreSQL coordinator must not introduce implicit startup DDL and must share the canonical conversation owner-work fence. Storage routing/health need explicit lifecycle ownership, bounded retries and fail-closed behavior.
+
+### Classified cloud-consent PRs #1610 and #1611
+- PR #1610 remains open/draft and non-mergeable, based on the current integration branch. It introduces `core/cloud_consent_store.py` and classified provider-routing policy changes; the consent store is absent from current integration.
+- PR #1611 remains open/draft and mergeable relative to #1610, not relative to current integration. It adds provider/local-brain application composition and factory integration. Evaluate it only after #1610 is reconciled.
+- Acceptance gates: local-only default, explicit per-request consent, trusted authorization bound to principal/policy/provider/prompt digest, replay prevention, immutable provider destination, revocation, durable audit and restart/failure tests. No cloud route should be enabled through compatibility fallback.
+
+### Live CI snapshot and integration policy
+- At integration head `f7915f8febeb70c7b68293f440505b1e2625245a`, the PR-triggered workflow query returned 34 runs: 7 completed successfully, 1 in progress, 22 queued and 4 pending; no completed failure was reported in that snapshot. This is not a full required-check pass.
+- PR #1606 remains draft and unmerged. No new PR, branch rebase, force-push or merge was performed during this audit.
+- Extraction order: (1) finish device outbox host recovery and exact-head tests; (2) reconcile #1610 cloud consent and then #1611 provider composition; (3) extract missing storage health/routing and PostgreSQL coordination from #1599 after owner-fence and migration contracts are settled; (4) finish semantic review of #1595 consent-aware learning and lease/reconciliation integration.
+- Keep Python as canonical orchestration and policy. Add Rust/CUDA/C++/Triton/JAX/Mojo/MAX only where profiling demonstrates a concrete bottleneck or isolation boundary.
