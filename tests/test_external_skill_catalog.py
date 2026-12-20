@@ -110,7 +110,7 @@ class ExternalSkillCatalogTests(unittest.TestCase):
             )
 
     def test_license_identifier_rejects_control_and_ambiguous_whitespace(self):
-        for invalid in ("Apache-2.0\\nInjected", " MIT", "MIT ", "MIT\\t"):
+        for invalid in ("Apache-2.0\nInjected", " MIT", "MIT ", "MIT\t"):
             with self.subTest(license_id=repr(invalid)):
                 with self.assertRaisesRegex(ValueError, "invalid_license_identifier"):
                     self.catalog.stage(
