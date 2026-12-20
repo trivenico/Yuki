@@ -19,11 +19,10 @@ def test_revoke_persists_pending_intent_and_fences_device(tmp_path):
     assert service.revoke_device("owner-1", credential.device.device_id) is True
 
     pending = service.pending_device_revocations()
-    assert pending == [{
-        "owner_id": "owner-1",
-        "device_id": credential.device.device_id,
-        "requested_at": pending[0]["requested_at"],
-    }]
+    assert len(pending) == 1
+    assert pending[0]["owner_id"] == "owner-1"
+    assert pending[0]["device_id"] == credential.device.device_id
+    assert pending[0]["requested_at"]
     assert service.authenticate_device(credential.token) is None
     assert service.owns_active_device("owner-1", credential.device.device_id) is False
 
