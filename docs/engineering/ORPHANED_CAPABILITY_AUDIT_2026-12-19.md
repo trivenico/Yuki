@@ -1511,3 +1511,16 @@ The first terminal-transition crash-recovery slice is now implemented for **job 
 The runtime builder performs a bounded startup reconciliation (up to 1,000 pending operations), so a process restart can recover a cancellation whose release response was lost or whose process stopped after the jobs-DB commit. The focused regression test simulates a lost response after the ledger commit, reconstructs the job service, and verifies that the durable outbox converges to completed.
 
 **Scope remains partial:** completion/release, reservation renewal, reserve-then-bind, expiry and device-revocation transitions still need equivalent durable operation intents and recovery semantics. Startup reconciliation is bounded; operations beyond the limit remain pending for a later startup. The distributed inference dispatcher remains gated. Exact-head CI must pass before this change is considered validated; no local test execution is claimed.
+
+## 2026-12-20 follow-up: recoverable inference completion
+
+The inference completion path now uses the existing durable reservation-operation outbox instead of attempting to commit the job terminal transition inside the reservation-ledger callback.
+
+- The job database commits the terminal status, encrypted result payload (when configured), cleared worker lease, and exact reservation-release intent in one transaction.
+- The outbox operation ID is `complete:<job_id>`; its record binds owner, device, job, reservation ID, and fencing generation.
+- The bounded reconciler releases only that exact generation. If the ledger release commits but the caller loses the response, the pending outbox remains and a later pass observes the already-released exact generation and marks the operation completed.
+- A new regression test simulates response loss after ledger commit, constructs a fresh job service, reconciles the pending operation, and verifies both the terminal result and outbox completion survive.
+
+This closes the specific completion-release response-loss/crash window by making the job-side terminal result and release intent durable before touching the separate ledger. It does **not** implement reserve-before-job creation recovery, nor does it prove production startup supervision for every lifecycle operation. Remote dispatch remains gated until those gaps, authenticated lifecycle composition, and exact-head CI are verified.
+
+Validation status: changes were pushed to the existing integration branch. The GitHub push-run query returned no runs for the new commit at the time of this update; no local test execution or passing CI result is claimed.
