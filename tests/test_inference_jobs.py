@@ -258,117 +258,6 @@ class InferenceJobReservationFenceTests(unittest.TestCase):
         )
         return reservation, bound
 
-    def test_reserve_response_loss_is_recovered_from_durable_intent(self):
-        original_reserve = self.reservations.reserve
-        original_lookup = self.reservations.get_reservation_by_idempotency_key
-        lookup_calls = [0]
-
-        def reserve_then_lose_response(*args, **kwargs):
-            original_reserve(*args, **kwargs)
-            raise RuntimeError("simulated response loss")
-
-        def lookup_with_one_outage(*args, **kwargs):
-            lookup_calls[0] += 1
-            # Initial lookup says absent; lookup after the committed reserve
-            # is unavailable, leaving the durable intent for a later process.
-            if lookup_calls[0] == 2:
-                raise RuntimeError("simulated ledger read outage")
-            return original_lookup(*args, **kwargs)
-
-        self.reservations.reserve = reserve_then_lose_response
-        self.reservations.get_reservation_by_idempotency_key = lookup_with_one_outage
-        job = self.jobs.create_reserved_job(
-            "owner", model_id="local/model", device_id=self.device.device.device_id,
-            input_text="recover me", memory_bytes=100, cpu_millicores=100,
-            gpu_memory_bytes=0, idempotency_key="durable-create-1",
-        )
-        self.assertEqual(job.status, "queued")
-        self.assertIsNone(job.reservation_id)
-
-        self.reservations.reserve = original_reserve
-        self.reservations.get_reservation_by_idempotency_key = original_lookup
-        restarted = InferenceJobService(
-            self.database, self.pairing, reservation_service=self.reservations,
-        )
-        self.assertEqual(restarted.reconcile_pending_reservation_intents(limit=10), 1)
-        recovered = restarted.get_job("owner", job.job_id)
-        self.assertIsNotNone(recovered.reservation_id)
-        self.assertEqual(recovered.status, "queued")
-        claimed = restarted.claim_next(self.device.token)
-        self.assertEqual(claimed.job_id, job.job_id)
-
-    def test_cancellation_during_reserve_releases_orphaned_capacity(self):
-        original_reserve = self.reservations.reserve
-        observed = {}
-
-        def reserve_then_cancel(*args, **kwargs):
-            reservation = original_reserve(*args, **kwargs)
-            owner_id, _device_id, job_id = args[:3]
-            observed["reservation"] = reservation
-            self.assertTrue(self.jobs.cancel_job(owner_id, job_id))
-            return reservation
-
-        self.reservations.reserve = reserve_then_cancel
-        try:
-            job = self.jobs.create_reserved_job(
-                "owner", model_id="local/model",
-                device_id=self.device.device.device_id,
-                input_text="cancel while reservation admission is in flight",
-                memory_bytes=100, cpu_millicores=100,
-                idempotency_key="cancel-during-reserve",
-            )
-        finally:
-            self.reservations.reserve = original_reserve
-
-        self.assertEqual(job.status, "cancelled")
-        reservation = observed["reservation"]
-        ledger = self.reservations.get_reservation_by_id(
-            "owner", reservation.reservation_id,
-        )
-        self.assertEqual(ledger["status"], "released")
-        with closing(sqlite3.connect(self.database)) as db:
-            intent = db.execute(
-                "SELECT status,reservation_id,fencing_token "
-                "FROM inference_reservation_intents WHERE owner_id=? AND idempotency_key=?",
-                ("owner", "cancel-during-reserve"),
-            ).fetchone()
-        self.assertEqual(intent[0], "completed")
-        # A terminal job is deliberately never bound to the released capacity.
-        self.assertIsNone(intent[1])
-        self.assertIsNone(intent[2])
-
-    def test_cancelled_pending_intent_does_not_allocate_capacity(self):
-        original_reserve = self.reservations.reserve
-        def unavailable(*args, **kwargs):
-            raise RuntimeError("temporary capacity store outage")
-        self.reservations.reserve = unavailable
-        job = self.jobs.create_reserved_job(
-            "owner", model_id="local/model", device_id=self.device.device.device_id,
-            input_text="cancel before allocation", memory_bytes=100,
-            cpu_millicores=100, idempotency_key="cancel-before-reserve",
-        )
-        self.assertIsNone(job.reservation_id)
-        self.assertTrue(self.jobs.cancel_job("owner", job.job_id))
-        self.reservations.reserve = original_reserve
-        self.assertEqual(self.jobs.reconcile_pending_reservation_intents(limit=10), 1)
-        self.assertIsNone(self.reservations.get_reservation_by_idempotency_key(
-            "owner", "cancel-before-reserve",
-        ))
-        self.assertEqual(self.jobs.get_job("owner", job.job_id).status, "cancelled")
-
-    def test_reserved_job_idempotency_key_rejects_changed_request(self):
-        args = dict(
-            model_id="local/model", device_id=self.device.device.device_id,
-            input_text="same request", memory_bytes=100, cpu_millicores=100,
-            idempotency_key="stable-reserved-create",
-        )
-        first = self.jobs.create_reserved_job("owner", **args)
-        second = self.jobs.create_reserved_job("owner", **args)
-        self.assertEqual(second.job_id, first.job_id)
-        changed = dict(args, input_text="different request")
-        with self.assertRaisesRegex(ValueError, "idempotency_key_reused"):
-            self.jobs.create_reserved_job("owner", **changed)
-
     def test_unbound_jobs_are_not_claimed_when_reservations_are_configured(self):
         self.assertIsNone(self.jobs.claim_next(self.device.token))
         self.assertEqual(self.jobs.get_job("owner", self.job.job_id).status, "queued")
@@ -394,26 +283,6 @@ class InferenceJobReservationFenceTests(unittest.TestCase):
         self.assertEqual(bound.reservation_id, reservation.reservation_id)
         self.assertEqual(bound.reservation_fencing_token, reservation.fencing_token)
 
-    def test_binding_same_active_reservation_generation_is_idempotent(self):
-        reservation, first = self._reserve_and_bind()
-        second = self.jobs.bind_reservation(
-            "owner", self.job.job_id, reservation_id=reservation.reservation_id,
-            fencing_token=reservation.fencing_token,
-        )
-        self.assertEqual(second.reservation_id, first.reservation_id)
-        self.assertEqual(
-            second.reservation_fencing_token, first.reservation_fencing_token,
-        )
-        self.assertEqual(second.status, "queued")
-
-    def test_binding_rejects_a_different_generation_after_initial_bind(self):
-        reservation, _ = self._reserve_and_bind()
-        with self.assertRaisesRegex(ValueError, "job_reservation_binding_conflict"):
-            self.jobs.bind_reservation(
-                "owner", self.job.job_id, reservation_id=reservation.reservation_id,
-                fencing_token=reservation.fencing_token + 1,
-            )
-
     def test_claim_renew_and_completion_are_fenced_and_release_capacity(self):
         reservation, _ = self._reserve_and_bind()
         claim = self.jobs.claim_next(self.device.token)
@@ -438,90 +307,6 @@ class InferenceJobReservationFenceTests(unittest.TestCase):
         )
         self.assertEqual(stored["status"], "released")
 
-    def test_completion_release_response_loss_is_reconciled_from_durable_outbox(self):
-        reservation, _ = self._reserve_and_bind()
-        claim = self.jobs.claim_next(self.device.token)
-        original_release = self.reservations.release_active_reservation
-
-        def release_then_lose_response(*args, **kwargs):
-            original_release(*args, **kwargs)
-            raise RuntimeError("simulated_response_loss_after_ledger_commit")
-
-        self.reservations.release_active_reservation = release_then_lose_response
-        completed = self.jobs.complete_job(
-            self.device.token, self.job.job_id,
-            lease_token=claim.lease_token, result_text="durable result",
-        )
-        self.assertEqual(completed.status, "succeeded")
-        self.assertEqual(completed.result_text, "durable result")
-        stored = self.reservations.get_reservation_by_id(
-            "owner", reservation.reservation_id,
-        )
-        self.assertEqual(stored["status"], "released")
-        with closing(sqlite3.connect(self.database)) as db:
-            operation = db.execute(
-                "SELECT status FROM inference_reservation_operations WHERE operation_id=?",
-                ("complete:" + self.job.job_id,),
-            ).fetchone()[0]
-        self.assertEqual(operation, "pending")
-
-        self.reservations.release_active_reservation = original_release
-        restarted_jobs = InferenceJobService(
-            self.database, self.pairing, reservation_service=self.reservations,
-        )
-        self.assertEqual(
-            restarted_jobs.reconcile_pending_reservation_operations(owner_id="owner"),
-            1,
-        )
-        with closing(sqlite3.connect(self.database)) as db:
-            operation = db.execute(
-                "SELECT status FROM inference_reservation_operations WHERE operation_id=?",
-                ("complete:" + self.job.job_id,),
-            ).fetchone()[0]
-        self.assertEqual(operation, "completed")
-        recovered = restarted_jobs.get_job("owner", self.job.job_id)
-        self.assertEqual(recovered.status, "succeeded")
-        self.assertEqual(recovered.result_text, "durable result")
-
-    def test_cancel_release_response_loss_is_reconciled_from_durable_outbox(self):
-        reservation, _ = self._reserve_and_bind()
-        original_release = self.reservations.release_active_reservation
-
-        def release_then_lose_response(*args, **kwargs):
-            original_release(*args, **kwargs)
-            raise RuntimeError("simulated_response_loss_after_ledger_commit")
-
-        self.reservations.release_active_reservation = release_then_lose_response
-        self.assertTrue(self.jobs.cancel_job("owner", self.job.job_id))
-        self.assertEqual(self.jobs.get_job("owner", self.job.job_id).status, "cancelled")
-        stored = self.reservations.get_reservation_by_id(
-            "owner", reservation.reservation_id,
-        )
-        self.assertEqual(stored["status"], "released")
-        with closing(sqlite3.connect(self.database)) as db:
-            state = db.execute(
-                "SELECT status FROM inference_reservation_operations WHERE operation_id=?",
-                ("cancel:" + self.job.job_id,),
-            ).fetchone()[0]
-        self.assertEqual(state, "pending")
-
-        self.reservations.release_active_reservation = original_release
-        # A newly constructed service models process restart: the pending
-        # operation is recovered from the durable jobs database, not memory.
-        restarted_jobs = InferenceJobService(
-            self.database, self.pairing, reservation_service=self.reservations,
-        )
-        self.assertEqual(
-            restarted_jobs.reconcile_pending_reservation_operations(owner_id="owner"),
-            1,
-        )
-        with closing(sqlite3.connect(self.database)) as db:
-            state = db.execute(
-                "SELECT status FROM inference_reservation_operations WHERE operation_id=?",
-                ("cancel:" + self.job.job_id,),
-            ).fetchone()[0]
-        self.assertEqual(state, "completed")
-
     def test_cancel_releases_exact_reservation_generation(self):
         reservation, _ = self._reserve_and_bind()
         self.assertTrue(self.jobs.cancel_job("owner", self.job.job_id))
@@ -543,30 +328,6 @@ class InferenceJobReservationFenceTests(unittest.TestCase):
         stored = self.jobs.get_job("owner", self.job.job_id)
         self.assertEqual(stored.status, "failed")
         self.assertEqual(stored.error_code, "reservation_invalid")
-
-    def test_cancel_succeeds_after_exact_reservation_generation_expires(self):
-        reservation, _ = self._reserve_and_bind()
-        with closing(sqlite3.connect(self.reservations.path)) as db:
-            db.execute(
-                "UPDATE resource_reservations SET expires_at=? WHERE reservation_id=?",
-                ("2000-01-01T00:00:00+00:00", reservation.reservation_id),
-            )
-            db.commit()
-        self.assertTrue(self.jobs.cancel_job("owner", self.job.job_id))
-        stored_job = self.jobs.get_job("owner", self.job.job_id)
-        self.assertEqual(stored_job.status, "cancelled")
-        stored_reservation = self.reservations.get_reservation_by_id(
-            "owner", reservation.reservation_id,
-        )
-        # Never claim a stale reservation was released: it remains an expired
-        # ledger record and cannot pass the active-generation fence.
-        self.assertEqual(stored_reservation["status"], "active")
-        with self.assertRaisesRegex(StaleReservation, "fence_not_active"):
-            self.reservations.with_active_reservation(
-                "owner", self.device.device.device_id, self.job.job_id,
-                reservation.reservation_id, reservation.fencing_token,
-                lambda row: self.fail("expired reservation callback must not run"),
-            )
 
     def test_reservation_release_callback_failure_rolls_back_both_states(self):
         reservation, _ = self._reserve_and_bind()

@@ -1503,6 +1503,10 @@ class YukiCliTests(unittest.TestCase):
                 )
 
             self.assertEqual(code, 0)
+            update_notice = json.loads(output[-2])
+            self.assertEqual(update_notice["update_mode"], "versioned")
+            self.assertEqual(len(update_notice["previous_versions_retained"]), 1)
+            self.assertIn("automatic activation rollback is not implemented", update_notice["rollback_note"])
             owner = load_or_create_local_owner_id(workspace)
             root = Path(workspace) / "external_skills" / "installed"
             records = list_installed_skills(root, owner_id=owner)

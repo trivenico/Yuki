@@ -112,16 +112,9 @@ class LearningReconciliationSupervisor:
                             self._lease_name, self._holder_id, ttl_seconds=self._lease_ttl,
                         )
                     else:
-                        renewed = self._lease_store.renew(
+                        self._lease = self._lease_store.renew(
                             self._lease, ttl_seconds=self._lease_ttl,
                         )
-                        if renewed is None:
-                            # A lost or expired fencing token can never be
-                            # renewed. Discard it so a later cycle attempts a
-                            # fresh acquisition instead of retrying it forever.
-                            self._lease = None
-                        else:
-                            self._lease = renewed
                     if self._lease is None:
                         with self._lock:
                             self._lease_contentions += 1

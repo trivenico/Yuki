@@ -285,7 +285,7 @@ def _run_external_skill_command(args, *, config_loader, input_fn, output_fn) -> 
                 "execution_enabled": False,
             }, output_fn)
             if args.external_command == "update":
-                output_fn({
+                _write_json({
                     "update_mode": "versioned",
                     "previous_versions_retained": [
                         {"commit": item.commit, "install_id": item.install_id}

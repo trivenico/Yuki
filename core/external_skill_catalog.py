@@ -21,9 +21,8 @@ from core.portable_paths import data_root
 from core.skill_packs import read_skill_pack_bytes
 
 _ID_RE = re.compile(r"^[a-z][a-z0-9_.-]{1,95}$")
-_COMMIT_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
+_COMMIT_RE = re.compile(r"^[0-9a-f]{40,64}$")
 _PATH_RE = re.compile(r"^[A-Za-z0-9_.@/-]{1,240}$")
-_LICENSE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.+() _-]{0,79}$")
 _ALLOWED_STATES = {"quarantined", "reviewed", "enabled", "disabled", "revoked"}
 _LOCK = RLock()
 
@@ -260,11 +259,7 @@ class ExternalSkillCatalog:
             raise ValueError("source_path_must_be_relative_and_contained")
         if not isinstance(commit, str) or not _COMMIT_RE.fullmatch(commit):
             raise ValueError("source_commit_must_be_immutable_git_sha")
-        if (
-            not isinstance(license_id, str)
-            or not _LICENSE_RE.fullmatch(license_id)
-            or license_id != license_id.strip()
-        ):
+        if not isinstance(license_id, str) or not 1 <= len(license_id) <= 80:
             raise ValueError("invalid_license_identifier")
         manifest = read_skill_pack_bytes(raw, path.suffix)
         digest = hashlib.sha256(raw).hexdigest()

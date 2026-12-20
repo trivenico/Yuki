@@ -1,6 +1,6 @@
 # Yuki release readiness and progress
 
-**Current snapshot:** 20 December 2026  
+**Current snapshot:** 19 December 2026  
 **Overall completion percentage:** not reported. The previous 40% figure and workstream percentages are historical estimates from 20 November, not a current measurement; they are retained below only as archived context.
 
 **Current status update: 19 December 2026**
@@ -10,46 +10,6 @@ Yuki remains a restricted developer preview and is **not production-ready**. Wor
 The active integration branches are not yet a single tested release commit. Do not combine their passing checks into a claim that the integrated application is green. Fresh-install acceptance, provider inference acceptance, backup/restore drills, cross-platform full-suite tests, security review and the full release gate remain required. Do not distribute a production build based on code presence or queued workflows. The active integration base is PR #1555, which descends from the shared application runtime in #1498. Its parent chain (#1495, #1498, #1551–#1554) must be reconciled bottom-up; #1552 and #1554 currently report merge conflicts. PR #1578 adds provider-specific live health probes, exact provider attribution, failed-probe reliability accounting, and deterministic provider-health database cleanup. It also restores the missing session-bound desktop task permission authorizer and registers the 100 specialist profiles in desktop planning.
 
 **Current release decision: NOT READY.** The integration work is in draft PRs and its exact-head GitHub Actions runs must pass. PR #1580 now connects the desktop supervisor to the same `TaskRuntime` and `tasks.sqlite3` used by plans, approvals, and task lists. It adds an explicit bounded UI-triggered cycle and owner-scoped task operations; exact-head CI is still required, and CLI/API parity remains unverified. Task ownership is persisted as a one-way owner hash; ownerless legacy rows remain hidden from user views and are not eligible for an owner-scoped desktop cycle until an explicit migration policy is approved. Fresh-install acceptance, provider inference acceptance, backup/restore drills, cross-platform tests, security review, and the full release gate remain required. Do not distribute a production build based on code presence or queued workflows.
-
-## Current integration evidence — 20 December 2026
-
-The active integration candidate is PR #1606 on
-`integration/conversation-erasure-knowledge-dec19`, head
-`135cf7172ef90ea3f353407d2f13310fb1869502`. The PR is open, draft and
-reported mergeable. On this exact push head, these workflows have completed
-successfully: dependency manifest audit, execution evidence staging,
-workflow engine safety, authentication/login abuse regressions, durable
-workflow storage, and inference payload encryption security (Ubuntu,
-macOS and Windows jobs). The full Yuki quality-gates run `50594146253` subsequently completed with
-six successful jobs and 23 cancelled jobs (including most unit-test shards
-and the desktop smoke test). A cancelled job is not a pass. Therefore this is
-targeted CI evidence, not a full-suite pass or release approval. The later
-documentation-only commits `596ec572e3387f00962f14e9130a8d93133ec751` and
-`b9fa54e09e0b158e893607b0be4b401606812023` did not produce new push
-workflow runs in the current Actions query.
-
-The cloud-consent HTTP wrapper and grant/revoke service exist, but the
-canonical production host does not yet construct the trusted grant service
-with an owner-approval verifier and durable consent audit writer. The
-provider application runtime also needs request-scoped authenticated owner
-identity and exact prompt/destination/policy binding at dispatch; a fixed
-startup principal must not be used for a multi-user host. Cloud inference
-must remain disabled unless all of these conditions are met and tested for
-owner isolation, replay, expiry, revocation, restart and audit failure.
-
-The historical learning reconciliation worker, supervisor and maintenance
-lease modules are present, but the canonical host does not yet supply the
-trusted owner enumeration, separate maintenance authorization and shared
-owner-erasure fence needed to start the worker safely. Storage routing and
-health primitives are also present but are not yet a production-wide routing
-authority. These are integration gaps, not reasons to weaken strict-mode
-authorization or to enable background services implicitly.
-
-Historical PRs remain capability sources, not independently releasable
-components. In particular, #1610/#1611 are stacked cloud-consent work, #1595
-contains the learning lineage, #1599 contains owner-memory/storage work, and
-#1498 contains shared application-runtime lineage. Reconcile their dependency
-chains against #1606 rather than merging stale bases or copying whole files.
 
 ## Historical workstream estimates (20 November 2026 — not current)
 
@@ -211,33 +171,3 @@ The integration PR remains draft. Its latest recorded CI runs are queued or
 pending; no full green exact-head matrix, clean-install acceptance, upgrade,
 backup/restore, erasure drill or independent security review has been
 established. Release decision remains **NOT READY**.
-
-
-### Current integration update — 20 December 2026
-
-Work continues on the existing draft integration PR #1606; no new PR was created. The Agent Skill acquisition chain now includes pinned GitHub HTTPS acquisition, complete-tree preview, Git blob verification, a guarded owner-approval installation primitive, durable provenance metadata and cross-platform filesystem path checks. The installer uses OS advisory locking so a process crash releases the lock without leaving a permanently stale lock-file sentinel.
-
-These additions do **not** complete the Agent Skill product workflow: durable production approval, CLI/desktop management, update/rollback, removal/revocation and runtime registration are still outstanding. Imported content remains untrusted and non-executable.
-
-The exact-head Actions lookup returned no workflow runs for the most recent code commits at the time of this update. Older-head workflow results do not certify the current branch tip. No local test run, clean install, upgrade, backup/restore drill or production acceptance is claimed. Release decision remains **NOT READY**; keep PR #1606 draft and unmerged until exact-head CI and release gates pass.
-
-
-### Local Agent Skill installation milestone — 20 December 2026
-
-The existing CLI now has a pinned GitHub installation path for supported data-only Agent Skills. It previews the exact immutable source and resources, requires interactive confirmation, issues and consumes a short-lived owner/source/tree-bound local approval, and publishes the verified resource tree atomically with provenance. This makes a narrow local installation workflow usable; it does not complete hosted or desktop skill management.
-
-Still missing are installed-version inventory, update/rollback, removal/revocation, compatibility diagnostics for unsupported resources, desktop parity and a hosted approval authority. Imported content remains untrusted and cannot execute scripts or install dependencies. The exact-head security workflow must pass before this milestone is treated as verified.
-
-
-### Installed Agent Skill lifecycle follow-up — 20 December 2026
-
-The local CLI now supports listing and inspecting installed pinned skill versions and explicitly uninstalling one exact owner-owned version. Inventory rechecks owner-bound provenance, complete resource membership, portable paths, Git blob IDs, SHA-256 content hashes and the canonical tree digest. Removal requires confirmation and uses the same inter-process installation lock with a tombstone/restore attempt.
-
-This is not yet an update/rollback manager, desktop integration or hosted skill registry. Cross-platform exact-head CI is pending; no local test execution or clean-install verification is claimed.
-
-
-### Installed skill integrity hardening — 20 December 2026
-
-The pinned local skill installer and installed-version registry now reject case-folded path-component collisions and file/directory prefix conflicts, which matter on case-insensitive filesystems. Inventory checks each path component for symlinks before reading resource bytes and enforces the acquisition limits (128 resources, 256 KiB per resource, 1 MiB aggregate). Uninstall validates owner identity and the exact install ID before entering the locked removal transaction.
-
-Regression coverage was added for directory symlinks, malformed removal identity, and path collisions. The current exact-head cross-platform and full quality workflows are queued; these changes are not yet verified by CI. No production skill execution is enabled.

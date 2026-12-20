@@ -9,7 +9,6 @@ import os
 from pathlib import Path
 
 from api.runtime import build_conversation_runtime
-from core.cloud_consent_store import CloudConsentGrantService
 from core.auth import BuiltInAuthService
 from core.agent_execution_loop import AgentExecutionLoop
 from core.production_security import ProductionSecurityContext
@@ -18,8 +17,6 @@ from core.structured_tool_protocol import StructuredToolProtocol
 from providers.authorized_agent_adapter import AuthorizedProviderAgentAdapter
 from core.config import load_config
 from core.device_pairing import DevicePairingService
-from core.device_resource_reservations import DeviceResourceReservationService
-from core.device_agent import DeviceAgentService
 from core.income_opportunities import SQLiteIncomeOpportunityStore
 from core.inference_runtime import build_inference_job_service
 from core.provider_application_runtime import build_provider_application_runtime
@@ -49,8 +46,7 @@ def create_app(*, production_security: ProductionSecurityContext | None = None,
                oauth_erasure_service: OAuthErasureService | None = None,
                account_erasure_worker_id: str | None = None,
                account_erasure_interval_seconds: float = 30.0,
-               semantic_embedder_for_owner=None,
-               cloud_consent_grant_service: CloudConsentGrantService | None = None):
+               semantic_embedder_for_owner=None):
     """Build the ASGI application; public/production mode requires trusted host security.
 
     Strict mode currently exposes owner-scoped chat and provider selection only.
@@ -123,8 +119,6 @@ def create_app(*, production_security: ProductionSecurityContext | None = None,
             )
         device_pairing = None
         inference_jobs = None
-        device_reservations = None
-        device_agent = None
         specialists = None
         agent_loop_for_owner = None
         if strict_mode:
@@ -166,19 +160,7 @@ def create_app(*, production_security: ProductionSecurityContext | None = None,
         else:
             inference_database = workspace / "inference.sqlite3"
             device_pairing = DevicePairingService(inference_database)
-            device_reservations = DeviceResourceReservationService(
-                workspace / "device-reservations.sqlite3",
-                pairing_service=device_pairing,
-            )
-            device_agent = DeviceAgentService(
-                workspace / "device-agent.sqlite3",
-                device_pairing,
-                reservation_service=device_reservations,
-            )
-            inference_jobs = build_inference_job_service(
-                inference_database, device_pairing,
-                reservation_service=device_reservations,
-            )
+            inference_jobs = build_inference_job_service(inference_database, device_pairing)
             specialists = build_hosted_specialist_runtime(
                 workspace, provider_runtime.adapter,
                 provider_manager=provider_runtime.manager,
@@ -196,8 +178,6 @@ def create_app(*, production_security: ProductionSecurityContext | None = None,
             agent_loop_for_owner=agent_loop_for_owner,
             device_pairing=device_pairing,
             inference_jobs=inference_jobs,
-            device_reservations=device_reservations,
-            device_agent=device_agent,
             income_opportunities=income_opportunities,
             memory_consent_store=memory_consent_store,
             memory_for_owner=memory_for_owner,
@@ -217,26 +197,10 @@ def create_app(*, production_security: ProductionSecurityContext | None = None,
             account_erasure_ledger=account_erasure_ledger,
             oauth_erasure_service=oauth_erasure_service,
             semantic_embedder_for_owner=semantic_embedder_for_owner,
-            cloud_consent_grant_service=cloud_consent_grant_service,
         )
         # The runtime now owns the provider resources. If optional host
         # supervision cannot be composed, close the complete runtime once.
         startup_resources.clear()
-        if not strict_mode:
-            try:
-                configure_revocation = getattr(runtime, "configure_device_revocation_supervision", None)
-                configure_capacity = getattr(runtime, "configure_device_capacity_recovery", None)
-                configure_reservations = getattr(
-                    runtime, "configure_inference_reservation_recovery", None,
-                )
-                if callable(configure_revocation) and callable(configure_capacity):
-                    configure_revocation()
-                    configure_capacity()
-                if callable(configure_reservations) and inference_jobs is not None:
-                    configure_reservations()
-            except Exception as startup_error:
-                rollback_resources(startup_error, (runtime,))
-                raise
         if account_erasure_worker_id is not None:
             try:
                 runtime.configure_account_erasure_supervision(

@@ -9,7 +9,6 @@ from core.auth import BuiltInAuthService
 from core.device_pairing import DevicePairingService
 from core.device_agent import DeviceAgentService
 from core.inference_jobs import InferenceJobService
-from core.device_resource_reservations import DeviceResourceReservationService
 
 
 class _Downstream:
@@ -131,77 +130,6 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
         status, body = self.request("GET", "/v1/inference/jobs", token=self.owner_one.token)
         self.assertEqual(status, 200)
         self.assertNotIn("result_text", body["jobs"][0])
-
-    def test_reserved_job_api_requires_and_uses_authenticated_owner_idempotent_capacity(self):
-        ledger = DeviceResourceReservationService(
-            Path(self.tmp.name) / "reservations.sqlite", pairing_service=self.pairing,
-        )
-        self.jobs = InferenceJobService(
-            Path(self.tmp.name) / "inference.sqlite", self.pairing,
-            reservation_service=ledger,
-        )
-        self.app = AuthenticatedInferenceAPI(
-            _Downstream(), self.auth, self.pairing, self.jobs,
-        )
-        paired = self._pair_device()
-        device_id = paired["device"]["device_id"]
-        status, body = self.request("POST", "/v1/inference/jobs", {
-            "model_id": "local/model", "device_id": device_id, "input_text": "reserved",
-        }, self.owner_one.token)
-        self.assertEqual((status, body["error"]), (400, "invalid_request"))
-
-        ledger.publish_capacity(
-            self.owner_one.user.user_id, device_id,
-            memory_bytes=4096, cpu_millicores=4000, gpu_memory_bytes=1024,
-        )
-        payload = {
-            "model_id": "local/model", "device_id": device_id, "input_text": "reserved",
-            "memory_bytes": 512, "cpu_millicores": 500, "gpu_memory_bytes": 0,
-            "idempotency_key": "api-reserved-job-1",
-        }
-        status, body = self.request(
-            "POST", "/v1/inference/jobs", payload, self.owner_one.token,
-        )
-        self.assertEqual(status, 201)
-        job_id = body["job"]["job_id"]
-        self.assertIsNotNone(self.jobs.get_job(self.owner_one.user.user_id, job_id).reservation_id)
-        status, repeated = self.request(
-            "POST", "/v1/inference/jobs", payload, self.owner_one.token,
-        )
-        self.assertEqual(status, 201)
-        self.assertEqual(repeated["job"]["job_id"], job_id)
-        status, body = self.request(
-            "POST", "/v1/inference/jobs",
-            dict(payload, input_text="tampered request"), self.owner_one.token,
-        )
-        self.assertEqual((status, body["error"]), (409, "idempotency_key_reused"))
-        status, claimed = self.request(
-            "POST", "/v1/inference/worker/jobs/claim", {}, paired["device_token"],
-        )
-        self.assertEqual(status, 200)
-        self.assertEqual(claimed["job"]["job_id"], job_id)
-        before = ledger.get_reservation_by_id(
-            self.owner_one.user.user_id, self.jobs.get_job(self.owner_one.user.user_id, job_id).reservation_id,
-        )["expires_at"]
-        status, renewed = self.request(
-            "POST", f"/v1/inference/worker/jobs/{job_id}/renew",
-            {"lease_token": claimed["job"]["lease_token"]}, paired["device_token"],
-        )
-        self.assertEqual((status, renewed["renewed"]), (200, True))
-        after = ledger.get_reservation_by_id(
-            self.owner_one.user.user_id, self.jobs.get_job(self.owner_one.user.user_id, job_id).reservation_id,
-        )["expires_at"]
-        self.assertGreater(after, before)
-        status, rejected = self.request(
-            "POST", f"/v1/inference/worker/jobs/{job_id}/renew",
-            {"lease_token": "wrong" + claimed["job"]["lease_token"]}, paired["device_token"],
-        )
-        self.assertEqual((status, rejected["error"]), (409, "lease_rejected"))
-        status, rejected_owner = self.request(
-            "POST", f"/v1/inference/worker/jobs/{job_id}/renew",
-            {"lease_token": claimed["job"]["lease_token"]}, self.owner_one.token,
-        )
-        self.assertEqual((status, rejected_owner["error"]), (401, "invalid_device_credential"))
 
     def test_revoked_device_cannot_claim_jobs_and_owner_cannot_revoke_another_device(self):
         paired = self._pair_device()

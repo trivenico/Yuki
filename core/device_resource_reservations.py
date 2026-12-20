@@ -5,7 +5,6 @@ from dataclasses import dataclass, field
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 import hashlib
-import hmac
 import re
 import secrets
 import sqlite3
@@ -14,7 +13,7 @@ from typing import Callable
 
 from core.sqlite_file_security import prepare_private_sqlite_path
 
-_ID = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9._:-]{0,127}$")
+_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 _MAX = 2**60
 
 
@@ -273,21 +272,12 @@ class DeviceResourceReservationService:
 
     def reserve(self, owner_id: str, device_id: str, task_id: str, *,
                 memory_bytes: int, cpu_millicores: int, gpu_memory_bytes: int = 0,
-                idempotency_key: str,
-                reservation_secret: str | None = None) -> ResourceReservation:
-        """Create a reservation with optional secret-bound lost-response retry.
-
-        Recovery callers must generate a fresh high-entropy URL-safe secret,
-        e.g. secrets.token_urlsafe(32), and retain it securely for retries.
-        Only its SHA-256 digest is stored. The exact secret is required to
-        recover the original active lease; metadata lookup never reveals it.
-        """
+                idempotency_key: str) -> ResourceReservation:
         operation = lambda: self._reserve_unfenced(
             owner_id, device_id, task_id, memory_bytes=memory_bytes,
             cpu_millicores=cpu_millicores,
             gpu_memory_bytes=gpu_memory_bytes,
             idempotency_key=idempotency_key,
-            reservation_secret=reservation_secret,
         )
         if self._pairing_service is None:
             return operation()
@@ -298,8 +288,7 @@ class DeviceResourceReservationService:
     def _reserve_unfenced(self, owner_id: str, device_id: str, task_id: str, *,
                           memory_bytes: int, cpu_millicores: int,
                           gpu_memory_bytes: int = 0,
-                          idempotency_key: str,
-                          reservation_secret: str | None = None) -> ResourceReservation:
+                          idempotency_key: str) -> ResourceReservation:
         owner_id = self._id(owner_id, "owner_id")
         device_id = self._id(device_id, "device_id")
         task_id = self._id(task_id, "task_id")
@@ -309,17 +298,12 @@ class DeviceResourceReservationService:
                             ("gpu_memory_bytes", gpu_memory_bytes)):
             if not _amount(value):
                 raise ValueError("invalid_" + name)
-        if reservation_secret is not None and (
-            not isinstance(reservation_secret, str)
-            or not re.fullmatch(r"[A-Za-z0-9_-]{40,128}", reservation_secret)
-        ):
-            raise ValueError("invalid_reservation_secret")
         requested = (memory_bytes,cpu_millicores,gpu_memory_bytes)
         now_dt = self.clock()
         now_s = _stamp(now_dt)
         now_dt = now_dt.astimezone(timezone.utc)
         expires = _stamp(now_dt + timedelta(seconds=self.lease_seconds))
-        token = reservation_secret or secrets.token_urlsafe(32)
+        token = secrets.token_urlsafe(32)
         token_hash = hashlib.sha256(token.encode("ascii")).hexdigest()
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -334,18 +318,7 @@ class DeviceResourceReservationService:
                         device_id,task_id,*requested)
                 if not same:
                     raise ReservationConflict("idempotency_key_reused")
-                if reservation_secret is None or not hmac.compare_digest(
-                    str(old["token_hash"]), token_hash,
-                ):
-                    raise ReservationConflict("reservation_already_exists; recovery_secret_required")
-                if old["status"] != "active" or old["expires_at"] <= now_s:
-                    raise ReservationConflict("reservation_not_active")
-                return ResourceReservation(
-                    old["reservation_id"], old["owner_id"], old["device_id"],
-                    old["task_id"], int(old["memory_bytes"]),
-                    int(old["cpu_millicores"]), int(old["gpu_memory_bytes"]),
-                    int(old["fencing_token"]), old["expires_at"], old["status"], token,
-                )
+                raise ReservationConflict("reservation_already_exists; original token is not recoverable")
             cap = db.execute("SELECT * FROM resource_capacity WHERE owner_id=? AND device_id=?",
                              (owner_id,device_id)).fetchone()
             if cap is None:

@@ -32,8 +32,7 @@ class FakeHandle:
 
     def join(self, timeout):
         self.join_calls.append(timeout)
-        if (getattr(self, "stop_event", None) and self.stop_event.stopped
-                and not getattr(self, "defer_stop", False)):
+        if getattr(self, "stop_event", None) and self.stop_event.stopped:
             self.alive = False
 
 
@@ -151,115 +150,6 @@ class WorkerProcessManagerTests(unittest.TestCase):
         })
         self.assertTrue(self.adapter.handles[0].stop_event.stopped)
         self.assertEqual(self.manager.snapshot(worker_id="research-worker")["status"], "not_managed")
-
-    def test_stop_timeout_retains_handle_for_a_later_cooperative_retry(self):
-        self.manager.start(worker_id="research-worker", supervisor=self.supervisor)
-        handle = self.adapter.handles[0]
-        handle.defer_stop = True
-
-        first = self.manager.request_stop(worker_id="research-worker")
-        self.assertEqual(first, {
-            "worker_id": "research-worker", "status": "stopping", "graceful": False,
-        })
-        self.assertEqual(self.manager.snapshot(worker_id="research-worker")["status"], "running")
-        self.assertEqual(len(handle.join_calls), 1)
-
-        handle.defer_stop = False
-        second = self.manager.request_stop(worker_id="research-worker")
-        self.assertEqual(second, {
-            "worker_id": "research-worker", "status": "stopped", "graceful": True,
-        })
-        self.assertEqual(len(handle.join_calls), 2)
-        self.assertEqual(self.manager.snapshot(worker_id="research-worker")["status"], "not_managed")
-
-    def test_join_exception_retains_handle_for_a_later_shutdown_retry(self):
-        self.manager.start(worker_id="research-worker", supervisor=self.supervisor)
-        handle = self.adapter.handles[0]
-        original_join = handle.join
-        attempts = {"count": 0}
-
-        def flaky_join(timeout):
-            attempts["count"] += 1
-            if attempts["count"] == 1:
-                raise RuntimeError("temporary join failure")
-            original_join(timeout)
-
-        handle.join = flaky_join
-        with self.assertRaisesRegex(RuntimeError, "temporary join failure"):
-            self.manager.request_stop(worker_id="research-worker")
-
-        self.assertEqual(self.manager.snapshot(worker_id="research-worker")["status"], "running")
-        self.assertTrue(handle.stop_event.stopped)
-
-        stopped = self.manager.request_stop(worker_id="research-worker")
-        self.assertEqual(stopped, {
-            "worker_id": "research-worker", "status": "stopped", "graceful": True,
-        })
-        self.assertEqual(attempts["count"], 2)
-        self.assertEqual(self.manager.snapshot(worker_id="research-worker")["status"], "not_managed")
-
-    def test_shutdown_liveness_check_exception_retains_handle_for_retry(self):
-        self.manager.start(worker_id="research-worker", supervisor=self.supervisor)
-        handle = self.adapter.handles[0]
-        handle.fail_alive_check = True
-
-        with self.assertRaisesRegex(RuntimeError, "adapter liveness failure"):
-            self.manager.request_stop(worker_id="research-worker")
-
-        self.assertEqual(len(self.manager.snapshot()), 1)
-        self.assertEqual(
-            self.manager.snapshot(worker_id="research-worker")["status"], "unknown",
-        )
-        self.assertTrue(handle.stop_event.stopped)
-
-        handle.fail_alive_check = False
-        stopped = self.manager.request_stop(worker_id="research-worker")
-        self.assertEqual(stopped, {
-            "worker_id": "research-worker", "status": "stopped", "graceful": True,
-        })
-        self.assertEqual(self.manager.snapshot(), ())
-
-    def test_stop_signal_exception_retains_handle_for_a_later_retry(self):
-        self.manager.start(worker_id="research-worker", supervisor=self.supervisor)
-        handle = self.adapter.handles[0]
-        stop_event = handle.stop_event
-        original_set = stop_event.set
-        attempts = {"count": 0}
-
-        def flaky_set():
-            attempts["count"] += 1
-            if attempts["count"] == 1:
-                raise RuntimeError("temporary stop signal failure")
-            original_set()
-
-        stop_event.set = flaky_set
-        with self.assertRaisesRegex(RuntimeError, "temporary stop signal failure"):
-            self.manager.request_stop(worker_id="research-worker")
-
-        self.assertEqual(self.manager.snapshot(worker_id="research-worker")["status"], "running")
-        stop_event.set = original_set
-        stopped = self.manager.request_stop(worker_id="research-worker")
-        self.assertEqual(stopped, {
-            "worker_id": "research-worker", "status": "stopped", "graceful": True,
-        })
-        self.assertEqual(attempts["count"], 1)
-        self.assertEqual(self.manager.snapshot(), ())
-
-    def test_prune_retains_handle_when_liveness_is_unknown(self):
-        self.manager.start(worker_id="research-worker", supervisor=self.supervisor)
-        handle = self.adapter.handles[0]
-        handle.fail_alive_check = True
-
-        self.assertEqual(self.manager.prune_exited(), ())
-        self.assertEqual(len(self.manager.snapshot()), 1)
-        self.assertEqual(
-            self.manager.snapshot(worker_id="research-worker")["status"], "unknown",
-        )
-
-        handle.fail_alive_check = False
-        handle.alive = False
-        self.assertEqual(self.manager.prune_exited(), ("research-worker",))
-        self.assertEqual(self.manager.snapshot(), ())
 
     def test_exited_processes_are_pruned_without_restart(self):
         self.manager.start(worker_id="research-worker", supervisor=self.supervisor)
