@@ -252,7 +252,7 @@ class InferenceJobService:
             raise ValueError("invalid_job_id")
         if not isinstance(lease_token, str) or not re.fullmatch(r"[A-Za-z0-9_-]{40,64}", lease_token):
             raise ValueError("invalid_lease_token")
-        now = _now()
+        now = self._clock()
         stamp = _stamp(now)
         expiry = _stamp(now + timedelta(seconds=self.lease_seconds))
         token_hash = hashlib.sha256(lease_token.encode("ascii")).hexdigest()
@@ -311,7 +311,7 @@ class InferenceJobService:
         return self._job(updated)
 
     def cancel_job(self, owner_id, job_id):
-        stamp = _stamp(_now())
+        stamp = _stamp(self._clock())
         with self._connect() as db:
             changed = db.execute("""UPDATE inference_jobs SET status='cancelled',
                 lease_expires_at=NULL,lease_token_hash=NULL,updated_at=?
