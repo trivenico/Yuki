@@ -140,14 +140,18 @@ def _sequence_lock(lock_path: Path):
     """Exclusive advisory lock shared by processes on Windows, macOS and Linux."""
     lock_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     created = False
+    flags = os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
     try:
         descriptor = os.open(
-            str(lock_path), os.O_CREAT | os.O_EXCL | os.O_RDWR,
+            str(lock_path), os.O_CREAT | os.O_EXCL | flags,
             0o600,
         )
         created = True
     except FileExistsError:
-        descriptor = os.open(str(lock_path), os.O_RDWR)
+        try:
+            descriptor = os.open(str(lock_path), flags)
+        except OSError as exc:
+            raise RuntimeError("device sequence lock is unavailable") from exc
     handle = os.fdopen(descriptor, "r+b", buffering=0)
     try:
         try:
@@ -219,6 +223,9 @@ class DeviceAgentClient:
         lock_path = path.with_name(path.name + ".lock")
         with _sequence_lock(lock_path) as first_lock_creation:
             try:
+                state_info = path.lstat()
+                if not stat.S_ISREG(state_info.st_mode):
+                    raise RuntimeError("device sequence state is not a regular file")
                 raw = path.read_text(encoding="ascii")
             except FileNotFoundError:
                 # A missing state file is valid only on the first-ever use of
