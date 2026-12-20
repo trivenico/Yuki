@@ -15,7 +15,7 @@ class SkillResourcePreviewTests(unittest.TestCase):
     def preview(self, entries):
         return preview_skill_tree(
             entries, repository="example/skills", commit=COMMIT,
-            skill_path="skills/research",
+            skill_path="skills/research", tree_complete=True,
         )
 
     def test_previews_complete_supported_resource_tree_without_enabling_execution(self):
@@ -36,12 +36,20 @@ class SkillResourcePreviewTests(unittest.TestCase):
             ["data/examples.json", "references/guide.md", "SKILL.md"],
         )
 
+    def test_rejects_truncated_or_unverified_repository_tree_listing(self):
+        with self.assertRaisesRegex(ValueError, "listing_must_be_complete"):
+            preview_skill_tree(
+                [blob("skills/research/SKILL.md")],
+                repository="example/skills", commit=COMMIT,
+                skill_path="skills/research", tree_complete=False,
+            )
+
     def test_requires_immutable_commit_and_explicit_skill_path(self):
         with self.assertRaisesRegex(ValueError, "immutable_sha"):
             preview_skill_tree(
                 [blob("skills/research/SKILL.md")],
                 repository="example/skills", commit="main",
-                skill_path="skills/research",
+                skill_path="skills/research", tree_complete=True,
             )
         with self.assertRaisesRegex(ValueError, "traversal"):
             self.preview([blob("skills/research/../other/SKILL.md")])
