@@ -1,7 +1,7 @@
 # Yuki Agentic Intelligence Roadmap
 
 **Status:** engineering roadmap; capabilities are proposals until implemented and acceptance-tested.  
-**Updated:** 19 December 2026
+**Updated:** 20 December 2026
 
 ## 1. Product objective
 
@@ -124,3 +124,53 @@ These are draft branches with differing ancestry. Their checks cannot be combine
 ## 9. Non-goals and honest claims
 
 Yuki does not currently possess AGI or ASI. It cannot be made to “evolve” safely by allowing arbitrary self-modification or silently training on every conversation. The near-term product is a capable personal assistant with consent-based memory, measurable adaptation, bounded specialist execution, and reproducible model improvements. Research beyond that boundary must be isolated, evaluated, and described accurately.
+
+
+## 10. Implementation sequencing and language adoption
+
+The roadmap is implemented against the canonical integration branch, not by
+creating one disconnected package per proposed capability. Each workstream
+must identify its current owner, canonical entry point, durable state model,
+authorization boundary, failure/recovery semantics, tests, operational
+metrics, and release dependency before implementation is considered complete.
+
+The default sequence is:
+
+1. Reconcile existing PR and issue work into one coherent runtime lineage;
+   compare changed files and behavior before declaring historical work
+   integrated or superseded.
+2. Close correctness and security gaps in persistence, identity, consent,
+   audit, erasure, task lifecycle, cancellation, and recovery.
+3. Prove a usable end-to-end personal assistant path on a clean install,
+   including provider configuration, chat, memory, approvals, and task results.
+4. Add bounded specialist capabilities through shared contracts and the
+   canonical tool gateway; do not create a parallel authorization system.
+5. Improve reasoning and personalization through reproducible evaluations,
+   owner-approved memory, explicit feedback, and versioned retrieval/ranking.
+6. Optimize only measured hot paths, preserving a portable baseline and a
+   reversible deployment path.
+
+Language selection is an engineering decision, not a feature checklist:
+- Python remains the orchestration and AI/ML integration language.
+- TypeScript remains the desktop/web interaction and presentation layer.
+- Rust is reserved for narrow security-sensitive components where memory
+  safety or a stable native boundary provides a demonstrated advantage.
+- CUDA/C++, Triton, JAX, and Mojo/MAX are optional acceleration paths only
+  when repeatable benchmarks show an end-to-end benefit after transfer,
+  compilation, packaging, and operational costs.
+- Native code must have versioned interfaces, bounded inputs, fuzzing or
+  equivalent adversarial tests, reproducible builds, and a maintained
+  portable fallback.
+
+Everyday conversation can improve Yuki's personalization without silently
+training a foundation model: capture only consented and appropriately
+minimized signals, attach provenance and retention, retrieve them under the
+current owner's authorization, evaluate whether they improve task outcomes,
+and provide correction and deletion paths. Model-weight training remains a
+separate opt-in research/release process. No specialist, memory record, model
+output, or generated patch may grant itself permissions or publish itself.
+
+A capability is complete only when its acceptance evidence is attached to
+the exact integrated commit. Code presence, catalog entries, green tests on
+a different branch, or an unreviewed historical PR are not completion
+evidence.
