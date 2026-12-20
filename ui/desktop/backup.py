@@ -21,6 +21,8 @@ import tarfile
 import tempfile
 from io import BytesIO
 from pathlib import Path, PurePosixPath
+
+from core.json_file_store import strict_json_loads
 from typing import Mapping
 
 MAGIC = b"YUKIBK1\0"
@@ -365,7 +367,7 @@ def create_encrypted_backup(
         if not isinstance(memory_key_export, bytes) or not 1 <= len(memory_key_export) <= 2048:
             raise BackupError("Portable memory key export is invalid.")
         try:
-            key_metadata = json.loads(memory_key_export.decode("utf-8"))
+            key_metadata = strict_json_loads(memory_key_export.decode("utf-8"))
             if not isinstance(key_metadata, dict) or not isinstance(key_metadata.get("profile_id"), str):
                 raise ValueError("invalid key metadata")
             from core.profile_identity import (
@@ -373,10 +375,12 @@ def create_encrypted_backup(
             )
             profile_id = key_metadata["profile_id"]
             profile_memory_keyring_account(profile_id)
-            identity = json.loads((root / "profile_identity.json").read_text(encoding="utf-8"))
+            identity = strict_json_loads((root / "profile_identity.json").read_text(encoding="utf-8"))
             if identity.get("schema_version") != 1 or identity.get("profile_id") != profile_id:
                 raise ValueError("profile identity mismatch")
             schema_version = key_metadata.get("schema_version")
+            if isinstance(schema_version, bool) or not isinstance(schema_version, int):
+                raise ValueError("invalid memory key schema version")
             if schema_version == 1:
                 if (
                     set(key_metadata) != {"schema_version", "profile_id", "key"}
@@ -599,7 +603,7 @@ def restore_encrypted_backup(
                         if not member.isfile():
                             raise BackupError("Backup manifest is not a regular file.")
                         stream = archive.extractfile(member)
-                        manifest = json.loads(stream.read(2 * 1024 * 1024).decode("utf-8"))
+                        manifest = strict_json_loads(stream.read(2 * 1024 * 1024).decode("utf-8"))
                         continue
                     if _portable_archive_key(name) == (".yuki", "memory_key_export.json"):
                         if member.name != ".yuki/memory_key_export.json":
@@ -625,9 +629,15 @@ def restore_encrypted_backup(
                     source_stream = archive.extractfile(member)
                     with out.open("xb") as destination_stream:
                         shutil.copyfileobj(source_stream, destination_stream, length=1024 * 1024)
-            if not isinstance(manifest, dict) or manifest.get("schema_version") not in {1, 2}:
+            manifest_version = manifest.get("schema_version") if isinstance(manifest, dict) else None
+            if (
+                not isinstance(manifest, dict)
+                or isinstance(manifest_version, bool)
+                or not isinstance(manifest_version, int)
+                or manifest_version not in {1, 2}
+            ):
                 raise BackupError("Backup manifest is missing or unsupported.")
-            schema_version = manifest["schema_version"]
+            schema_version = manifest_version
             if schema_version == 2 and manifest.get("layout") != "yuki-home":
                 raise BackupError("Backup profile layout is unsupported.")
             entries = manifest.get("files")
@@ -694,11 +704,13 @@ def restore_encrypted_backup(
                     if keyring_module is None:
                         raise BackupError("A secure OS keyring is required to import portable encrypted memory.")
                     try:
-                        identity_payload = json.loads(
+                        identity_payload = strict_json_loads(
                             (stage / ".yuki" / "profile_identity.json").read_text(encoding="utf-8")
                         )
                         if (
                             not isinstance(identity_payload, dict)
+                            or isinstance(identity_payload.get("schema_version"), bool)
+                            or not isinstance(identity_payload.get("schema_version"), int)
                             or identity_payload.get("schema_version") != 1
                             or not isinstance(identity_payload.get("profile_id"), str)
                         ):
@@ -706,10 +718,12 @@ def restore_encrypted_backup(
                         profile_id = identity_payload["profile_id"]
                         from core.profile_identity import profile_memory_keyring_account, profile_memory_namespace
                         profile_memory_keyring_account(profile_id)
-                        wrapped = json.loads(memory_key_export.decode("utf-8"))
+                        wrapped = strict_json_loads(memory_key_export.decode("utf-8"))
                         if not isinstance(wrapped, dict) or wrapped.get("profile_id") != profile_id:
                             raise ValueError("invalid wrapped memory key envelope")
                         schema_version = wrapped.get("schema_version")
+                        if isinstance(schema_version, bool) or not isinstance(schema_version, int):
+                            raise ValueError("invalid wrapped memory key schema version")
                         if schema_version == 1:
                             if set(wrapped) != {"schema_version", "profile_id", "nonce", "ciphertext"} or memory_actor_id is not None:
                                 raise ValueError("legacy memory key cannot be restored into an account-bound session")
@@ -763,7 +777,7 @@ def restore_encrypted_backup(
             imported_account = None
             if memory_key_export is not None and import_memory_key:
                 try:
-                    identity_payload = json.loads(
+                    identity_payload = strict_json_loads(
                         (stage / ".yuki" / "profile_identity.json").read_text(encoding="utf-8")
                     )
                     if (
@@ -777,7 +791,7 @@ def restore_encrypted_backup(
                         account_memory_filename, account_memory_keyring_account,
                         profile_memory_keyring_account,
                     )
-                    wrapped_metadata = json.loads(memory_key_export.decode("utf-8"))
+                    wrapped_metadata = strict_json_loads(memory_key_export.decode("utf-8"))
                     if wrapped_metadata.get("schema_version") == 2:
                         if memory_actor_id is None:
                             raise ValueError("authenticated destination account is required")
