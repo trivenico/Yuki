@@ -1168,3 +1168,40 @@ The issue correctly states that `DistributedModelScheduler.plan()` is read-only 
 ### Disposition
 
 No historical device-agent code was cherry-picked in this pass. No issue is marked fixed or closed. The next safe sequence is: reconcile registry/API ownership (#531/#532), implement sequence/endpoint protections (#563/#564) in the client, integrate capacity publication and reservation fences (#568/#576), then port the remote-worker transport only after the active encrypted job contract is preserved. Cross-platform exact-head CI and revocation/concurrency tests are mandatory.
+
+
+## 20 December — exact-head CI and legacy capability reconciliation
+
+### Current integration CI snapshot (20 December 2026)
+
+The following counts are workflow runs attached to the exact PR head SHAs, not a release certification:
+
+- PR #1606 head `bac1807b215064f0ed8424ad452977b363f500f8`: 15 successful, 3 in progress, 14 queued, no failures reported at the time of inspection. The matrix is incomplete.
+- PR #1610 head `e2dd9be8dca34f2da0435a26713b28c65e39f43e`: 21 successful, 1 in progress, 1 queued, no failures reported at the time of inspection. The matrix is incomplete.
+- PR #1611 head `64bc2f142bae59b8b5870b1926bf0775e6a196e0`: 23 successful, 1 failed, 1 cancelled. The failed Yuki quality-gates run is an older stacked snapshot and must be refreshed after the consent base is reconciled; it is not a green release gate.
+
+The #1611 failed quality-gates run had two distinct failure groups: (1) Windows unit-test shard a-e failed in `test_legacy_destination_table_migrates_writer_fence_digest` during TemporaryDirectory cleanup with WinError 32 because `legacy-artifacts.sqlite3` was still open; (2) Ubuntu unit-test shard f-j had two `test_hybrid_providers` failures because that branch's assertions expected the older allowlist-only cloud routing behavior. The current #1610 head has request-bound consent expectations, but #1611's base snapshot is older. Do not paper over the Windows failure with ignored cleanup errors or treat the hybrid tests as a reason to weaken consent enforcement. Reproduce the handle lifecycle and reconcile #1611 against the current #1610 base before rerunning exact-head CI.
+
+### Historical reservation PR #1088
+
+PR #1088 remains open on `fix/inference-cancel-releases-reservation-20261121` at `9eec350b48be4ea1797a8f28be7fb1f108b47c52`, based on `feat/inference-job-reservation-binding-20261121`. Its changed paths include `core/device_resource_reservations.py`, `core/device_pairing.py`, `core/inference_jobs.py`, `api/inference.py`, and runtime/API tests. This is a coherent reservation/revocation/cancellation lineage, but its job persistence schema is not interchangeable with the active encrypted inference payload schema. Port only the reservation state machine and invariants after adding versioned reservation/fencing fields to the encrypted schema; preserve job-store lock ordering, owner authentication, idempotent release, crash recovery, and no automatic replay of side-effecting work. Do not merge the stacked branch wholesale.
+
+### Historical learning and memory PRs
+
+- #1595 (41 files) contains consent-gated experience/preference stores, insight/recommendation services, learning reconciliation, maintenance leases, and task-runtime wiring. The active integration already contains selected reconciliation and strategy-advisor regression work. Reconcile unique preference/experience-store contracts and consent enforcement before porting; do not duplicate the existing runtime reconciliation or strategy tests.
+- #1599 (62 files) contains semantic retrieval metrics, memory conflict/correction handling, storage health/routing, PostgreSQL owner-operation coordination, and production bootstrap. Selected semantic retrieval, metrics, conflict primitives, and authorization-audit maintenance are already represented in the integration. The PostgreSQL coordinator is not a drop-in replacement for the active shared owner-operation fence: its DDL-in-constructor and authority boundary must be resolved before production composition.
+- #1498 (41 files) is the shared application-runtime/Brain lineage. The active integration already includes the canonical runtime composition direction; inspect only unique missing capabilities rather than replaying its divergent runtime and API changes.
+
+### Language and acceleration policy
+
+Keep Python as the canonical orchestration and application layer, TypeScript for the UI, and Rust for narrowly scoped security/performance boundaries when measured. CUDA/C++, Triton, JAX, and Mojo/MAX are optional acceleration paths, not a parallel rewrite. Require representative benchmarks, reproducible build/toolchain support, fallback behavior, and parity tests before adding native dependencies. Ordinary conversations must not silently update foundation-model weights; improvement should use consented memory, retrieval, explicit feedback, evaluations, and reviewed training-data pipelines.
+
+### Immediate integration order
+
+1. Finish the current #1606 and #1610 exact-head CI matrices; diagnose the Windows SQLite handle owner and verify the current #1611 hybrid-provider tests against the request-bound consent contract.
+2. Reconcile #1611's base and rerun its full matrix; do not merge while stale failures or queued checks remain.
+3. Adapt reservation primitives from #1088 to the encrypted inference schema and test cancel/revoke/claim/renew/complete crash windows.
+4. Reconcile #531/#532 device ownership/API contracts, then implement #563/#564 client hardening and #568 capacity reservation before enabling remote dispatch.
+5. Port only missing #1595/#1599 capabilities after confirming they are not already present and can use the canonical owner-operation and consent contracts.
+
+No code change, issue closure, PR merge, clean-install verification, or production certification is implied by this audit update.
