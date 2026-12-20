@@ -229,6 +229,22 @@ class DevicePairingService:
         ).fetchone()
         return row is not None
 
+    def with_active_device(self, owner_id: str, device_id: str, operation):
+        """Run a dependent admission while holding the device/revocation fence.
+
+        The callback must acquire any secondary resource-ledger lock only after
+        this pairing/jobs database write lock. Revocation uses the same order,
+        so admission cannot commit after a pending revocation has won.
+        """
+        owner_id = self._owner(owner_id)
+        if not callable(operation):
+            raise TypeError("operation_must_be_callable")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if not self.owns_active_device_in_transaction(db, owner_id, device_id):
+                raise PermissionError("device_not_owned_or_paired")
+            return operation()
+
     def owns_active_device(self, owner_id: str, device_id: str) -> bool:
         """Check active device ownership using the pairing service's own database."""
         owner_id = self._owner(owner_id)
