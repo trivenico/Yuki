@@ -1,5 +1,6 @@
 import os
 import hashlib
+import secrets
 import sqlite3
 import stat
 import tempfile
@@ -238,7 +239,7 @@ class DeviceResourceReservationTests(unittest.TestCase):
         self.assertGreater(second.fencing_token, first.fencing_token)
 
     def test_idempotent_retry_recovers_only_with_same_caller_secret(self):
-        secret = "S" * 43
+        secret = secrets.token_urlsafe(32)
         first = self.reserve(reservation_secret=secret)
         repeated = self.reserve(reservation_secret=secret)
         self.assertEqual(repeated.reservation_id, first.reservation_id)
@@ -247,7 +248,7 @@ class DeviceResourceReservationTests(unittest.TestCase):
         with self.assertRaisesRegex(ReservationConflict, "recovery_secret_required"):
             self.reserve()
         with self.assertRaisesRegex(ReservationConflict, "recovery_secret_required"):
-            self.reserve(reservation_secret="T" * 43)
+            self.reserve(reservation_secret=secrets.token_urlsafe(32))
         with self.service._db() as db:
             row = db.execute(
                 "SELECT token_hash FROM resource_reservations WHERE reservation_id=?",
