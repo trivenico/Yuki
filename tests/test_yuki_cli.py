@@ -1441,6 +1441,15 @@ class YukiCliTests(unittest.TestCase):
 
             output.clear()
             code = run_cli(
+                ["skills", "external", "installed-show", installed.install_id],
+                config_loader=lambda: {"workspace": workspace}, output_fn=output.append,
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual(json.loads(output[-1])["install_id"], installed.install_id)
+            self.assertFalse(json.loads(output[-1])["execution_enabled"])
+
+            output.clear()
+            code = run_cli(
                 ["skills", "external", "uninstall", installed.install_id],
                 config_loader=lambda: {"workspace": workspace},
                 input_fn=lambda _prompt: "yes", output_fn=output.append,
