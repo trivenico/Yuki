@@ -146,8 +146,14 @@ def verify_backup(archive_path: str | Path) -> dict[str, object]:
         if len(names) != len(set(names)):
             raise BackupVerificationError("backup_archive_duplicate_member")
         portable_names = [_portable_path_key(name) for name in names]
-        if len(portable_names) != len(set(portable_names)):
+        portable_name_set = set(portable_names)
+        if len(portable_names) != len(portable_name_set):
             raise BackupVerificationError("backup_archive_portable_path_collision")
+        # A file path cannot also be a parent directory on any target OS.
+        # Reject prefix conflicts such as "data/cache" plus "data/cache/item".
+        for path_parts in portable_name_set:
+            if any(path_parts[:index] in portable_name_set for index in range(1, len(path_parts))):
+                raise BackupVerificationError("backup_archive_file_directory_collision")
         for info in infos:
             _safe_member(info)
         if _MANIFEST not in names:
