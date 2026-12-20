@@ -71,9 +71,22 @@ class EncryptedMemoryStore(MemoryStore):
             # account; concurrent first-run stores must share one DEK.
             with file_lock(_keyring_lock_path(self._keyring_account)):
                 encoded = self._keyring.get_password(_SERVICE, self._keyring_account)
-                # Account-scoped stores never inherit the legacy shared-profile key.
+                # Migrate the pre-profile default key only into a profile-scoped
+                # account. Authenticated account namespaces must never inherit
+                # the legacy shared key, which could cross user boundaries.
                 if encoded is None and self.path.exists():
-                    raise RuntimeError("An existing encrypted memory file has no keyring key.")
+                    if self._keyring_account.startswith("profile:"):
+                        legacy_encoded = self._keyring.get_password(_SERVICE, _ACCOUNT)
+                        if legacy_encoded is not None:
+                            legacy_key = base64.b64decode(legacy_encoded, validate=True)
+                            if len(legacy_key) != 32:
+                                raise ValueError("invalid legacy key length")
+                            self._keyring.set_password(_SERVICE, self._keyring_account, legacy_encoded)
+                            if self._keyring.get_password(_SERVICE, self._keyring_account) != legacy_encoded:
+                                raise RuntimeError("Keyring did not retain the migrated memory key.")
+                            encoded = legacy_encoded
+                    if encoded is None:
+                        raise RuntimeError("An existing encrypted memory file has no keyring key.")
                 if encoded is None:
                     key = os.urandom(32)
                     encoded = base64.b64encode(key).decode("ascii")
