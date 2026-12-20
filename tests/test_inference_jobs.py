@@ -7,6 +7,7 @@ from pathlib import Path
 
 from core.device_pairing import DevicePairingService
 from core.inference_jobs import InferenceJobService
+from core.device_resource_reservations import DeviceResourceReservationService, StaleReservation
 
 
 class InferenceJobLeaseFencingTests(unittest.TestCase):
