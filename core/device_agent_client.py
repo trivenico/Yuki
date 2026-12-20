@@ -193,7 +193,6 @@ class DeviceAgentClient:
         *,
         sequence_path: str | Path,
         timeout_seconds: float = 10.0,
-        opener=None,
     ):
         self.endpoint = _validate_endpoint(endpoint)
         if not isinstance(token, str) or not 20 <= len(token) <= 256:
@@ -207,9 +206,9 @@ class DeviceAgentClient:
         self.token = token
         self.sequence_path = Path(sequence_path).expanduser()
         self.timeout_seconds = float(timeout_seconds)
-        # An injected opener is a test seam. Production's default opener
-        # explicitly disables all HTTP redirects before attaching credentials.
-        self.opener = opener or urllib.request.build_opener(
+        # No caller-supplied opener is accepted: authenticated requests must
+        # always use the redirect-denying handler below.
+        self.opener = urllib.request.build_opener(
             _NoRedirect(),
             urllib.request.HTTPSHandler(context=ssl.create_default_context()),
         )
