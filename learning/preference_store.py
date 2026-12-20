@@ -6,7 +6,6 @@ preference-data ledger, not an RLHF trainer and never updates model weights.
 """
 from __future__ import annotations
 
-import json
 import os
 import re
 import stat
@@ -14,7 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from core.json_file_store import atomic_write_json, file_lock
+from core.json_file_store import atomic_write_json, file_lock, strict_json_loads
 
 _SCHEMA_VERSION = 2
 _MAX_RECORDS = 5_000
@@ -61,8 +60,8 @@ class PreferenceStore:
         if len(raw.encode("utf-8")) > 2_000_000:
             raise PreferenceStoreError("preference store exceeds its size limit")
         try:
-            data = json.loads(raw)
-        except (json.JSONDecodeError, RecursionError) as exc:
+            data = strict_json_loads(raw)
+        except (ValueError, RecursionError) as exc:
             raise PreferenceStoreError("preference store contains invalid JSON") from exc
         if (not isinstance(data, dict) or type(data.get("schema_version")) is not int
                 or data.get("schema_version") not in {1, _SCHEMA_VERSION}
