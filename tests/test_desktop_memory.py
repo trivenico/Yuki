@@ -174,7 +174,7 @@ class DesktopMemoryTests(unittest.TestCase):
 
     def test_desktop_memory_requires_a_keyring_module(self):
         with self.assertRaises(TypeError):
-            create_desktop_memory(object())
+            create_desktop_memory(object(), actor_id="alice")
 
 
 if __name__ == "__main__":
