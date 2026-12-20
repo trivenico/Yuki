@@ -76,3 +76,35 @@ The registry fails closed on foreign-owner provenance, missing/extra files, syml
 ### Installed resource path integrity hardening
 
 The installer and installed-version inventory reject case-folding collisions in every path component, not just complete filenames. They also reject file-versus-directory prefix conflicts (for example, a resource named `notes.md` alongside `notes.md/child.txt`). Inventory checks every parent component for symlinks before opening a resource and enforces the same resource-count, per-file and aggregate size limits as acquisition. This protects case-insensitive filesystems and prevents provenance tampering from turning inventory into an unbounded or symlink-following file read.
+
+
+### CLI/desktop registry integration review — 20 December 2026
+
+The shared-registry acceptance criterion remains blocked by two independent
+identity and storage roots; changing only the directory would be unsafe.
+
+- The CLI lifecycle in `yuki_cli.py` derives its local actor using
+  `load_or_create_local_owner_id(workspace)`. Its installed-version path is
+  currently `workspace/external_skills/installed`, and its approval store is
+  `workspace/skill-install-approvals.sqlite3`.
+- The native desktop launcher in `ui/desktop/launch.py` prepares
+  `desktop_data_root()` and obtains an authenticated `actor_id` from
+  `DesktopSessionManager`. `desktop_data_root()` resolves to
+  `data_root()/.yuki`; the desktop currently has no installed-skill lifecycle
+  surface using the CLI registry.
+- The registry itself correctly binds provenance to an `owner_id`; it must
+  not be weakened to make records visible across these identity domains.
+
+The safe next design is a single host-owned profile/owner mapping shared by
+CLI and desktop, with an authenticated desktop session resolving to that
+stable owner identifier. The shared root and approval-store lifecycle must be
+derived from the same portable-path policy, and CLI commands must not accept
+an arbitrary owner ID. Existing workspace-local installations need an explicit,
+owner-verified migration plan; do not silently copy records or relabel
+provenance. Only after identity continuity, migration, lock semantics and
+cross-process concurrency are tested should the CLI and desktop point at the
+same registry.
+
+Until then, keep the CLI-only inventory/update/removal behavior, keep external
+skills data-only, and do not claim desktop parity or a unified per-user
+registry.
