@@ -589,7 +589,12 @@ class InferenceJobReservationFenceTests(unittest.TestCase):
         self.assertEqual(state, "pending")
 
         self.reservations.get_reservation_by_id = original_lookup
-        self.assertIsNone(self.jobs.claim_next(self.device.token))
+        # Recreate the job service to prove the pending release is durable
+        # across a process restart rather than only retryable in-memory.
+        restarted = InferenceJobService(
+            self.database, self.pairing, reservation_service=self.reservations,
+        )
+        self.assertIsNone(restarted.claim_next(self.device.token))
         stored = self.reservations.get_reservation_by_id(
             "owner", reservation.reservation_id,
         )
