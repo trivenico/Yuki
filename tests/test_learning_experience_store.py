@@ -3,6 +3,22 @@ import tempfile
 import unittest
 from pathlib import Path
 
+
+def _record_experience_batch(path: str, worker: str, result_queue) -> None:
+    """Write distinct consented signals from an independent process."""
+    try:
+        store = ExperienceStore(path)
+        for index in range(8):
+            store.record(
+                task_type="coding", outcome="success", strategy_id="plan_then_test",
+                allow_local_learning=True,
+                source_event_id=f"{worker}:{index}",
+            )
+    except Exception as exc:
+        result_queue.put((worker, "error", type(exc).__name__, str(exc)))
+    else:
+        result_queue.put((worker, "ok"))
+
 from learning.experience_store import ExperienceStore, ExperienceStoreError
 
 
@@ -136,6 +152,41 @@ class ExperienceStoreTests(unittest.TestCase):
         self.assertIsNone(saved["records"][0]["source_event_id"])
         self.assertEqual(len(saved["records"]), 2)
 
+
+
+    def test_concurrent_process_writes_preserve_every_distinct_signal(self):
+        import multiprocessing
+
+        context = multiprocessing.get_context("spawn")
+        results = context.Queue()
+        workers = [
+            context.Process(
+                target=_record_experience_batch,
+                args=(str(self.store.path), name, results),
+            )
+            for name in ("writer-one", "writer-two")
+        ]
+        for worker in workers:
+            worker.start()
+        try:
+            outcomes = [results.get(timeout=45) for _ in workers]
+            for worker in workers:
+                worker.join(timeout=45)
+                if worker.is_alive():
+                    worker.terminate()
+                    worker.join(timeout=5)
+                    self.fail("experience writer process timed out")
+                self.assertEqual(worker.exitcode, 0)
+        finally:
+            for worker in workers:
+                if worker.is_alive():
+                    worker.terminate()
+                    worker.join(timeout=5)
+            results.close()
+            results.join_thread()
+
+        self.assertEqual(outcomes, [("writer-one", "ok"), ("writer-two", "ok")])
+        self.assertEqual(self.store.summary()["total"], 16)
 
     def test_strategy_performance_returns_only_aggregates_and_excludes_human_feedback(self):
         for outcome in ("success", "success", "partial", "failure"):
