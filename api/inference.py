@@ -214,18 +214,37 @@ class AuthenticatedInferenceAPI:
 
             if path == "/v1/inference/jobs" and method == "POST":
                 payload = await self._body(receive)
-                if set(payload) != {"model_id", "device_id", "input_text"} or not all(
-                    isinstance(payload.get(k), str) for k in ("model_id", "device_id", "input_text")
+                base_fields = {"model_id", "device_id", "input_text"}
+                reservation_fields = {
+                    "memory_bytes", "cpu_millicores", "gpu_memory_bytes", "idempotency_key",
+                }
+                reserved = self.jobs.reservation_service is not None
+                expected = base_fields | reservation_fields if reserved else base_fields
+                if set(payload) != expected or not all(
+                    isinstance(payload.get(k), str) for k in base_fields
                 ):
                     return await self._respond(send, 400, {"error": "invalid_request"})
                 try:
-                    job = await asyncio.to_thread(
-                        self.jobs.create_job, user.user_id,
-                        model_id=payload["model_id"], device_id=payload["device_id"],
-                        input_text=payload["input_text"],
-                    )
+                    if reserved:
+                        job = await asyncio.to_thread(
+                            self.jobs.create_reserved_job, user.user_id,
+                            model_id=payload["model_id"], device_id=payload["device_id"],
+                            input_text=payload["input_text"],
+                            memory_bytes=payload["memory_bytes"],
+                            cpu_millicores=payload["cpu_millicores"],
+                            gpu_memory_bytes=payload["gpu_memory_bytes"],
+                            idempotency_key=payload["idempotency_key"],
+                        )
+                    else:
+                        job = await asyncio.to_thread(
+                            self.jobs.create_job, user.user_id,
+                            model_id=payload["model_id"], device_id=payload["device_id"],
+                            input_text=payload["input_text"],
+                        )
                 except PermissionError:
                     return await self._respond(send, 404, {"error": "device_not_found"})
+                except ValueError as exc:
+                    return await self._respond(send, 409, {"error": str(exc)[:80]})
                 return await self._respond(send, 201, {"job": job.public_dict()})
 
             if path == "/v1/inference/jobs" and method == "GET":
