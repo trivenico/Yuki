@@ -997,3 +997,8 @@ Added a deterministic worker regression proving that a slow model-availability p
 ## 20 December — Ollama streaming deadline enforcement
 
 The non-streaming Ollama path already enforced the worker's absolute monotonic deadline, but `generate_chat_stream` did not accept or enforce one. Added an optional `deadline_monotonic` argument; each NDJSON read now recalculates remaining time and applies it to the underlying socket. Deadline-aware streaming fails closed if the transport does not expose a socket timeout control, and deadline expiry propagates as `TimeoutError` rather than being hidden inside a generic provider error. Added focused provider tests for socket timeout application and unsupported transports. These tests have been committed but not executed locally; exact-head CI is pending.
+
+
+## 20 December — shutdown racing with inference claim
+
+The local worker already checked shutdown before authorization/claim and before heartbeat/provider execution, but a shutdown occurring inside the claim call could still return a running job and continue into model setup. Added a post-claim shutdown fence: when shutdown has linearized before the claim returns, the worker does not invoke the provider or publish a result. The claim remains running and is retired by the existing no-automatic-replay lease-expiry policy. Added a deterministic regression test that triggers shutdown immediately after the claim store returns. This deliberately favors safety over immediate claim cleanup; no result can be published, and the claim is not replayed. Tests are committed but not run locally; exact-head CI is authoritative.

@@ -256,6 +256,11 @@ class LocalInferenceWorker:
         job = self.jobs.claim_next(self.device_token)
         if job is None:
             return WorkerRun(False, None, "idle")
+        # Shutdown may race with the claim transaction. Never begin provider
+        # work after shutdown has already linearized; leave the fenced claim
+        # running so normal lease expiry retires it without automatic replay.
+        if self._shutdown_event.is_set():
+            return WorkerRun(True, job.job_id, "failed", "inference_worker_shutdown")
         deadline = self.monotonic_clock() + self.execution_timeout
         provider = self.providers.get(job.model_id)
         try:

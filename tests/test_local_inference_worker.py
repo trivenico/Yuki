@@ -215,6 +215,22 @@ class LocalWorkerTests(unittest.TestCase):
   self.assertEqual(persisted.status,"running")
   self.assertIsNone(persisted.result_text)
 
+ def test_shutdown_racing_with_claim_never_starts_provider(self):
+  job=self.submit()
+  worker=self.make_worker()
+  original_claim=self.jobs.claim_next
+  def claim_then_shutdown(token):
+   claimed=original_claim(token)
+   worker.shutdown()
+   return claimed
+  self.jobs.claim_next=claim_then_shutdown
+  result=worker.run_once()
+  self.assertEqual(result.error_code,"inference_worker_shutdown")
+  self.assertEqual(self.provider.calls,[])
+  persisted=self.jobs.get_job("owner",job.job_id)
+  self.assertEqual(persisted.status,"running")
+  self.assertIsNone(persisted.result_text)
+
  def test_shutdown_before_run_does_not_claim_queued_job(self):
   job=self.submit()
   worker=self.make_worker()
