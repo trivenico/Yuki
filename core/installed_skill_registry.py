@@ -114,7 +114,7 @@ def _record(root: Path, target: Path, owner_id: str) -> InstalledSkillRecord:
         if file_path.is_symlink() or not file_path.is_file():
             raise ValueError("installed_skill_resource_missing_or_unsafe")
         content = file_path.read_bytes()
-        blob_header = b"blob " + str(len(content)).encode("ascii") + b"\\0"
+        blob_header = b"blob " + str(len(content)).encode("ascii") + b"\0"
         git_digest = (
             hashlib.sha1(blob_header + content).hexdigest()
             if object_format == "sha1"
