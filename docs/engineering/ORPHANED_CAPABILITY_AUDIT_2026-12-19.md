@@ -1609,3 +1609,10 @@ At the exact preceding integration head, the approved-specialist-activation job 
 - Wired scheduler ownership into `ConversationRuntime` ASGI startup/shutdown and non-strict local launcher composition. Construction/import remain inert; startup and shutdown are owned by the host. Startup composition still performs the existing synchronous recovery before worker routes are exposed.
 - Added scheduler tests for bounded calls, idempotent start, graceful drain, sanitized errors, invalid bounds and ASGI lifecycle ownership. The existing device-revocation CI matrix now compiles and runs these tests.
 - This closes the gap where recovery ran only during startup or opportunistically on create/cancel/complete/claim. It does not make the reservation saga production-complete: distributed multi-process scheduling/leases, crash injection across both SQLite databases, expiry/renewal policy, operational metrics/alerts and remote-dispatch acceptance remain required. No remote dispatch is enabled by this change.
+
+
+### Windows Python 3.12 CI corrections — 20 December 2026
+
+- The first reservation-recovery scheduler matrix exposed four test-fixture errors: `InferenceJobService` and `DevicePairingService` must share the same SQLite database. Updated both the shared fixture and runtime-lifespan test to use one jobs/pairing database while retaining a separate reservation ledger.
+- The same run exposed an existing race in `test_device_revocation_scheduler.py`: the test observed the reconciler's thread-side call counter before the event-loop task had assigned `last_report`. The test now waits for both the call and the report before asserting the report's contents. Scheduler semantics were not weakened.
+- Latest fixes are committed to the existing integration branch; the device-revocation matrix has been triggered again. The new run is pending at the time of this audit update. No pass is claimed yet.
