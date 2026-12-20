@@ -59,47 +59,6 @@ def register_task_runtime_storage(
     return registration
 
 
-from core.postgres_owner_operation_coordinator import PostgresOwnerOperationCoordinator
-
-
-def register_owner_coordinator_storage(
-    registry: StorageRegistry,
-    coordinator: PostgresOwnerOperationCoordinator,
-    *,
-    route_id: str = "owner-coordinator",
-    approved: bool = False,
-    healthy: bool = False,
-) -> StorageRegistration:
-    """Register the existing PostgreSQL owner-coordinator facade, never its pool.
-
-    Callers retain the coordinator's fenced owner-operation, context-lease,
-    consent and audit APIs. Approval and health are explicit and fail closed.
-    """
-    if not isinstance(registry, StorageRegistry):
-        raise TypeError("registry must be a StorageRegistry")
-    if not isinstance(coordinator, PostgresOwnerOperationCoordinator):
-        raise TypeError("coordinator must be a PostgresOwnerOperationCoordinator")
-    if not isinstance(route_id, str) or not route_id.strip() or route_id != route_id.strip() or len(route_id) > 128:
-        raise ValueError("invalid_storage_route_id")
-    if type(approved) is not bool or type(healthy) is not bool:
-        raise ValueError("storage_approval_and_health_must_be_boolean")
-
-    registration = StorageRegistration(
-        route_id=route_id,
-        domain=StorageDomain.OWNER_COORDINATION,
-        service="owner_coordinator",
-        backend="postgres",
-        locality=DataLocality.CLOUD,
-        repository=coordinator,
-        capabilities=frozenset({
-            StorageOperation.READ, StorageOperation.WRITE, StorageOperation.COORDINATE,
-        }),
-        approved=approved,
-        healthy=healthy,
-    )
-    registry.register(registration)
-    return registration
-
 
 from core.conversation_store import ConversationStore
 
