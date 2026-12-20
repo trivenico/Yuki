@@ -208,6 +208,37 @@ class DesktopMemoryTests(unittest.TestCase):
                 legacy_key,
             )
 
+    def test_missing_account_key_does_not_fall_back_to_legacy_key(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "profile"
+            keyring = FakeKeyring()
+            with patch("ui.desktop.memory.desktop_data_root", return_value=root):
+                memory = create_desktop_memory(keyring, actor_id="alice")
+                memory.enable()
+                memory.remember("account-private memory")
+            profile_id = load_or_create_profile_id(root)
+            account = account_memory_keyring_account(profile_id, "alice")
+            account_key = keyring.get_password("yuki-companion-memory", account)
+            encrypted_file = root / account_memory_filename(profile_id, "alice")
+            ciphertext = encrypted_file.read_bytes()
+
+            # Simulate a missing account key while an unrelated legacy shared
+            # key still exists. Startup must fail closed rather than adopt it.
+            del keyring.values[("yuki-companion-memory", account)]
+            legacy_key = "bGVnYWN5LXNoYXJlZC1rZXktcGxhY2Vob2xkZXI="
+            keyring.set_password("yuki-companion-memory", "default", legacy_key)
+            with patch("ui.desktop.memory.desktop_data_root", return_value=root):
+                with self.assertRaisesRegex(RuntimeError, "safely access"):
+                    create_desktop_memory(keyring, actor_id="alice")
+
+            self.assertEqual(encrypted_file.read_bytes(), ciphertext)
+            self.assertEqual(
+                keyring.get_password("yuki-companion-memory", "default"),
+                legacy_key,
+            )
+            self.assertNotEqual(account_key, legacy_key)
+
+
     def test_desktop_memory_requires_a_keyring_module(self):
         with self.assertRaises(TypeError):
             create_desktop_memory(object(), actor_id="alice")
