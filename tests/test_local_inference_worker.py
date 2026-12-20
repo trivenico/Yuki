@@ -90,6 +90,66 @@ class LocalWorkerTests(unittest.TestCase):
   self.assertIsNone(stored.result_text)
   self.assertEqual(stored.error_code,"inference_deadline_exceeded")
 
+ def test_long_inference_renews_exact_claim_and_completes(self):
+  import time
+  renewals=[]
+  original_renew=self.jobs.renew_job_lease
+  def renew(device_token,job_id,*,lease_token):
+   renewals.append((job_id,lease_token))
+   return original_renew(device_token,job_id,lease_token=lease_token)
+  self.jobs.renew_job_lease=renew
+  original_generate=self.provider.generate_chat
+  def slow_generate(**kwargs):
+   time.sleep(0.12)
+   return original_generate(**kwargs)
+  self.provider.generate_chat=slow_generate
+  job=self.submit()
+  worker=self.make_worker(heartbeat_interval=0.02)
+  result=worker.run_once()
+  self.assertEqual(result.status,"succeeded")
+  self.assertGreaterEqual(len(renewals),1)
+  self.assertTrue(all(item[0]==job.job_id and item[1] for item in renewals))
+  self.assertEqual(self.jobs.get_job("owner",job.job_id).result_text,"local answer")
+
+ def test_renewal_failure_discards_late_provider_output(self):
+  import time
+  job=self.submit()
+  def slow_generate(**kwargs):
+   time.sleep(0.08)
+   return {"text":"must not publish"}
+  self.provider.generate_chat=slow_generate
+  self.jobs.renew_job_lease=lambda *args,**kwargs:False
+  worker=self.make_worker(heartbeat_interval=0.01)
+  result=worker.run_once()
+  self.assertEqual(result.error_code,"inference_lease_lost")
+  persisted=self.jobs.get_job("owner",job.job_id)
+  self.assertEqual(persisted.status,"running")
+  self.assertIsNone(persisted.result_text)
+
+ def test_shutdown_during_generation_discards_output(self):
+  import threading
+  entered=threading.Event(); release=threading.Event()
+  job=self.submit()
+  def blocked_generate(**kwargs):
+   entered.set(); release.wait(2)
+   return {"text":"must not publish"}
+  self.provider.generate_chat=blocked_generate
+  worker=self.make_worker(heartbeat_interval=0.01)
+  results=[]
+  runner=threading.Thread(target=lambda:results.append(worker.run_once()))
+  runner.start()
+  self.assertTrue(entered.wait(1))
+  worker.shutdown()
+  release.set()
+  runner.join(2)
+  self.assertFalse(runner.is_alive())
+  self.assertEqual(results[0].error_code,"inference_lease_lost")
+  self.assertIsNone(self.jobs.get_job("owner",job.job_id).result_text)
+
+ def test_heartbeat_interval_is_bounded(self):
+  with self.assertRaisesRegex(ValueError,"heartbeat_interval_must_be_positive_and_below_half_lease"):
+   self.make_worker(heartbeat_interval=self.jobs.lease_seconds/2)
+
  def test_lease_must_outlast_provider_timeout(self):
   class SlowProvider(FakeOllamaProvider):
    def __init__(self): super().__init__(); self.timeout=120
