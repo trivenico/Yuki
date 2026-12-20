@@ -149,6 +149,13 @@ def preview_skill_tree(
         if mode == "120000" or kind == "commit":
             raise ValueError("skill_tree_symlink_or_submodule_rejected")
         if kind == "tree":
+            # Git tree entries must have the canonical directory mode and a
+            # valid immutable object ID. Do not silently accept malformed
+            # directory metadata from an incomplete or untrusted API response.
+            if mode != "040000":
+                raise ValueError("skill_tree_directory_mode_invalid")
+            if not isinstance(sha, str) or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", sha):
+                raise ValueError("skill_tree_directory_sha_invalid")
             continue
         if kind != "blob" or mode not in {"100644", "100755"}:
             raise ValueError("skill_tree_entry_type_rejected")
