@@ -207,6 +207,9 @@ class WorkerProcessManagerTests(unittest.TestCase):
             self.manager.request_stop(worker_id="research-worker")
 
         self.assertEqual(len(self.manager.snapshot()), 1)
+        self.assertEqual(
+            self.manager.snapshot(worker_id="research-worker")["status"], "unknown",
+        )
         self.assertTrue(handle.stop_event.stopped)
 
         handle.fail_alive_check = False
