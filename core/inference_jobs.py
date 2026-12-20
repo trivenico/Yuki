@@ -104,6 +104,14 @@ class InferenceJobService:
     def encryption_enabled(self):
         return self._cipher is not None
 
+    def _now(self):
+        """Return a validated UTC instant from the injected clock."""
+        value = self._clock()
+        if (not isinstance(value, datetime) or value.tzinfo is None
+                or value.utcoffset() is None):
+            raise ValueError("inference_clock_must_return_timezone_aware_datetime")
+        return value.astimezone(timezone.utc)
+
     @staticmethod
     def _aad(job_id, owner_id, field_name):
         return json.dumps([1, job_id, owner_id, field_name],
@@ -187,7 +195,7 @@ class InferenceJobService:
             raise ValueError("invalid_device_id")
         if not isinstance(input_text, str) or not input_text.strip() or len(input_text.encode()) > 64000:
             raise ValueError("invalid_input")
-        now = self._clock()
+        now = self._now()
         stamp = _stamp(now)
         job_id = uuid.uuid4().hex
         with self._connect() as db:
@@ -211,7 +219,7 @@ class InferenceJobService:
         return self._job(row)
 
     def claim_next(self, device_token):
-        now = self._clock()
+        now = self._now()
         stamp = _stamp(now)
         expiry = _stamp(now + timedelta(seconds=self.lease_seconds))
         with self._connect() as db:
@@ -252,7 +260,7 @@ class InferenceJobService:
             raise ValueError("invalid_job_id")
         if not isinstance(lease_token, str) or not re.fullmatch(r"[A-Za-z0-9_-]{40,64}", lease_token):
             raise ValueError("invalid_lease_token")
-        now = self._clock()
+        now = self._now()
         stamp = _stamp(now)
         expiry = _stamp(now + timedelta(seconds=self.lease_seconds))
         token_hash = hashlib.sha256(lease_token.encode("ascii")).hexdigest()
@@ -279,7 +287,7 @@ class InferenceJobService:
             raise ValueError("invalid_result")
         if error_code is not None and (not isinstance(error_code, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", error_code)):
             raise ValueError("invalid_error_code")
-        stamp = _stamp(self._clock())
+        stamp = _stamp(self._now())
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             device = self.pairing.authenticate_device_in_transaction(db, device_token)
@@ -311,7 +319,7 @@ class InferenceJobService:
         return self._job(updated)
 
     def cancel_job(self, owner_id, job_id):
-        stamp = _stamp(self._clock())
+        stamp = _stamp(self._now())
         with self._connect() as db:
             changed = db.execute("""UPDATE inference_jobs SET status='cancelled',
                 lease_expires_at=NULL,lease_token_hash=NULL,updated_at=?
