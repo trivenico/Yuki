@@ -210,6 +210,39 @@ class DeviceResourceReservationService:
                 raise ReservationConflict("active_reservation_conflict") from exc
         return ResourceReservation(rid,owner_id,device_id,task_id,*requested,fence,expires,"active",token)
 
+    def get_reservation_by_id(self, owner_id: str, reservation_id: str) -> dict | None:
+        """Return owner-scoped reservation metadata without its secret material."""
+        owner_id = self._id(owner_id, "owner_id")
+        if not isinstance(reservation_id, str) or not re.fullmatch(r"[0-9a-f]{32}", reservation_id):
+            raise ValueError("invalid_reservation_id")
+        with self._db() as db:
+            row = db.execute(
+                """SELECT reservation_id,owner_id,device_id,task_id,idempotency_key,
+                          memory_bytes,cpu_millicores,gpu_memory_bytes,
+                          fencing_token,expires_at,status
+                   FROM resource_reservations
+                   WHERE owner_id=? AND reservation_id=?""",
+                (owner_id, reservation_id),
+            ).fetchone()
+        return dict(row) if row is not None else None
+
+    def get_reservation_by_idempotency_key(
+        self, owner_id: str, idempotency_key: str,
+    ) -> dict | None:
+        """Return non-secret metadata for an owner-scoped saga retry/recovery."""
+        owner_id = self._id(owner_id, "owner_id")
+        idempotency_key = self._id(idempotency_key, "idempotency_key")
+        with self._db() as db:
+            row = db.execute(
+                """SELECT reservation_id,owner_id,device_id,task_id,idempotency_key,
+                          memory_bytes,cpu_millicores,gpu_memory_bytes,
+                          fencing_token,expires_at,status
+                   FROM resource_reservations
+                   WHERE owner_id=? AND idempotency_key=?""",
+                (owner_id, idempotency_key),
+            ).fetchone()
+        return dict(row) if row is not None else None
+
     def with_active_reservation(
         self, owner_id: str, device_id: str, task_id: str,
         reservation_id: str, fencing_token: int, operation,
