@@ -1231,3 +1231,15 @@ The first narrow slice of historical PR #574 has now been ported onto the active
 - `.github/workflows/device-resource-reservations.yml` adds a nine-cell Python 3.10–3.12 × Ubuntu/macOS/Windows matrix. At the first exact-head refresh, Ubuntu/Python 3.10 compile and test steps passed; the other eight cells were queued. This is partial evidence, not a full matrix pass.
 
 **Important boundary:** this ledger is not yet bound to `InferenceJobService`, `api/inference.py`, device revocation, or the canonical launcher. It must not authorize dispatch by itself. The remaining #576 work is the compatible port of the historical #1084–#1088 durable reservation-to-job saga, adapted to the current encrypted inference schema, owner-erasure fence, authenticated device identity, exact job lease tokens, and existing database lock order. Required acceptance includes crash/restart windows, orphan reservation recovery, cancellation/completion/revocation, stale worker rejection, cross-owner isolation and cross-platform CI. Keep reservation-aware dispatch disabled until these are implemented and proven.
+
+
+## Lock-held reservation fencing boundary — 2026-12-20
+
+A second, narrow capability has been ported from historical PR #1086:
+
+- `DeviceResourceReservationService.with_active_reservation(..., operation)` validates the exact owner/device/task/reservation ID/fencing generation, active status and unexpired lease.
+- It holds a SQLite `BEGIN IMMEDIATE` transaction on the reservation ledger while the dependent callback executes. A callback exception rolls back the ledger transaction.
+- The documented lock order for future callers is the shared pairing/inference-jobs database transaction first, then the reservation ledger. The primitive does not itself acquire or verify the first lock; callers must own that transaction.
+- Tests cover the lock being held against a competing writer, owner/device/task/generation mismatch, released/expired leases and callback failure.
+
+The new primitive is not yet called by `InferenceJobService`, `AuthenticatedInferenceAPI`, the device-agent revocation path, or canonical runtime composition. It therefore does not yet fence actual dispatch, renewal, completion or cancellation. The next port must adapt the historical #1087/#1088 schema and saga to the current encrypted payload and lease-token contracts; do not enable reservation-aware dispatch until durable intent/recovery, device revocation and all cross-database crash windows are covered.
