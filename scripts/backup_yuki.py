@@ -185,7 +185,7 @@ def create_backup(source: str | Path, destination: str | Path, *, retention_days
                     raise RuntimeError("backup_manifest_missing")
         if os.name == "posix":
             temporary.chmod(0o600)
-            with temporary.open("rb") as completed_archive:
+            with temporary.open("rb+") as completed_archive:
                 os.fsync(completed_archive.fileno())
         os.replace(temporary, archive)
         _fsync_directory(destination_path)
