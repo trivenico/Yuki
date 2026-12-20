@@ -315,15 +315,22 @@ class InferenceJobService:
         self.reconcile_pending_reservation_intents(limit=1)
         return self.get_job(owner_id, job_id) or self._job(row)
 
-    def reconcile_pending_reservation_intents(self, *, limit=100):
+    def reconcile_pending_reservation_intents(self, *, limit=100, device_id=None):
         """Recover reserve-before-bind intents; bounded and safe to repeat."""
         if type(limit) is not int or not 1 <= limit <= 1000:
             raise ValueError("invalid_limit")
         if self.reservation_service is None:
             return 0
+        if device_id is not None and (not isinstance(device_id, str) or not _DEVICE.fullmatch(device_id)):
+            raise ValueError("invalid_device_id")
         with self._connect() as db:
-            intents = db.execute("""SELECT * FROM inference_reservation_intents
-                WHERE status='pending' ORDER BY created_at LIMIT ?""", (limit,)).fetchall()
+            if device_id is None:
+                intents = db.execute("""SELECT * FROM inference_reservation_intents
+                    WHERE status='pending' ORDER BY created_at LIMIT ?""", (limit,)).fetchall()
+            else:
+                intents = db.execute("""SELECT * FROM inference_reservation_intents
+                    WHERE status='pending' AND device_id=?
+                    ORDER BY created_at LIMIT ?""", (device_id, limit)).fetchall()
         completed = 0
         for intent in intents:
             try:
@@ -387,13 +394,13 @@ class InferenceJobService:
                         self._set_reservation_intent_status(
                             intent["operation_id"], "completed", None,
                             reservation_id=metadata["reservation_id"],
-                            fencing_token=int(metadata["fencing_token"]))
+                            fencing_token=int(metadata["fencing_token"]), db=db)
                     elif (job["reservation_id"] == metadata["reservation_id"]
                           and int(job["reservation_fencing_token"] or 0) == int(metadata["fencing_token"])):
                         self._set_reservation_intent_status(
                             intent["operation_id"], "completed", None,
                             reservation_id=metadata["reservation_id"],
-                            fencing_token=int(metadata["fencing_token"]))
+                            fencing_token=int(metadata["fencing_token"]), db=db)
                     else:
                         self._set_reservation_intent_status(
                             intent["operation_id"], "blocked", "reservation_not_active_or_binding_conflict", db=db)
@@ -486,7 +493,19 @@ class InferenceJobService:
 
     def claim_next(self, device_token):
         if self.reservation_service is not None:
-            self.reconcile_pending_reservation_intents(limit=10)
+            # Authenticate before triggering recovery, and limit it to this
+            # device so unauthenticated callers cannot drive global work.
+            with self._connect() as auth_db:
+                auth_db.execute("BEGIN IMMEDIATE")
+                authenticated = self.pairing.authenticate_device_in_transaction(
+                    auth_db, device_token,
+                )
+                if authenticated is None:
+                    raise PermissionError("invalid_device_credential")
+                recovery_device_id = authenticated.device_id
+            self.reconcile_pending_reservation_intents(
+                limit=10, device_id=recovery_device_id,
+            )
         now = self._now()
         stamp = _stamp(now)
         expiry = _stamp(now + timedelta(seconds=self.lease_seconds))
