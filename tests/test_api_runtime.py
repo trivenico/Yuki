@@ -72,7 +72,7 @@ class ConversationRuntimeTests(unittest.TestCase):
             Runtime(), owner_authorizer=lambda _owner: True,
         )
         supervisor = LearningReconciliationSupervisor(
-            worker, owner_source=lambda: (), interval_seconds=3600,
+            worker, owner_source=lambda: (), interval_seconds=60,
         )
         with tempfile.TemporaryDirectory() as directory:
             auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
@@ -109,7 +109,7 @@ class ConversationRuntimeTests(unittest.TestCase):
 
         supervisor = LearningReconciliationSupervisor(
             LearningReconciliationWorker(Runtime(), owner_authorizer=lambda _owner: True),
-            owner_source=lambda: (), interval_seconds=3600,
+            owner_source=lambda: (), interval_seconds=60,
         )
         with tempfile.TemporaryDirectory() as directory:
             auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
