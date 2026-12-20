@@ -78,8 +78,7 @@ class GitHubHTTPSJSONTransport:
         except ValueError:
             raise ValueError("github_transport_url_rejected") from None
         if (
-            parsed is None
-            or parsed.scheme != "https"
+            parsed.scheme != "https"
             or parsed.hostname != "api.github.com"
             or parsed.username is not None
             or parsed.password is not None
@@ -101,17 +100,17 @@ class GitHubHTTPSJSONTransport:
         try:
             with self._opener.open(request, timeout=self._timeout) as response:
                 raw = response.read(self._max_response_bytes + 1)
-        except HTTPError as exc:
+        except HTTPError:
             # Do not propagate response bodies or headers: they may contain
             # provider diagnostics and must not be copied into user-visible logs.
             raise RuntimeError("github_transport_http_error") from None
-        except (URLError, TimeoutError, OSError) as exc:
+        except (URLError, TimeoutError, OSError):
             raise RuntimeError("github_transport_network_error") from None
         if len(raw) > self._max_response_bytes:
             raise ValueError("github_transport_response_too_large")
         try:
             value = json.loads(raw.decode("utf-8"))
-        except (UnicodeError, json.JSONDecodeError, RecursionError) as exc:
+        except (UnicodeError, json.JSONDecodeError, RecursionError):
             raise ValueError("github_transport_json_invalid") from None
         if not isinstance(value, dict):
             raise ValueError("github_transport_json_object_required")
