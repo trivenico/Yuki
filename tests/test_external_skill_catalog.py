@@ -15,8 +15,8 @@ def _stage_same_skill_from_process(directory: str, source_name: str, instruction
     """Race two independent catalog processes against one immutable skill ID."""
     source = Path(directory) / source_name
     source.write_text(
-        "---\\nname: shared-skill\\ndescription: Shared skill\\nlicense: MIT\\n---\\n"
-        + instructions + "\\n",
+        "---\nname: shared-skill\ndescription: Shared skill\nlicense: MIT\n---\n"
+        + instructions + "\n",
         encoding="utf-8",
     )
     catalog = ExternalSkillCatalog(Path(directory) / "catalog")
@@ -97,7 +97,7 @@ class ExternalSkillCatalogTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / "skill.md"
             source.write_text(
-                "---\\nname: shared-skill\\ndescription: Shared skill\\n---\\nInstructions.\\n",
+                "---\nname: shared-skill\ndescription: Shared skill\n---\nInstructions.\n",
                 encoding="utf-8",
             )
             catalog = ExternalSkillCatalog(Path(directory) / "catalog")
