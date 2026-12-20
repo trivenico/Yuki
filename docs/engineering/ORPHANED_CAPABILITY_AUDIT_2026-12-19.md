@@ -1524,3 +1524,14 @@ The inference completion path now uses the existing durable reservation-operatio
 This closes the specific completion-release response-loss/crash window by making the job-side terminal result and release intent durable before touching the separate ledger. It does **not** implement reserve-before-job creation recovery, nor does it prove production startup supervision for every lifecycle operation. Remote dispatch remains gated until those gaps, authenticated lifecycle composition, and exact-head CI are verified.
 
 Validation status: changes were pushed to the existing integration branch. The GitHub push-run query returned no runs for the new commit at the time of this update; no local test execution or passing CI result is claimed.
+
+### Durable reserve-before-bind inference saga — 20 December 2026
+
+- Added `inference_reservation_intents` in the jobs database. `create_reserved_job()` commits the queued job and its stable owner-scoped idempotency intent together before calling the separate reservation ledger.
+- Reservation creation is recovered by the stable idempotency key. If the ledger commits but its response/read is lost, a later reconciler discovers non-secret reservation metadata and binds the exact reservation ID and fencing generation. The bearer token is neither persisted nor reconstructed.
+- Reconciliation is bounded, validates owner/device/job/resource amounts and active expiry, preserves the pairing/jobs DB → reservation ledger lock order, and never binds an expired/released generation. Terminal jobs are handled without allocating fresh capacity; if a reservation was already created, only that exact generation is released.
+- `claim_next()` performs recovery only after authenticating the worker and limits work to that device. Runtime composition performs a bounded startup reconciliation before serving traffic.
+- Reusing an idempotency key with changed request data is rejected. Capacity/ledger outages leave the intent pending for retry; ambiguous or mismatched states are blocked rather than dispatched.
+- Added regression coverage for a committed reservation with a lost response/read, restart recovery, cancellation before allocation, and idempotency-key payload conflicts.
+
+This closes the previously documented reserve-before-bind orphan window at the service layer. It does not by itself provide a public authenticated reservation-creation API, a production remote-dispatch path, or evidence that the new code passes CI. Remote dispatch remains disabled until exact-head CI, lifecycle/revocation concurrency tests, API authorization composition, and operational acceptance pass.
