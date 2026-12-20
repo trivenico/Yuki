@@ -244,12 +244,29 @@ class InferenceJobService:
             ).fetchone()
             if row is None:
                 raise LookupError("job_not_found")
-            if row["status"] != "queued" or row["reservation_id"] is not None:
+            if row["status"] != "queued":
                 raise ValueError("job_not_bindable")
             if not self.pairing.owns_active_device_in_transaction(
                 db, owner_id, row["device_id"],
             ):
                 raise PermissionError("device_not_owned_or_paired")
+            if row["reservation_id"] is not None:
+                # Retrying a bind after a lost response must be safe. Only the
+                # exact same reservation generation is idempotent, and it must
+                # still be active under the ledger's transaction fence.
+                if (row["reservation_id"] != reservation_id
+                        or row["reservation_fencing_token"] is None
+                        or int(row["reservation_fencing_token"]) != fencing_token):
+                    raise ValueError("job_reservation_binding_conflict")
+                bound = self.reservation_service.with_active_reservation(
+                    owner_id, row["device_id"], job_id, reservation_id,
+                    fencing_token,
+                    lambda _reservation: db.execute(
+                        "SELECT * FROM inference_jobs WHERE owner_id=? AND job_id=?",
+                        (owner_id, job_id),
+                    ).fetchone(),
+                )
+                return self._job(bound)
             def bind(_reservation):
                 changed = db.execute(
                     """UPDATE inference_jobs SET reservation_id=?,
