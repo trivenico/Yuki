@@ -171,3 +171,12 @@ The integration PR remains draft. Its latest recorded CI runs are queued or
 pending; no full green exact-head matrix, clean-install acceptance, upgrade,
 backup/restore, erasure drill or independent security review has been
 established. Release decision remains **NOT READY**.
+
+
+### Current integration update — 20 December 2026
+
+Work continues on the existing draft integration PR #1606; no new PR was created. The Agent Skill acquisition chain now includes pinned GitHub HTTPS acquisition, complete-tree preview, Git blob verification, a guarded owner-approval installation primitive, durable provenance metadata and cross-platform filesystem path checks. The installer uses OS advisory locking so a process crash releases the lock without leaving a permanently stale lock-file sentinel.
+
+These additions do **not** complete the Agent Skill product workflow: durable production approval, CLI/desktop management, update/rollback, removal/revocation and runtime registration are still outstanding. Imported content remains untrusted and non-executable.
+
+The exact-head Actions lookup returned no workflow runs for the most recent code commits at the time of this update. Older-head workflow results do not certify the current branch tip. No local test run, clean install, upgrade, backup/restore drill or production acceptance is claimed. Release decision remains **NOT READY**; keep PR #1606 draft and unmerged until exact-head CI and release gates pass.
