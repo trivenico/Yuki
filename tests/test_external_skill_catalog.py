@@ -32,6 +32,23 @@ def _stage_same_skill_from_process(directory: str, source_name: str, instruction
         result_queue.put("staged")
 
 
+
+
+
+def _review_same_skill_from_process(directory: str, reviewer: str, result_queue) -> None:
+    catalog = ExternalSkillCatalog(Path(directory) / "catalog")
+    try:
+        catalog.review(
+            "example.shared-skill", reviewer=reviewer,
+            security_reviewed=True, license_reviewed=True,
+            note="Reviewed for the concurrency regression.", confirm=True,
+        )
+    except ValueError:
+        result_queue.put("stale_transition")
+    else:
+        result_queue.put("reviewed")
+
+
 class ExternalSkillCatalogTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -75,6 +92,58 @@ class ExternalSkillCatalogTests(unittest.TestCase):
         self.assertEqual(len(record["source"]["content_sha256"]), 64)
         self.assertIsNone(record["review"])
         self.assertNotIn("instructions", self.catalog.list()[0])
+
+    def test_concurrent_processes_cannot_overwrite_skill_review_transition(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "skill.md"
+            source.write_text(
+                "---\\nname: shared-skill\\ndescription: Shared skill\\n---\\nInstructions.\\n",
+                encoding="utf-8",
+            )
+            catalog = ExternalSkillCatalog(Path(directory) / "catalog")
+            catalog.stage(
+                source, skill_id="example.shared-skill",
+                repository="example/skills", source_path="skills/shared/SKILL.md",
+                commit="a" * 40, license_id="MIT",
+            )
+
+            context = multiprocessing.get_context("spawn")
+            results = context.Queue()
+            workers = [
+                context.Process(
+                    target=_review_same_skill_from_process,
+                    args=(directory, "reviewer-one", results),
+                ),
+                context.Process(
+                    target=_review_same_skill_from_process,
+                    args=(directory, "reviewer-two", results),
+                ),
+            ]
+            for worker in workers:
+                worker.start()
+            try:
+                outcomes = [results.get(timeout=30) for _ in workers]
+                for worker in workers:
+                    worker.join(timeout=30)
+                    if worker.is_alive():
+                        worker.terminate()
+                        worker.join(timeout=5)
+                        self.fail("catalog review process timed out")
+                    self.assertEqual(worker.exitcode, 0)
+            finally:
+                for worker in workers:
+                    if worker.is_alive():
+                        worker.terminate()
+                        worker.join(timeout=5)
+                results.close()
+                results.join_thread()
+
+            self.assertCountEqual(outcomes, ["reviewed", "stale_transition"])
+            record = catalog.get("example.shared-skill")
+            self.assertEqual(record["trust_state"], "reviewed")
+            self.assertEqual(len(record["audit"]), 2)
+            self.assertEqual(record["audit"][-1]["action"], "reviewed")
+            self.assertIn(record["review"]["reviewer"], {"reviewer-one", "reviewer-two"})
 
     def test_concurrent_processes_cannot_replace_staged_skill_provenance(self):
         with tempfile.TemporaryDirectory() as directory:
