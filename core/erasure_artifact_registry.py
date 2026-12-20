@@ -21,6 +21,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from pathlib import Path
 import hashlib
+import math
 import re
 import sqlite3
 import time
@@ -368,7 +369,9 @@ class ErasureArtifactRegistry:
         if category not in CATEGORIES or required is not True:
             raise ErasureArtifactValidationError("every_discovered_artifact_must_be_required")
         if retention_until is not None and (
-            type(retention_until) not in (int, float) or retention_until < 0
+            type(retention_until) not in (int, float)
+            or (type(retention_until) is float and not math.isfinite(retention_until))
+            or retention_until < 0
         ):
             raise ErasureArtifactValidationError("retention_deadline_invalid")
         if legal_hold_ref is not None:
