@@ -1,0 +1,151 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from api.cloud_consent import AuthenticatedCloudConsentAPI
+from core.authorization import Principal
+from core.cloud_consent_store import CloudConsentGrantService, SQLiteCloudConsentStore
+from core.production_security import ProductionSecurityContext
+
+
+class _Auth:
+    def resolve_session(self, token):
+        return {"user_id": "owner-1"} if token == "session-valid" else None
+
+
+class _Security:
+    pass
+
+
+def _security_context():
+    # The API needs only the trusted actor resolver; avoid constructing an
+    # independent audit anchor in this focused HTTP contract test.
+    security = object.__new__(ProductionSecurityContext)
+    object.__setattr__(
+        security, "principal_for_actor",
+        lambda actor_id: Principal(actor_id, "human"),
+    )
+    return security
+
+
+async def _request(app, path, payload=None, token="session-valid", method="POST"):
+    body = json.dumps(payload or {}).encode("utf-8")
+    sent = False
+    messages = []
+
+    async def receive():
+        nonlocal sent
+        if sent:
+            return {"type": "http.request", "body": b"", "more_body": False}
+        sent = True
+        return {"type": "http.request", "body": body, "more_body": False}
+
+    async def send(message):
+        messages.append(message)
+
+    headers = []
+    if token is not None:
+        headers.append((b"authorization", ("Bearer " + token).encode("ascii")))
+    await app({
+        "type": "http", "method": method, "path": path,
+        "headers": headers,
+    }, receive, send)
+    status = next(item["status"] for item in messages if item["type"] == "http.response.start")
+    response_body = next(item["body"] for item in messages if item["type"] == "http.response.body")
+    return status, json.loads(response_body)
+
+
+class AuthenticatedCloudConsentAPITests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.store = SQLiteCloudConsentStore(Path(self.temp.name) / "consent.sqlite3")
+        self.audit_events = []
+        self.grants = CloudConsentGrantService(
+            self.store,
+            verify_owner_approval=lambda **kwargs: (
+                kwargs["approval_reference"] == "approval-ref-1"
+            ),
+            audit=lambda event: self.audit_events.append(event),
+        )
+        self.app = AuthenticatedCloudConsentAPI(
+            lambda scope, receive, send: None,
+            _Auth(),
+            self.grants,
+            _security_context(),
+        )
+
+    async def asyncTearDown(self):
+        self.temp.cleanup()
+
+    async def test_issue_and_revoke_are_authenticated_and_audited(self):
+        payload = {
+            "task_id": "summarize-public-report",
+            "classification": "public",
+            "prompt_digest": "a" * 64,
+            "destination_digest": "b" * 64,
+            "approval_reference": "approval-ref-1",
+            "ttl_seconds": 120,
+        }
+        status, result = await _request(self.app, "/v1/cloud-consent/grants", payload)
+        self.assertEqual(status, 201)
+        self.assertEqual(result["expires_in_seconds"], 120)
+        self.assertIsInstance(result["grant"], str)
+        self.assertEqual(
+            [event["event"] for event in self.audit_events],
+            ["cloud_consent_grant_issue_requested", "cloud_consent_grant_issued"],
+        )
+
+        status, result = await _request(
+            self.app, "/v1/cloud-consent/grants/revoke", {"grant": result["grant"]}
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(result, {"revoked": True})
+        self.assertEqual(self.audit_events[-2]["event"], "cloud_consent_grant_revoke_requested")
+        self.assertEqual(self.audit_events[-1]["event"], "cloud_consent_grant_revoked")
+
+    async def test_missing_session_is_rejected(self):
+        status, result = await _request(
+            self.app, "/v1/cloud-consent/grants", {}, token=None
+        )
+        self.assertEqual(status, 401)
+        self.assertEqual(result["error"], "authentication_required")
+
+    async def test_invalid_owner_approval_is_rejected(self):
+        payload = {
+            "task_id": "summarize-public-report",
+            "classification": "public",
+            "prompt_digest": "a" * 64,
+            "destination_digest": "b" * 64,
+            "approval_reference": "not-approved",
+        }
+        status, result = await _request(self.app, "/v1/cloud-consent/grants", payload)
+        self.assertEqual(status, 403)
+        self.assertEqual(result["error"], "cloud_consent_denied")
+
+    async def test_caller_boolean_is_not_accepted_as_consent(self):
+        payload = {
+            "task_id": "summarize-public-report",
+            "classification": "public",
+            "prompt_digest": "a" * 64,
+            "destination_digest": "b" * 64,
+            "approval_reference": "approval-ref-1",
+            "cloud_consent": True,
+        }
+        status, result = await _request(self.app, "/v1/cloud-consent/grants", payload)
+        self.assertEqual(status, 400)
+        self.assertEqual(result["error"], "invalid_request")
+
+    async def test_non_post_method_is_rejected(self):
+        status, result = await _request(
+            self.app, "/v1/cloud-consent/grants", {}, method="GET"
+        )
+        self.assertEqual(status, 405)
+        self.assertEqual(result["error"], "method_not_allowed")
+
+
+if __name__ == "__main__":
+    unittest.main()
