@@ -1,10 +1,35 @@
 import json
+import multiprocessing
 import tempfile
 import unittest
 from unittest.mock import patch
 from pathlib import Path
 
 from core.external_skill_catalog import ExternalSkillCatalog
+
+
+
+
+
+def _stage_same_skill_from_process(directory: str, source_name: str, instructions: str, result_queue) -> None:
+    """Race two independent catalog processes against one immutable skill ID."""
+    source = Path(directory) / source_name
+    source.write_text(
+        "---\\nname: shared-skill\\ndescription: Shared skill\\nlicense: MIT\\n---\\n"
+        + instructions + "\\n",
+        encoding="utf-8",
+    )
+    catalog = ExternalSkillCatalog(Path(directory) / "catalog")
+    try:
+        catalog.stage(
+            source, skill_id="example.shared-skill",
+            repository="example/skills", source_path="skills/shared/SKILL.md",
+            commit="a" * 40, license_id="MIT",
+        )
+    except FileExistsError:
+        result_queue.put("conflict")
+    else:
+        result_queue.put("staged")
 
 
 class ExternalSkillCatalogTests(unittest.TestCase):
@@ -50,6 +75,46 @@ class ExternalSkillCatalogTests(unittest.TestCase):
         self.assertEqual(len(record["source"]["content_sha256"]), 64)
         self.assertIsNone(record["review"])
         self.assertNotIn("instructions", self.catalog.list()[0])
+
+    def test_concurrent_processes_cannot_replace_staged_skill_provenance(self):
+        with tempfile.TemporaryDirectory() as directory:
+            context = multiprocessing.get_context("spawn")
+            results = context.Queue()
+            workers = [
+                context.Process(
+                    target=_stage_same_skill_from_process,
+                    args=(directory, "first.md", "First reviewed instructions", results),
+                ),
+                context.Process(
+                    target=_stage_same_skill_from_process,
+                    args=(directory, "second.md", "Second reviewed instructions", results),
+                ),
+            ]
+            for worker in workers:
+                worker.start()
+            try:
+                outcomes = [results.get(timeout=30) for _ in workers]
+                for worker in workers:
+                    worker.join(timeout=30)
+                    if worker.is_alive():
+                        worker.terminate()
+                        worker.join(timeout=5)
+                        self.fail("catalog staging process timed out")
+                    self.assertEqual(worker.exitcode, 0)
+            finally:
+                for worker in workers:
+                    if worker.is_alive():
+                        worker.terminate()
+                        worker.join(timeout=5)
+                results.close()
+                results.join_thread()
+
+            self.assertCountEqual(outcomes, ["staged", "conflict"])
+            records = ExternalSkillCatalog(Path(directory) / "catalog").list()
+            self.assertEqual(len(records), 1)
+            self.assertEqual(records[0]["trust_state"], "quarantined")
+            self.assertEqual(len(records[0]["audit"]), 1)
+            self.assertEqual(records[0]["audit"][0]["action"], "staged")
 
     def test_stage_is_idempotent_for_same_digest_and_rejects_changed_content(self):
         first = self.stage()
