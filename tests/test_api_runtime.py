@@ -34,6 +34,7 @@ from core.device_pairing import DevicePairingService
 from core.device_resource_reservations import DeviceResourceReservationService
 from core.device_agent import DeviceAgentService
 from core.inference_jobs import InferenceJobService
+from core.inference_reservation_scheduler import InferenceReservationRecoveryScheduler
 from core.owner_memory_service import OwnerMemoryService
 from learning.service import OwnerLearningService
 from core.conversation_store import ConversationStore
@@ -63,6 +64,44 @@ def _loop():
 
 
 class ConversationRuntimeTests(unittest.TestCase):
+    def test_runtime_rejects_reservation_scheduler_bound_to_different_jobs_service(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(
+                str(root / "auth.sqlite"), password_iterations=100_000,
+            )
+            pairing = DevicePairingService(root / "pairing.sqlite")
+            reservations = DeviceResourceReservationService(
+                root / "reservations.sqlite", pairing_service=pairing,
+            )
+            runtime_jobs = InferenceJobService(
+                root / "runtime-jobs.sqlite", pairing,
+                reservation_service=reservations,
+            )
+            scheduler_jobs = InferenceJobService(
+                root / "scheduler-jobs.sqlite", pairing,
+                reservation_service=reservations,
+            )
+            scheduler = InferenceReservationRecoveryScheduler(scheduler_jobs)
+            application = ConversationApplicationRuntime(
+                conversations=Mock(),
+                store=ConversationStore(root / "conversations.sqlite"),
+            )
+
+            with self.assertRaisesRegex(
+                ValueError, "inference_reservation_scheduler_service_mismatch",
+            ):
+                ConversationRuntime(
+                    lambda scope, receive, send: None,
+                    application,
+                    rate_limit_database_path=auth.database_path,
+                    rate_limit_bucket_hasher=auth.rate_limit_bucket_hash,
+                    device_pairing_service=pairing,
+                    device_reservation_service=reservations,
+                    inference_jobs=runtime_jobs,
+                    inference_reservation_scheduler=scheduler,
+                )
+
     def test_asgi_lifespan_starts_and_drains_learning_reconciliation_supervisor(self):
         class Runtime:
             def reconcile_learning_events(self, *, actor_id, limit):
