@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 from threading import RLock
 from typing import Callable
 
-from core.portable_paths import data_root, ensure_private_directory
+from core.portable_paths import data_root, ensure_private_directory, validate_portable_relative_path
 from core.skill_resource_verification import VerifiedSkillResource, VerifiedSkillTree
 
 
@@ -97,16 +97,13 @@ def _canonical_tree(tree: VerifiedSkillTree) -> tuple[dict, str]:
         or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", tree.commit)
         or not isinstance(tree.skill_path, str)
         or not tree.skill_path
-        or len(tree.skill_path) > 240
-        or tree.skill_path.startswith("/")
-        or "\\" in tree.skill_path
-        or any(part in {"", ".", ".."} for part in tree.skill_path.split("/"))
         or not isinstance(tree.resources, tuple)
         or not 1 <= len(tree.resources) <= _MAX_RESOURCES
         or isinstance(tree.total_bytes, bool)
         or not isinstance(tree.total_bytes, int)
     ):
         raise ValueError("verified_skill_tree_metadata_invalid")
+    validate_portable_relative_path(tree.skill_path, max_length=240, max_depth=16)
     items = list(tree.resources)
     if any(not isinstance(item, VerifiedSkillResource) for item in items):
         raise ValueError("verified_skill_resource_invalid")
@@ -118,18 +115,10 @@ def _canonical_tree(tree: VerifiedSkillTree) -> tuple[dict, str]:
     manifest_content = None
     for item in items:
         path = item.path
-        if (
-            not isinstance(path, str)
-            or not path
-            or len(path) > 1024
-            or len(path.split("/")) > 16
-            or any(len(part.encode("utf-8")) > 255 for part in path.split("/"))
-            or "\\" in path
-            or path.startswith("/")
-            or any(part in {"", ".", ".."} for part in path.split("/"))
-            or PurePosixPath(path).is_absolute()
-        ):
-            raise ValueError("verified_skill_resource_path_invalid")
+        try:
+            validate_portable_relative_path(path, max_length=1024, max_depth=16)
+        except ValueError:
+            raise ValueError("skill_install_resource_path_invalid") from None
         folded = path.casefold()
         if folded in seen:
             raise ValueError("verified_skill_resource_path_collision")
