@@ -29,7 +29,8 @@ def _safe_member(info: zipfile.ZipInfo) -> None:
         not name or name.startswith("/") or "\\" in name
         or path.is_absolute() or str(path) != name or any(part in {"", ".", ".."} for part in path.parts)
         or any(":" in part for part in path.parts)
-        or info.is_dir() or (info.external_attr >> 16) & 0o170000 == 0o120000
+        or info.is_dir()
+        or ((info.external_attr >> 16) & 0o170000 not in {0, 0o100000})
         or info.flag_bits & 0x1
     ):
         raise BackupVerificationError("backup_archive_contains_unsafe_member")
