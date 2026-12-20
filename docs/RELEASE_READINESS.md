@@ -20,9 +20,13 @@ reported mergeable. On this exact push head, these workflows have completed
 successfully: dependency manifest audit, execution evidence staging,
 workflow engine safety, authentication/login abuse regressions, durable
 workflow storage, and inference payload encryption security (Ubuntu,
-macOS and Windows jobs). The full Yuki quality-gates matrix remains queued;
-therefore this is targeted CI evidence, not a full-suite pass or release
-approval.
+macOS and Windows jobs). The full Yuki quality-gates run `50594146253` subsequently completed with
+six successful jobs and 23 cancelled jobs (including most unit-test shards
+and the desktop smoke test). A cancelled job is not a pass. Therefore this is
+targeted CI evidence, not a full-suite pass or release approval. The later
+documentation-only commits `596ec572e3387f00962f14e9130a8d93133ec751` and
+`b9fa54e09e0b158e893607b0be4b401606812023` did not produce new push
+workflow runs in the current Actions query.
 
 The cloud-consent HTTP wrapper and grant/revoke service exist, but the
 canonical production host does not yet construct the trusted grant service
