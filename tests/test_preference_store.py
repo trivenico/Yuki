@@ -3,6 +3,22 @@ import tempfile
 import unittest
 from pathlib import Path
 
+
+def _record_preference_batch(path: str, worker: str, result_queue) -> None:
+    """Write distinct consented comparisons from an independent process."""
+    try:
+        store = PreferenceStore(path)
+        for index in range(8):
+            store.record(
+                task_type="coding", preferred_strategy="plan_then_code",
+                rejected_strategy="direct_code", allow_local_learning=True,
+                source_event_id=f"{worker}:{index}",
+            )
+    except Exception as exc:
+        result_queue.put((worker, "error", type(exc).__name__, str(exc)))
+    else:
+        result_queue.put((worker, "ok"))
+
 from learning.preference_store import PreferenceStore, PreferenceStoreError
 
 
@@ -123,6 +139,41 @@ class PreferenceStoreTests(unittest.TestCase):
         self.path.write_text(json.dumps(data), encoding="utf-8")
         with self.assertRaisesRegex(PreferenceStoreError, "duplicate source event IDs"):
             self.store.summary()
+
+
+    def test_concurrent_process_writes_preserve_every_distinct_comparison(self):
+        import multiprocessing
+
+        context = multiprocessing.get_context("spawn")
+        results = context.Queue()
+        workers = [
+            context.Process(
+                target=_record_preference_batch,
+                args=(str(self.path), name, results),
+            )
+            for name in ("writer-one", "writer-two")
+        ]
+        for worker in workers:
+            worker.start()
+        try:
+            outcomes = [results.get(timeout=45) for _ in workers]
+            for worker in workers:
+                worker.join(timeout=45)
+                if worker.is_alive():
+                    worker.terminate()
+                    worker.join(timeout=5)
+                    self.fail("preference writer process timed out")
+                self.assertEqual(worker.exitcode, 0)
+        finally:
+            for worker in workers:
+                if worker.is_alive():
+                    worker.terminate()
+                    worker.join(timeout=5)
+            results.close()
+            results.join_thread()
+
+        self.assertCountEqual(outcomes, [("writer-one", "ok"), ("writer-two", "ok")])
+        self.assertEqual(self.store.summary()["total_comparisons"], 16)
 
     def test_delete_all_erases_comparisons(self):
         self.store.record(
