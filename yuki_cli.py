@@ -13,7 +13,7 @@ from collections.abc import Callable, Sequence
 
 from core.config import load_config
 from core.local_cli_runtime import build_local_conversation_runtime
-from core.portable_paths import desktop_data_root, ensure_private_directory
+from core.portable_paths import desktop_data_root, ensure_private_directory, workspace_path
 from core.sqlite_file_security import prepare_private_sqlite_path
 from core.auth import BuiltInAuthService
 from ui.desktop.storage import prepare_private_desktop_root
@@ -153,7 +153,7 @@ def _run_external_skill_command(args, *, config_loader, input_fn, output_fn) -> 
         workspace_value = config.get("workspace") if isinstance(config, dict) else None
         if not isinstance(workspace_value, (str, Path)) or not str(workspace_value).strip():
             raise ValueError("A configured local workspace is required.")
-        workspace = Path(workspace_value).expanduser()
+        workspace = workspace_path(str(workspace_value))
         workspace.mkdir(parents=True, exist_ok=True)
         actor = load_or_create_local_owner_id(workspace)
         catalog = ExternalSkillCatalog(workspace / "external_skill_catalog")
@@ -634,7 +634,7 @@ def run_cli(
             workspace_value = config.get("workspace") if isinstance(config, dict) else None
             if not isinstance(workspace_value, (str, Path)) or not str(workspace_value).strip():
                 raise ValueError("A configured local workspace is required.")
-            workspace = Path(workspace_value).expanduser()
+            workspace = workspace_path(str(workspace_value))
             workspace.mkdir(parents=True, exist_ok=True)
             store = SkillApprovalStore(workspace / "skill-approvals.sqlite3")
 
@@ -1030,7 +1030,7 @@ def run_cli(
     try:
         config = config_loader()
         if provider_factory is create_provider:
-            workspace = Path(config.get("workspace", ".")).expanduser()
+            workspace = workspace_path(str(config.get("workspace", ".")))
             provider_runtime = build_provider_application_runtime(
                 config, state_path=workspace / "provider-selection.json",
             )
