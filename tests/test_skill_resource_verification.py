@@ -85,6 +85,20 @@ class SkillResourceVerificationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "SKILL.md"):
             verify_skill_tree_blobs(preview, {"SKILL.md": bad})
 
+
+    def test_rejects_preview_with_unsupported_resources(self):
+        unsupported = {
+            "path": "skills/research/run.sh", "mode": "100755",
+            "type": "blob", "sha": git_blob_sha(b"echo unsafe"),
+            "size": len(b"echo unsafe"),
+        }
+        preview = preview_skill_tree(
+            self.entries + [unsupported], repository="example/skills",
+            commit=COMMIT, skill_path="skills/research",
+        )
+        with self.assertRaisesRegex(ValueError, "unsupported_resources"):
+            verify_skill_tree_blobs(preview, self.blobs)
+
     def test_requires_byte_values(self):
         with self.assertRaisesRegex(TypeError, "must_be_bytes"):
             verify_skill_tree_blobs(
