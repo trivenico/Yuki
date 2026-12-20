@@ -323,6 +323,113 @@ class DesktopBackupTests(unittest.TestCase):
             )
             self.assertEqual(restored.list()[0]["text"], "portable private memory")
 
+    def test_account_bound_memory_key_round_trips_for_the_same_authenticated_actor(self):
+        from companion.secure_memory import EncryptedMemoryStore
+        from core.profile_identity import (
+            account_memory_filename, account_memory_keyring_account,
+            load_or_create_profile_id,
+        )
+
+        class Keyring:
+            def __init__(self):
+                self.values = {}
+                self.backend = type("Backend", (), {"priority": 1})()
+            def get_keyring(self):
+                return self.backend
+            def get_password(self, service, account):
+                return self.values.get((service, account))
+            def set_password(self, service, account, value):
+                self.values[(service, account)] = value
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "desktop"
+            source.mkdir()
+            actor_id = "alice"
+            profile_id = load_or_create_profile_id(source)
+            account = account_memory_keyring_account(profile_id, actor_id)
+            source_keyring = Keyring()
+            memory_path = source / account_memory_filename(profile_id, actor_id)
+            store = EncryptedMemoryStore(
+                memory_path, keyring_module=source_keyring, keyring_account=account,
+            )
+            store.add("alice account-bound backup memory")
+            export = store.export_key_for_encrypted_backup(profile_id, actor_id=actor_id)
+            backup = root / "account-memory.yukibak"
+            create_encrypted_backup(
+                source, backup, "a sufficiently long passphrase",
+                memory_key_export=export, memory_actor_id=actor_id,
+            )
+
+            destination = root / "restored"
+            destination_keyring = Keyring()
+            result = restore_encrypted_backup(
+                backup, destination, "a sufficiently long passphrase",
+                keyring_module=destination_keyring, import_memory_key=True,
+                memory_actor_id=actor_id,
+            )
+            self.assertTrue(result["memory_key_imported"])
+            restored_profile_id = load_or_create_profile_id(destination / ".yuki")
+            restored = EncryptedMemoryStore(
+                destination / ".yuki" / account_memory_filename(restored_profile_id, actor_id),
+                keyring_module=destination_keyring,
+                keyring_account=account_memory_keyring_account(restored_profile_id, actor_id),
+            )
+            self.assertEqual(restored.list()[0]["text"], "alice account-bound backup memory")
+
+    def test_account_bound_memory_backup_cannot_be_restored_into_another_actor(self):
+        from companion.secure_memory import EncryptedMemoryStore
+        from core.profile_identity import (
+            account_memory_filename, account_memory_keyring_account,
+            load_or_create_profile_id,
+        )
+
+        class Keyring:
+            def __init__(self):
+                self.values = {}
+                self.backend = type("Backend", (), {"priority": 1})()
+            def get_keyring(self):
+                return self.backend
+            def get_password(self, service, account):
+                return self.values.get((service, account))
+            def set_password(self, service, account, value):
+                self.values[(service, account)] = value
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "desktop"
+            source.mkdir()
+            profile_id = load_or_create_profile_id(source)
+            source_keyring = Keyring()
+            alice_account = account_memory_keyring_account(profile_id, "alice")
+            store = EncryptedMemoryStore(
+                source / account_memory_filename(profile_id, "alice"),
+                keyring_module=source_keyring, keyring_account=alice_account,
+            )
+            store.add("alice must retain ownership")
+            backup = root / "alice.yukibak"
+            create_encrypted_backup(
+                source, backup, "a sufficiently long passphrase",
+                memory_key_export=store.export_key_for_encrypted_backup(
+                    profile_id, actor_id="alice",
+                ),
+                memory_actor_id="alice",
+            )
+
+            destination = root / "restored-as-bob"
+            destination_keyring = Keyring()
+            with self.assertRaisesRegex(BackupError, "Portable memory key import"):
+                restore_encrypted_backup(
+                    backup, destination, "a sufficiently long passphrase",
+                    keyring_module=destination_keyring, import_memory_key=True,
+                    memory_actor_id="bob",
+                )
+            self.assertFalse(destination.exists())
+            self.assertNotIn(
+                ("yuki-companion-memory", account_memory_keyring_account(profile_id, "bob")),
+                destination_keyring.values,
+            )
+
     def test_failed_profile_publication_preserves_concurrent_keyring_replacement(self):
         from companion.secure_memory import EncryptedMemoryStore
         from core.profile_identity import load_or_create_profile_id, profile_memory_keyring_account
