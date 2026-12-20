@@ -108,3 +108,52 @@ same registry.
 Until then, keep the CLI-only inventory/update/removal behavior, keep external
 skills data-only, and do not claim desktop parity or a unified per-user
 registry.
+
+## CLI and desktop ownership boundary (20 December 2026)
+
+The current implementations deliberately use different identity authorities and
+storage roots. This is why changing only the installed-skill directory path
+would not create a safe shared registry.
+
+| Surface | Current owner authority | Current data location |
+|---|---|---|
+| Local CLI | `load_or_create_local_owner_id(workspace)`, persisted as the local-only `local-owner-id` file | Configured workspace: `external_skills/installed`, `external_skill_catalog`, and `skill-install-approvals.sqlite3` |
+| Authenticated desktop | `DesktopSessionManager.current_identity().actor_id`, resolved from the authenticated account session | `desktop_data_root()` (normally `data_root()/.yuki`); no installed third-party skill lifecycle is currently composed here |
+
+The CLI local owner ID is explicitly not an authentication credential. The
+desktop actor ID is an authenticated account identifier. They must not be
+treated as interchangeable, derived from each other, or replaced by a
+caller-supplied value. A path-only change could expose one local profile's
+installed records to another account, or make existing installations
+inaccessible without a recoverable migration.
+
+### Required convergence design
+
+Before enabling one packaged per-user registry across CLI and desktop:
+
+1. Define one host-owned profile/owner mapping service. It must accept a
+   desktop actor only after the desktop session manager verifies the live
+   session; it must never accept an actor ID from a CLI argument or UI field.
+2. Define CLI authentication semantics for multi-account packaged installs.
+   If CLI remains a single local profile, keep its registry separate rather
+   than silently sharing it with authenticated desktop accounts.
+3. Specify a versioned migration from workspace-local installed records and
+   approval state. Preserve immutable provenance and owner binding; never
+   rewrite owner IDs merely because a directory was moved.
+4. Make migration crash-recoverable and idempotent. Verify every resource
+   digest, tree digest, provenance record, and owner association before
+   publishing the new registry. Retain the old registry until verification
+   and rollback acceptance complete.
+5. Add cross-platform tests for two desktop accounts, CLI/desktop isolation,
+   logout/session revocation, interrupted migration, duplicate installs,
+   concurrent install/remove, corrupt provenance, and rollback.
+6. Expose desktop list/inspect/update/remove only after the same authenticated
+   owner and one-shot approval contracts are enforced by the host. Imported
+   skills remain data-only and quarantined; metadata enablement does not grant
+   execution authority.
+
+Until these gates are implemented, the desktop must not read or mutate the
+CLI's installed-skill directory, and the CLI must not impersonate a desktop
+account. The current CLI lifecycle is useful but is not desktop lifecycle
+parity or a unified packaged registry.
+
