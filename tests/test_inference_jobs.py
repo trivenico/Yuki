@@ -333,8 +333,9 @@ class InferenceJobReservationFenceTests(unittest.TestCase):
                 ("owner", "cancel-during-reserve"),
             ).fetchone()
         self.assertEqual(intent[0], "completed")
-        self.assertEqual(intent[1], reservation.reservation_id)
-        self.assertEqual(intent[2], reservation.fencing_token)
+        # A terminal job is deliberately never bound to the released capacity.
+        self.assertIsNone(intent[1])
+        self.assertIsNone(intent[2])
 
     def test_cancelled_pending_intent_does_not_allocate_capacity(self):
         original_reserve = self.reservations.reserve
