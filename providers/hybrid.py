@@ -79,7 +79,12 @@ class HybridProvider:
             return False
 
     def generate(self, prompt: str) -> str:
-        """Default route is local; callers must opt in to a named cloud task."""
+        """Keep the compatibility API local-only; use generate_classified for cloud.
+
+        A task allowlist or caller-supplied boolean is not authorization. The
+        classified path additionally requires a trusted host gateway and a
+        request-bound consent reference before dispatching to a cloud provider.
+        """
         if self._closed:
             raise RuntimeError("Hybrid provider is closed.")
         try:
