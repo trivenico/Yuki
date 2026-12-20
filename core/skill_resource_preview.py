@@ -10,6 +10,8 @@ from dataclasses import asdict, dataclass
 import re
 from typing import Iterable
 
+from core.portable_paths import validate_portable_relative_path
+
 _MAX_FILES = 128
 _MAX_FILE_BYTES = 256 * 1024
 _MAX_TOTAL_BYTES = 1024 * 1024
@@ -62,6 +64,10 @@ def _normalise_relative_path(value: object) -> str:
         raise ValueError("skill_tree_path_traversal")
     if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
         raise ValueError("skill_tree_path_control_character")
+    try:
+        validate_portable_relative_path(value, max_length=1024, max_depth=16)
+    except ValueError as exc:
+        raise ValueError("skill_tree_path_not_portable") from exc
     return value
 
 
