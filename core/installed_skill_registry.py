@@ -127,7 +127,8 @@ def _record(root: Path, target: Path, owner_id: str) -> InstalledSkillRecord:
             prefix = "/".join(parts[:index])
             folded_prefix = prefix.casefold()
             previous_prefix = folded_components.setdefault(folded_prefix, prefix)
-            if previous_prefix != prefix:
+            if (previous_prefix != prefix
+                    or (index < len(parts) and folded_prefix in folded_paths)):
                 raise ValueError("installed_skill_resource_path_collision")
         file_path = target
         for index, part in enumerate(parts):
