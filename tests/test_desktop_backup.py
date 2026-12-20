@@ -241,6 +241,7 @@ class DesktopBackupTests(unittest.TestCase):
             b'{"schema_version":1,"files":[],"extra":NaN}',
             b'{"schema_version":1,"files":[],"extra":1e999}',
             b'{"schema_version":true,"files":[]}',
+            b'{"schema_version":1,"files":[],"extra":' + b"[" * 1100 + b"0" + b"]" * 1100 + b"}",
         )
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
