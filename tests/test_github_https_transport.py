@@ -31,7 +31,7 @@ class GitHubHTTPSJSONTransportTests(unittest.TestCase):
         transport = GitHubHTTPSJSONTransport(
             token="github-token-value", timeout_seconds=7, opener=opener,
         )
-        self.assertEqual(transport("https://api.github.com/repos/example/skills"), {"ok": True})
+        self.assertEqual(transport("https://api.github.com/repos/example/skills/commits/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), {"ok": True})
         self.assertEqual(opener.timeout, 7)
         self.assertEqual(opener.request.get_method(), "GET")
         self.assertEqual(opener.request.get_header("Authorization"), "Bearer github-token-value")
@@ -44,11 +44,11 @@ class GitHubHTTPSJSONTransportTests(unittest.TestCase):
             "https://evil.example/repos/example/skills",
             "https://user@api.github.com/repos/example/skills",
             "https://api.github.com:444/repos/example/skills",
-            "https://api.github.com/repos/example/skills?access_token=x",
+            "https://api.github.com/repos/example/skills/commits/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa?access_token=x",
             "https://api.github.com/user",
             "https://api.github.com/repos/../skills/commits/" + "a" * 40,
-            "https://api.github.com/repos/example/skills/../../user",
-            "https://api.github.com/repos/example/skills/issues/1",
+            "https://api.github.com/repos/example/skills/commits/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/../../user",
+            "https://api.github.com/repos/example/skills/commits/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/issues/1",
             "https://api.github.com:bad/repos/example/skills",
         ]:
             with self.subTest(url=url), self.assertRaisesRegex(ValueError, "url_rejected"):
@@ -57,20 +57,20 @@ class GitHubHTTPSJSONTransportTests(unittest.TestCase):
     def test_rejects_oversized_invalid_and_non_object_json(self):
         with self.assertRaisesRegex(ValueError, "response_too_large"):
             GitHubHTTPSJSONTransport(max_response_bytes=1024, opener=FakeOpener(b" " * 1025))(
-                "https://api.github.com/repos/example/skills"
+                "https://api.github.com/repos/example/skills/commits/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
             )
         with self.assertRaisesRegex(ValueError, "json_invalid"):
             GitHubHTTPSJSONTransport(opener=FakeOpener(b"not-json"))(
-                "https://api.github.com/repos/example/skills"
+                "https://api.github.com/repos/example/skills/commits/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
             )
         with self.assertRaisesRegex(ValueError, "object_required"):
             GitHubHTTPSJSONTransport(opener=FakeOpener(b"[]"))(
-                "https://api.github.com/repos/example/skills"
+                "https://api.github.com/repos/example/skills/commits/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
             )
 
     def test_rejects_invalid_token_and_transport_bounds(self):
         for kwargs in [
-            {"token": "bad" + chr(13) + chr(10) + "header"},
+            {"token": "bad token"},
             {"token": "bad" + chr(13) + chr(10) + "header"},
             {"timeout_seconds": 0},
             {"max_response_bytes": 10},
