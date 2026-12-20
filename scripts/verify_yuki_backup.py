@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import re
 import sqlite3
 import tempfile
@@ -20,6 +21,36 @@ _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
 class BackupVerificationError(ValueError):
     """The archive is malformed, incomplete, or fails its integrity checks."""
+
+
+def _unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """Reject ambiguous duplicate keys in untrusted backup manifests."""
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON object key")
+        result[key] = value
+    return result
+
+
+def _finite_json_float(value: str) -> float:
+    parsed = float(value)
+    if not math.isfinite(parsed):
+        raise ValueError("non-finite JSON number")
+    return parsed
+
+
+def _reject_json_constant(_value: str) -> None:
+    raise ValueError("non-finite JSON number")
+
+
+def _strict_manifest_loads(value: str) -> object:
+    return json.loads(
+        value,
+        object_pairs_hook=_unique_json_object,
+        parse_float=_finite_json_float,
+        parse_constant=_reject_json_constant,
+    )
 
 
 def _safe_member(info: zipfile.ZipInfo) -> None:
@@ -92,10 +123,15 @@ def verify_backup(archive_path: str | Path) -> dict[str, object]:
         if manifest_info.file_size > _MAX_MANIFEST_BYTES:
             raise BackupVerificationError("backup_manifest_too_large")
         try:
-            manifest = json.loads(bundle.read(_MANIFEST).decode("utf-8"))
-        except (UnicodeError, json.JSONDecodeError, OSError) as exc:
+            manifest = _strict_manifest_loads(bundle.read(_MANIFEST).decode("utf-8"))
+        except (UnicodeError, ValueError, RecursionError, OSError) as exc:
             raise BackupVerificationError("backup_manifest_invalid") from exc
-        if not isinstance(manifest, dict) or manifest.get("schema_version") != 1:
+        if (
+            not isinstance(manifest, dict)
+            or isinstance(manifest.get("schema_version"), bool)
+            or not isinstance(manifest.get("schema_version"), int)
+            or manifest.get("schema_version") != 1
+        ):
             raise BackupVerificationError("backup_manifest_schema_unsupported")
         source_name = manifest.get("source_name")
         records = manifest.get("files")
