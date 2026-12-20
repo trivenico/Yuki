@@ -1465,11 +1465,17 @@ class YukiCliTests(unittest.TestCase):
         external = skills["external"]._subparsers._group_actions[0].choices
         self.assertEqual(
             set(external),
-            {"install", "installed-list", "installed-show", "uninstall", "stage", "list", "show", "review", "enable", "disable", "revoke"},
+            {"install", "installed-list", "list-installed", "installed-show", "inspect", "uninstall", "remove", "stage", "list", "show", "review", "enable", "disable", "revoke"},
         )
         parsed = parser.parse_args(["skills", "external", "installed-show", "a" * 64])
         self.assertEqual(parsed.install_id, "a" * 64)
         parsed = parser.parse_args(["skills", "external", "uninstall", "a" * 64])
+        self.assertEqual(parsed.install_id, "a" * 64)
+        parsed = parser.parse_args(["skills", "external", "list-installed"])
+        self.assertEqual(parsed.external_command, "list-installed")
+        parsed = parser.parse_args(["skills", "external", "inspect", "a" * 64])
+        self.assertEqual(parsed.install_id, "a" * 64)
+        parsed = parser.parse_args(["skills", "external", "remove", "a" * 64])
         self.assertEqual(parsed.install_id, "a" * 64)
         for command in ("enable", "disable", "revoke"):
             parsed = parser.parse_args(["skills", "external", command, "example.skill"])
