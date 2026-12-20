@@ -247,3 +247,19 @@ This is not yet an update/rollback manager, desktop integration or hosted skill 
 The pinned local skill installer and installed-version registry now reject case-folded path-component collisions and file/directory prefix conflicts, which matter on case-insensitive filesystems. Inventory checks each path component for symlinks before reading resource bytes and enforces the acquisition limits (128 resources, 256 KiB per resource, 1 MiB aggregate). Uninstall validates owner identity and the exact install ID before entering the locked removal transaction.
 
 Regression coverage was added for directory symlinks, malformed removal identity, and path collisions. The current exact-head cross-platform and full quality workflows are queued; these changes are not yet verified by CI. No production skill execution is enabled.
+
+
+### Exact-head owner-memory security checkpoint — 20 December 2026
+
+Active integration branch: `integration/conversation-erasure-knowledge-dec19`  
+Exact code head: `574ad750b9239c92021819b57e09979b09b45b61`
+
+The owner-memory erasure path now opens and validates the POSIX owner namespace with directory descriptors before invoking the current request-bound durable work-fence verifier. File enumeration and unlink operations are relative to the pinned descriptor and limited to known single-link regular files. A namespace pathname replacement during fence verification cannot redirect cleanup to a replacement directory or symlink target. On Windows, erasure fails closed when an existing namespace requires cleanup until an equivalent reparse-point-safe implementation is available.
+
+Regression tests in `tests/test_owner_memory_erasure.py` exercise namespace replacement and unmanaged files. The tests are included in the owner-scoped memory security workflow.
+
+At exact head `574ad750b9239c92021819b57e09979b09b45b61`, these focused workflows completed successfully: owner-scoped memory security (Ubuntu, Windows and macOS), execution evidence staging, inference payload encryption security, authentication/login abuse, workflow engine safety, durable workflow store and dependency manifest audit.
+
+The full Yuki quality-gates workflow is still running: 13 of 29 jobs completed successfully, 2 Ubuntu unit-test shards are in progress and 14 jobs are queued at this inspection. No failing job was reported in this snapshot. This is not a complete green matrix. No local test run, clean install, backup/restore drill, independent security review or production acceptance is claimed.
+
+The integration PR #1606 remains draft and unmerged. Release decision remains **NOT READY**. The isolated registered-skill worker gate (#345), trusted sandbox enforcement/attestation, account-erasure completeness, desktop/CLI parity and deployment acceptance remain open.
