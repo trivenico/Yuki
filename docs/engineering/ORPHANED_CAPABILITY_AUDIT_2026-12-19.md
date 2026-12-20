@@ -1554,3 +1554,16 @@ Remote dispatch remains gated. This endpoint is not a replacement for cloud cons
 - Added regression tests for same-secret retry, mismatched/missing secrets, token-hash-only persistence, and malformed recovery secrets.
 
 Callers must treat the recovery secret as a credential: do not log it, put it in URLs, or persist it in plaintext. The API endpoint has not yet been extended to expose raw reservation-token recovery; this is a service-level capability pending an authenticated lifecycle API and exact-head CI.
+
+### Classified cloud-consent capability recovered from historical PRs — 20 December 2026
+
+Selective port from the divergent `integration/classified-cloud-consent-dec19` / PR #1610 and provider-composition work, without merging either historical branch:
+
+- Added `core/cloud_consent_store.py`: SQLite single-use consent grants bind owner, task, public classification, exact prompt digest and provider-destination digest. Only grant/binding hashes are stored; TTL is bounded; consume/revoke are atomic conditional transitions.
+- Added an optional PostgreSQL adapter with verified TLS by default, bounded pool configuration, database-clock expiry, explicit schema initialization and health check. It is not enabled by default; production migrations remain the deployment responsibility.
+- Added `CloudConsentGrantService`: grant issuance requires a trusted human principal, a host-supplied explicit-approval verifier and durable audit callbacks. If the post-issue audit fails, it revokes the not-yet-returned token.
+- Added `CloudConsentAuthorizationPolicy`: requires the base policy to approve first, then consumes the exact single-use public export grant. The shared `AuthorizationGateway` still audits the decision; audit failure denies the operation (and the one-shot grant remains burned).
+- Restored deterministic local-first provider routing and `HybridProvider.generate_classified()`. Cloud generation requires a named allowlisted task, public classification, explicit consent, provider capability, trusted principal, policy revision and the shared audited gateway. Compatibility/default generation remains local-only.
+- Added dedicated consent-store and classified-routing regression suites plus provider-routing documentation.
+
+Integration boundary: the canonical launcher currently does not construct a trusted UI approval verifier or issue cloud-consent grants. Therefore these primitives are deliberately not wired to live cloud dispatch. Without explicit host composition, the hybrid provider denies cloud generation. Do not enable cloud routing until the authenticated approval UI/API, provider identity/destination binding, policy configuration and end-to-end production acceptance tests are integrated.
