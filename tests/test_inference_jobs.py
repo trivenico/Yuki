@@ -332,9 +332,9 @@ class InferenceJobReservationFenceTests(unittest.TestCase):
                 "FROM inference_reservation_intents WHERE owner_id=? AND idempotency_key=?",
                 ("owner", "cancel-during-reserve"),
             ).fetchone()
-        self.assertEqual(intent["status"], "completed")
-        self.assertEqual(intent["reservation_id"], reservation.reservation_id)
-        self.assertEqual(intent["fencing_token"], reservation.fencing_token)
+        self.assertEqual(intent[0], "completed")
+        self.assertEqual(intent[1], reservation.reservation_id)
+        self.assertEqual(intent[2], reservation.fencing_token)
 
     def test_cancelled_pending_intent_does_not_allocate_capacity(self):
         original_reserve = self.reservations.reserve
