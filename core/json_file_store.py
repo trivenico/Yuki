@@ -17,6 +17,30 @@ from typing import Any
 
 from core.portable_paths import ensure_private_directory
 
+
+def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Build a JSON object while rejecting ambiguous duplicate keys."""
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON object key")
+        result[key] = value
+    return result
+
+
+def _reject_json_constant(_value: str) -> None:
+    """Reject non-standard NaN and Infinity tokens accepted by json.loads."""
+    raise ValueError("non-finite JSON numbers are not permitted")
+
+
+def strict_json_loads(value: str) -> Any:
+    """Parse standards-compliant JSON without duplicate keys or non-finite values."""
+    return json.loads(
+        value,
+        object_pairs_hook=_unique_json_object,
+        parse_constant=_reject_json_constant,
+    )
+
 _THREAD_LOCKS: dict[str, RLock] = {}
 _THREAD_LOCKS_GUARD = RLock()
 
