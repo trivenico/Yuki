@@ -1592,3 +1592,11 @@ Important scope boundary: these are recovered, tested-by-CI-target policy/compos
 ### Specialist cloud authorization regression
 
 At the exact preceding integration head, the approved-specialist-activation job failed one stale test that expected an allowlisted research role to call the cloud provider without a trusted authorization gateway. Updated `tests/test_specialist_worker.py` to assert compatibility handlers remain local and classified cloud execution fails closed without the gateway. This is a test correction to the new consent contract, not a relaxation of the cloud policy; the rerun is pending.
+
+### Reservation-backed worker lease renewal API — 20 December 2026
+
+- Added `POST /v1/inference/worker/jobs/{job_id}/renew` for paired device workers. The route accepts only a claim `lease_token`, authenticates the device bearer, and delegates to `InferenceJobService.renew_job_lease`.
+- For reserved jobs, the existing service validates the active claim token and renews the job lease and exact active reservation fencing generation under the established jobs database → reservation ledger lock order. Owner browser sessions cannot use worker routes; stale claim tokens are rejected.
+- Added API regression assertions for reservation expiry extension, stale token rejection and browser-session rejection. Existing idempotency assertions execute before a worker claims the job.
+- No raw reservation token or reservation secret is exposed by this API. This does not complete the reservation saga: reserve-intent recovery, expiry/revocation restart reconciliation, authenticated owner reservation inspection/renewal policy, and dispatch gating still require work. Remote inference dispatch remains disabled.
+- Existing device client security from issues #563/#564 is present on this branch: cross-process sequence lock and atomic durable state, URL user-info rejection, HTTPS/loopback validation, and a redirect-denying urllib opener. Cross-platform CI for these paths remains required before issue closure.
