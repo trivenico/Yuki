@@ -1616,3 +1616,41 @@ At the exact preceding integration head, the approved-specialist-activation job 
 - The first reservation-recovery scheduler matrix exposed four test-fixture errors: `InferenceJobService` and `DevicePairingService` must share the same SQLite database. Updated both the shared fixture and runtime-lifespan test to use one jobs/pairing database while retaining a separate reservation ledger.
 - The same run exposed an existing race in `test_device_revocation_scheduler.py`: the test observed the reconciler's thread-side call counter before the event-loop task had assigned `last_report`. The test now waits for both the call and the report before asserting the report's contents. Scheduler semantics were not weakened.
 - Latest fixes are committed to the existing integration branch; the device-revocation matrix has been triggered again. The new run is pending at the time of this audit update. No pass is claimed yet.
+
+
+### Exact integration refresh — 20 December 2026, 10:12 UTC
+
+Rechecked the canonical launcher/runtime and cloud-consent source on the current
+integration branch (head observed: `ac59ab144e0dfa09f9b14d62bf6555c6c18401e6`).
+
+- `core/cloud_consent_store.py` is present. The durable grant store and
+  request-bound one-shot authorization policy have been selectively recovered
+  from the #1610/#1611 lineage; do not copy those files again.
+- `api/launcher.py` does **not** construct or inject a
+  `CloudConsentGrantService`, consent store, authenticated human-approval
+  verifier, or durable cloud-consent audit writer. `api/runtime.py` likewise
+  does not expose an owner-authenticated grant issue/revoke surface.
+- The local-first provider policy therefore remains a useful fail-closed
+  foundation, not a complete owner-facing cloud-consent feature. Do not enable
+  cloud generation merely because the store and policy modules exist.
+- Next safe integration unit: define a host-owned approval-verification
+  contract; bind grants to the authenticated principal, task, exact prompt
+  digest, immutable provider destination/model identity and policy revision;
+  compose one shared store/service/audit writer through the canonical runtime;
+  expose narrow authenticated issue/revoke operations; then test replay,
+  expiry, restart, audit outage, owner isolation and provider-identity changes.
+  If a host cannot provide those trust anchors, cloud generation must remain
+  disabled.
+- The launcher currently composes local owner memory/learning and local device
+  services only in non-strict mode. The learning reconciliation worker and
+  maintenance lease are present but are not started by the launcher; trusted
+  owner enumeration, separate maintenance authorization and shared erasure
+  fence identity remain required before enabling it.
+- Exact-head Actions snapshot for this refresh: canonical launcher/runtime
+  checks passed on Ubuntu and macOS, with Windows still running. Cloud-consent,
+  device-reservation/revocation and learning matrices were queued/in progress.
+  These partial results do not establish a full CI pass. No local test suite,
+  clean-install, multi-process production, or release acceptance is claimed.
+
+This addendum supersedes earlier wording that described the cloud-consent store
+itself as absent. It does not change the remaining host-composition gap.
