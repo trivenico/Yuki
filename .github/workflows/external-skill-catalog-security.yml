@@ -7,12 +7,14 @@ on:
       - "core/skill_packs.py"
       - "core/skill_resource_preview.py"
       - "core/skill_resource_verification.py"
+      - "core/github_skill_source.py"
       - "core/portable_paths.py"
       - "skills/__init__.py"
       - "skills/registry.py"
       - "tests/test_external_skill_catalog.py"
       - "tests/test_skill_resource_preview.py"
       - "tests/test_skill_resource_verification.py"
+      - "tests/test_github_skill_source.py"
       - ".github/workflows/external-skill-catalog-security.yml"
   push:
     paths:
@@ -55,10 +57,11 @@ jobs:
       - name: Validate dependency consistency
         run: python -m pip check
       - name: Compile external skill and resource-boundary implementation
-        run: python -m compileall -q core/external_skill_catalog.py core/skill_packs.py core/skill_resource_preview.py core/skill_resource_verification.py core/portable_paths.py
+        run: python -m compileall -q core/external_skill_catalog.py core/skill_packs.py core/skill_resource_preview.py core/skill_resource_verification.py core/github_skill_source.py core/portable_paths.py
       - name: Run external skill catalog security regressions
         run: python -m unittest discover -s tests -p "test_external_skill_catalog.py" -v
-      - name: Run Agent Skill resource preview and verification regressions
+      - name: Run Agent Skill resource acquisition, preview and verification regressions
         run: |
+          python -m unittest discover -s tests -p "test_github_skill_source.py" -v
           python -m unittest discover -s tests -p "test_skill_resource_preview.py" -v
           python -m unittest discover -s tests -p "test_skill_resource_verification.py" -v
