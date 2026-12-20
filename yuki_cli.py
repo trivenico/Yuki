@@ -74,6 +74,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     intelligence = sub.add_parser("intelligence", help="Inspect measurable intelligence evaluation foundations")
     intelligence_commands = intelligence.add_subparsers(dest="intelligence_command", required=True)
+    intelligence_commands.add_parser("status", help="Show read-only provider, resource and intelligence foundation status")
     intelligence_commands.add_parser("benchmarks", help="Show unscored capability dimensions and evidence requirements")
 
     skills = sub.add_parser("skills", help="Inspect local skill candidates safely")
@@ -581,6 +582,16 @@ def run_cli(
     password_input: Callable[[str], str] | None = None,
 ) -> int:
     args = build_parser().parse_args(argv)
+
+    if args.command == "intelligence" and args.intelligence_command == "status":
+        try:
+            from intelligence.status import build_intelligence_status
+            config = config_loader()
+            _write_json(build_intelligence_status(config), output_fn)
+            return 0
+        except Exception as exc:
+            output_fn(f"Yuki intelligence status failed ({type(exc).__name__}).")
+            return 4
 
     if args.command == "intelligence" and args.intelligence_command == "benchmarks":
         try:
