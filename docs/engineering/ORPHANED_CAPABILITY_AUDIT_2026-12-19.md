@@ -1760,3 +1760,45 @@ stop route until actor attribution is derived from the authenticated session,
 audit schema changes are handled by an explicit migration, and the audit sink
 has a documented single-host or shared-durable deployment contract. The
 canonical launcher/ASGI host also does not yet compose or start a fleet.
+
+
+### Durable skill execution gate — exact integration review, 20 December 2026
+
+The current `core/durable_skill_worker.py` still calls
+`self.runtime.invoke(skill_name, argument)` in the worker process. Its
+single-attempt task policy, lease heartbeat, bounded payload validation and
+metadata-only result persistence are useful coordination controls, but they
+do not isolate untrusted skill code or bind execution to an authenticated
+actor and immutable execution artifact.
+
+The current `core/approved_skill_runtime.py` enforces persistent review and
+fresh one-shot invocation approval for externally registered skills. That
+approval facade is also in-process: it is not a process boundary, sandbox
+attestation, or durable cross-process actor/approval envelope.
+
+The current `core/sandbox_runtime.py` builds restrictive Docker arguments
+and parses Docker diagnostics, but explicitly treats capability declarations
+and daemon-reported properties as untrusted diagnostics. Its validator
+requires host-side attestation that is not implemented; the module does not
+launch or attest a sandbox. PR #1556 contributes digest-bound manifests,
+nonce/evidence primitives and Linux observations, but its own contract states
+that these do not authenticate approvers, attest a runtime, or authorize
+execution. PR #1592 is a separate trusted-built-in approval recovery branch
+and is not an isolated execution adapter.
+
+Therefore the safe integration seam is still missing. Do not replace
+`runtime.invoke` with a method-name convention or trust a worker-supplied
+capability object. A production adapter must verify, at the host boundary,
+the authenticated actor, current one-shot approval, exact skill/resource
+digest, approved sandbox profile and host-observed runtime evidence; it must
+carry actor-attributed audit correlation across the process boundary, enforce
+cancellation/deadline and output limits, and preserve single-attempt/no-replay
+semantics after uncertain side effects. Negative tests must cover digest or
+profile substitution, approval revocation, cross-owner task claims, worker
+crash, stale lease, audit outage, cancellation races and container teardown.
+
+Until that complete chain is implemented and independently tested, the
+durable skill worker must remain classified as an in-process integration
+prototype and must not be represented as production-isolated execution.
+Keep issue #345 open. Do not merge PR #1556 or #1592 wholesale to claim this
+gate is satisfied.
