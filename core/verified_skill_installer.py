@@ -1,0 +1,209 @@
+"""Owner-authorized, atomic installation of verified data-only Agent Skills.
+
+This module writes only resources already verified against a complete immutable
+Git tree. It never imports, executes, or activates third-party code. The host
+must provide a trusted approval verifier backed by durable owner consent.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import shutil
+import tempfile
+from datetime import datetime, timezone
+from threading import RLock
+from typing import Callable
+
+from core.portable_paths import data_root, ensure_private_directory
+from core.skill_resource_verification import VerifiedSkillTree
+
+
+_INSTALL_LOCK = RLock()
+_MAX_RESOURCES = 128
+_MAX_TOTAL_BYTES = 1024 * 1024
+
+
+@dataclass(frozen=True)
+class InstalledSkill:
+    install_id: str
+    directory: Path
+    tree_digest: str
+    resource_count: int
+    total_bytes: int
+
+
+def _canonical_tree(tree: VerifiedSkillTree) -> tuple[dict, str]:
+    if not isinstance(tree, VerifiedSkillTree):
+        raise TypeError("verified_skill_tree_required")
+    if (
+        not isinstance(tree.repository, str)
+        or not isinstance(tree.commit, str)
+        or not isinstance(tree.skill_path, str)
+        or len(tree.resources) < 1
+        or len(tree.resources) > _MAX_RESOURCES
+    ):
+        raise ValueError("verified_skill_tree_metadata_invalid")
+    resources = []
+    seen = set()
+    total = 0
+    for item in sorted(tree.resources, key=lambda resource: resource.path):
+        path = item.path
+        if (
+            not isinstance(path, str)
+            or not path
+            or "\\" in path
+            or path.startswith("/")
+            or any(part in {"", ".", ".."} for part in path.split("/"))
+            or PurePosixPath(path).is_absolute()
+        ):
+            raise ValueError("verified_skill_resource_path_invalid")
+        folded = path.casefold()
+        if folded in seen:
+            raise ValueError("verified_skill_resource_path_collision")
+        seen.add(folded)
+        if not isinstance(item.content, bytes) or len(item.content) != item.size:
+            raise ValueError("verified_skill_resource_content_invalid")
+        if len(item.sha) not in (40, 64) or any(c not in "0123456789abcdef" for c in item.sha):
+            raise ValueError("verified_skill_resource_sha_invalid")
+        total += len(item.content)
+        if total > _MAX_TOTAL_BYTES:
+            raise ValueError("verified_skill_tree_size_limit")
+        resources.append({
+            "path": path,
+            "sha": item.sha,
+            "size": item.size,
+            "content_sha256": hashlib.sha256(item.content).hexdigest(),
+        })
+    if "SKILL.md" not in seen:
+        raise ValueError("verified_skill_manifest_missing")
+    if total != tree.total_bytes:
+        raise ValueError("verified_skill_tree_total_mismatch")
+    identity = {
+        "repository": tree.repository,
+        "commit": tree.commit,
+        "skill_path": tree.skill_path,
+        "resources": resources,
+        "total_bytes": total,
+    }
+    encoded = json.dumps(identity, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return identity, hashlib.sha256(encoded).hexdigest()
+
+
+def _write_file(path: Path, content: bytes) -> None:
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    descriptor = os.open(path, flags, 0o600)
+    with os.fdopen(descriptor, "wb") as handle:
+        handle.write(content)
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
+def install_verified_skill(
+    tree: VerifiedSkillTree,
+    *,
+    owner_id: str,
+    confirm: bool,
+    verify_owner_approval: Callable[..., bool],
+    directory: str | Path | None = None,
+) -> InstalledSkill:
+    """Install verified data only after a trusted owner approval check.
+
+    verify_owner_approval must be a host-owned, durable verifier. It receives
+    the owner, immutable source identity and full tree digest; it must return
+    the literal True. A UI checkbox or caller-provided boolean is insufficient.
+    """
+    if confirm is not True:
+        raise PermissionError("explicit_skill_install_confirmation_required")
+    if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 160:
+        raise ValueError("skill_install_owner_required")
+    if not callable(verify_owner_approval):
+        raise PermissionError("trusted_skill_owner_approval_unavailable")
+
+    identity, tree_digest = _canonical_tree(tree)
+    try:
+        approved = verify_owner_approval(
+            owner_id=owner_id.strip(),
+            operation="install",
+            repository=identity["repository"],
+            commit=identity["commit"],
+            skill_path=identity["skill_path"],
+            tree_digest=tree_digest,
+        )
+    except Exception:
+        raise PermissionError("skill_owner_approval_verification_failed") from None
+    if approved is not True:
+        raise PermissionError("skill_owner_approval_required")
+
+    requested_root = Path(directory).expanduser() if directory is not None else (
+        data_root() / "external_skills" / "installed"
+    )
+    if requested_root.exists() and requested_root.is_symlink():
+        raise ValueError("skill_install_root_reparse_point")
+    root = ensure_private_directory(requested_root)
+    if root.is_symlink() or not root.is_dir():
+        raise ValueError("skill_install_root_unsafe")
+    if os.name == "posix":
+        root.chmod(0o700)
+
+    install_id = hashlib.sha256(
+        (identity["repository"] + "\0" + identity["skill_path"] + "\0" + identity["commit"]).encode("utf-8")
+    ).hexdigest()
+    target = root / install_id
+    lock_path = root / ".install.lock"
+    with _INSTALL_LOCK:
+        try:
+            lock_fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError:
+            raise RuntimeError("skill_install_transaction_busy") from None
+        try:
+            os.write(lock_fd, f"{os.getpid()}\n".encode("ascii"))
+            os.fsync(lock_fd)
+            if target.exists() or target.is_symlink():
+                raise FileExistsError("external_skill_version_already_installed")
+            staging = Path(tempfile.mkdtemp(prefix=".skill-stage-", dir=str(root)))
+            try:
+                if os.name == "posix":
+                    staging.chmod(0o700)
+                for resource in tree.resources:
+                    destination = staging.joinpath(*resource.path.split("/"))
+                    _write_file(destination, resource.content)
+                provenance = {
+                    "schema_version": 1,
+                    **identity,
+                    "owner_id": owner_id.strip(),
+                    "tree_digest": tree_digest,
+                    "installed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                    "execution_enabled": False,
+                    "trust_state": "installed_untrusted",
+                }
+                _write_file(
+                    staging / "YUKI_PROVENANCE.json",
+                    (json.dumps(provenance, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode("utf-8"),
+                )
+                if os.name == "posix":
+                    directory_fd = os.open(staging, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+                    try:
+                        os.fsync(directory_fd)
+                    finally:
+                        os.close(directory_fd)
+                os.rename(staging, target)
+            except Exception:
+                shutil.rmtree(staging, ignore_errors=True)
+                raise
+        finally:
+            os.close(lock_fd)
+            try:
+                lock_path.unlink()
+            except FileNotFoundError:
+                pass
+    return InstalledSkill(
+        install_id=install_id,
+        directory=target,
+        tree_digest=tree_digest,
+        resource_count=len(tree.resources),
+        total_bytes=tree.total_bytes,
+    )
