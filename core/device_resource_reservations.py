@@ -371,6 +371,25 @@ class DeviceResourceReservationService:
                 raise StaleReservation("reservation_fence_not_active")
             return operation(row)
 
+    def revoke_device_reservations(self, owner_id: str, device_id: str) -> int:
+        """Idempotently release every active reservation owned by a revoked device.
+
+        This is the reservation-ledger compensation step for the durable device
+        revocation journal. Call it only after the pairing service has persisted
+        the pending revocation intent. Reconciliation may safely call it again
+        after a crash because already released rows are left unchanged.
+        """
+        owner_id = self._id(owner_id, "owner_id")
+        device_id = self._id(device_id, "device_id")
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            changed = db.execute("""
+                UPDATE resource_reservations
+                SET status='released'
+                WHERE owner_id=? AND device_id=? AND status='active'
+            """, (owner_id, device_id)).rowcount
+            return int(changed)
+
     def renew(self, reservation_id: str, token: str, *, fencing_token: int) -> str:
         return self._transition(reservation_id,token,fencing_token,renew=True)
 
