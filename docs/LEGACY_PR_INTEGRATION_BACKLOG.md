@@ -13,6 +13,65 @@
 
 This is a review of the currently visible open-PR backlog and selected older PR chains. GitHub search returns at most 100 results per query; this document records the major capability clusters reviewed, not a claim that every historical PR has been exhaustively code-reviewed.
 
+## Current reconciliation pass — 20 December 2026
+
+The current integration candidate is PR #1606, branch
+`integration/conversation-erasure-knowledge-dec19`, exact head
+`4253e8c494315319356fdf99df60d954b6b385b2`. This is still a draft
+integration candidate, not a release. GitHub reports it open and draft; the
+mergeability field has fluctuated between reads and must not be used as a
+release gate by itself.
+
+### Historical PRs confirmed as already represented in #1606
+
+- **#1607 — Agentic intelligence roadmap:** the file
+  `docs/AGENTIC_INTELLIGENCE_ROADMAP.md` already exists on #1606 with the
+  roadmap content. The PR is one commit ahead but 661 commits behind the
+  integration branch; do not merge its stale branch or duplicate the file.
+- **#1609 — learning strategy advisor tests:** the exact added test module
+  `tests/test_learning_strategy_advisor.py` already exists on #1606. It
+  covers evidence thresholds, recommendation-only behavior, event replay,
+  schema migration, consent revocation, owner isolation and feedback/strategy
+  separation. The PR branch is one commit ahead but 507 commits behind #1606;
+  its patch is already represented and should not be merged wholesale.
+- **#1608 — host-owned OAuth erasure composition:** the current #1606 branch
+  already contains `OAuthErasureService`, the runtime's same-conversation
+  work-fence identity check, launcher/runtime injection, account-erasure
+  supervisor propagation, recovery documentation and restart-reconstruction
+  tests. Its six-file patch is therefore not a reason to merge its stale
+  branch; verify exact file/test parity before treating the PR as superseded.
+
+These findings are selective file/patch comparisons, not a complete audit of
+every commit in those PRs. Keep the PRs open until their authors/maintainers
+confirm supersession; do not merge stale branches merely to clear the list.
+
+### Newly observed PR backlog structure
+
+GitHub currently returns more than 100 open PRs for this repository. They are
+not one linear stack. The reviewed metadata shows several independent
+lineages: Knowledge Core (#1590/#1602/#1604/#1605), owner erasure and learning
+(#1595/#1597/#1598/#1599/#1608/#1609), classified cloud consent
+(#1594/#1610/#1611), specialist deployment and hosted control plane
+(#1534–#1537, #1545–#1549, #1578–#1584), and sandbox execution (#1585).
+Several heads are hundreds of commits behind the active integration branch;
+some report non-mergeable. Treat branch ancestry and changed-file overlap as
+mandatory review inputs. A green check on one branch does not certify another.
+
+### Exact-head CI — 20 December 2026
+
+For #1606 head `4253e8c494315319356fdf99df60d954b6b385b2`, the current push
+workflow query reports:
+- successful: durable workflow store, dependency manifest audit, workflow
+  engine safety;
+- queued: execution evidence staging, inference payload encryption security,
+  authentication/login regressions, full Yuki quality gates.
+
+This is a live snapshot, not a completed result. Earlier successful targeted
+workflows on `135cf7172ef90ea3f353407d2f13310fb1869502` do not certify the
+later documentation-only head. The quality matrix on that earlier head had
+23 cancelled jobs; cancelled jobs are not passes. No full-suite, clean-install
+or production acceptance pass is claimed.
+
 ## Latest recovery update — 2026-12-14
 
 - Active working branch: `integration/approval-bound-sandbox-execution-foundation`, PR #1585, stacked on PR #1584 / #1583 and the digest-bound sandbox evidence branch. Keep the chain bottom-up; do not merge the top PR independently.
