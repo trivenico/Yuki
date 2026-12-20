@@ -599,12 +599,15 @@ class DesktopBackupTests(unittest.TestCase):
                 memory_key_export=store.export_key_for_encrypted_backup(profile_id),
             )
             destination = root / "restored"
-            with self.assertRaisesRegex(BackupError, "Explicitly enable memory-key import"):
-                restore_encrypted_backup(
-                    backup, destination, "a sufficiently long passphrase",
-                    keyring_module=Keyring(), import_memory_key=False,
-                )
-            self.assertFalse(destination.exists())
+            destination_keyring = Keyring()
+            result = restore_encrypted_backup(
+                backup, destination, "a sufficiently long passphrase",
+                keyring_module=destination_keyring, import_memory_key=False,
+            )
+            self.assertTrue(destination.is_dir())
+            self.assertFalse(result["memory_key_imported"])
+            self.assertFalse(destination_keyring.values)
+            self.assertTrue((destination / ".yuki" / "memory.enc.json").is_file())
 
     def test_restore_reconstructs_yuki_home_profile_and_workspace_layout(self):
         with tempfile.TemporaryDirectory() as directory:

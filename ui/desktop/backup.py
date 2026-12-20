@@ -691,8 +691,11 @@ def restore_encrypted_backup(
                 ):
                     raise BackupError("Portable memory key export failed integrity validation.")
                 if not import_memory_key:
-                    raise BackupError("This backup contains a portable memory key. Explicitly enable memory-key import to restore it safely.")
-                if keyring_module is None:
+                    # The archive's wrapped key is intentionally discarded.
+                    # Restore the encrypted profile data, but do not alter the
+                    # destination OS keyring unless the user opted in.
+                    memory_key_export = None
+                if memory_key_export is not None and keyring_module is None:
                     raise BackupError("A secure OS keyring is required to import portable encrypted memory.")
                 try:
                     identity_payload = json.loads(
