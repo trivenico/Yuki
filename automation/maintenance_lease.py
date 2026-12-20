@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import hashlib
+import math
 import secrets
 import sqlite3
 import time
@@ -61,8 +62,33 @@ class SQLiteMaintenanceLeaseStore:
             raise ValueError("lease_name_invalid")
         if not isinstance(holder_id, str) or not holder_id or len(holder_id) > 200 or "\x00" in holder_id:
             raise ValueError("lease_holder_invalid")
-        if isinstance(ttl_seconds, bool) or not isinstance(ttl_seconds, (int, float)) or not 5 <= ttl_seconds <= 86400:
+        if (
+            isinstance(ttl_seconds, bool)
+            or not isinstance(ttl_seconds, (int, float))
+            or not math.isfinite(ttl_seconds)
+            or not 5 <= ttl_seconds <= 86400
+        ):
             raise ValueError("lease_ttl_out_of_range")
+
+    @staticmethod
+    def _validate_clock(current: float) -> None:
+        if (
+            isinstance(current, bool)
+            or not isinstance(current, (int, float))
+            or not math.isfinite(current)
+        ):
+            raise ValueError("lease_clock_invalid")
+
+    @staticmethod
+    def _validate_lease_generation(lease: MaintenanceLease) -> None:
+        if type(lease.generation) is not int or lease.generation < 1:
+            raise ValueError("lease_generation_invalid")
+        if (
+            isinstance(lease.expires_at, bool)
+            or not isinstance(lease.expires_at, (int, float))
+            or not math.isfinite(lease.expires_at)
+        ):
+            raise ValueError("lease_expiry_invalid")
 
     @staticmethod
     def _holder_hash(holder_id: str) -> str:
@@ -74,7 +100,9 @@ class SQLiteMaintenanceLeaseStore:
     ) -> MaintenanceLease | None:
         self._validate(name, holder_id, ttl_seconds)
         current = time.time() if now is None else now
-        if isinstance(current, bool) or not isinstance(current, (int, float)):
+        self._validate_clock(current)
+        expires = float(current) + float(ttl_seconds)
+        if not math.isfinite(expires):
             raise ValueError("lease_clock_invalid")
         holder_hash = self._holder_hash(holder_id)
         expires = float(current) + float(ttl_seconds)
@@ -117,8 +145,12 @@ class SQLiteMaintenanceLeaseStore:
         if not isinstance(lease, MaintenanceLease):
             raise TypeError("maintenance_lease_required")
         self._validate(lease.name, lease.holder_id, ttl_seconds)
+        self._validate_lease_generation(lease)
         current = time.time() if now is None else now
+        self._validate_clock(current)
         expires = float(current) + float(ttl_seconds)
+        if not math.isfinite(expires):
+            raise ValueError("lease_clock_invalid")
         holder_hash = self._holder_hash(lease.holder_id)
         with closing(self._connect()) as db:
             try:
@@ -146,8 +178,8 @@ class SQLiteMaintenanceLeaseStore:
         if not isinstance(lease, MaintenanceLease):
             raise TypeError("maintenance_lease_required")
         current = time.time() if now is None else now
-        if isinstance(current, bool) or not isinstance(current, (int, float)):
-            raise ValueError("lease_clock_invalid")
+        self._validate_lease_generation(lease)
+        self._validate_clock(current)
         with closing(self._connect()) as db:
             row = db.execute(
                 "SELECT holder_hash, generation, expires_at FROM maintenance_leases WHERE lease_name=?",
@@ -163,6 +195,8 @@ class SQLiteMaintenanceLeaseStore:
     def release(self, lease: MaintenanceLease) -> bool:
         if not isinstance(lease, MaintenanceLease):
             raise TypeError("maintenance_lease_required")
+        self._validate(lease.name, lease.holder_id, 5)
+        self._validate_lease_generation(lease)
         with closing(self._connect()) as db:
             try:
                 db.execute("BEGIN IMMEDIATE")

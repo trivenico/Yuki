@@ -62,6 +62,39 @@ class MaintenanceLeaseTests(unittest.TestCase):
             self.assertTrue(store.release(lease))
             self.assertFalse(store.is_current(lease, now=101))
 
+    def test_rejects_non_finite_clock_values_without_writing_lease_state(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = SQLiteMaintenanceLeaseStore(str(Path(directory) / "leases.sqlite3"))
+            for invalid in (float("nan"), float("inf"), float("-inf")):
+                with self.subTest(now=invalid):
+                    with self.assertRaisesRegex(ValueError, "lease_clock_invalid"):
+                        store.try_acquire("learning", "process-a", now=invalid)
+            lease = store.try_acquire("learning", "process-a", ttl_seconds=30, now=100)
+            for invalid in (float("nan"), float("inf"), float("-inf")):
+                with self.subTest(renew_now=invalid):
+                    with self.assertRaisesRegex(ValueError, "lease_clock_invalid"):
+                        store.renew(lease, now=invalid)
+                with self.subTest(check_now=invalid):
+                    with self.assertRaisesRegex(ValueError, "lease_clock_invalid"):
+                        store.is_current(lease, now=invalid)
+            self.assertTrue(store.is_current(lease, now=101))
+
+    def test_rejects_non_finite_ttl_and_forged_lease_generation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = SQLiteMaintenanceLeaseStore(str(Path(directory) / "leases.sqlite3"))
+            for invalid in (float("nan"), float("inf"), float("-inf")):
+                with self.subTest(ttl=invalid):
+                    with self.assertRaisesRegex(ValueError, "lease_ttl_out_of_range"):
+                        store.try_acquire("learning", "process-a", ttl_seconds=invalid)
+            lease = store.try_acquire("learning", "process-a", ttl_seconds=30, now=100)
+            forged = type(lease)(lease.name, lease.holder_id, True, lease.expires_at)
+            with self.assertRaisesRegex(ValueError, "lease_generation_invalid"):
+                store.renew(forged, now=101)
+            with self.assertRaisesRegex(ValueError, "lease_generation_invalid"):
+                store.is_current(forged, now=101)
+            with self.assertRaisesRegex(ValueError, "lease_generation_invalid"):
+                store.release(forged)
+
     def test_validates_ttl_and_lease_identity(self):
         with tempfile.TemporaryDirectory() as directory:
             store = SQLiteMaintenanceLeaseStore(str(Path(directory) / "leases.sqlite3"))
