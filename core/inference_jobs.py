@@ -544,10 +544,21 @@ class InferenceJobService:
             device = self.pairing.authenticate_device_in_transaction(db, device_token)
             if device is None:
                 raise PermissionError("invalid_device_credential")
-            # An expired inference claim is terminal. The provider may have
-            # completed work before the worker lost its lease, so automatic
-            # requeue would silently duplicate expensive/non-idempotent work.
-            # A user or scheduler must create a new, auditable job explicitly.
+            # Expiry is terminal: never replay a provider call whose original
+            # worker may still be running. Journal the exact reservation release
+            # in this same jobs transaction so a crash cannot strand capacity.
+            if self.reservation_service is not None:
+                db.execute("""INSERT OR IGNORE INTO inference_reservation_operations(
+                    operation_id,owner_id,device_id,job_id,reservation_id,fencing_token,
+                    status,last_error_code,created_at,updated_at
+                )
+                SELECT 'expire:' || job_id,owner_id,device_id,job_id,reservation_id,
+                    reservation_fencing_token,'pending',NULL,?,?
+                FROM inference_jobs
+                WHERE device_id=? AND status='running' AND lease_expires_at<=?
+                    AND reservation_id IS NOT NULL
+                    AND reservation_fencing_token IS NOT NULL""",
+                    (stamp, stamp, device.device_id, stamp))
             db.execute("""UPDATE inference_jobs SET status='failed',
                 error_code='worker_lease_expired_no_replay',lease_expires_at=NULL,
                 lease_token_hash=NULL,updated_at=?
@@ -559,33 +570,37 @@ class InferenceJobService:
                 reservation_filter + " ORDER BY created_at,job_id LIMIT 1",
                 (device.device_id,),
             ).fetchone()
-            if row is None:
-                return None
-            lease_token = secrets.token_urlsafe(32)
-            token_hash = hashlib.sha256(lease_token.encode("ascii")).hexdigest()
-            def claim(_reservation=None):
-                changed = db.execute("""UPDATE inference_jobs SET status='running',
-                    lease_expires_at=?,lease_token_hash=?,updated_at=?,
-                    attempt_count=attempt_count+1
-                    WHERE job_id=? AND status='queued'""",
-                    (expiry, token_hash, stamp, row["job_id"])).rowcount
-                if changed != 1:
-                    return None
-                return db.execute("SELECT * FROM inference_jobs WHERE job_id=?",
-                                  (row["job_id"],)).fetchone()
-            if self.reservation_service is not None:
-                try:
-                    claimed = self._with_reservation(row, claim)
-                except StaleReservation:
-                    db.execute("""UPDATE inference_jobs SET status='failed',
-                        error_code='reservation_invalid',updated_at=?
-                        WHERE job_id=? AND status='queued'""", (stamp, row["job_id"]))
-                    return None
-            else:
-                claimed = claim()
-            if claimed is None:
-                return None
-        return self._job(claimed, lease_token=lease_token)
+            lease_token = None
+            claimed = None
+            if row is not None:
+                lease_token = secrets.token_urlsafe(32)
+                token_hash = hashlib.sha256(lease_token.encode("ascii")).hexdigest()
+                def claim(_reservation=None):
+                    changed = db.execute("""UPDATE inference_jobs SET status='running',
+                        lease_expires_at=?,lease_token_hash=?,updated_at=?,
+                        attempt_count=attempt_count+1
+                        WHERE job_id=? AND status='queued'""",
+                        (expiry, token_hash, stamp, row["job_id"])).rowcount
+                    if changed != 1:
+                        return None
+                    return db.execute("SELECT * FROM inference_jobs WHERE job_id=?",
+                                      (row["job_id"],)).fetchone()
+                if self.reservation_service is not None:
+                    try:
+                        claimed = self._with_reservation(row, claim)
+                    except StaleReservation:
+                        db.execute("""UPDATE inference_jobs SET status='failed',
+                            error_code='reservation_invalid',updated_at=?
+                            WHERE job_id=? AND status='queued'""", (stamp, row["job_id"]))
+                else:
+                    claimed = claim()
+        # Release work is intentionally outside the jobs transaction. The
+        # durable outbox above makes it retryable if the ledger is unavailable.
+        if self.reservation_service is not None:
+            self.reconcile_pending_reservation_operations(
+                owner_id=device.owner_id, limit=100,
+            )
+        return self._job(claimed, lease_token=lease_token) if claimed is not None else None
 
     def renew_job_lease(self, device_token, job_id, *, lease_token):
         """Renew only the currently active claim using its exact secret token."""
