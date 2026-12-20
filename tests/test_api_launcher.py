@@ -24,6 +24,27 @@ def _hosted_specialists():
     )
 
 class ApiLauncherTests(unittest.TestCase):
+    def test_create_app_stops_before_database_initialization_for_empty_existing_store(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            damaged = workspace / "auth.sqlite3"
+            damaged.touch()
+            with patch.object(
+                launcher, "_strict_security_required", return_value=False
+            ), patch.object(
+                launcher, "load_config",
+                return_value={"workspace": directory, "storage_backend": "sqlite"},
+            ), patch.object(
+                launcher, "BuiltInAuthService"
+            ) as auth_service:
+                with self.assertRaisesRegex(RuntimeError, "authentication: An existing database is empty"):
+                    launcher.create_app()
+
+            auth_service.assert_not_called()
+            self.assertEqual(damaged.stat().st_size, 0)
+
     def test_create_app_forwards_host_owned_oauth_erasure_service(self):
         import tempfile
 
