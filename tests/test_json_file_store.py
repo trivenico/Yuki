@@ -1,4 +1,5 @@
 import concurrent.futures
+import errno
 import fnmatch
 import json
 import multiprocessing
@@ -63,6 +64,28 @@ class JsonFileStoreTests(unittest.TestCase):
                     atomic_write_json(path, {"version": 2})
 
             self.assertEqual(path.read_text(encoding="utf-8"), '{"version": 1}')
+            self.assertEqual(list(Path(directory).glob("*.tmp")), [])
+
+    def test_atomic_write_disk_full_during_serialization_preserves_previous_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state.json"
+            path.write_text('{"committed": true}', encoding="utf-8")
+
+            def write_partial_then_fail(_value, handle, **_kwargs):
+                handle.write('{"partial":')
+                raise OSError(errno.ENOSPC, "simulated disk full")
+
+            with patch(
+                "core.json_file_store.json.dump",
+                side_effect=write_partial_then_fail,
+            ):
+                with self.assertRaises(OSError) as caught:
+                    atomic_write_json(path, {"committed": False})
+
+            self.assertEqual(caught.exception.errno, errno.ENOSPC)
+            self.assertEqual(
+                json.loads(path.read_text(encoding="utf-8")), {"committed": True}
+            )
             self.assertEqual(list(Path(directory).glob("*.tmp")), [])
 
     @unittest.skipUnless(os.name == "posix", "POSIX directory fsync semantics")
