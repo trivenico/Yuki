@@ -168,6 +168,28 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
         status, repeated = self.request(
             "POST", "/v1/inference/jobs", payload, self.owner_one.token,
         )
+        status, claimed = self.request(
+            "POST", "/v1/inference/worker/jobs/claim", {}, paired["device_token"],
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(claimed["job"]["job_id"], job_id)
+        before = ledger.get_reservation_by_id(
+            self.owner_one.user.user_id, self.jobs.get_job(self.owner_one.user.user_id, job_id).reservation_id,
+        )["expires_at"]
+        status, renewed = self.request(
+            "POST", f"/v1/inference/worker/jobs/{job_id}/renew",
+            {"lease_token": claimed["job"]["lease_token"]}, paired["device_token"],
+        )
+        self.assertEqual((status, renewed["renewed"]), (200, True))
+        after = ledger.get_reservation_by_id(
+            self.owner_one.user.user_id, self.jobs.get_job(self.owner_one.user.user_id, job_id).reservation_id,
+        )["expires_at"]
+        self.assertGreater(after, before)
+        status, rejected = self.request(
+            "POST", f"/v1/inference/worker/jobs/{job_id}/renew",
+            {"lease_token": "wrong" + claimed["job"]["lease_token"]}, paired["device_token"],
+        )
+        self.assertEqual((status, rejected["error"]), (400, "invalid_lease_token"))
         self.assertEqual(status, 201)
         self.assertEqual(repeated["job"]["job_id"], job_id)
         status, body = self.request(
