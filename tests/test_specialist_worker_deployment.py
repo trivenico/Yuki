@@ -256,6 +256,15 @@ class SpecialistWorkerDeploymentTests(unittest.TestCase):
             fleet.start_all()
         self.assertEqual(self.adapter.started, [])
 
+    def test_fleet_rejects_worker_object_mismatch_even_when_ids_match(self):
+        deployment = self._build_deployment("research-a")
+        other = self._build_deployment("research-a")
+        mismatched = replace(deployment, worker=other.worker)
+        fleet = SpecialistWorkerFleet((mismatched,))
+        with self.assertRaisesRegex(ValueError, "worker_fleet_identity_mismatch"):
+            fleet.validate()
+        self.assertEqual(self.adapter.started, [])
+
     def test_fleet_rejects_duplicate_worker_ids(self):
         with self.assertRaisesRegex(ValueError, "worker_fleet_duplicate_id"):
             SpecialistWorkerFleet((

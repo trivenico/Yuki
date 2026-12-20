@@ -148,7 +148,7 @@ class SpecialistWorkerFleet:
         """Preflight all workers before starting any process."""
         for deployment in self.deployments:
             deployment.process_manager.validate_supervisor(deployment.supervisor)
-            if deployment.worker.worker_id != deployment.supervisor.worker.worker_id:
+            if deployment.worker is not deployment.supervisor.worker:
                 raise ValueError("worker_fleet_identity_mismatch")
             if deployment.health().get("status") != "not_managed":
                 raise ValueError("worker_fleet_member_already_managed")
