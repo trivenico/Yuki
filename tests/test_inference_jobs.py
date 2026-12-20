@@ -557,6 +557,50 @@ class InferenceJobReservationFenceTests(unittest.TestCase):
             ).fetchone()[0]
         self.assertEqual(operation, "completed")
 
+    def test_expired_worker_release_retries_after_reservation_ledger_outage(self):
+        reservation, _ = self._reserve_and_bind()
+        claimed = self.jobs.claim_next(self.device.token)
+        self.assertEqual(claimed.job_id, self.job.job_id)
+        with closing(sqlite3.connect(self.database)) as db:
+            db.execute(
+                "UPDATE inference_jobs SET lease_expires_at=? WHERE job_id=?",
+                ("2000-01-01T00:00:00+00:00", self.job.job_id),
+            )
+            db.commit()
+
+        original_lookup = self.reservations.get_reservation_by_id
+        lookups = [0]
+
+        def fail_once(owner_id, reservation_id):
+            lookups[0] += 1
+            if lookups[0] == 1:
+                raise RuntimeError("simulated_reservation_ledger_outage")
+            return original_lookup(owner_id, reservation_id)
+
+        self.reservations.get_reservation_by_id = fail_once
+        self.assertIsNone(self.jobs.claim_next(self.device.token))
+        failed = self.jobs.get_job("owner", self.job.job_id)
+        self.assertEqual(failed.status, "failed")
+        with closing(sqlite3.connect(self.database)) as db:
+            state = db.execute(
+                "SELECT status FROM inference_reservation_operations WHERE operation_id=?",
+                ("expire:" + self.job.job_id,),
+            ).fetchone()[0]
+        self.assertEqual(state, "pending")
+
+        self.reservations.get_reservation_by_id = original_lookup
+        self.assertIsNone(self.jobs.claim_next(self.device.token))
+        stored = self.reservations.get_reservation_by_id(
+            "owner", reservation.reservation_id,
+        )
+        self.assertEqual(stored["status"], "released")
+        with closing(sqlite3.connect(self.database)) as db:
+            state = db.execute(
+                "SELECT status FROM inference_reservation_operations WHERE operation_id=?",
+                ("expire:" + self.job.job_id,),
+            ).fetchone()[0]
+        self.assertEqual(state, "completed")
+
     def test_expired_reservation_blocks_claim_without_replay(self):
         reservation, _ = self._reserve_and_bind()
         with closing(sqlite3.connect(self.reservations.path)) as db:
