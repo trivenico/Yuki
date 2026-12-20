@@ -11,7 +11,7 @@ from unittest.mock import patch
 from pathlib import Path
 
 from companion.memory import MemoryStore
-from core.json_file_store import atomic_write_json, file_lock
+from core.json_file_store import atomic_write_json, file_lock, strict_json_loads
 
 
 def _append_memory_batch(path: str, batch: int) -> None:
@@ -179,6 +179,21 @@ class JsonFileStoreTests(unittest.TestCase):
                         pass
 
             close_descriptor.assert_called_once()
+
+    def test_strict_json_rejects_exponent_overflow(self):
+        with self.assertRaisesRegex(ValueError, "non-finite"):
+            strict_json_loads('{"value": 1e999}')
+
+    def test_atomic_write_rejects_non_finite_float_before_replacement(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state.json"
+            path.write_text('{"version": 1}', encoding="utf-8")
+            with self.assertRaises(ValueError):
+                atomic_write_json(path, {"value": float("inf")})
+            self.assertEqual(
+                json.loads(path.read_text(encoding="utf-8")), {"version": 1}
+            )
+            self.assertEqual(list(Path(directory).glob("*.tmp")), [])
 
     def test_gitignore_excludes_local_transaction_and_sqlite_artifacts(self):
         root = Path(__file__).resolve().parents[1]
