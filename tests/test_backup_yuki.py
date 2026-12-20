@@ -143,5 +143,16 @@ class YukiBackupTests(unittest.TestCase):
             create_backup(self.source, self.destination, retention_days=0)
 
 
+    def test_interrupted_archive_write_cleans_staging_and_never_publishes(self):
+        from unittest.mock import patch
+
+        with patch("scripts.backup_yuki.zipfile.ZipFile.write", side_effect=OSError("simulated disk exhaustion")):
+            with self.assertRaisesRegex(OSError, "simulated disk exhaustion"):
+                create_backup(self.source, self.destination)
+
+        self.assertEqual(list(self.destination.glob("yuki-data-*.zip")), [])
+        self.assertEqual(list(self.destination.glob(".yuki-backup-*.zip.tmp")), [])
+
+
 if __name__ == "__main__":
     unittest.main()
