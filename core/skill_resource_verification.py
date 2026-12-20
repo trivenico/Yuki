@@ -54,6 +54,8 @@ def verify_skill_tree_blobs(
     """
     if not isinstance(preview, SkillTreePreview):
         raise TypeError("skill_tree_preview_required")
+    if preview.tree_complete is not True:
+        raise ValueError("skill_tree_preview_incomplete")
     if not isinstance(blobs, Mapping):
         raise TypeError("skill_blob_mapping_required")
     object_format = {40: "sha1", 64: "sha256"}.get(len(preview.commit))
