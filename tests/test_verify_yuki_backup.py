@@ -1,6 +1,8 @@
 import tempfile
 import unittest
 import sqlite3
+import json
+import hashlib
 import zipfile
 from pathlib import Path
 
@@ -38,6 +40,23 @@ class YukiBackupVerificationTests(unittest.TestCase):
                     payload = b"modified after backup"
                 target.writestr(item, payload)
         with self.assertRaisesRegex(BackupVerificationError, "digest_mismatch"):
+            verify_backup(tampered)
+
+    def test_rejects_corrupt_sqlite_even_when_manifest_hash_matches(self):
+        tampered = self.root / "corrupt-sqlite.zip"
+        with zipfile.ZipFile(self.archive) as source:
+            manifest = json.loads(source.read("_YUKI_BACKUP_MANIFEST.json"))
+            members = {item.filename: source.read(item.filename) for item in source.infolist()}
+        database_record = next(item for item in manifest["files"] if item["path"] == "memory.sqlite3")
+        corrupt = b"not a sqlite database"
+        database_record["size"] = len(corrupt)
+        database_record["sha256"] = hashlib.sha256(corrupt).hexdigest()
+        members["YukiData/memory.sqlite3"] = corrupt
+        members["_YUKI_BACKUP_MANIFEST.json"] = json.dumps(manifest).encode("utf-8")
+        with zipfile.ZipFile(tampered, "w") as target:
+            for name, payload in members.items():
+                target.writestr(name, payload)
+        with self.assertRaisesRegex(BackupVerificationError, "sqlite_integrity_check_failed"):
             verify_backup(tampered)
 
     def test_rejects_archive_path_traversal(self):
