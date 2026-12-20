@@ -63,7 +63,7 @@ class DeviceResourceReservationService:
 
     def __init__(self, database_path: str | Path, *, lease_seconds: int = 120,
                  capacity_max_age_seconds: int = 60,
-                 clock: Callable[[], datetime] | None = None):
+                 clock: Callable[[], datetime] | None = None, pairing_service=None):
         if type(lease_seconds) is not int or not 5 <= lease_seconds <= 3600:
             raise ValueError("invalid_lease_seconds")
         if type(capacity_max_age_seconds) is not int or not 1 <= capacity_max_age_seconds <= 3600:
@@ -74,6 +74,9 @@ class DeviceResourceReservationService:
         self.lease_seconds = lease_seconds
         self.capacity_max_age_seconds = capacity_max_age_seconds
         self.clock = clock or (lambda: datetime.now(timezone.utc))
+        self._pairing_service = None
+        if pairing_service is not None:
+            self.bind_pairing_service(pairing_service)
         Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         with self._db() as db:
             db.execute("PRAGMA journal_mode=WAL")
@@ -123,7 +126,35 @@ class DeviceResourceReservationService:
             raise ValueError("invalid_" + label)
         return value
 
+    @property
+    def pairing_service(self):
+        return self._pairing_service
+
+    def bind_pairing_service(self, pairing_service) -> None:
+        """Bind the canonical pairing authority for revocation-safe admission."""
+        if not callable(getattr(pairing_service, "with_active_device", None)):
+            raise TypeError("pairing_service_must_support_active_device_fence")
+        if self._pairing_service is not None and self._pairing_service is not pairing_service:
+            raise ValueError("reservation_pairing_service_already_bound")
+        self._pairing_service = pairing_service
+
     def publish_capacity(self, owner_id: str, device_id: str, *,
+                         memory_bytes: int, cpu_millicores: int,
+                         gpu_memory_bytes: int = 0) -> int:
+        operation = lambda: self._publish_capacity_unfenced(
+            owner_id, device_id, memory_bytes=memory_bytes,
+            cpu_millicores=cpu_millicores,
+            gpu_memory_bytes=gpu_memory_bytes,
+        )
+        if self._pairing_service is None:
+            return operation()
+        return self._pairing_service.with_active_device(
+            owner_id, device_id, operation,
+        )
+
+    def _publish_capacity_unfenced(self, owner_id: str, device_id: str, *,
+                                   memory_bytes: int, cpu_millicores: int,
+                                   gpu_memory_bytes: int = 0) -> int:
                          memory_bytes: int, cpu_millicores: int,
                          gpu_memory_bytes: int = 0) -> int:
         owner_id = self._id(owner_id, "owner_id")
@@ -150,6 +181,24 @@ class DeviceResourceReservationService:
                 (owner_id,device_id)).fetchone()[0])
 
     def reserve(self, owner_id: str, device_id: str, task_id: str, *,
+                memory_bytes: int, cpu_millicores: int, gpu_memory_bytes: int = 0,
+                idempotency_key: str) -> ResourceReservation:
+        operation = lambda: self._reserve_unfenced(
+            owner_id, device_id, task_id, memory_bytes=memory_bytes,
+            cpu_millicores=cpu_millicores,
+            gpu_memory_bytes=gpu_memory_bytes,
+            idempotency_key=idempotency_key,
+        )
+        if self._pairing_service is None:
+            return operation()
+        return self._pairing_service.with_active_device(
+            owner_id, device_id, operation,
+        )
+
+    def _reserve_unfenced(self, owner_id: str, device_id: str, task_id: str, *,
+                          memory_bytes: int, cpu_millicores: int,
+                          gpu_memory_bytes: int = 0,
+                          idempotency_key: str) -> ResourceReservation:
                 memory_bytes: int, cpu_millicores: int, gpu_memory_bytes: int = 0,
                 idempotency_key: str) -> ResourceReservation:
         owner_id = self._id(owner_id, "owner_id")
