@@ -29,7 +29,7 @@ def _security_context():
     return security
 
 
-async def _request(app, path, payload=None, token="session-valid", method="POST"):
+async def _request(app, path, payload=None, token="session-valid", method="POST", extra_headers=()):
     body = payload if isinstance(payload, bytes) else json.dumps(payload or {}).encode("utf-8")
     sent = False
     messages = []
@@ -47,6 +47,7 @@ async def _request(app, path, payload=None, token="session-valid", method="POST"
     headers = []
     if token is not None:
         headers.append((b"authorization", ("Bearer " + token).encode("ascii")))
+    headers.extend(extra_headers)
     await app({
         "type": "http", "method": method, "path": path,
         "headers": headers,
@@ -185,6 +186,36 @@ class AuthenticatedCloudConsentAPITests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(status, 400)
         self.assertEqual(result["error"], "invalid_request")
+        self.assertEqual(self.audit_events, [])
+
+
+    async def test_duplicate_authorization_headers_are_rejected(self):
+        payload = {
+            "task_id": "summarize-public-report",
+            "classification": "public",
+            "prompt_digest": "a" * 64,
+            "destination_digest": "b" * 64,
+            "approval_reference": "approval-ref-1",
+        }
+        status, result = await _request(
+            self.app,
+            "/v1/cloud-consent/grants",
+            payload,
+            extra_headers=((b"authorization", b"Bearer session-owner-2"),),
+        )
+        self.assertEqual(status, 401)
+        self.assertEqual(result["error"], "authentication_required")
+        self.assertEqual(self.audit_events, [])
+
+    async def test_bearer_token_with_embedded_whitespace_is_rejected(self):
+        status, result = await _request(
+            self.app,
+            "/v1/cloud-consent/grants",
+            {},
+            token="session-valid extra",
+        )
+        self.assertEqual(status, 401)
+        self.assertEqual(result["error"], "authentication_required")
         self.assertEqual(self.audit_events, [])
 
     async def test_missing_session_is_rejected(self):
