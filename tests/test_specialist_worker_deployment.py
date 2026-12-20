@@ -264,6 +264,51 @@ class SpecialistWorkerDeploymentTests(unittest.TestCase):
         self.assertEqual(fleet.health()[0]["status"], "running")
         self.assertEqual(fleet.stop_all()[0]["status"], "stopped")
 
+    def test_duplicate_start_from_another_fleet_does_not_stop_live_worker(self):
+        entered = threading.Event()
+        release = threading.Event()
+
+        class BlockingAdapter(FakeProcessAdapter):
+            def start(self, target, *, stop_event, worker_id):
+                entered.set()
+                if not release.wait(timeout=5):
+                    raise RuntimeError("test_start_barrier_timeout")
+                return super().start(target, stop_event=stop_event, worker_id=worker_id)
+
+        adapter = BlockingAdapter()
+        deployment = self._build_deployment("research-shared", adapter)
+        first_fleet = SpecialistWorkerFleet((deployment,))
+        second_fleet = SpecialistWorkerFleet((deployment,))
+        outcomes = []
+
+        def start_first():
+            try:
+                outcomes.append(("first", first_fleet.start_all()))
+            except Exception as exc:
+                outcomes.append(("first_error", exc))
+
+        def start_second():
+            try:
+                outcomes.append(("second", second_fleet.start_all()))
+            except Exception as exc:
+                outcomes.append(("second_error", exc))
+
+        first = threading.Thread(target=start_first)
+        second = threading.Thread(target=start_second)
+        first.start()
+        self.assertTrue(entered.wait(timeout=5))
+        second.start()
+        release.set()
+        first.join(timeout=5)
+        second.join(timeout=5)
+
+        self.assertFalse(first.is_alive())
+        self.assertFalse(second.is_alive())
+        self.assertEqual([kind for kind, _ in outcomes].count("first"), 1)
+        self.assertEqual([kind for kind, _ in outcomes].count("second_error"), 1)
+        self.assertEqual(deployment.health()["status"], "running")
+        self.assertEqual(deployment.stop()["status"], "stopped")
+
     def test_fleet_start_failure_rolls_back_prior_workers_cooperatively(self):
         class FailingAdapter(FakeProcessAdapter):
             def start(self, target, *, stop_event, worker_id):

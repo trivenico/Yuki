@@ -171,9 +171,10 @@ class SpecialistWorkerFleet:
                 except Exception as exc:
                     stopped: list[str] = []
                     unresolved: list[str] = []
+                    # Only tear down workers started by this invocation.
+                    # Another fleet controller may share the same deployment;
+                    # a failed duplicate start must never stop its live process.
                     cleanup_candidates = list(started)
-                    if deployment.health().get("status") != "not_managed":
-                        cleanup_candidates.append(deployment)
                     for active in reversed(cleanup_candidates):
                         worker_id = active.worker.worker_id
                         try:
