@@ -158,12 +158,25 @@ class DevicePairingService:
                 "SELECT window_started, attempts FROM device_pairing_rate_limits WHERE bucket_hash=?",
                 (bucket,),
             ).fetchone()
-            if row is None or now - row["window_started"] >= window_seconds:
-                db.execute("""
-                    INSERT INTO device_pairing_rate_limits(bucket_hash,window_started,attempts)
-                    VALUES(?,?,1) ON CONFLICT(bucket_hash) DO UPDATE SET
-                    window_started=excluded.window_started, attempts=1
-                """, (bucket, now))
+            if row is None:
+                bucket_count = db.execute(
+                    "SELECT COUNT(*) AS count FROM device_pairing_rate_limits"
+                ).fetchone()["count"]
+                if bucket_count >= 10000:
+                    # Fail closed rather than evicting active buckets and
+                    # allowing an attacker to reset another client's limit.
+                    allowed = False
+                else:
+                    db.execute(
+                        "INSERT INTO device_pairing_rate_limits(bucket_hash,window_started,attempts) VALUES(?,?,1)",
+                        (bucket, now),
+                    )
+                    allowed = True
+            elif now - row["window_started"] >= window_seconds:
+                db.execute(
+                    "UPDATE device_pairing_rate_limits SET window_started=?, attempts=1 WHERE bucket_hash=?",
+                    (now, bucket),
+                )
                 allowed = True
             elif row["attempts"] >= limit:
                 allowed = False
@@ -177,13 +190,8 @@ class DevicePairingService:
                 "DELETE FROM device_pairing_rate_limits WHERE window_started<?",
                 (now - 86400,),
             )
-            db.execute("""
-                DELETE FROM device_pairing_rate_limits
-                WHERE bucket_hash IN (
-                    SELECT bucket_hash FROM device_pairing_rate_limits
-                    ORDER BY window_started DESC LIMIT -1 OFFSET 10000
-                )
-            """)
+            # Expired buckets are removed above; active buckets are never
+            # evicted because that would reset another caller's rate limit.
         return allowed
 
     def create_pairing_challenge(self, owner_id: str) -> PairingChallenge:
