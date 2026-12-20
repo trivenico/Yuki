@@ -283,6 +283,10 @@ class ApiLauncherTests(unittest.TestCase):
         ), patch.object(
             launcher, "DevicePairingService", return_value=object()
         ), patch.object(
+            launcher, "DeviceResourceReservationService", return_value=object()
+        ), patch.object(
+            launcher, "DeviceAgentService", return_value=object()
+        ), patch.object(
             launcher, "build_inference_job_service", return_value=object()
         ), patch.object(
             launcher, "SQLiteIncomeOpportunityStore", return_value=object()
@@ -317,6 +321,10 @@ class ApiLauncherTests(unittest.TestCase):
             launcher, "build_provider_application_runtime", return_value=provider_runtime
         ), patch.object(
             launcher, "DevicePairingService", return_value=object()
+        ), patch.object(
+            launcher, "DeviceResourceReservationService", return_value=object()
+        ), patch.object(
+            launcher, "DeviceAgentService", return_value=object()
         ), patch.object(
             launcher, "build_inference_job_service", return_value=object()
         ), patch.object(
