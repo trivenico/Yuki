@@ -80,6 +80,10 @@ class InferenceJobService:
             reservation_service, DeviceResourceReservationService
         ):
             raise TypeError("reservation_service must be a DeviceResourceReservationService")
+        if reservation_service is not None:
+            # Reservation admission must share the same active-device fence;
+            # otherwise revocation could race the separate-ledger reserve.
+            reservation_service.bind_pairing_service(pairing)
         self.reservation_service = reservation_service
         if Path(self.database_path).resolve() != Path(pairing.database_path).expanduser().resolve():
             raise ValueError("inference_jobs_and_device_pairing_must_share_database")
