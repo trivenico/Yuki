@@ -82,6 +82,23 @@ class InstalledSkillRegistryTests(unittest.TestCase):
                 install_id=self.installed.install_id,
             )
 
+    def test_rejects_ambiguous_or_non_finite_provenance_json(self):
+        provenance = self.installed.directory / "YUKI_PROVENANCE.json"
+        original = provenance.read_text(encoding="utf-8")
+        for malformed in (
+            original.replace('"schema_version": 1', '"schema_version": 1, "schema_version": 1', 1),
+            original.replace('"schema_version": 1', '"schema_version": NaN', 1),
+            original.replace('"schema_version": 1', '"schema_version": 1e999', 1),
+        ):
+            with self.subTest(provenance=malformed[:100]):
+                provenance.write_text(malformed, encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "provenance_invalid"):
+                    get_installed_skill(
+                        self.root, owner_id=self.owner,
+                        install_id=self.installed.install_id,
+                    )
+        provenance.write_text(original, encoding="utf-8")
+
     def test_rejects_hard_linked_installed_resource(self):
         resource = self.installed.directory / "references" / "notes.md"
         external_link = Path(self.temp.name) / "external-notes.md"
