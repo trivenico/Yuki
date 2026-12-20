@@ -132,7 +132,7 @@ class GitHubSkillSourceTests(unittest.TestCase):
         with self.assertRaisesRegex(GitHubSkillAcquisitionError, "transport_failed") as raised:
             source.acquire("example/skills", COMMIT, "skills/research")
         self.assertIsNone(raised.exception.__cause__)
-        self.assertIsNone(raised.exception.__context__)
+        self.assertTrue(raised.exception.__suppress_context__)
 
 
 if __name__ == "__main__":
