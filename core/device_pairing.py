@@ -236,7 +236,13 @@ class DevicePairingService:
             return False
         with self._connect() as db:
             row = db.execute(
-                "SELECT 1 FROM paired_devices WHERE device_id=? AND owner_id=? AND revoked_at IS NULL",
+                """SELECT 1 FROM paired_devices p
+                   WHERE p.device_id=? AND p.owner_id=? AND p.revoked_at IS NULL
+                     AND NOT EXISTS (
+                       SELECT 1 FROM device_revocation_operations r
+                       WHERE r.owner_id=p.owner_id AND r.device_id=p.device_id
+                         AND r.status='pending'
+                     )""",
                 (device_id, owner_id),
             ).fetchone()
             return row is not None
