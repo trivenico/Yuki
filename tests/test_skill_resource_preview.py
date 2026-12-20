@@ -136,6 +136,21 @@ class SkillResourcePreviewTests(unittest.TestCase):
             "Dockerfile",
             "build.gradle.kts",
             ".python-version",
+            "requirements.in",
+            "constraints-prod.txt",
+            "environment-gpu.yaml",
+            "pixi.toml",
+            "flake.nix",
+            ".nvmrc",
+            ".ruby-version",
+            ".rust-toolchain.toml",
+            ".npmrc",
+            ".yarnrc.yml",
+            "deno.json",
+            "package.swift",
+            "CMakeLists.txt",
+            "Taskfile.yml",
+            "wrangler.toml",
         )
         for path in manifest_paths:
             with self.subTest(path=path):

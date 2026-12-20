@@ -28,7 +28,15 @@ _DEPENDENCY_MANIFEST_NAMES = {
     "go.mod", "go.sum", "gemfile", "gemfile.lock", "composer.json",
     "composer.lock", "pom.xml", "build.gradle", "build.gradle.kts",
     "gradle.properties", "dockerfile", "containerfile", "makefile", "justfile",
-    ".tool-versions", ".python-version", ".node-version",
+    ".tool-versions", ".python-version", ".node-version", ".nvmrc",
+    ".ruby-version", ".java-version", ".go-version", ".rust-toolchain",
+    ".rust-toolchain.toml", "pixi.toml", "pixi.lock", "flake.nix", "flake.lock",
+    "shell.nix", "devbox.json", ".npmrc", ".yarnrc.yml", "pnpm-workspace.yaml",
+    "pnpmfile.cjs", "deno.json", "deno.jsonc", "bunfig.toml", "mix.exs",
+    "rebar.config", "package.swift", "package.resolved", "cmakelists.txt",
+    "meson.build", "build.sbt", "taskfile.yml", "procfile", "serverless.yml",
+    "wrangler.toml", "vercel.json", "devcontainer.json", "bazel.lock",
+    "module.bazel", "workspace.bazel", "workspace", "build",
 }
 _SKILL_ID_RE = re.compile(r"^[A-Za-z0-9_.@/-]{1,240}$")
 _SHA_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
@@ -162,7 +170,14 @@ def preview_skill_tree(
             found_manifest = True
         if (
             basename in _DEPENDENCY_MANIFEST_NAMES
-            or (basename.startswith("requirements") and basename.endswith(".txt"))
+            or (
+                basename.startswith(("requirements", "constraints"))
+                and basename.endswith((".txt", ".in"))
+            )
+            or (
+                basename.startswith("environment")
+                and basename.endswith((".yml", ".yaml"))
+            )
         ):
             unsupported.append(
                 relative + " (runtime/dependency manifest; requirements are not installed or executed)"
