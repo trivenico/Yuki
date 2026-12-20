@@ -155,10 +155,13 @@ def _sequence_lock(lock_path: Path):
             raise RuntimeError("device sequence lock is unavailable") from exc
     handle = os.fdopen(descriptor, "r+b", buffering=0)
     try:
-        try:
-            os.chmod(lock_path, 0o600)
-        except OSError:
-            pass
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            raise RuntimeError("device sequence lock is not a regular file")
+        if os.name == "posix":
+            try:
+                os.chmod(lock_path, 0o600)
+            except OSError as exc:
+                raise RuntimeError("device sequence lock permissions are unsafe") from exc
         if os.name == "nt":
             import msvcrt
             handle.seek(0)
@@ -230,6 +233,11 @@ class DeviceAgentClient:
                 state_info = path.lstat()
                 if not stat.S_ISREG(state_info.st_mode):
                     raise RuntimeError("device sequence state is not a regular file")
+                if os.name == "posix":
+                    try:
+                        os.chmod(path, 0o600)
+                    except OSError as exc:
+                        raise RuntimeError("device sequence state permissions are unsafe") from exc
                 raw = path.read_text(encoding="ascii")
             except FileNotFoundError:
                 # A missing state file is valid only on the first-ever use of
