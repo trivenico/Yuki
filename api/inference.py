@@ -96,6 +96,17 @@ class AuthenticatedInferenceAPI:
                     isinstance(payload.get(k), str) for k in ("code", "name")
                 ):
                     return await self._respond(send, 400, {"error": "invalid_request"})
+                peer = scope.get("client")
+                peer_identity = (
+                    peer[0] if isinstance(peer, (tuple, list)) and peer
+                    and isinstance(peer[0], str) and peer[0]
+                    else "unknown-peer"
+                )
+                allowed = await asyncio.to_thread(
+                    self.pairing.allow_pairing_attempt, "pair", peer_identity
+                )
+                if not allowed:
+                    return await self._respond(send, 429, {"error": "pairing_rate_limited"})
                 try:
                     credential = await asyncio.to_thread(
                         self.pairing.pair_device, payload["code"], payload["name"]
@@ -184,6 +195,11 @@ class AuthenticatedInferenceAPI:
                 payload = await self._body(receive)
                 if payload:
                     return await self._respond(send, 400, {"error": "invalid_request"})
+                allowed = await asyncio.to_thread(
+                    self.pairing.allow_pairing_attempt, "challenge", user.user_id
+                )
+                if not allowed:
+                    return await self._respond(send, 429, {"error": "pairing_rate_limited"})
                 challenge = await asyncio.to_thread(
                     self.pairing.create_pairing_challenge, user.user_id
                 )

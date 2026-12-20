@@ -105,6 +105,13 @@ class DevicePairingService:
                 CREATE INDEX IF NOT EXISTS idx_device_revocation_pending
                 ON device_revocation_operations(status, requested_at)
             """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS device_pairing_rate_limits (
+                    bucket_hash TEXT PRIMARY KEY,
+                    window_started INTEGER NOT NULL,
+                    attempts INTEGER NOT NULL CHECK(attempts > 0)
+                )
+            """)
 
     def _connect(self):
         return _Connection(sqlite3.connect(self.database_path, timeout=5.0))
@@ -127,6 +134,50 @@ class DevicePairingService:
             device_id=row["device_id"], owner_id=row["owner_id"], name=row["name"],
             created_at=row["created_at"], last_seen_at=row["last_seen_at"],
         )
+
+    def allow_pairing_attempt(self, scope: str, identity: str, *, limit: int = 10,
+                              window_seconds: int = 300) -> bool:
+        """Durably rate-limit pairing attempts across processes.
+
+        Only a digest of the supplied identity is persisted. Callers must pass
+        an authenticated owner ID or the ASGI server's trusted peer address.
+        """
+        if scope not in {"challenge", "pair"}:
+            raise ValueError("unsupported pairing rate-limit scope")
+        if not isinstance(identity, str) or not identity or len(identity) > 256:
+            raise ValueError("invalid pairing rate-limit identity")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
+            raise ValueError("limit must be between 1 and 1000")
+        if isinstance(window_seconds, bool) or not isinstance(window_seconds, int) or not 1 <= window_seconds <= 86400:
+            raise ValueError("window_seconds must be between 1 and 86400")
+        bucket = hashlib.sha256((scope + "\\0" + identity).encode("utf-8")).hexdigest()
+        now = int(_now().timestamp())
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT window_started, attempts FROM device_pairing_rate_limits WHERE bucket_hash=?",
+                (bucket,),
+            ).fetchone()
+            if row is None or now - row["window_started"] >= window_seconds:
+                db.execute("""
+                    INSERT INTO device_pairing_rate_limits(bucket_hash,window_started,attempts)
+                    VALUES(?,?,1) ON CONFLICT(bucket_hash) DO UPDATE SET
+                    window_started=excluded.window_started, attempts=1
+                """, (bucket, now))
+                allowed = True
+            elif row["attempts"] >= limit:
+                allowed = False
+            else:
+                db.execute(
+                    "UPDATE device_pairing_rate_limits SET attempts=attempts+1 WHERE bucket_hash=?",
+                    (bucket,),
+                )
+                allowed = True
+            db.execute(
+                "DELETE FROM device_pairing_rate_limits WHERE window_started<?",
+                (now - 86400,),
+            )
+        return allowed
 
     def create_pairing_challenge(self, owner_id: str) -> PairingChallenge:
         """Create a one-time code; caller must show it only to the authenticated owner."""

@@ -54,6 +54,7 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
             await self.app({
                 "type": "http", "method": method, "path": path,
                 "headers": headers, "query_string": b"",
+                "client": ("127.0.0.1", 43210),
             }, receive, send)
             return sent[0]["status"], json.loads(sent[1]["body"])
         return asyncio.run(run())
@@ -79,6 +80,23 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
         for token in ("short", " " + "x" * 32, "x" * 16 + " " + "y" * 16):
             status, body = self.request("GET", "/v1/devices", token=token)
             self.assertEqual((status, body["error"]), (401, "authentication_required"))
+
+    def test_pairing_rate_limits_persist_and_are_scoped(self):
+        for _ in range(10):
+            status, _ = self.request("POST", "/v1/devices/pairing-challenges", {}, self.owner_one.token)
+            self.assertEqual(status, 201)
+        status, body = self.request("POST", "/v1/devices/pairing-challenges", {}, self.owner_one.token)
+        self.assertEqual((status, body["error"]), (429, "pairing_rate_limited"))
+
+        for _ in range(10):
+            status, _ = self.request("POST", "/v1/devices/pair", {
+                "code": "x" * 43, "name": "invalid-attempt",
+            })
+            self.assertEqual(status, 401)
+        status, body = self.request("POST", "/v1/devices/pair", {
+            "code": "y" * 43, "name": "rate-limited",
+        })
+        self.assertEqual((status, body["error"]), (429, "pairing_rate_limited"))
 
     def test_owner_authentication_and_one_time_device_pairing(self):
         status, body = self.request("POST", "/v1/devices/pairing-challenges", {})
