@@ -26,3 +26,33 @@ The deployment scheduler should invoke `production_security.audit_maintenance().
 ## Separate specialist worker deployment boundary
 
 The hosted web runtime does not start specialist workers. A deployment host may separately compose the activation-enforced worker through build_specialist_worker_deployment, but composition now rejects a TaskRuntime that relies only on a worker ID or legacy authorization callback. It requires the same central AuthorizationGateway and exact policy revision, a workload credential verifier and audience, a DelegationAuthority sharing the workflow SQLite transaction domain with delegation enforcement enabled, and a host-injected credential provider that obtains the current task lease and issues a fresh one-use, task/action/lease-generation-bound credential for each renewal, completion and failure. The deployment must supply a real independently managed signing-key provider, issuer identity source, lease authority, revocation/replay state adapter and isolated OS process adapter. The test verifier, in-memory process adapter and local SQLite state are not multi-host production infrastructure. Constructing the deployment does not start it; start/stop remain explicit host operations.
+
+## Trusted host factory
+
+The repository now provides `api.production_bootstrap.build_production_security_context()` as a small composition helper. It requires:
+
+- An absolute path for the private SQLite audit database.
+- A concrete `AuthorizationPolicy` implementation.
+- Trusted actor and workload identity resolver callables.
+- An explicit policy revision.
+- An already provisioned independent `AuthorizationAuditAnchor`.
+
+The helper constructs the durable audit writer and shared `AuthorizationGateway`, then validates the resulting `ProductionSecurityContext`. It does not implement authentication, policy storage, identity provisioning, anchor hosting, anchor checkpoint scheduling, or deployment secrets management. The host must supply and operate those dependencies.
+
+Example (host code, not a standalone production deployment):
+
+```python
+from api.production_bootstrap import build_production_security_context
+
+security = build_production_security_context(
+    audit_database_path="/var/lib/yuki/authorization-audit.sqlite3",
+    policy=host_authorization_policy,
+    principal_for_actor=host_actor_resolver,
+    principal_for_worker=host_workload_resolver,
+    policy_revision="deployment-policy-2026-12",
+    audit_anchor=independently_provisioned_anchor,
+)
+app = create_app(production_security=security)
+```
+
+Do not use an in-memory test anchor or permissive sample policy in production. The factory is a trusted composition boundary, not a turnkey identity provider or proof that the surrounding deployment is production ready.
