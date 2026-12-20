@@ -120,6 +120,34 @@ class DurableTaskEngineTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.engine.submit(self.goal, "work", {}, idempotency_key="bad-dep", dependencies=[None])
 
+    def test_audit_insert_failure_rolls_back_task_submission(self):
+        # Audit events and task state share one SQLite transaction. If the
+        # audit sink cannot accept the event, no unaudited task may be queued.
+        with sqlite3.connect(self.db) as connection:
+            connection.execute(
+                "CREATE TRIGGER reject_task_audit BEFORE INSERT ON run_events "
+                "WHEN NEW.event_type = 'task.queued' "
+                "BEGIN SELECT RAISE(ABORT, 'audit unavailable'); END"
+            )
+
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.engine.submit(
+                self.goal, "sensitive-work", {"value": "must-not-queue"},
+                idempotency_key="audit-failure",
+            )
+
+        with sqlite3.connect(self.db) as connection:
+            task_count = connection.execute(
+                "SELECT COUNT(*) FROM tasks WHERE idempotency_key = ?",
+                ("audit-failure",),
+            ).fetchone()[0]
+            event_types = [row[0] for row in connection.execute(
+                "SELECT event_type FROM run_events WHERE goal_id = ? ORDER BY id",
+                (self.goal,),
+            )]
+        self.assertEqual(task_count, 0)
+        self.assertEqual(event_types, ["goal.created"])
+
     def test_worker_error_details_are_not_persisted(self):
         task = self.engine.submit(self.goal, "work", {}, idempotency_key="redact", max_attempts=1)
         self.engine.claim("worker")
