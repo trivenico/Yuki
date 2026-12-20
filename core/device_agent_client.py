@@ -26,6 +26,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from core.linux_resource_limits import discover_linux_limits
+
 MAX_RESPONSE_BYTES = 16_384
 MAX_REQUEST_BYTES = 16_000
 _LOOPBACK = frozenset({"localhost", "127.0.0.1", "::1"})
@@ -69,11 +71,34 @@ def _memory_bytes() -> tuple[int | None, int | None]:
 def discover_capabilities() -> dict[str, Any]:
     """Return conservative, privacy-minimal host capabilities."""
     total, available = _memory_bytes()
+    cpu_count = os.cpu_count() or 1
+    cpu_millicores = cpu_count * 1000
+    limits: dict[str, int] = {}
+    if sys.platform.startswith("linux"):
+        try:
+            affinity = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else cpu_count
+            cpu_millicores = max(0, min(cpu_count, affinity)) * 1000
+            limits = discover_linux_limits()
+            if "cpu_millicores" in limits:
+                cpu_millicores = min(cpu_millicores, limits["cpu_millicores"])
+        except (OSError, ValueError):
+            limits = {}
     result: dict[str, Any] = {
         "os": platform.system()[:80],
         "architecture": platform.machine()[:80],
-        "cpu_cores": os.cpu_count() or 1,
+        "cpu_cores": cpu_millicores // 1000,
+        "cpu_millicores": cpu_millicores,
     }
+    cgroup_total = limits.get("memory_limit_bytes")
+    cgroup_current = limits.get("memory_current_bytes")
+    if cgroup_total is not None:
+        total = min(total, cgroup_total) if total is not None else cgroup_total
+        if cgroup_current is not None:
+            remaining = max(0, cgroup_total - cgroup_current)
+            available = min(available, remaining) if available is not None else remaining
+        else:
+            # An enforced limit with unknown usage is not safe free capacity.
+            available = 0
     if total is not None:
         result["ram_total_bytes"] = total
     if available is not None and (total is None or available <= total):
