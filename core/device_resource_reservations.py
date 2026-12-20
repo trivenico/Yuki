@@ -58,6 +58,10 @@ class StaleReservation(ReservationError):
     pass
 
 
+class StaleCapacitySequence(ReservationError):
+    """Raised when a device replays or reorders a previously accepted heartbeat."""
+
+
 class DeviceResourceReservationService:
     """Capacity snapshots plus atomic leases; never dispatches work itself."""
 
@@ -98,6 +102,12 @@ class DeviceResourceReservationService:
                     created_at TEXT NOT NULL, expires_at TEXT NOT NULL,
                     status TEXT NOT NULL CHECK(status IN ('active','released','expired')),
                     UNIQUE(owner_id,idempotency_key));
+                CREATE TABLE IF NOT EXISTS device_capacity_sequences(
+                    owner_id TEXT NOT NULL,
+                    device_id TEXT NOT NULL,
+                    last_sequence INTEGER NOT NULL CHECK(last_sequence >= 1),
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY(owner_id, device_id));
                 CREATE UNIQUE INDEX IF NOT EXISTS uq_active_resource_task
                     ON resource_reservations(owner_id,device_id,task_id) WHERE status='active';
                 CREATE INDEX IF NOT EXISTS ix_active_resource_leases
@@ -151,6 +161,88 @@ class DeviceResourceReservationService:
         return self._pairing_service.with_active_device(
             owner_id, device_id, operation,
         )
+
+    def publish_authenticated_capacity(
+        self, token: str, *, sequence: int, memory_bytes: int,
+        cpu_millicores: int, gpu_memory_bytes: int = 0,
+    ) -> int:
+        """Publish capacity from an authenticated device with durable replay fencing.
+
+        The pairing DB write lock is acquired first and held while the ledger
+        atomically advances the source sequence and capacity snapshot. A
+        revocation therefore serializes before or after the complete update.
+        """
+        if self._pairing_service is None:
+            raise RuntimeError("pairing_service_required_for_authenticated_capacity")
+        if type(sequence) is not int or sequence < 1:
+            raise ValueError("invalid_capacity_sequence")
+
+        def publish(device):
+            return self._publish_sequenced_capacity_unfenced(
+                device.owner_id, device.device_id, sequence=sequence,
+                memory_bytes=memory_bytes, cpu_millicores=cpu_millicores,
+                gpu_memory_bytes=gpu_memory_bytes,
+            )
+
+        result = self._pairing_service.with_authenticated_device(token, publish)
+        if result is None:
+            raise PermissionError("device_not_owned_or_paired")
+        return result
+
+    def _publish_sequenced_capacity_unfenced(
+        self, owner_id: str, device_id: str, *, sequence: int,
+        memory_bytes: int, cpu_millicores: int, gpu_memory_bytes: int = 0,
+    ) -> int:
+        owner_id = self._id(owner_id, "owner_id")
+        device_id = self._id(device_id, "device_id")
+        if type(sequence) is not int or sequence < 1:
+            raise ValueError("invalid_capacity_sequence")
+        for name, value in (("memory_bytes", memory_bytes),
+                            ("cpu_millicores", cpu_millicores),
+                            ("gpu_memory_bytes", gpu_memory_bytes)):
+            if not _amount(value):
+                raise ValueError("invalid_" + name)
+        observed = _stamp(self.clock())
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            watermark = db.execute(
+                "SELECT last_sequence FROM device_capacity_sequences WHERE owner_id=? AND device_id=?",
+                (owner_id, device_id),
+            ).fetchone()
+            if watermark is not None and sequence <= int(watermark["last_sequence"]):
+                raise StaleCapacitySequence("capacity_sequence_replayed_or_stale")
+            db.execute("""
+                INSERT INTO device_capacity_sequences(owner_id,device_id,last_sequence,updated_at)
+                VALUES(?,?,?,?)
+                ON CONFLICT(owner_id,device_id) DO UPDATE SET
+                  last_sequence=excluded.last_sequence,
+                  updated_at=excluded.updated_at
+            """, (owner_id, device_id, sequence, observed))
+            db.execute("""
+                INSERT INTO resource_capacity VALUES(?,?,?,?,?,?,1,1)
+                ON CONFLICT(owner_id,device_id) DO UPDATE SET
+                  memory_bytes=excluded.memory_bytes,
+                  cpu_millicores=excluded.cpu_millicores,
+                  gpu_memory_bytes=excluded.gpu_memory_bytes,
+                  observed_at=excluded.observed_at,
+                  generation=resource_capacity.generation+1
+            """, (owner_id, device_id, memory_bytes, cpu_millicores,
+                  gpu_memory_bytes, observed))
+            return int(db.execute(
+                "SELECT generation FROM resource_capacity WHERE owner_id=? AND device_id=?",
+                (owner_id, device_id),
+            ).fetchone()[0])
+
+    def capacity_sequence(self, owner_id: str, device_id: str) -> int | None:
+        """Return the persisted high-water mark for diagnostics and recovery tests."""
+        owner_id = self._id(owner_id, "owner_id")
+        device_id = self._id(device_id, "device_id")
+        with self._db() as db:
+            row = db.execute(
+                "SELECT last_sequence FROM device_capacity_sequences WHERE owner_id=? AND device_id=?",
+                (owner_id, device_id),
+            ).fetchone()
+        return int(row["last_sequence"]) if row is not None else None
 
     def _publish_capacity_unfenced(self, owner_id: str, device_id: str, *,
                                    memory_bytes: int, cpu_millicores: int,
