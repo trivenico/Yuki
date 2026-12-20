@@ -85,7 +85,12 @@ def file_lock(path: str | Path):
 
 
 def atomic_write_json(path: str | Path, value: Any, *, indent: int = 2) -> None:
-    """Durably replace a JSON file without exposing a partial write."""
+    """Durably replace a JSON file without exposing a partial write.
+
+    If the parent-directory fsync fails after os.replace succeeds, the new
+    file may already be visible but its crash durability is uncertain. Callers
+    must reread the target before retrying non-idempotent work.
+    """
     target = Path(path).expanduser()
     ensure_private_directory(target.parent)
     descriptor, temporary_name = tempfile.mkstemp(
