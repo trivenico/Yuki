@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from threading import Event
 
 from core.device_agent import DeviceAgentService
 from core.device_capacity_outbox_scheduler import DeviceCapacityOutboxScheduler
@@ -73,22 +74,21 @@ def test_reconcile_skips_and_discards_revoked_device_outbox(tmp_path, monkeypatc
 
 def test_capacity_scheduler_starts_once_and_drains_cycle_on_close(tmp_path):
     _, _, _, agent = _services(tmp_path)
-    entered = asyncio.Event()
-    release = asyncio.Event()
+    entered = Event()
+    release = Event()
 
     async def exercise():
         def run_once():
-            # The scheduler runs synchronous service work in a worker thread.
-            entered_loop = asyncio.run_coroutine_threadsafe(entered.set(), loop)
-            entered_loop.result(timeout=2)
-            asyncio.run_coroutine_threadsafe(release.wait(), loop).result(timeout=2)
+            entered.set()
+            if not release.wait(timeout=2):
+                raise TimeoutError("test_release_timeout")
             return {"published": 1}
 
         agent.run_once = run_once
         scheduler = DeviceCapacityOutboxScheduler(agent, interval_seconds=60)
         await scheduler.start()
         await scheduler.start()
-        await asyncio.wait_for(entered.wait(), timeout=2)
+        assert await asyncio.to_thread(entered.wait, 2)
         assert scheduler.cycles_started == 1
         closing = asyncio.create_task(scheduler.close())
         await asyncio.sleep(0)
@@ -98,12 +98,7 @@ def test_capacity_scheduler_starts_once_and_drains_cycle_on_close(tmp_path):
         assert scheduler.last_report == {"published": 1}
         assert not scheduler.running
 
-    loop = asyncio.new_event_loop()
-    try:
-        loop.run_until_complete(exercise())
-    finally:
-        loop.close()
-
+    asyncio.run(exercise())
 
 def test_capacity_scheduler_sanitizes_cycle_errors(tmp_path):
     _, _, _, agent = _services(tmp_path)
