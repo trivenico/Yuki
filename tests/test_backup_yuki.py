@@ -61,6 +61,16 @@ class YukiBackupTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "unsafe_file"):
             create_backup(self.source, self.destination)
 
+    def test_preserves_ordinary_files_with_sqlite_sidecar_like_suffixes(self):
+        sidecar_like = self.source / "operator-notes-wal"
+        sidecar_like.write_text("ordinary file, not a SQLite sidecar", encoding="utf-8")
+        archive = create_backup(self.source, self.destination)
+        with zipfile.ZipFile(archive) as bundle:
+            self.assertEqual(
+                bundle.read("YukiData/operator-notes-wal").decode("utf-8"),
+                "ordinary file, not a SQLite sidecar",
+            )
+
     def test_backup_destination_cannot_be_inside_source(self):
         with self.assertRaisesRegex(ValueError, "separate"):
             create_backup(self.source, self.source / "backups")
