@@ -1362,3 +1362,11 @@ No branch was rebased, force-pushed, merged, or cherry-picked during this audit.
 - Added the public is_device_revocation_pending(owner_id, device_id) query backed by the durable revocation journal.
 - Added focused tests for callback identity, invalid/revoked credentials, active-device filtering and callback validation. The device-revocation matrix now includes this module in both path filters, compileall and pytest commands.
 - These methods are compatibility primitives only. The historical DeviceAgentService is still not ported into this branch: its capacity-sequence APIs and atomic durable outbox integration are absent from the current reservation ledger. Do not enable heartbeat-driven capacity admission until sequence watermark persistence, staged-publication crash recovery, runtime composition and race/restart tests are implemented.
+
+## 20 December follow-up — durable capacity sequence fencing
+
+- Added a per-owner/device `device_capacity_sequences` high-water mark to the reservation ledger. The table is created idempotently with the existing ledger schema and persists across process/service restarts.
+- Added `publish_authenticated_capacity(token, sequence, ...)`: it authenticates the paired device while holding the pairing/jobs SQLite write fence, then atomically advances the sequence watermark and updates the capacity snapshot in the ledger. The lock order remains pairing/jobs DB → reservation ledger, matching revocation and reservation admission.
+- Replayed or out-of-order sequence numbers raise `StaleCapacitySequence`; invalid metrics and invalid credentials do not advance the watermark. The API intentionally rejects this operation if the ledger is not bound to a pairing authority.
+- Added tests for monotonic sequences, duplicate/stale replay rejection, restart persistence, revoked/invalid devices and validation rollback. Added the test module to the cross-platform CI path filters, compile step and pytest command.
+- This closes sequence replay fencing for direct authenticated capacity publication. It does not yet provide a durable device-side heartbeat outbox, delivery acknowledgements, registration API, or restart replay of unacknowledged observations. Those remain prerequisites before activating a remote device-agent service.
