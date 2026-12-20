@@ -11,7 +11,7 @@ class FakeOllamaProvider(OllamaProvider):
  def __init__(self):
   super().__init__(model="test-model",timeout=45)
   self.available=True; self.response={"text":"local answer"}; self.error=None; self.calls=[]
- def is_available(self): return self.available
+ def is_available(self,**kwargs): return self.available
  def generate_chat(self,**kwargs):
   self.calls.append(kwargs)
   if self.error: raise self.error
