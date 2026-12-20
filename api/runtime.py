@@ -48,6 +48,7 @@ from core.device_resource_reservations import DeviceResourceReservationService
 from core.device_revocation_reconciler import DeviceRevocationReconciler
 from core.device_revocation_scheduler import DeviceRevocationScheduler
 from core.device_agent import DeviceAgentService
+from core.device_capacity_outbox_scheduler import DeviceCapacityOutboxScheduler
 from core.http_rate_limit import SensitiveEndpointRateLimitMiddleware
 from core.oauth_connection_registry import SQLiteOAuthConnectionRegistry
 from core.oauth_erasure_service import OAuthErasureService
@@ -75,6 +76,8 @@ class ConversationRuntime:
         device_pairing_service: DevicePairingService | None = None,
         device_reservation_service: DeviceResourceReservationService | None = None,
         device_revocation_scheduler: DeviceRevocationScheduler | None = None,
+        device_agent_service: DeviceAgentService | None = None,
+        device_capacity_scheduler: DeviceCapacityOutboxScheduler | None = None,
     ):
         self.app = app
         limited_app = SensitiveEndpointRateLimitMiddleware(
@@ -102,10 +105,31 @@ class ConversationRuntime:
             reconciler = device_revocation_scheduler.reconciler
             if reconciler.pairing is not device_pairing_service or reconciler.reservations is not device_reservation_service:
                 raise ValueError("device_revocation_scheduler_service_mismatch")
+        if device_agent_service is not None and not isinstance(device_agent_service, DeviceAgentService):
+            raise TypeError("device_agent_service_must_be_device_agent_service")
+        if device_agent_service is not None and (
+            device_agent_service.pairing is not device_pairing_service
+            or device_agent_service.reservation_service is not device_reservation_service
+        ):
+            raise ValueError("device_agent_service_must_share_runtime_pairing_and_reservations")
+        if device_capacity_scheduler is not None and not isinstance(
+            device_capacity_scheduler, DeviceCapacityOutboxScheduler
+        ):
+            raise TypeError("device_capacity_scheduler_must_be_trusted_scheduler")
+        if device_capacity_scheduler is not None and (
+            device_agent_service is None or device_capacity_scheduler.agent is not device_agent_service
+        ):
+            raise ValueError("device_capacity_scheduler_service_mismatch")
         self.device_pairing_service = device_pairing_service
         self.device_reservation_service = device_reservation_service
         self.device_revocation_scheduler = device_revocation_scheduler
-        self._background_services_closed = account_erasure_scheduler is None and device_revocation_scheduler is None
+        self.device_agent_service = device_agent_service
+        self.device_capacity_scheduler = device_capacity_scheduler
+        self._background_services_closed = (
+            account_erasure_scheduler is None
+            and device_revocation_scheduler is None
+            and device_capacity_scheduler is None
+        )
         self._started = False
         self.auth_service = auth_service
         self.account_erasure_ledger = account_erasure_ledger
@@ -186,6 +210,23 @@ class ConversationRuntime:
         self._background_services_closed = False
         return scheduler
 
+    def configure_device_capacity_recovery(
+        self, *, interval_seconds: float = 15.0,
+    ) -> DeviceCapacityOutboxScheduler:
+        """Opt in to host-owned outbox recovery before ASGI startup."""
+        if self._started:
+            raise RuntimeError("device_capacity_recovery_must_be_configured_before_startup")
+        if self.device_capacity_scheduler is not None:
+            raise RuntimeError("device_capacity_recovery_already_configured")
+        if self.device_agent_service is None:
+            raise RuntimeError("device_agent_runtime_dependency_unavailable")
+        scheduler = DeviceCapacityOutboxScheduler(
+            self.device_agent_service, interval_seconds=interval_seconds,
+        )
+        self.device_capacity_scheduler = scheduler
+        self._background_services_closed = False
+        return scheduler
+
     async def __call__(self, scope, receive, send):
         if scope.get("type") == "http":
             if (
@@ -224,6 +265,8 @@ class ConversationRuntime:
                         await self.account_erasure_scheduler.start()
                     if self.device_revocation_scheduler is not None:
                         await self.device_revocation_scheduler.start()
+                    if self.device_capacity_scheduler is not None:
+                        await self.device_capacity_scheduler.start()
                     self._started = True
                     await send({"type": "lifespan.startup.complete"})
                 except Exception:
@@ -250,7 +293,7 @@ class ConversationRuntime:
         """Drain async host services before closing application-owned resources."""
         scheduler_errors = []
         if not self._background_services_closed:
-            for scheduler in (self.device_revocation_scheduler, self.account_erasure_scheduler):
+            for scheduler in (self.device_capacity_scheduler, self.device_revocation_scheduler, self.account_erasure_scheduler):
                 if scheduler is None:
                     continue
                 try:
@@ -678,6 +721,7 @@ def build_conversation_runtime(
             oauth_erasure_service=oauth_erasure_service,
             device_pairing_service=device_pairing,
             device_reservation_service=device_reservations,
+            device_agent_service=device_agent,
         )
     except Exception as startup_error:
         resources = tuple(owned_resources) + ((application,) if application is not None else ())
