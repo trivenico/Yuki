@@ -152,6 +152,12 @@ def test_authenticated_device_reservation_recovers_lost_response_safely(tmp_path
     import secrets
 
     pairing, credential, _, ledger, _, agent = _services(tmp_path)
+    # Reservation admission must consume a fresh authenticated capacity
+    # observation; do not weaken the production capacity gate for this test.
+    agent.heartbeat(
+        credential.token, sequence=1, status="idle",
+        capabilities=_capabilities(),
+    )
     secret = secrets.token_urlsafe(32)
     args = dict(
         memory_bytes=1024, cpu_millicores=500, gpu_memory_bytes=512,
