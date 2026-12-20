@@ -191,7 +191,12 @@ class LocalInferenceWorker:
         response = None
         operation_error = None
         try:
-            if provider.is_available(deadline_monotonic=deadline):
+            available = provider.is_available(deadline_monotonic=deadline)
+            if self.monotonic_clock() >= deadline:
+                raise TimeoutError("inference_deadline_exceeded")
+            if lost.is_set() or self._shutdown_event.is_set():
+                raise _InferenceLeaseLost("inference_lease_lost")
+            if available:
                 response = provider.generate_chat(
                     messages=[{"role": "user", "content": job.input_text}],
                     tools=[],
@@ -210,6 +215,8 @@ class LocalInferenceWorker:
         return response
 
     def run_once(self) -> WorkerRun:
+        if self._shutdown_event.is_set():
+            return WorkerRun(False, None, "shutdown")
         # Authenticate and authorize the paired device before it can consume work.
         principal = self._principal()
         self.authorization_gateway.require(AuthorizationRequest(

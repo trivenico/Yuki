@@ -146,6 +146,15 @@ class LocalWorkerTests(unittest.TestCase):
   self.assertEqual(results[0].error_code,"inference_lease_lost")
   self.assertIsNone(self.jobs.get_job("owner",job.job_id).result_text)
 
+ def test_shutdown_before_run_does_not_claim_queued_job(self):
+  job=self.submit()
+  worker=self.make_worker()
+  worker.shutdown()
+  result=worker.run_once()
+  self.assertEqual(result.status,"shutdown")
+  self.assertEqual(self.jobs.get_job("owner",job.job_id).status,"queued")
+  self.assertEqual(self.provider.calls,[])
+
  def test_heartbeat_interval_is_bounded(self):
   with self.assertRaisesRegex(ValueError,"heartbeat_interval_must_be_positive_and_below_half_lease"):
    self.make_worker(heartbeat_interval=self.jobs.lease_seconds/2)
