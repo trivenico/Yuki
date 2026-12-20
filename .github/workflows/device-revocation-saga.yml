@@ -3,21 +3,27 @@ name: Device revocation saga regressions
 on:
   pull_request:
     paths:
-      - "core/device_pairing.py"
-      - "tests/test_api_runtime.py"
       - "api/runtime.py"
-      - "core/device_resource_reservations.py"
-      - "core/device_revocation_reconciler.py"\n      - "core/device_revocation_scheduler.py"
-      - "tests/test_device_pairing_revocation_saga.py"
-      - "tests/test_device_revocation_reconciler.py"\n      - "tests/test_device_revocation_scheduler.py tests/test_api_runtime.py"
-      - ".github/workflows/device-revocation-saga.yml"
-  push:
-    paths:
       - "core/device_pairing.py"
       - "core/device_resource_reservations.py"
       - "core/device_revocation_reconciler.py"
+      - "core/device_revocation_scheduler.py"
+      - "tests/test_api_runtime.py"
       - "tests/test_device_pairing_revocation_saga.py"
       - "tests/test_device_revocation_reconciler.py"
+      - "tests/test_device_revocation_scheduler.py"
+      - ".github/workflows/device-revocation-saga.yml"
+  push:
+    paths:
+      - "api/runtime.py"
+      - "core/device_pairing.py"
+      - "core/device_resource_reservations.py"
+      - "core/device_revocation_reconciler.py"
+      - "core/device_revocation_scheduler.py"
+      - "tests/test_api_runtime.py"
+      - "tests/test_device_pairing_revocation_saga.py"
+      - "tests/test_device_revocation_reconciler.py"
+      - "tests/test_device_revocation_scheduler.py"
       - ".github/workflows/device-revocation-saga.yml"
   workflow_dispatch:
 
@@ -47,7 +53,7 @@ jobs:
           cache: pip
       - name: Install test dependencies
         run: python -m pip install -e ".[test]"
-      - name: Compile revocation services and tests
-        run: python -m compileall -q api/runtime.py core/device_pairing.py core/device_resource_reservations.py core/device_revocation_reconciler.py core/device_revocation_scheduler.py tests/test_device_pairing_revocation_saga.py tests/test_device_revocation_reconciler.py tests/test_device_revocation_scheduler.py
-      - name: Run revocation saga regressions
+      - name: Compile revocation services, runtime and tests
+        run: python -m compileall -q api/runtime.py core/device_pairing.py core/device_resource_reservations.py core/device_revocation_reconciler.py core/device_revocation_scheduler.py tests/test_api_runtime.py tests/test_device_pairing_revocation_saga.py tests/test_device_revocation_reconciler.py tests/test_device_revocation_scheduler.py
+      - name: Run revocation and runtime lifecycle regressions
         run: python -m pytest -q tests/test_device_pairing_revocation_saga.py tests/test_device_revocation_reconciler.py tests/test_device_revocation_scheduler.py tests/test_api_runtime.py
