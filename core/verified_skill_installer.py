@@ -129,7 +129,8 @@ def _canonical_tree(tree: VerifiedSkillTree) -> tuple[dict, str]:
             prefix = "/".join(parts[:index])
             folded_prefix = prefix.casefold()
             previous_prefix = folded_components.setdefault(folded_prefix, prefix)
-            if previous_prefix != prefix:
+            if (previous_prefix != prefix
+                    or (index < len(parts) and folded_prefix in seen)):
                 raise ValueError("verified_skill_resource_path_collision")
         if (
             not isinstance(item.content, bytes)
