@@ -81,6 +81,33 @@ class InstalledSkillRegistryTests(unittest.TestCase):
                 install_id=self.installed.install_id,
             )
 
+    def test_rejects_symlinked_parent_directory_before_reading_resource(self):
+        references = self.installed.directory / "references"
+        moved = self.installed.directory / "references-moved"
+        references.rename(moved)
+        try:
+            references.symlink_to(moved, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            moved.rename(references)
+            self.skipTest("directory symlinks unavailable")
+        with self.assertRaisesRegex(ValueError, "resource_missing_or_unsafe"):
+            get_installed_skill(
+                self.root, owner_id=self.owner,
+                install_id=self.installed.install_id,
+            )
+
+    def test_uninstall_rejects_missing_owner_and_malformed_id(self):
+        with self.assertRaisesRegex(ValueError, "owner_required"):
+            uninstall_skill(
+                self.root, owner_id="", install_id=self.installed.install_id,
+                confirmed=True,
+            )
+        with self.assertRaisesRegex(ValueError, "id_invalid"):
+            uninstall_skill(
+                self.root, owner_id=self.owner, install_id="../escape",
+                confirmed=True,
+            )
+
     def test_removal_requires_confirmation_and_removes_exact_verified_version(self):
         with self.assertRaisesRegex(PermissionError, "confirmation_required"):
             uninstall_skill(
