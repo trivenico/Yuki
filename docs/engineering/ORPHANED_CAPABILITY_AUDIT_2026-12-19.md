@@ -1205,3 +1205,16 @@ Keep Python as the canonical orchestration and application layer, TypeScript for
 5. Port only missing #1595/#1599 capabilities after confirming they are not already present and can use the canonical owner-operation and consent contracts.
 
 No code change, issue closure, PR merge, clean-install verification, or production certification is implied by this audit update.
+
+### 20 December follow-up — inference lease clock determinism
+
+Issue #560's no-automatic-replay state transition was already present in the active encrypted `InferenceJobService`: an expired running claim is failed with `worker_lease_expired_no_replay`, its lease token hash is invalidated, and a stale worker cannot complete it. The remaining testability gap was that lease timestamps used the module wall clock directly.
+
+The active integration now accepts an optional callable clock and uses that same injected clock for job creation, claim expiry, lease renewal, completion and cancellation timestamps. The focused regression advances a controlled UTC clock beyond the lease, verifies the expired job is not reclaimed, and rejects late completion with the old claim token. This is a targeted deterministic-testing improvement, not evidence that the complete inference/reservation lifecycle is production-ready.
+
+Commits pushed to the existing #1606 branch:
+- `a386ca94dabd39ee54350e9f0d74c823229a78a6` — inject clock into inference job service.
+- `8c3238fbac65c93130a29d29a3da357d3b0682ac` — deterministic lease-expiry regression.
+- `9f354cd5770e84f72d7bf52316f338abc49a4f7b` — apply injected clock consistently to all lease/job state timestamps.
+
+Verification status at this update: source and test files were re-fetched from the branch and the new regression is present. No local test execution was performed; the latest commit did not yet expose a new Actions run in the connector response. Keep issue #560 open until exact-head CI and broader worker/reservation race tests pass.
