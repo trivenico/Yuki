@@ -137,6 +137,13 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
         self.assertEqual((status, body["error"]), (404, "not_found"))
         status, body = self.request("DELETE", f"/v1/devices/{device_id}", token=self.owner_one.token)
         self.assertEqual((status, body["revoked"]), (200, True))
+        # The API must acknowledge deletion only after the durable revocation
+        # intent has been completed (or leave it for the host reconciler after
+        # a crash). With no separate reservation ledger configured, completion
+        # is an explicit no-op compensation.
+        self.assertEqual(
+            self.pairing.pending_device_revocations(limit=10), [],
+        )
         status, body = self.request("POST", "/v1/inference/worker/jobs/claim", {}, device_token)
         self.assertEqual((status, body["error"]), (401, "invalid_device_credential"))
 
