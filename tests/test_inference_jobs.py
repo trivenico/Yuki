@@ -80,6 +80,27 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         self.assertIsNone(self.jobs.claim_next(self.device.token))
         self.assertEqual(self.jobs.get_job("owner", self.job.job_id).status, "failed")
 
+    def test_exact_active_claim_token_can_renew_lease(self):
+        claimed = self.jobs.claim_next(self.device.token)
+        self.assertTrue(self.jobs.renew_job_lease(
+            self.device.token, self.job.job_id, lease_token=claimed.lease_token,
+        ))
+        stored = self.jobs.get_job("owner", self.job.job_id)
+        self.assertEqual(stored.status, "running")
+        self.assertIsNone(stored.lease_token)
+
+    def test_stale_expired_or_wrong_claim_cannot_renew_lease(self):
+        claimed = self.jobs.claim_next(self.device.token)
+        self.assertFalse(self.jobs.renew_job_lease(
+            self.device.token, self.job.job_id, lease_token="z" * 43,
+        ))
+        self._expire()
+        self.assertFalse(self.jobs.renew_job_lease(
+            self.device.token, self.job.job_id, lease_token=claimed.lease_token,
+        ))
+        with self.assertRaisesRegex(PermissionError, "invalid_device_credential"):
+            self.jobs.renew_job_lease("x" * 40, self.job.job_id, lease_token=claimed.lease_token)
+
     def test_cancel_revokes_inflight_lease_token(self):
         claimed = self.jobs.claim_next(self.device.token)
         self.assertTrue(self.jobs.cancel_job("owner", self.job.job_id))
