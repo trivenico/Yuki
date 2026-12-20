@@ -345,21 +345,7 @@ class SpecialistWorkerDeploymentTests(unittest.TestCase):
         self.assertEqual(fleet.health()[0]["status"], "not_managed")
 
     def test_rollback_stop_exception_retains_ownership_for_retry(self):
-        class FailFirstStopAdapter(FakeProcessAdapter):
-            def __init__(self):
-                super().__init__()
-                self.stop_attempts = 0
-
-            def request_stop(self, *, worker_id):
-                self.stop_attempts += 1
-                if self.stop_attempts == 1:
-                    raise RuntimeError("simulated_stop_adapter_failure")
-                return super().request_stop(worker_id=worker_id)
-
-        class StopFailureProcessManager:
-            pass
-
-        adapter = FailFirstStopAdapter()
+        adapter = FakeProcessAdapter()
         first = self._build_deployment("research-a", adapter)
         second = self._build_deployment("research-b", adapter)
         original_stop = first.stop
