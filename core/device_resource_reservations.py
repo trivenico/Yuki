@@ -275,6 +275,13 @@ class DeviceResourceReservationService:
                 memory_bytes: int, cpu_millicores: int, gpu_memory_bytes: int = 0,
                 idempotency_key: str,
                 reservation_secret: str | None = None) -> ResourceReservation:
+        """Create a reservation with optional secret-bound lost-response retry.
+
+        Recovery callers must generate a fresh high-entropy URL-safe secret,
+        e.g. secrets.token_urlsafe(32), and retain it securely for retries.
+        Only its SHA-256 digest is stored. The exact secret is required to
+        recover the original active lease; metadata lookup never reveals it.
+        """
         operation = lambda: self._reserve_unfenced(
             owner_id, device_id, task_id, memory_bytes=memory_bytes,
             cpu_millicores=cpu_millicores,
