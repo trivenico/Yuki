@@ -24,7 +24,16 @@ _MAX_JSON_BLOB_CHARS = 400 * 1024
 
 
 class GitHubSkillAcquisitionError(ValueError):
-    """Stable, non-secret-bearing failure from pinned skill acquisition."""
+    """Stable, non-secret-bearing failure from pinned skill acquisition.
+
+    A compatibility rejection may carry a metadata-only preview so callers can
+    explain why a pinned skill is not installable without downloading or
+    approving unsupported resources.
+    """
+
+    def __init__(self, code: str, *, preview: SkillTreePreview | None = None):
+        super().__init__(code)
+        self.preview = preview
 
 
 class GitHubSkillSource:
@@ -98,7 +107,9 @@ class GitHubSkillSource:
             tree_complete=True,
         )
         if preview.unsupported:
-            raise GitHubSkillAcquisitionError("github_skill_unsupported_resources")
+            raise GitHubSkillAcquisitionError(
+                "github_skill_unsupported_resources", preview=preview,
+            )
 
         blobs: dict[str, bytes] = {}
         for resource in preview.resources:
