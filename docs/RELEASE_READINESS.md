@@ -187,3 +187,10 @@ The exact-head Actions lookup returned no workflow runs for the most recent code
 The existing CLI now has a pinned GitHub installation path for supported data-only Agent Skills. It previews the exact immutable source and resources, requires interactive confirmation, issues and consumes a short-lived owner/source/tree-bound local approval, and publishes the verified resource tree atomically with provenance. This makes a narrow local installation workflow usable; it does not complete hosted or desktop skill management.
 
 Still missing are installed-version inventory, update/rollback, removal/revocation, compatibility diagnostics for unsupported resources, desktop parity and a hosted approval authority. Imported content remains untrusted and cannot execute scripts or install dependencies. The exact-head security workflow must pass before this milestone is treated as verified.
+
+
+### Installed Agent Skill lifecycle follow-up — 20 December 2026
+
+The local CLI now supports listing and inspecting installed pinned skill versions and explicitly uninstalling one exact owner-owned version. Inventory rechecks owner-bound provenance, complete resource membership, portable paths, Git blob IDs, SHA-256 content hashes and the canonical tree digest. Removal requires confirmation and uses the same inter-process installation lock with a tombstone/restore attempt.
+
+This is not yet an update/rollback manager, desktop integration or hosted skill registry. Cross-platform exact-head CI is pending; no local test execution or clean-install verification is claimed.
