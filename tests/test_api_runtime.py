@@ -147,6 +147,14 @@ class ConversationRuntimeTests(unittest.TestCase):
 
             asyncio.run(runtime({"type": "lifespan"}, messages.get, send))
             self.assertGreaterEqual(scheduler.cycles_started, 1)
+            self.assertEqual(scheduler.cycles_failed, 0)
+            self.assertEqual(
+                scheduler.last_report,
+                {
+                    "reservation_intents_reconciled": 0,
+                    "reservation_operations_reconciled": 0,
+                },
+            )
             self.assertFalse(scheduler.running)
             self.assertTrue(scheduler._closed)
             self.assertEqual(
