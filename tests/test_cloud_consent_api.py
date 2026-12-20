@@ -25,6 +25,7 @@ def _security_context():
         security, "principal_for_actor",
         lambda actor_id: Principal(actor_id, "human"),
     )
+    object.__setattr__(security, "verify_audit_integrity", lambda: None)
     return security
 
 
