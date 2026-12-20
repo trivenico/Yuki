@@ -6,6 +6,7 @@ import os
 import stat
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from companion.memory import MemoryStore
@@ -29,6 +30,26 @@ class JsonFileStoreTests(unittest.TestCase):
             if os.name == "posix":
                 self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
                 self.assertEqual(stat.S_IMODE(path.parent.stat().st_mode), 0o700)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX file permission semantics")
+    def test_atomic_write_closes_temp_descriptor_when_chmod_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            descriptor, temporary_name = tempfile.mkstemp(dir=directory)
+            original_close = os.close
+            with patch(
+                "core.json_file_store.tempfile.mkstemp",
+                return_value=(descriptor, temporary_name),
+            ), patch(
+                "core.json_file_store.os.fchmod",
+                side_effect=OSError("permission update failed"),
+            ), patch(
+                "core.json_file_store.os.close", wraps=original_close
+            ) as close_descriptor:
+                with self.assertRaises(OSError):
+                    atomic_write_json(Path(directory) / "state.json", {"value": 1})
+
+            close_descriptor.assert_called_once_with(descriptor)
+            self.assertFalse(Path(temporary_name).exists())
 
     def test_independent_memory_instances_do_not_lose_concurrent_updates(self):
         with tempfile.TemporaryDirectory() as directory:
