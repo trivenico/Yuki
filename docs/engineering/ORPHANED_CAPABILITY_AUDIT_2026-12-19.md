@@ -1301,3 +1301,17 @@ Compared current #1606 files against the #1088 head:
 - `api/runtime.py`: current runtime is a newer 630-line composition root; #1088's runtime is an older 241-line module. Do not replace it. Port only the exact type/identity/database checks and bounded startup recovery calls into the current composition contract, after the new service graph is explicit.
 
 This comparison confirms #1088 has valuable implementation, but its source is not safe to copy as whole files. The work is a coordinated state-machine port across six files plus tests; the order must be pairing journal and reservation ledger primitives, inference operation journal/reconciler, device agent, authenticated API, then runtime startup recovery. Keep remote dispatch disabled until all recovery and exact-head CI gates pass.
+
+### 20 December 2026 — first durable device-revocation journal slice
+
+The current encrypted integration branch now has a first-stage revocation recovery primitive, selectively adapted to its existing pairing and reservation contracts:
+
+- `core/device_pairing.py` creates `device_revocation_operations` and records a pending owner/device revocation in the same `BEGIN IMMEDIATE` transaction that revokes the credential and cancels queued/running inference jobs.
+- Device authentication and active-device ownership checks fail closed while a revocation is pending.
+- `pending_device_revocations(limit=...)` provides bounded reconciliation reads; `complete_device_revocation(...)` invokes an idempotent external-release callback while holding the pairing DB write lock, then acknowledges the intent. Callback failure leaves the intent pending. If the process crashes after ledger release but before pairing commit, the callback is safely retried.
+- `core/device_resource_reservations.py` adds `revoke_device_reservations(owner_id, device_id)`, an idempotent ledger operation that releases all active reservations for that exact owner/device.
+- `tests/test_device_pairing_revocation_saga.py` covers pending-intent persistence, credential fencing, callback retry, owner isolation, bounded reads, and ledger release idempotency.
+
+This is deliberately a primitive, not a complete production reconciler. There is not yet a canonical device-agent supervisor that drains all pending intents on startup and during operation, nor are heartbeat/capacity publication and every inference claim/renew/complete path yet wired to the pending-revocation fence. Direct reservation service calls must remain behind an authenticated, revocation-aware composition boundary. Do not enable remote dispatch on the basis of this slice alone.
+
+The cross-database operation is recoverable only if the release callback is idempotent and the host actually runs reconciliation. Full crash/restart tests, concurrent revoke/admit/claim tests, Windows/macOS CI, authenticated API wiring, device-agent restoration and canonical runtime composition remain required. No local tests or exact-head CI pass is claimed.
