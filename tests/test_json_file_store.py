@@ -51,6 +51,20 @@ class JsonFileStoreTests(unittest.TestCase):
             close_descriptor.assert_called_once_with(descriptor)
             self.assertFalse(Path(temporary_name).exists())
 
+    def test_atomic_write_fsync_failure_preserves_previous_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state.json"
+            path.write_text('{"version": 1}', encoding="utf-8")
+            with patch(
+                "core.json_file_store.os.fsync",
+                side_effect=OSError("simulated disk write failure"),
+            ):
+                with self.assertRaises(OSError):
+                    atomic_write_json(path, {"version": 2})
+
+            self.assertEqual(path.read_text(encoding="utf-8"), '{"version": 1}')
+            self.assertEqual(list(Path(directory).glob("*.tmp")), [])
+
     def test_independent_memory_instances_do_not_lose_concurrent_updates(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "memory.json"
