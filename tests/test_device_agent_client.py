@@ -7,7 +7,6 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.error import HTTPError
 from unittest.mock import Mock, patch
 
 from core.device_agent_client import DeviceAgentClient, discover_capabilities
@@ -124,6 +123,15 @@ class DeviceAgentClientTests(unittest.TestCase):
             stat.S_IMODE(self.sequence.with_name("sequence.lock").stat().st_mode),
             0o600,
         )
+
+    def test_symlinked_sequence_state_is_rejected_on_posix(self):
+        if os.name != "posix":
+            self.skipTest("POSIX symlink contract")
+        target = Path(self.temp.name) / "target"
+        target.write_text("100")
+        self.sequence.symlink_to(target)
+        with self.assertRaisesRegex(RuntimeError, "not a regular file"):
+            self.client()._next_sequence()
 
     def test_multiple_processes_allocate_unique_monotonic_sequences(self):
         context = multiprocessing.get_context("spawn")
