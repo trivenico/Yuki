@@ -31,6 +31,11 @@ from core.portable_paths import ensure_private_directory
 from core.account_erasure_scheduler import AccountErasureScheduler
 from core.account_erasure_ledger import AccountErasureLedger
 from core.oauth_erasure_service import OAuthErasureService
+from core.authorized_skill_proposals import AuthorizedSkillProposalService
+from core.skill_improvement_proposals import SkillImprovementProposalStore
+from core.skill_artifact_store import ImmutableSkillArtifactStore
+from core.skill_proposal_evidence import SkillProposalEvidenceVerifier
+from core.skill_proposal_promotion_gate import SkillProposalPromotionGate
 
 
 def _strict_security_required() -> bool:
@@ -89,6 +94,22 @@ def create_app(*, production_security: ProductionSecurityContext | None = None,
     provider_runtime = None
     try:
         auth = BuiltInAuthService(str(workspace / "auth.sqlite3"))
+        skill_proposal_store = SkillImprovementProposalStore(
+            workspace / "skill-proposals.sqlite3",
+        )
+        skill_artifact_store = ImmutableSkillArtifactStore(
+            ensure_private_directory(workspace / "skill-artifacts"),
+        )
+        skill_evidence_verifier = SkillProposalEvidenceVerifier(
+            ensure_private_directory(workspace / "skill-evidence"),
+        )
+        skill_proposal_gate = SkillProposalPromotionGate(
+            skill_proposal_store, skill_evidence_verifier,
+            artifact_store=skill_artifact_store,
+        )
+        skill_proposal_service = AuthorizedSkillProposalService(
+            auth, skill_proposal_store, skill_proposal_gate,
+        )
         bootstrap_username = os.environ.get("YUKI_BOOTSTRAP_ADMIN_USERNAME", "").strip()
         bootstrap_password = os.environ.get("YUKI_BOOTSTRAP_ADMIN_PASSWORD", "")
         if bootstrap_username or bootstrap_password:
@@ -183,6 +204,7 @@ def create_app(*, production_security: ProductionSecurityContext | None = None,
                 workspace, provider_runtime.adapter,
                 provider_manager=provider_runtime.manager,
                 learning_service=learning_service,
+            skill_proposal_service=skill_proposal_service,
             )
         # Ownership of provider_runtime transfers to build_conversation_runtime
         # at this call. That builder marks exceptions after its rollback attempt;
