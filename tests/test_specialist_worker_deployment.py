@@ -5,7 +5,11 @@ from pathlib import Path
 from automation.agent_activation import AgentActivationRegistry, TrustedHandlerBinding
 from automation.agent_catalog import AgentManifestStore
 from automation.agent_health import AgentHealthStore
-from automation.specialist_worker_deployment import (\n    SpecialistWorkerFleet, WorkerFleetStartupError, build_specialist_worker_deployment,\n)
+from dataclasses import replace
+
+from automation.specialist_worker_deployment import (
+    SpecialistWorkerFleet, WorkerFleetStartupError, build_specialist_worker_deployment,
+)
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
 from core.authorization import AuthorizationDecision, Principal
