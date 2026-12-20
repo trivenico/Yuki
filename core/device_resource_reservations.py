@@ -155,8 +155,6 @@ class DeviceResourceReservationService:
     def _publish_capacity_unfenced(self, owner_id: str, device_id: str, *,
                                    memory_bytes: int, cpu_millicores: int,
                                    gpu_memory_bytes: int = 0) -> int:
-                         memory_bytes: int, cpu_millicores: int,
-                         gpu_memory_bytes: int = 0) -> int:
         owner_id = self._id(owner_id, "owner_id")
         device_id = self._id(device_id, "device_id")
         for name, value in (("memory_bytes", memory_bytes),
@@ -199,8 +197,6 @@ class DeviceResourceReservationService:
                           memory_bytes: int, cpu_millicores: int,
                           gpu_memory_bytes: int = 0,
                           idempotency_key: str) -> ResourceReservation:
-                memory_bytes: int, cpu_millicores: int, gpu_memory_bytes: int = 0,
-                idempotency_key: str) -> ResourceReservation:
         owner_id = self._id(owner_id, "owner_id")
         device_id = self._id(device_id, "device_id")
         task_id = self._id(task_id, "task_id")
