@@ -75,6 +75,34 @@ class YukiBackupRestoreTests(unittest.TestCase):
         self.assertFalse(self.destination.exists())
         self.assertEqual(list(self.destination.parent.glob(".yuki-restore-*")), [])
 
+    @unittest.skipUnless(__import__("os").name == "posix", "POSIX fsync semantics")
+    def test_file_fsync_failure_cleans_staging_and_never_publishes(self):
+        from unittest.mock import patch
+
+        with patch("scripts.restore_yuki_backup.os.fsync", side_effect=OSError("simulated disk full")):
+            with self.assertRaisesRegex(OSError, "simulated disk full"):
+                restore_backup(self.archive, self.destination)
+        self.assertFalse(self.destination.exists())
+        self.assertEqual(list(self.destination.parent.glob(".yuki-restore-*")), [])
+
+    @unittest.skipUnless(__import__("os").name == "posix", "POSIX directory fsync semantics")
+    def test_parent_fsync_failure_reports_published_restore_as_uncertain(self):
+        from unittest.mock import patch
+        from scripts.restore_yuki_backup import _fsync_directory as real_fsync_directory
+
+        def fail_parent(directory):
+            if Path(directory) == self.destination.parent:
+                raise OSError("simulated directory durability failure")
+            return real_fsync_directory(Path(directory))
+
+        with patch("scripts.restore_yuki_backup._fsync_directory", side_effect=fail_parent):
+            with self.assertRaisesRegex(OSError, "simulated directory durability failure"):
+                restore_backup(self.archive, self.destination)
+
+        self.assertTrue(self.destination.is_dir())
+        self.assertEqual((self.destination / "notes.txt").read_text(encoding="utf-8"), "owner data")
+        self.assertEqual(list(self.destination.parent.glob(".yuki-restore-*")), [])
+
     def test_rejects_archive_symlink(self):
         linked = self.root / "linked.zip"
         try:
