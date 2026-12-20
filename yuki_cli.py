@@ -94,10 +94,10 @@ def build_parser() -> argparse.ArgumentParser:
     external_install.add_argument("--repository", required=True)
     external_install.add_argument("--commit", required=True, help="Immutable 40- or 64-character Git commit SHA")
     external_install.add_argument("--skill-path", required=True, help="Explicit repository-relative skill directory")
-    external_commands.add_parser("installed-list", help="List verified installed skill versions for this local owner")
-    external_show_installed = external_commands.add_parser("installed-show", help="Inspect one installed skill and verify its resource hashes")
+    external_commands.add_parser("installed-list", aliases=["list-installed"], help="List verified installed skill versions for this local owner")
+    external_show_installed = external_commands.add_parser("installed-show", aliases=["inspect"], help="Inspect one installed skill and verify its resource hashes")
     external_show_installed.add_argument("install_id")
-    external_uninstall = external_commands.add_parser("uninstall", help="Remove one exact owner-owned installed skill version")
+    external_uninstall = external_commands.add_parser("uninstall", aliases=["remove"], help="Remove one exact owner-owned installed skill version")
     external_uninstall.add_argument("install_id")
     external_stage = external_commands.add_parser("stage", help="Import a bounded skill pack into quarantine")
     external_stage.add_argument("source_file")
@@ -150,12 +150,12 @@ def _run_external_skill_command(args, *, config_loader, input_fn, output_fn) -> 
         actor = load_or_create_local_owner_id(workspace)
         catalog = ExternalSkillCatalog(workspace / "external_skill_catalog")
 
-        if args.external_command in {"installed-list", "installed-show", "uninstall"}:
+        if args.external_command in {"installed-list", "list-installed", "installed-show", "inspect", "uninstall", "remove"}:
             from core.installed_skill_registry import (
                 get_installed_skill, list_installed_skills, uninstall_skill,
             )
             installed_root = workspace / "external_skills" / "installed"
-            if args.external_command == "installed-list":
+            if args.external_command in {"installed-list", "list-installed"}:
                 records = list_installed_skills(installed_root, owner_id=actor)
                 _write_json({
                     "execution_enabled": False,
@@ -176,7 +176,7 @@ def _run_external_skill_command(args, *, config_loader, input_fn, output_fn) -> 
                     ],
                 }, output_fn)
                 return 0
-            if args.external_command == "installed-show":
+            if args.external_command in {"installed-show", "inspect"}:
                 item = get_installed_skill(
                     installed_root, owner_id=actor, install_id=args.install_id,
                 )
