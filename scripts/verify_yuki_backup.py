@@ -27,7 +27,8 @@ def _safe_member(info: zipfile.ZipInfo) -> None:
     path = PurePosixPath(name)
     if (
         not name or name.startswith("/") or "\\" in name
-        or path.is_absolute() or any(part in {"", ".", ".."} for part in path.parts)
+        or path.is_absolute() or str(path) != name or any(part in {"", ".", ".."} for part in path.parts)
+        or any(":" in part for part in path.parts)
         or info.is_dir() or (info.external_attr >> 16) & 0o170000 == 0o120000
         or info.flag_bits & 0x1
     ):
@@ -96,7 +97,7 @@ def verify_backup(archive_path: str | Path) -> dict[str, object]:
         records = manifest.get("files")
         if (
             not isinstance(source_name, str) or not source_name
-            or "/" in source_name or "\\" in source_name or source_name in {".", ".."}
+            or "/" in source_name or "\\" in source_name or ":" in source_name or source_name in {".", ".."}
             or not isinstance(records, list) or len(records) > _MAX_FILES
         ):
             raise BackupVerificationError("backup_manifest_invalid")
@@ -112,7 +113,8 @@ def verify_backup(archive_path: str | Path) -> dict[str, object]:
             digest = record.get("sha256")
             if (
                 not isinstance(relative, str) or not relative
-                or "\\" in relative or PurePosixPath(relative).is_absolute()
+                or "\\" in relative or ":" in relative or PurePosixPath(relative).is_absolute()
+                or PurePosixPath(relative).as_posix() != relative
                 or any(part in {"", ".", ".."} for part in PurePosixPath(relative).parts)
                 or kind not in {"file", "sqlite_snapshot"}
                 or isinstance(size, bool) or not isinstance(size, int) or size < 0
