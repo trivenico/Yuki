@@ -109,6 +109,26 @@ class ExternalSkillCatalogTests(unittest.TestCase):
                 commit="a" * 40, license_id="Apache-2.0",
             )
 
+    def test_license_identifier_rejects_control_and_ambiguous_whitespace(self):
+        for invalid in ("Apache-2.0\\nInjected", " MIT", "MIT ", "MIT\\t"):
+            with self.subTest(license_id=repr(invalid)):
+                with self.assertRaisesRegex(ValueError, "invalid_license_identifier"):
+                    self.catalog.stage(
+                        self.source, skill_id="google.test-research",
+                        repository="google/skills",
+                        source_path="skills/research/test-research/SKILL.md",
+                        commit="a" * 40, license_id=invalid,
+                    )
+
+    def test_license_identifier_accepts_spdx_expression(self):
+        record = self.catalog.stage(
+            self.source, skill_id="google.test-research",
+            repository="google/skills",
+            source_path="skills/research/test-research/SKILL.md",
+            commit="a" * 40, license_id="MIT OR Apache-2.0",
+        )
+        self.assertEqual(record["source"]["license"], "MIT OR Apache-2.0")
+
     def test_duplicate_json_keys_in_catalog_are_rejected(self):
         self.stage()
         path = next((self.root / "catalog").glob("*.json"))
