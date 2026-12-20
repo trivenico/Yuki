@@ -1,0 +1,189 @@
+"""Owner-scoped inventory and removal for installed, data-only Agent Skills."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import uuid
+
+from core.verified_skill_installer import _installation_lock
+
+_PROVENANCE = "YUKI_PROVENANCE.json"
+
+
+@dataclass(frozen=True)
+class InstalledSkillRecord:
+    install_id: str
+    directory: Path
+    repository: str
+    commit: str
+    skill_path: str
+    tree_digest: str
+    installed_at: str
+    resource_count: int
+    total_bytes: int
+
+
+def _root(directory: str | Path) -> Path:
+    root = Path(directory).expanduser()
+    if root.is_symlink():
+        raise ValueError("installed_skill_root_reparse_point")
+    if not root.exists() or not root.is_dir():
+        return root
+    resolved = root.resolve(strict=True)
+    if resolved != root.absolute():
+        raise ValueError("installed_skill_root_path_mismatch")
+    return root
+
+
+def _record(root: Path, target: Path, owner_id: str) -> InstalledSkillRecord:
+    if target.is_symlink() or not target.is_dir() or target.parent != root:
+        raise ValueError("installed_skill_directory_unsafe")
+    install_id = target.name
+    if len(install_id) != 64 or any(c not in "0123456789abcdef" for c in install_id):
+        raise ValueError("installed_skill_id_invalid")
+    provenance_path = target / _PROVENANCE
+    if provenance_path.is_symlink() or not provenance_path.is_file():
+        raise ValueError("installed_skill_provenance_missing")
+    try:
+        raw = provenance_path.read_bytes()
+        if len(raw) > 64 * 1024:
+            raise ValueError("installed_skill_provenance_oversized")
+        provenance = json.loads(raw.decode("utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        raise ValueError("installed_skill_provenance_invalid") from None
+    if not isinstance(provenance, dict):
+        raise ValueError("installed_skill_provenance_invalid")
+    repository = provenance.get("repository")
+    commit = provenance.get("commit")
+    skill_path = provenance.get("skill_path")
+    if (
+        provenance.get("schema_version") != 1
+        or provenance.get("owner_id") != owner_id
+        or provenance.get("trust_state") != "installed_untrusted"
+        or provenance.get("execution_enabled") is not False
+        or not isinstance(repository, str)
+        or not isinstance(commit, str)
+        or not isinstance(skill_path, str)
+    ):
+        raise ValueError("installed_skill_provenance_owner_or_state_mismatch")
+    expected_id = hashlib.sha256(
+        (repository + "\0" + skill_path + "\0" + commit).encode("utf-8")
+    ).hexdigest()
+    if expected_id != install_id:
+        raise ValueError("installed_skill_identity_mismatch")
+    resources = provenance.get("resources")
+    digest = provenance.get("tree_digest")
+    if not isinstance(resources, list) or not isinstance(digest, str) or len(digest) != 64:
+        raise ValueError("installed_skill_resource_manifest_invalid")
+    expected_paths = {_PROVENANCE}
+    total = 0
+    for item in resources:
+        if not isinstance(item, dict):
+            raise ValueError("installed_skill_resource_manifest_invalid")
+        path, size, content_hash = item.get("path"), item.get("size"), item.get("content_sha256")
+        if (
+            not isinstance(path, str) or not path or path.startswith("/")
+            or "\\" in path or any(part in {"", ".", ".."} for part in path.split("/"))
+            or isinstance(size, bool) or not isinstance(size, int) or size < 0
+            or not isinstance(content_hash, str) or len(content_hash) != 64
+            or any(c not in "0123456789abcdef" for c in content_hash)
+        ):
+            raise ValueError("installed_skill_resource_manifest_invalid")
+        if path in expected_paths:
+            raise ValueError("installed_skill_resource_duplicate")
+        expected_paths.add(path)
+        file_path = target.joinpath(*path.split("/"))
+        if file_path.is_symlink() or not file_path.is_file():
+            raise ValueError("installed_skill_resource_missing_or_unsafe")
+        content = file_path.read_bytes()
+        if len(content) != size or hashlib.sha256(content).hexdigest() != content_hash:
+            raise ValueError("installed_skill_resource_integrity_failed")
+        total += size
+    actual_paths = {_PROVENANCE}
+    for current, dirs, files in os.walk(target, topdown=True, followlinks=False):
+        current_path = Path(current)
+        for name in dirs:
+            candidate = current_path / name
+            if candidate.is_symlink():
+                raise ValueError("installed_skill_symlink_detected")
+        for name in files:
+            candidate = current_path / name
+            if candidate.is_symlink():
+                raise ValueError("installed_skill_symlink_detected")
+            actual_paths.add(candidate.relative_to(target).as_posix())
+    if actual_paths != expected_paths:
+        raise ValueError("installed_skill_resource_set_mismatch")
+    installed_at = provenance.get("installed_at")
+    if not isinstance(installed_at, str) or not installed_at:
+        raise ValueError("installed_skill_timestamp_invalid")
+    return InstalledSkillRecord(
+        install_id=install_id, directory=target, repository=repository,
+        commit=commit, skill_path=skill_path, tree_digest=digest,
+        installed_at=installed_at, resource_count=len(resources), total_bytes=total,
+    )
+
+
+def list_installed_skills(
+    directory: str | Path, *, owner_id: str,
+) -> tuple[InstalledSkillRecord, ...]:
+    if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 160:
+        raise ValueError("installed_skill_owner_required")
+    root = _root(directory)
+    if not root.exists():
+        return ()
+    if not root.is_dir():
+        raise ValueError("installed_skill_root_unsafe")
+    records = []
+    for child in sorted(root.iterdir(), key=lambda item: item.name):
+        if child.name.startswith(".") or child.name == _PROVENANCE:
+            continue
+        try:
+            records.append(_record(root, child, owner_id.strip()))
+        except ValueError as exc:
+            # Do not silently present corrupt, foreign-owner or unsafe content
+            # as an installed skill. Surface a stable fail-closed diagnostic.
+            raise ValueError("installed_skill_inventory_invalid") from None
+    return tuple(records)
+
+
+def get_installed_skill(
+    directory: str | Path, *, owner_id: str, install_id: str,
+) -> InstalledSkillRecord:
+    if not isinstance(install_id, str) or len(install_id) != 64 or any(
+        c not in "0123456789abcdef" for c in install_id
+    ):
+        raise ValueError("installed_skill_id_invalid")
+    root = _root(directory)
+    return _record(root, root / install_id, owner_id.strip())
+
+
+def uninstall_skill(
+    directory: str | Path, *, owner_id: str, install_id: str, confirmed: bool,
+) -> InstalledSkillRecord:
+    if confirmed is not True:
+        raise PermissionError("explicit_installed_skill_removal_confirmation_required")
+    root = _root(directory)
+    record = get_installed_skill(
+        root, owner_id=owner_id, install_id=install_id,
+    )
+    with _installation_lock(root):
+        # Revalidate under the same inter-process lock used by installation.
+        record = get_installed_skill(
+            root, owner_id=owner_id, install_id=install_id,
+        )
+        tombstone = root / (".remove-" + uuid.uuid4().hex)
+        os.rename(record.directory, tombstone)
+        try:
+            shutil.rmtree(tombstone)
+        except Exception:
+            try:
+                if not record.directory.exists():
+                    os.rename(tombstone, record.directory)
+            except Exception:
+                pass
+            raise RuntimeError("installed_skill_removal_failed") from None
+    return record
