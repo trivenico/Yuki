@@ -58,7 +58,9 @@ def _copy_regular_file(source: Path, destination: Path, expected: os.stat_result
             with destination.open('xb') as target_stream:
                 shutil.copyfileobj(source_stream, target_stream, length=1024 * 1024)
         after = os.fstat(descriptor)
-        if (after.st_size, after.st_mtime_ns) != (opened.st_size, opened.st_mtime_ns):
+        if (after.st_size, after.st_mtime_ns, after.st_ctime_ns) != (
+            opened.st_size, opened.st_mtime_ns, opened.st_ctime_ns
+        ):
             destination.unlink(missing_ok=True)
             raise RuntimeError('backup_source_changed_during_snapshot')
     finally:
