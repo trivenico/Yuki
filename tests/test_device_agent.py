@@ -1,0 +1,117 @@
+from __future__ import annotations
+
+import pytest
+
+from core.device_agent import DeviceAgentService
+from core.device_pairing import DevicePairingService
+from core.device_resource_reservations import (
+    DeviceResourceReservationService,
+    StaleCapacitySequence,
+)
+
+
+def _services(tmp_path):
+    pairing = DevicePairingService(tmp_path / "pairing.sqlite3")
+    challenge = pairing.create_pairing_challenge("owner-1")
+    credential = pairing.pair_device(challenge.code, "agent")
+    ledger_path = tmp_path / "reservations.sqlite3"
+    ledger = DeviceResourceReservationService(ledger_path, pairing_service=pairing)
+    agent_path = tmp_path / "agent.sqlite3"
+    agent = DeviceAgentService(agent_path, pairing, reservation_service=ledger)
+    return pairing, credential, ledger_path, ledger, agent_path, agent
+
+
+def _capabilities(memory=8192):
+    return {
+        "os": "linux",
+        "architecture": "x86_64",
+        "cpu_millicores": 4000,
+        "ram_total_bytes": memory * 2,
+        "ram_available_bytes": memory,
+        "gpus": [{"vendor": "test", "name": "gpu0", "memory_total_bytes": 4096,
+                  "memory_available_bytes": 2048}],
+    }
+
+
+def test_authenticated_heartbeat_publishes_capacity_and_presence(tmp_path):
+    pairing, credential, _, ledger, _, agent = _services(tmp_path)
+
+    heartbeat = agent.heartbeat(
+        credential.token, sequence=1, status="idle",
+        capabilities=_capabilities(),
+    )
+
+    assert heartbeat.device_id == credential.device.device_id
+    assert heartbeat.sequence == 1
+    assert heartbeat.online is True
+    assert ledger.capacity_sequence("owner-1", heartbeat.device_id) == 1
+    assert pairing.owns_active_device("owner-1", heartbeat.device_id)
+    assert agent.list_devices("owner-1")[0].status == "idle"
+
+
+def test_heartbeat_replay_and_out_of_order_sequence_are_rejected(tmp_path):
+    _, credential, _, ledger, _, agent = _services(tmp_path)
+    agent.heartbeat(credential.token, sequence=4, status="busy", capabilities=_capabilities())
+
+    with pytest.raises(ValueError, match="stale_heartbeat"):
+        agent.heartbeat(credential.token, sequence=4, status="idle", capabilities=_capabilities())
+    with pytest.raises(ValueError, match="stale_heartbeat"):
+        agent.heartbeat(credential.token, sequence=3, status="idle", capabilities=_capabilities())
+
+    assert ledger.capacity_sequence("owner-1", credential.device.device_id) == 4
+
+
+def test_capacity_outbox_recovers_after_ledger_publish_failure_and_restart(tmp_path, monkeypatch):
+    pairing, credential, ledger_path, ledger, agent_path, agent = _services(tmp_path)
+    original = ledger._publish_sequenced_capacity_unfenced
+
+    def unavailable(*args, **kwargs):
+        raise OSError("simulated_ledger_unavailable")
+
+    monkeypatch.setattr(ledger, "_publish_sequenced_capacity_unfenced", unavailable)
+    heartbeat = agent.heartbeat(
+        credential.token, sequence=7, status="degraded",
+        capabilities=_capabilities(),
+    )
+    assert heartbeat.sequence == 7
+    assert ledger.capacity_sequence("owner-1", credential.device.device_id) is None
+
+    restarted_ledger = DeviceResourceReservationService(
+        ledger_path, pairing_service=pairing,
+    )
+    restarted_agent = DeviceAgentService(
+        agent_path, pairing, reservation_service=restarted_ledger,
+    )
+    assert restarted_agent.retry_pending_capacity(credential.token) is True
+    assert restarted_ledger.capacity_sequence("owner-1", credential.device.device_id) == 7
+    assert restarted_agent.retry_pending_capacity(credential.token) is False
+
+
+def test_revoked_device_cannot_heartbeat_or_replay_outbox(tmp_path):
+    pairing, credential, _, ledger, _, agent = _services(tmp_path)
+    pairing.revoke_device("owner-1", credential.device.device_id)
+
+    with pytest.raises(PermissionError, match="invalid_device_credential"):
+        agent.heartbeat(
+            credential.token, sequence=1, status="idle",
+            capabilities=_capabilities(),
+        )
+    with pytest.raises(PermissionError, match="invalid_device_credential"):
+        agent.retry_pending_capacity(credential.token)
+    assert ledger.capacity_sequence("owner-1", credential.device.device_id) is None
+
+
+def test_capacity_publication_requires_complete_bounded_metrics(tmp_path):
+    _, credential, _, _, _, agent = _services(tmp_path)
+
+    with pytest.raises(ValueError, match="capacity_metrics_required"):
+        agent.heartbeat(
+            credential.token, sequence=1, status="idle",
+            capabilities={"os": "linux"},
+        )
+
+    with pytest.raises(ValueError, match="invalid_capabilities"):
+        agent.heartbeat(
+            credential.token, sequence=2, status="idle",
+            capabilities={"ram_available_bytes": 10, "ram_total_bytes": 5},
+        )
