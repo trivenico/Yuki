@@ -106,6 +106,7 @@ class LocalInferenceWorker:
         self.heartbeat_interval = float(heartbeat_interval)
         self._shutdown_event = threading.Event()
         self._run_lock = threading.Lock()
+        self._state_lock = threading.Lock()
 
     def _principal(self):
         device = self.jobs.pairing.authenticate_device(self.device_token)
@@ -133,6 +134,8 @@ class LocalInferenceWorker:
         ))
 
     def _complete(self, job, *, result_text=None, error_code=None):
+        if self._shutdown_event.is_set():
+            raise _InferenceLeaseLost("inference_worker_shutdown")
         lease_token = getattr(job, "lease_token", None)
         if not isinstance(lease_token, str) or not 40 <= len(lease_token) <= 64:
             raise PermissionError("missing_current_job_lease")
@@ -152,17 +155,24 @@ class LocalInferenceWorker:
             resource="inference-result:sha256:" + completion_digest,
             task_id=job.job_id,
         )
-        return self.jobs.complete_job(
-            self.device_token,
-            job.job_id,
-            lease_token=lease_token,
-            result_text=result_text,
-            error_code=error_code,
-        )
+        # Serialize the final publication boundary with shutdown. If shutdown
+        # wins this lock, no result/error write may follow it; if completion
+        # wins, the terminal write linearizes before shutdown.
+        with self._state_lock:
+            if self._shutdown_event.is_set():
+                raise _InferenceLeaseLost("inference_worker_shutdown")
+            return self.jobs.complete_job(
+                self.device_token,
+                job.job_id,
+                lease_token=lease_token,
+                result_text=result_text,
+                error_code=error_code,
+            )
 
     def shutdown(self) -> None:
         """Stop future work and signal active inference to discard its output."""
-        self._shutdown_event.set()
+        with self._state_lock:
+            self._shutdown_event.set()
 
     def _generate_with_heartbeat(self, job, provider, deadline):
         """Renew the exact claim during synchronous provider operations."""
@@ -248,10 +258,10 @@ class LocalInferenceWorker:
             return WorkerRun(False, None, "idle")
         deadline = self.monotonic_clock() + self.execution_timeout
         provider = self.providers.get(job.model_id)
-        if provider is None:
-            self._complete(job, error_code="model_not_allowlisted")
-            return WorkerRun(True, job.job_id, "failed", "model_not_allowlisted")
         try:
+            if provider is None:
+                self._complete(job, error_code="model_not_allowlisted")
+                return WorkerRun(True, job.job_id, "failed", "model_not_allowlisted")
             intent = json.dumps({
                 "job_id": job.job_id,
                 "model_id": job.model_id,

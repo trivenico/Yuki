@@ -184,6 +184,21 @@ class LocalWorkerTests(unittest.TestCase):
   self.assertEqual(results[0].status,"succeeded")
   self.assertEqual(self.jobs.get_job("owner",first.job_id).result_text,"first answer")
 
+ def test_shutdown_at_completion_authorization_prevents_publication(self):
+  job=self.submit()
+  worker=self.make_worker()
+  original=self.policy.authorize
+  def shutdown_before_publish(request):
+   if request.action=="inference:complete":
+    worker.shutdown()
+   return original(request)
+  self.policy.authorize=shutdown_before_publish
+  result=worker.run_once()
+  self.assertEqual(result.error_code,"inference_lease_lost")
+  persisted=self.jobs.get_job("owner",job.job_id)
+  self.assertEqual(persisted.status,"running")
+  self.assertIsNone(persisted.result_text)
+
  def test_shutdown_before_run_does_not_claim_queued_job(self):
   job=self.submit()
   worker=self.make_worker()
