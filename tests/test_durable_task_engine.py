@@ -322,6 +322,57 @@ class DurableTaskEngineTests(unittest.TestCase):
                 if operation == "complete":
                     self.assertIsNone(row[1])
 
+    def test_cancellation_and_lease_recovery_roll_back_when_audit_fails(self):
+        # Cancellation and recovery must never publish state changes without
+        # their corresponding durable audit records.
+        queued = self.engine.submit(
+            self.goal, "cancel-audit-work", {}, idempotency_key="cancel-audit-rollback"
+        )
+        with sqlite3.connect(self.db) as connection:
+            connection.execute(
+                "CREATE TRIGGER reject_cancel_audit BEFORE INSERT ON run_events "
+                "WHEN NEW.event_type = 'task.cancelled' "
+                "BEGIN SELECT RAISE(ABORT, 'audit unavailable'); END"
+            )
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.engine.cancel_task(queued["id"])
+        with sqlite3.connect(self.db) as connection:
+            row = connection.execute(
+                "SELECT state, lease_owner, lease_until FROM tasks WHERE id=?",
+                (queued["id"],),
+            ).fetchone()
+            connection.execute("DROP TRIGGER reject_cancel_audit")
+        self.assertEqual(row[0], "queued")
+        self.assertIsNone(row[1])
+        self.assertIsNone(row[2])
+
+        now = [100.0]
+        recovery_engine = DurableTaskEngine(self.db, clock=lambda: now[0])
+        recovered_goal = recovery_engine.create_goal("audit-recovery")
+        expired = recovery_engine.submit(
+            recovered_goal, "recovery-audit-work", {},
+            idempotency_key="recovery-audit-rollback", max_attempts=2,
+        )
+        recovery_engine.claim("recovery-audit-worker", lease_seconds=5)
+        now[0] += 6
+        with sqlite3.connect(self.db) as connection:
+            connection.execute(
+                "CREATE TRIGGER reject_recovery_audit BEFORE INSERT ON run_events "
+                "WHEN NEW.event_type = 'task.lease_expired' "
+                "BEGIN SELECT RAISE(ABORT, 'audit unavailable'); END"
+            )
+        with self.assertRaises(sqlite3.IntegrityError):
+            recovery_engine.recover_expired_leases()
+        with sqlite3.connect(self.db) as connection:
+            row = connection.execute(
+                "SELECT state, lease_owner, lease_until FROM tasks WHERE id=?",
+                (expired["id"],),
+            ).fetchone()
+            connection.execute("DROP TRIGGER reject_recovery_audit")
+        self.assertEqual(row[0], "running")
+        self.assertEqual(row[1], "recovery-audit-worker")
+        self.assertEqual(row[2], 105.0)
+
     def test_worker_error_details_are_not_persisted(self):
         task = self.engine.submit(self.goal, "work", {}, idempotency_key="redact", max_attempts=1)
         self.engine.claim("worker")
