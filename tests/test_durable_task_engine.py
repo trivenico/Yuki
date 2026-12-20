@@ -65,6 +65,16 @@ class DurableTaskEngineTests(unittest.TestCase):
         self.assertEqual(completed["state"], "succeeded")
         self.assertEqual(engine.get_task(task["id"])["result"], {"done": True})
 
+    def test_corrupt_database_fails_closed_without_reinitializing_it(self):
+        corrupt_path = self.db.parent / "corrupt.sqlite"
+        original = b"not a sqlite database\\x00with trailing bytes"
+        corrupt_path.write_bytes(original)
+
+        with self.assertRaises(sqlite3.DatabaseError):
+            DurableTaskEngine(corrupt_path)
+
+        self.assertEqual(corrupt_path.read_bytes(), original)
+
     def test_task_survives_engine_restart_and_emits_events(self):
         task = self.engine.submit(self.goal, "summarize", {"text": "hello"}, idempotency_key="one")
         again = DurableTaskEngine(self.db)
