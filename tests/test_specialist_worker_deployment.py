@@ -227,6 +227,20 @@ class SpecialistWorkerDeploymentTests(unittest.TestCase):
         self.assertEqual([item["worker_id"] for item in stopped], ["research-b", "research-a"])
         self.assertTrue(all(item["status"] == "stopped" for item in stopped))
 
+    def test_fleet_cannot_stop_deployment_owned_by_another_fleet(self):
+        deployment = self._build_deployment("research-shared")
+        owner = SpecialistWorkerFleet((deployment,))
+        observer = SpecialistWorkerFleet((deployment,))
+
+        self.assertEqual(owner.start_all()[0]["status"], "running")
+        refused = observer.stop_all()
+        self.assertEqual(refused[0]["status"], "not_owned")
+        self.assertEqual(deployment.health()["status"], "running")
+
+        stopped = owner.stop_all()
+        self.assertEqual(stopped[0]["status"], "stopped")
+        self.assertEqual(deployment.health()["status"], "not_managed")
+
     def test_concurrent_fleet_start_does_not_roll_back_first_start(self):
         entered = threading.Event()
         release = threading.Event()

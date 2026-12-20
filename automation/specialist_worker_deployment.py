@@ -134,6 +134,7 @@ class SpecialistWorkerFleet:
 
     deployments: tuple[SpecialistWorkerDeployment, ...]
     _lifecycle_lock: RLock = field(default_factory=RLock, init=False, repr=False, compare=False)
+    _owned_worker_ids: set[str] = field(default_factory=set, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if type(self.deployments) is not tuple:
@@ -190,23 +191,35 @@ class SpecialistWorkerFleet:
                         tuple(item.worker.worker_id for item in started),
                         tuple(stopped), tuple(unresolved),
                     ) from exc
+            self._owned_worker_ids.update(item.worker.worker_id for item in started)
             return tuple(snapshots)
 
     def stop_all(self) -> tuple[dict, ...]:
-        """Serialize cooperative shutdown against startup and other shutdowns."""
+        """Stop only deployments this fleet successfully started."""
         with self._lifecycle_lock:
             results = []
             for deployment in reversed(self.deployments):
+                worker_id = deployment.worker.worker_id
+                if worker_id not in self._owned_worker_ids:
+                    results.append({
+                        "worker_id": worker_id,
+                        "status": "not_owned", "graceful": True,
+                    })
+                    continue
                 try:
-                    results.append(deployment.stop())
+                    result = deployment.stop()
+                    results.append(result)
+                    if result.get("status") == "stopped":
+                        self._owned_worker_ids.discard(worker_id)
                 except KeyError:
                     results.append({
-                        "worker_id": deployment.worker.worker_id,
+                        "worker_id": worker_id,
                         "status": "not_managed", "graceful": True,
                     })
+                    self._owned_worker_ids.discard(worker_id)
                 except Exception:
                     results.append({
-                        "worker_id": deployment.worker.worker_id,
+                        "worker_id": worker_id,
                         "status": "stop_failed", "graceful": False,
                     })
             return tuple(results)
