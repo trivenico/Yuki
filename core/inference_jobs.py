@@ -110,6 +110,20 @@ class InferenceJobService:
                 self._migrate_plaintext_rows(db)
             db.execute("CREATE INDEX IF NOT EXISTS idx_jobs_owner ON inference_jobs(owner_id,created_at)")
             db.execute("CREATE INDEX IF NOT EXISTS idx_jobs_device_state ON inference_jobs(device_id,status,created_at)")
+            db.execute("""CREATE TABLE IF NOT EXISTS inference_reservation_operations(
+                operation_id TEXT PRIMARY KEY,
+                owner_id TEXT NOT NULL,
+                device_id TEXT NOT NULL,
+                job_id TEXT NOT NULL,
+                reservation_id TEXT NOT NULL,
+                fencing_token INTEGER NOT NULL CHECK(fencing_token > 0),
+                status TEXT NOT NULL CHECK(status IN ('pending','completed','blocked')),
+                last_error_code TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )""")
+            db.execute("""CREATE INDEX IF NOT EXISTS idx_reservation_operations_pending
+                ON inference_reservation_operations(owner_id,status,created_at)""")
 
     @property
     def encryption_enabled(self):
@@ -446,6 +460,12 @@ class InferenceJobService:
         return self._job(updated)
 
     def cancel_job(self, owner_id, job_id):
+        """Durably cancel a job before attempting its cross-database release.
+
+        The outbox row and terminal job state commit in the jobs database
+        together. A process crash after that commit cannot lose the release
+        intent; reconciliation can safely retry the exact reservation fence.
+        """
         stamp = _stamp(self._now())
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -455,29 +475,103 @@ class InferenceJobService:
             ).fetchone()
             if row is None or row["status"] not in ("queued", "running"):
                 return False
-            def cancel(_reservation=None):
-                changed = db.execute("""UPDATE inference_jobs SET status='cancelled',
-                    lease_expires_at=NULL,lease_token_hash=NULL,updated_at=?
-                    WHERE owner_id=? AND job_id=? AND status IN ('queued','running')""",
-                    (stamp, owner_id, job_id)).rowcount
-                return changed == 1
-            if self.reservation_service is not None:
-                has_id = row["reservation_id"] is not None
-                has_fence = row["reservation_fencing_token"] is not None
-                if has_id != has_fence:
-                    raise StaleReservation("job_reservation_binding_invalid")
-                if has_id:
-                    try:
-                        return self.reservation_service.release_active_reservation(
-                            owner_id, row["device_id"], job_id, row["reservation_id"],
-                            int(row["reservation_fencing_token"]), cancel,
-                        )
-                    except StaleReservation:
-                        # The exact bound reservation generation is no longer
-                        # active. Do not touch a newer/unrelated generation;
-                        # cancellation can still safely fence the job itself.
-                        return cancel()
-            return cancel()
+            has_id = row["reservation_id"] is not None
+            has_fence = row["reservation_fencing_token"] is not None
+            if has_id != has_fence:
+                raise StaleReservation("job_reservation_binding_invalid")
+            changed = db.execute("""UPDATE inference_jobs SET status='cancelled',
+                lease_expires_at=NULL,lease_token_hash=NULL,updated_at=?
+                WHERE owner_id=? AND job_id=? AND status IN ('queued','running')""",
+                (stamp, owner_id, job_id)).rowcount
+            if changed != 1:
+                return False
+            if self.reservation_service is not None and has_id:
+                operation_id = "cancel:" + job_id
+                db.execute("""INSERT OR IGNORE INTO inference_reservation_operations(
+                    operation_id,owner_id,device_id,job_id,reservation_id,fencing_token,
+                    status,last_error_code,created_at,updated_at
+                ) VALUES(?,?,?,?,?,?,'pending',NULL,?,?)""",
+                    (operation_id, owner_id, row["device_id"], job_id,
+                     row["reservation_id"], int(row["reservation_fencing_token"]),
+                     stamp, stamp))
+        # Best effort is deliberate: a failure leaves the durable outbox row
+        # pending and never rolls the already-committed cancellation backwards.
+        self.reconcile_pending_reservation_operations(owner_id=owner_id, limit=100)
+        return True
+
+    def reconcile_pending_reservation_operations(self, *, owner_id=None, limit=100):
+        """Release exact terminal-job reservations from the durable jobs outbox.
+
+        This is bounded and idempotent. It never releases by task alone: owner,
+        device, job/task, reservation ID and fencing generation are all checked.
+        Expired/released exact generations are complete; mismatches are blocked
+        for operator review rather than risking a newer reservation.
+        """
+        if type(limit) is not int or not 1 <= limit <= 1000:
+            raise ValueError("invalid_limit")
+        if self.reservation_service is None:
+            return 0
+        stamp = _stamp(self._now())
+        with self._connect() as db:
+            if owner_id is None:
+                rows = db.execute("""SELECT * FROM inference_reservation_operations
+                    WHERE status='pending' ORDER BY created_at LIMIT ?""",
+                    (limit,)).fetchall()
+            else:
+                rows = db.execute("""SELECT * FROM inference_reservation_operations
+                    WHERE owner_id=? AND status='pending'
+                    ORDER BY created_at LIMIT ?""", (owner_id, limit)).fetchall()
+        completed = 0
+        for operation in rows:
+            metadata = self.reservation_service.get_reservation_by_id(
+                operation["owner_id"], operation["reservation_id"],
+            )
+            if (metadata is None
+                    or metadata["device_id"] != operation["device_id"]
+                    or metadata["task_id"] != operation["job_id"]
+                    or int(metadata["fencing_token"]) != int(operation["fencing_token"])):
+                with self._connect() as db:
+                    db.execute("""UPDATE inference_reservation_operations
+                        SET status='blocked',last_error_code='reservation_identity_mismatch',
+                            updated_at=? WHERE operation_id=? AND status='pending'""",
+                        (stamp, operation["operation_id"]))
+                continue
+            expired = metadata["expires_at"] <= stamp
+            if metadata["status"] == "released" or metadata["status"] == "expired" or expired:
+                resolved = True
+            elif metadata["status"] == "active":
+                try:
+                    self.reservation_service.release_active_reservation(
+                        operation["owner_id"], operation["device_id"], operation["job_id"],
+                        operation["reservation_id"], int(operation["fencing_token"]),
+                        lambda _reservation: True,
+                    )
+                    resolved = True
+                except StaleReservation:
+                    latest = self.reservation_service.get_reservation_by_id(
+                        operation["owner_id"], operation["reservation_id"],
+                    )
+                    resolved = bool(
+                        latest is not None
+                        and latest["device_id"] == operation["device_id"]
+                        and latest["task_id"] == operation["job_id"]
+                        and int(latest["fencing_token"]) == int(operation["fencing_token"])
+                        and (latest["status"] in ("released", "expired")
+                             or latest["expires_at"] <= stamp)
+                    )
+                except Exception:
+                    # Keep transient storage/provider failures retryable.
+                    continue
+            else:
+                resolved = False
+            if resolved:
+                with self._connect() as db:
+                    changed = db.execute("""UPDATE inference_reservation_operations
+                        SET status='completed',last_error_code=NULL,updated_at=?
+                        WHERE operation_id=? AND status='pending'""",
+                        (stamp, operation["operation_id"])).rowcount
+                completed += int(changed == 1)
+        return completed
 
     def get_job(self, owner_id, job_id):
         with self._connect() as db:
