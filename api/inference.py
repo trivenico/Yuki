@@ -197,9 +197,22 @@ class AuthenticatedInferenceAPI:
                 payload = await self._body(receive)
                 if payload:
                     return await self._respond(send, 400, {"error": "invalid_request"})
-                allowed = await asyncio.to_thread(
-                    self.pairing.allow_pairing_attempt, "challenge", user.user_id
+                peer = scope.get("client")
+                peer_identity = (
+                    peer[0] if isinstance(peer, (tuple, list)) and peer
+                    and isinstance(peer[0], str) and peer[0]
+                    else "unknown-peer"
                 )
+                # Challenge issuance is bounded independently per owner and
+                # per transport peer. Do not trust forwarded headers here:
+                # only the ASGI server's authenticated client address is used.
+                allowed = await asyncio.to_thread(
+                    self.pairing.allow_pairing_attempt, "challenge-ip", peer_identity
+                )
+                if allowed:
+                    allowed = await asyncio.to_thread(
+                        self.pairing.allow_pairing_attempt, "challenge", user.user_id
+                    )
                 if not allowed:
                     return await self._respond(send, 429, {"error": "pairing_rate_limited"})
                 challenge = await asyncio.to_thread(
