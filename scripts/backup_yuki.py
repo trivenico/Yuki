@@ -29,6 +29,14 @@ def _is_database(path: Path) -> bool:
     return path.suffix.lower() in _DATABASE_SUFFIXES
 
 
+def _is_sqlite_sidecar(path: Path) -> bool:
+    for suffix in ("-wal", "-shm", "-journal"):
+        if path.name.lower().endswith(suffix):
+            database = path.with_name(path.name[:-len(suffix)])
+            return _is_database(database) and database.is_file() and not database.is_symlink()
+    return False
+
+
 def _sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as stream:
@@ -81,7 +89,7 @@ def _snapshot_tree(source: Path, staging: Path) -> list[dict[str, object]]:
             if _is_database(entry):
                 _copy_sqlite(entry, output)
                 kind = "sqlite_snapshot"
-            elif any(name.lower().endswith(suffix) for suffix in ("-wal", "-shm", "-journal")):
+            elif _is_sqlite_sidecar(entry):
                 # SQLite backup API captures committed WAL state. Raw sidecars
                 # must never be copied independently into the archive.
                 continue
