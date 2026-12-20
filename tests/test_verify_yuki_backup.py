@@ -103,7 +103,7 @@ class YukiBackupVerificationTests(unittest.TestCase):
 
 
     def test_rejects_nonportable_windows_archive_members(self):
-        for index, name in enumerate(("YukiData/CON.txt", "YukiData/trailing./file.txt", "YukiData/space /file.txt")):
+        for index, name in enumerate(("YukiData/CON.txt", "YukiData/CON .txt", "YukiData/trailing./file.txt", "YukiData/space /file.txt")):
             with self.subTest(name=name):
                 unsafe = self.root / f"nonportable-{index}.zip"
                 with zipfile.ZipFile(unsafe, "w") as bundle:
