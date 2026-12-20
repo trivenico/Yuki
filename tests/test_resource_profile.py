@@ -76,6 +76,11 @@ class ResourceProfileTests(unittest.TestCase):
                 _detect_cgroup_memory_limit_bytes((unlimited, sentinel))
             )
 
+    @patch("core.resource_profile.sys.platform", "linux")
+    @patch("core.resource_profile.discover_linux_limits", return_value={"memory_limit_bytes": 768 * 1024 ** 2})
+    def test_default_memory_detection_uses_mount_aware_cgroup_resolver(self, _discover):
+        self.assertEqual(_detect_cgroup_memory_limit_bytes(), 768 * 1024 ** 2)
+
     def test_memory_detection_returns_positive_value_or_none(self):
         value = detect_total_memory_bytes()
         self.assertTrue(value is None or (type(value) is int and value > 0))
