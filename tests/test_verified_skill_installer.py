@@ -182,6 +182,33 @@ class VerifiedSkillInstallerTests(unittest.TestCase):
                     )
         self.assertEqual(self.calls, [])
 
+    def test_rejects_casefolded_directory_and_file_directory_collisions(self):
+        from dataclasses import replace
+        import hashlib
+        from core.skill_resource_verification import VerifiedSkillResource
+        def resource(path, content):
+            header = b"blob " + str(len(content)).encode("ascii") + b"\\0"
+            sha = hashlib.sha1(header + content).hexdigest()
+            return VerifiedSkillResource(path, sha, len(content), content)
+        manifest = self.tree.resources[0]
+        collision_sets = (
+            (resource("Refs/one.md", b"one"), resource("refs/two.md", b"two")),
+            (resource("notes.md", b"file"), resource("notes.md/child.txt", b"child")),
+        )
+        for colliding in collision_sets:
+            with self.subTest(paths=[item.path for item in colliding]):
+                candidate = replace(
+                    self.tree, resources=(manifest, *colliding),
+                    total_bytes=manifest.size + sum(item.size for item in colliding),
+                )
+                with self.assertRaisesRegex(ValueError, "path_collision"):
+                    install_verified_skill(
+                        candidate, owner_id="owner-123", confirm=True,
+                        verify_owner_approval=self.approval, directory=self.root,
+                    )
+        self.assertEqual(self.calls, [])
+        self.assertFalse(self.root.exists())
+
     def test_rejects_unsafe_verified_paths_before_approval(self):
         from dataclasses import replace
         from core.skill_resource_verification import VerifiedSkillResource
