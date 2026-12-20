@@ -283,9 +283,16 @@ class InferenceJobReservationFenceTests(unittest.TestCase):
         reservation, _ = self._reserve_and_bind()
         claim = self.jobs.claim_next(self.device.token)
         self.assertEqual(claim.job_id, self.job.job_id)
+        before_renewal = self.reservations.get_reservation_by_id(
+            "owner", reservation.reservation_id,
+        )["expires_at"]
         self.assertTrue(self.jobs.renew_job_lease(
             self.device.token, claim.job_id, lease_token=claim.lease_token,
         ))
+        after_renewal = self.reservations.get_reservation_by_id(
+            "owner", reservation.reservation_id,
+        )["expires_at"]
+        self.assertGreaterEqual(after_renewal, before_renewal)
         completed = self.jobs.complete_job(
             self.device.token, claim.job_id, lease_token=claim.lease_token,
             result_text="done",
