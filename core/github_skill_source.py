@@ -103,8 +103,11 @@ class GitHubSkillSource:
             encoded = blob_data.get("content")
             if not isinstance(encoded, str) or len(encoded) > _MAX_JSON_BLOB_CHARS:
                 raise GitHubSkillAcquisitionError("github_skill_blob_response_too_large")
+            # GitHub's JSON blob endpoint may wrap base64 with ASCII whitespace.
+            # Strip only those transport line separators before strict decoding.
+            compact = encoded.translate({ord(" "): None, ord("\\t"): None, ord("\\r"): None, ord("\\n"): None})
             try:
-                raw = base64.b64decode(encoded, validate=True)
+                raw = base64.b64decode(compact, validate=True)
             except (binascii.Error, ValueError) as exc:
                 raise GitHubSkillAcquisitionError("github_skill_blob_base64_invalid") from exc
             if blob_data.get("size") != len(raw) or len(raw) != resource.size:
