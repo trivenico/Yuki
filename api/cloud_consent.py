@@ -14,6 +14,19 @@ from core.production_security import ProductionSecurityContext
 _MAX_BODY = 8_192
 
 
+def _unique_object(pairs):
+    value = {}
+    for key, item in pairs:
+        if key in value:
+            raise ValueError("duplicate_json_key")
+        value[key] = item
+    return value
+
+
+def _reject_json_constant(value):
+    raise ValueError("non_standard_json_constant")
+
+
 class _RequestBodyTooLarge(Exception):
     """Request body exceeded the cloud-consent endpoint's hard limit."""
 
@@ -125,7 +138,11 @@ class AuthenticatedCloudConsentAPI:
             if not event.get("more_body", False):
                 break
         try:
-            value = json.loads(chunks.decode("utf-8") or "{}")
+            value = json.loads(
+                chunks.decode("utf-8") or "{}",
+                object_pairs_hook=_unique_object,
+                parse_constant=_reject_json_constant,
+            )
         except (UnicodeDecodeError, json.JSONDecodeError):
             raise ValueError("invalid_json") from None
         if not isinstance(value, dict):
