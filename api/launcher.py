@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 
 from api.runtime import build_conversation_runtime
+from core.cloud_consent_store import CloudConsentGrantService
 from core.auth import BuiltInAuthService
 from core.agent_execution_loop import AgentExecutionLoop
 from core.production_security import ProductionSecurityContext
@@ -48,7 +49,8 @@ def create_app(*, production_security: ProductionSecurityContext | None = None,
                oauth_erasure_service: OAuthErasureService | None = None,
                account_erasure_worker_id: str | None = None,
                account_erasure_interval_seconds: float = 30.0,
-               semantic_embedder_for_owner=None):
+               semantic_embedder_for_owner=None,
+               cloud_consent_grant_service: CloudConsentGrantService | None = None):
     """Build the ASGI application; public/production mode requires trusted host security.
 
     Strict mode currently exposes owner-scoped chat and provider selection only.
@@ -215,6 +217,7 @@ def create_app(*, production_security: ProductionSecurityContext | None = None,
             account_erasure_ledger=account_erasure_ledger,
             oauth_erasure_service=oauth_erasure_service,
             semantic_embedder_for_owner=semantic_embedder_for_owner,
+            cloud_consent_grant_service=cloud_consent_grant_service,
         )
         # The runtime now owns the provider resources. If optional host
         # supervision cannot be composed, close the complete runtime once.
