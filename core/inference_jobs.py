@@ -124,6 +124,18 @@ class InferenceJobService:
             )""")
             db.execute("""CREATE INDEX IF NOT EXISTS idx_reservation_operations_pending
                 ON inference_reservation_operations(owner_id,status,created_at)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS inference_reservation_intents(
+                operation_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, device_id TEXT NOT NULL,
+                job_id TEXT NOT NULL UNIQUE, idempotency_key TEXT NOT NULL,
+                memory_bytes INTEGER NOT NULL, cpu_millicores INTEGER NOT NULL,
+                gpu_memory_bytes INTEGER NOT NULL,
+                status TEXT NOT NULL CHECK(status IN ('pending','completed','blocked')),
+                reservation_id TEXT, fencing_token INTEGER, last_error_code TEXT,
+                created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+                UNIQUE(owner_id,idempotency_key)
+            )""")
+            db.execute("""CREATE INDEX IF NOT EXISTS idx_reservation_intents_pending
+                ON inference_reservation_intents(status,created_at)""")
 
     @property
     def encryption_enabled(self):
@@ -243,6 +255,163 @@ class InferenceJobService:
             row = db.execute("SELECT * FROM inference_jobs WHERE job_id=?", (job_id,)).fetchone()
         return self._job(row)
 
+    def create_reserved_job(self, owner_id, *, model_id, device_id, input_text,
+                           memory_bytes, cpu_millicores, gpu_memory_bytes=0,
+                           idempotency_key):
+        """Persist the job and reserve intent before touching the separate ledger."""
+        if self.reservation_service is None:
+            raise RuntimeError("reservation_service_required")
+        if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 128:
+            raise ValueError("invalid_owner")
+        if not isinstance(model_id, str) or not _MODEL.fullmatch(model_id):
+            raise ValueError("invalid_model_id")
+        if not isinstance(device_id, str) or not _DEVICE.fullmatch(device_id):
+            raise ValueError("invalid_device_id")
+        if not isinstance(input_text, str) or not input_text.strip() or len(input_text.encode()) > 64000:
+            raise ValueError("invalid_input")
+        if not isinstance(idempotency_key, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", idempotency_key):
+            raise ValueError("invalid_idempotency_key")
+        for name, amount in (("memory_bytes", memory_bytes),
+                             ("cpu_millicores", cpu_millicores),
+                             ("gpu_memory_bytes", gpu_memory_bytes)):
+            if type(amount) is not int or not 0 <= amount <= 2**60:
+                raise ValueError("invalid_" + name)
+        stamp = _stamp(self._now())
+        job_id = uuid.uuid4().hex
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if not self.pairing.owns_active_device_in_transaction(db, owner_id, device_id):
+                raise PermissionError("device_not_owned_or_paired")
+            existing = db.execute(
+                "SELECT job_id FROM inference_reservation_intents WHERE owner_id=? AND idempotency_key=?",
+                (owner_id, idempotency_key),
+            ).fetchone()
+            if existing is not None:
+                return self._job(db.execute(
+                    "SELECT * FROM inference_jobs WHERE owner_id=? AND job_id=?",
+                    (owner_id, existing["job_id"]),
+                ).fetchone())
+            count = db.execute("""SELECT COUNT(*) FROM inference_jobs
+                WHERE owner_id=? AND status IN ('queued','running')""", (owner_id,)).fetchone()[0]
+            if count >= self.max_jobs_per_owner:
+                raise ValueError("owner_job_limit_reached")
+            input_key, input_cipher = (self._encrypt_text(job_id, owner_id, "input", input_text)
+                                       if self._cipher is not None else (None, None))
+            stored_input = "" if self._cipher is not None else input_text
+            db.execute("""INSERT INTO inference_jobs(
+                job_id,owner_id,model_id,device_id,status,input_text,result_text,error_code,
+                created_at,updated_at,lease_expires_at,lease_token_hash,input_key_id,input_ciphertext
+                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,NULL,?,?)""",
+                (job_id, owner_id, model_id, device_id, "queued", stored_input, None,
+                 None, stamp, stamp, None, input_key, input_cipher))
+            db.execute("""INSERT INTO inference_reservation_intents(
+                operation_id,owner_id,device_id,job_id,idempotency_key,
+                memory_bytes,cpu_millicores,gpu_memory_bytes,status,
+                reservation_id,fencing_token,last_error_code,created_at,updated_at
+            ) VALUES(?,?,?,?,?,?,?,?,'pending',NULL,NULL,NULL,?,?)""",
+                ("reserve:"+job_id, owner_id, device_id, job_id, idempotency_key,
+                 memory_bytes, cpu_millicores, gpu_memory_bytes, stamp, stamp))
+            row = db.execute("SELECT * FROM inference_jobs WHERE job_id=?", (job_id,)).fetchone()
+        self.reconcile_pending_reservation_intents(limit=1)
+        return self.get_job(owner_id, job_id) or self._job(row)
+
+    def reconcile_pending_reservation_intents(self, *, limit=100):
+        """Recover reserve-before-bind intents; bounded and safe to repeat."""
+        if type(limit) is not int or not 1 <= limit <= 1000:
+            raise ValueError("invalid_limit")
+        if self.reservation_service is None:
+            return 0
+        with self._connect() as db:
+            intents = db.execute("""SELECT * FROM inference_reservation_intents
+                WHERE status='pending' ORDER BY created_at LIMIT ?""", (limit,)).fetchall()
+        completed = 0
+        for intent in intents:
+            try:
+                metadata = self.reservation_service.get_reservation_by_idempotency_key(
+                    intent["owner_id"], intent["idempotency_key"])
+                if metadata is None:
+                    try:
+                        self.reservation_service.reserve(
+                            intent["owner_id"], intent["device_id"], intent["job_id"],
+                            memory_bytes=int(intent["memory_bytes"]),
+                            cpu_millicores=int(intent["cpu_millicores"]),
+                            gpu_memory_bytes=int(intent["gpu_memory_bytes"]),
+                            idempotency_key=intent["idempotency_key"])
+                    except Exception:
+                        metadata = self.reservation_service.get_reservation_by_idempotency_key(
+                            intent["owner_id"], intent["idempotency_key"])
+                        if metadata is None:
+                            continue
+                    else:
+                        metadata = self.reservation_service.get_reservation_by_idempotency_key(
+                            intent["owner_id"], intent["idempotency_key"])
+                if (metadata is None or metadata["device_id"] != intent["device_id"]
+                        or metadata["task_id"] != intent["job_id"]
+                        or int(metadata["memory_bytes"]) != int(intent["memory_bytes"])
+                        or int(metadata["cpu_millicores"]) != int(intent["cpu_millicores"])
+                        or int(metadata["gpu_memory_bytes"]) != int(intent["gpu_memory_bytes"])):
+                    self._set_reservation_intent_status(
+                        intent["operation_id"], "blocked", "reservation_identity_mismatch")
+                    continue
+                now = self._now()
+                with self._connect() as db:
+                    db.execute("BEGIN IMMEDIATE")
+                    job = db.execute("""SELECT * FROM inference_jobs
+                        WHERE owner_id=? AND job_id=?""",
+                        (intent["owner_id"], intent["job_id"])).fetchone()
+                    if job is None:
+                        self._set_reservation_intent_status(intent["operation_id"], "blocked", "job_missing")
+                        continue
+                    if job["status"] in ("cancelled", "failed", "succeeded"):
+                        if metadata["status"] == "active" and datetime.fromisoformat(metadata["expires_at"]) > now:
+                            self.reservation_service.release_active_reservation(
+                                intent["owner_id"], intent["device_id"], intent["job_id"],
+                                metadata["reservation_id"], int(metadata["fencing_token"]),
+                                lambda _reservation: True)
+                        self._set_reservation_intent_status(intent["operation_id"], "completed", None)
+                    elif (metadata["status"] == "active"
+                          and datetime.fromisoformat(metadata["expires_at"]) > now
+                          and job["reservation_id"] is None):
+                        def bind(_reservation):
+                            changed = db.execute("""UPDATE inference_jobs SET
+                                reservation_id=?,reservation_fencing_token=?,updated_at=?
+                                WHERE owner_id=? AND job_id=? AND status='queued'
+                                  AND reservation_id IS NULL""",
+                                (metadata["reservation_id"], int(metadata["fencing_token"]),
+                                 _stamp(now), intent["owner_id"], intent["job_id"])).rowcount
+                            if changed != 1:
+                                raise ValueError("job_not_bindable")
+                        self.reservation_service.with_active_reservation(
+                            intent["owner_id"], intent["device_id"], intent["job_id"],
+                            metadata["reservation_id"], int(metadata["fencing_token"]), bind)
+                        self._set_reservation_intent_status(
+                            intent["operation_id"], "completed", None,
+                            reservation_id=metadata["reservation_id"],
+                            fencing_token=int(metadata["fencing_token"]))
+                    elif (job["reservation_id"] == metadata["reservation_id"]
+                          and int(job["reservation_fencing_token"] or 0) == int(metadata["fencing_token"])):
+                        self._set_reservation_intent_status(
+                            intent["operation_id"], "completed", None,
+                            reservation_id=metadata["reservation_id"],
+                            fencing_token=int(metadata["fencing_token"]))
+                    else:
+                        self._set_reservation_intent_status(
+                            intent["operation_id"], "blocked", "reservation_not_active_or_binding_conflict")
+                completed += 1
+            except Exception:
+                continue
+        return completed
+
+    def _set_reservation_intent_status(self, operation_id, status, error_code,
+                                       *, reservation_id=None, fencing_token=None):
+        with self._connect() as db:
+            db.execute("""UPDATE inference_reservation_intents SET status=?,
+                last_error_code=?,reservation_id=COALESCE(?,reservation_id),
+                fencing_token=COALESCE(?,fencing_token),updated_at=?
+                WHERE operation_id=? AND status='pending'""",
+                (status, error_code, reservation_id, fencing_token,
+                 _stamp(self._now()), operation_id))
+
     def bind_reservation(self, owner_id, job_id, *, reservation_id, fencing_token):
         """Bind a queued job to an exact active owner/device/task reservation."""
         if self.reservation_service is None:
@@ -311,6 +480,8 @@ class InferenceJobService:
         )
 
     def claim_next(self, device_token):
+        if self.reservation_service is not None:
+            self.reconcile_pending_reservation_intents(limit=10)
         now = self._now()
         stamp = _stamp(now)
         expiry = _stamp(now + timedelta(seconds=self.lease_seconds))
