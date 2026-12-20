@@ -65,6 +65,25 @@ class JsonFileStoreTests(unittest.TestCase):
             self.assertEqual(path.read_text(encoding="utf-8"), '{"version": 1}')
             self.assertEqual(list(Path(directory).glob("*.tmp")), [])
 
+    @unittest.skipUnless(os.name == "posix", "POSIX directory fsync semantics")
+    def test_directory_fsync_failure_reports_visible_replacement(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state.json"
+            path.write_text('{"version": 1}', encoding="utf-8")
+            with patch(
+                "core.json_file_store.os.fsync",
+                side_effect=[None, OSError("directory sync failed")],
+            ):
+                with self.assertRaises(OSError):
+                    atomic_write_json(path, {"version": 2})
+
+            # os.replace already committed the namespace change; durability
+            # across a sudden crash is uncertain and must be reconciled.
+            self.assertEqual(
+                json.loads(path.read_text(encoding="utf-8")), {"version": 2}
+            )
+            self.assertEqual(list(Path(directory).glob("*.tmp")), [])
+
     def test_independent_memory_instances_do_not_lose_concurrent_updates(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "memory.json"
