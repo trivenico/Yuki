@@ -96,7 +96,7 @@ def build_parser() -> argparse.ArgumentParser:
         "install", help="Acquire and install one pinned GitHub skill after explicit local approval"
     )
     external_update = external_commands.add_parser(
-        "update", help="Install a newer pinned version while retaining prior versions for rollback"
+        "update", help="Install a newer pinned version alongside retained prior versions"
     )
     for version_command in (external_install, external_update):
         version_command.add_argument("--repository", required=True)
@@ -291,7 +291,7 @@ def _run_external_skill_command(args, *, config_loader, input_fn, output_fn) -> 
                         {"commit": item.commit, "install_id": item.install_id}
                         for item in matching_versions
                     ],
-                    "rollback_note": "Previous immutable versions remain installed and can be selected from the inventory.",
+                    "rollback_note": "Previous immutable versions remain on disk; automatic activation rollback is not implemented.",
                 })
                 prompt = "Install this newer pinned version and retain every previous version? [y/N] "
             else:

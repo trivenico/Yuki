@@ -1514,6 +1514,21 @@ class YukiCliTests(unittest.TestCase):
             self.assertFalse(payload["execution_enabled"])
             self.assertEqual(source.request, ("example/skills", "b" * 40, "skills/versioned"))
 
+    def test_external_skill_update_requires_an_existing_matching_install(self):
+        with tempfile.TemporaryDirectory() as workspace:
+            with patch("core.github_skill_source.GitHubSkillSource") as source:
+                output = []
+                code = run_cli(
+                    ["skills", "external", "update", "--repository", "example/skills",
+                     "--commit", "b" * 40, "--skill-path", "skills/missing"],
+                    config_loader=lambda: {"workspace": workspace},
+                    input_fn=lambda _prompt: "yes", output_fn=output.append,
+                )
+            self.assertEqual(code, 2)
+            source.assert_not_called()
+            self.assertIn("No verified installed version", output[-1])
+            self.assertFalse((Path(workspace) / "external_skills" / "installed").exists())
+
     def test_external_skill_cli_lists_and_uninstalls_owner_owned_versions(self):
         import hashlib
         from core.skill_resource_preview import SkillResource, SkillTreePreview

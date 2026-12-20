@@ -16,6 +16,7 @@ This document describes the implementation on the integration branch. It is inte
 - Acquire one explicitly selected skill directory from GitHub using a pinned immutable commit, complete recursive tree, bounded resource preview and verified Git blob object IDs.
 - When a selected tree contains unsupported resources (including executable files), return a metadata-only compatibility report with the unsupported paths/reasons and `installable=false`; do not fetch unsupported blob contents, request install approval, or publish any files.
 - Install supported data-only resources through the interactive local CLI command `yuki skills external install`. The CLI displays the pinned source/resource summary, requires confirmation, issues a short-lived single-use approval bound to the owner/source/full tree digest, and atomically publishes the files with provenance.
+- Update an existing repository/path through `yuki skills external update --repository OWNER/REPO --commit IMMUTABLE_SHA --skill-path PATH`. The command requires an already installed matching source, re-fetches and verifies the complete new pinned tree, repeats explicit owner confirmation and single-use approval, then installs the new immutable version alongside the old one. It never overwrites or deletes the previous version.
 - Inspect installed versions through `yuki skills external installed-list` and `yuki skills external installed-show INSTALL_ID`. Inventory verifies owner binding, provenance, exact resource membership, path safety, content hashes, Git blob IDs and the canonical tree digest.
 - Remove an exact installed version through `yuki skills external uninstall INSTALL_ID`, with explicit confirmation, revalidation under the installer inter-process lock and atomic rename to a private tombstone before cleanup.
 - Keep staged external entries quarantined until explicit security and license review. Record review, enable, disable, and revoke transitions with a bounded audit history.
@@ -26,7 +27,7 @@ This document describes the implementation on the integration branch. It is inte
 
 - Fetching a moving branch or resolving an unpinned repository revision at install time.
 - A hosted/web/desktop owner-approval flow; the current one-shot approval store is local-CLI-only and its local owner identifier is not a network authentication credential.
-- Updating an installed skill in place, atomic version switching, or rollback.
+- Updating an installed skill in place, atomic active-version switching, automatic runtime rollback, or desktop lifecycle parity. The current `update` command is a side-by-side immutable install only; because imported skills remain data-only and have no active pointer, it does not switch execution or activate a version.
 - Detecting all script/runtime dependencies across a repository and producing a complete compatibility report. The current report identifies unsupported tree entries and executable files, but does not infer every runtime dependency or claim complete ecosystem compatibility.
 - A unified installed-skill registry shared by the CLI and desktop UI.
 - Complete installed-skill lifecycle parity in desktop.
@@ -69,7 +70,7 @@ The local CLI exposes the installed resource lifecycle:
 - `yuki skills external installed-show INSTALL_ID` — inspect one exact installed version with the same integrity checks.
 - `yuki skills external uninstall INSTALL_ID` — prompt for confirmation, revalidate under the installer inter-process lock, then atomically move the exact version to a private tombstone before removing it.
 
-The registry fails closed on foreign-owner provenance, missing/extra files, symlinks, altered bytes, invalid portable paths and inconsistent tree digests. These commands only manage data-only installed files; they do not enable skill execution. If tombstone cleanup fails after the atomic rename, the removal is logically complete and a cleanup-pending diagnostic is reported; the partially deleted directory is not restored. Updates and rollback remain a future version-management feature rather than an implicit overwrite.
+The registry fails closed on foreign-owner provenance, missing/extra files, symlinks, altered bytes, invalid portable paths and inconsistent tree digests. These commands only manage data-only installed files; they do not enable skill execution. If tombstone cleanup fails after the atomic rename, the removal is logically complete and a cleanup-pending diagnostic is reported; the partially deleted directory is not restored. The `update` command adds a newly approved immutable version beside existing versions; it does not overwrite, activate, or automatically roll back a version. Atomic active-version switching and rollback remain future version-management work.
 
 ### Installed resource path integrity hardening
 
