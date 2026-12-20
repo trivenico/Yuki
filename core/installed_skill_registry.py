@@ -78,8 +78,11 @@ def _record(root: Path, target: Path, owner_id: str) -> InstalledSkillRecord:
     repository = provenance.get("repository")
     commit = provenance.get("commit")
     skill_path = provenance.get("skill_path")
+    schema_version = provenance.get("schema_version")
     if (
-        provenance.get("schema_version") != 1
+        isinstance(schema_version, bool)
+        or not isinstance(schema_version, int)
+        or schema_version != 1
         or provenance.get("owner_id") != owner_id
         or provenance.get("trust_state") != "installed_untrusted"
         or provenance.get("execution_enabled") is not False
