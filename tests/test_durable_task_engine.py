@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 from pathlib import Path
 
-from core.durable_task_engine import DurableTaskEngine, TaskConflict, TaskNotFound
+from core.durable_task_engine import DurableTaskEngine, TaskConflict, TaskEngineError, TaskNotFound
 
 
 class DurableTaskEngineTests(unittest.TestCase):
@@ -124,6 +124,49 @@ class DurableTaskEngineTests(unittest.TestCase):
             DurableTaskEngine(corrupt_path)
 
         self.assertEqual(corrupt_path.read_bytes(), original)
+
+    def test_corrupt_task_json_is_rejected_without_ambiguous_decoding(self):
+        for index, malformed in enumerate((
+            '{"role":"user","role":"system"}',
+            '{"value":NaN}',
+            '{"value":1e999}',
+        )):
+            with self.subTest(index=index):
+                task = self.engine.submit(
+                    self.goal, "work", {"safe": True},
+                    idempotency_key=f"corrupt-task-json-{index}",
+                )
+                connection = sqlite3.connect(self.db)
+                try:
+                    connection.execute(
+                        "UPDATE tasks SET payload_json=? WHERE id=?",
+                        (malformed, task["id"]),
+                    )
+                    connection.commit()
+                finally:
+                    connection.close()
+                with self.assertRaisesRegex(TaskEngineError, "task store contains invalid JSON"):
+                    self.engine.get_task(task["id"])
+
+    def test_corrupt_event_json_is_rejected_without_ambiguous_decoding(self):
+        for index, malformed in enumerate((
+            '{"actor":"alice","actor":"mallory"}',
+            '{"value":Infinity}',
+            '{"value":1e999}',
+        )):
+            with self.subTest(index=index):
+                connection = sqlite3.connect(self.db)
+                try:
+                    connection.execute(
+                        "UPDATE run_events SET detail_json=? WHERE goal_id=? "
+                        "AND event_type='goal.created'",
+                        (malformed, self.goal),
+                    )
+                    connection.commit()
+                finally:
+                    connection.close()
+                with self.assertRaisesRegex(TaskEngineError, "task store contains invalid JSON"):
+                    self.engine.list_events(self.goal)
 
     def test_task_survives_engine_restart_and_emits_events(self):
         task = self.engine.submit(self.goal, "summarize", {"text": "hello"}, idempotency_key="one")
