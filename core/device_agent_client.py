@@ -11,6 +11,7 @@ import argparse
 import json
 import os
 import platform
+import re
 import shutil
 import socket
 import ssl
@@ -199,7 +200,10 @@ class DeviceAgentClient:
         timeout_seconds: float = 10.0,
     ):
         self.endpoint = _validate_endpoint(endpoint)
-        if not isinstance(token, str) or not 20 <= len(token) <= 256:
+        if (
+            not isinstance(token, str)
+            or not re.fullmatch(r"[A-Za-z0-9_-]{20,256}", token)
+        ):
             raise ValueError("invalid device credential")
         if (
             isinstance(timeout_seconds, bool)
