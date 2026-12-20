@@ -48,7 +48,7 @@ def _installation_lock(root: Path):
         if os.name == "nt":
             import msvcrt
             if os.fstat(descriptor).st_size == 0:
-                os.write(descriptor, b"\\0")
+                os.write(descriptor, b"\0")
                 os.fsync(descriptor)
             os.lseek(descriptor, 0, os.SEEK_SET)
             try:
