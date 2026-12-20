@@ -149,6 +149,13 @@ class VerifiedSkillInstallerTests(unittest.TestCase):
         self.assertEqual(self.calls, [])
         self.assertFalse(self.root.exists())
 
+    def test_existing_transaction_lock_fails_closed(self):
+        self.root.mkdir(mode=0o700, parents=True)
+        (self.root / ".install.lock").write_text("another-process\\n")
+        with self.assertRaisesRegex(RuntimeError, "transaction_busy"):
+            self.install()
+        self.assertEqual(list(self.root.iterdir()), [self.root / ".install.lock"])
+
     def test_rejects_unsafe_verified_paths_before_approval(self):
         from dataclasses import replace
         from core.skill_resource_verification import VerifiedSkillResource
