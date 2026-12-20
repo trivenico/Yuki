@@ -68,8 +68,11 @@ class GitHubSkillSourceTests(unittest.TestCase):
         source, _ = self.source()
         with self.assertRaisesRegex(GitHubSkillAcquisitionError, "immutable_sha"):
             source.acquire("example/skills", "main", "skills/research")
-        with self.assertRaisesRegex(GitHubSkillAcquisitionError, "repository_invalid"):
-            source.acquire("https://evil.invalid/example/skills", COMMIT, "skills/research")
+        for repository in ("https://evil.invalid/example/skills", "../skills", "./skills"):
+            with self.subTest(repository=repository), self.assertRaisesRegex(
+                GitHubSkillAcquisitionError, "repository_invalid"
+            ):
+                source.acquire(repository, COMMIT, "skills/research")
 
     def test_rejects_commit_identity_mismatch(self):
         def mutate(responses):
@@ -126,8 +129,10 @@ class GitHubSkillSourceTests(unittest.TestCase):
             source.acquire("example/skills", COMMIT, "skills/research")
 
         source = GitHubSkillSource(lambda url: (_ for _ in ()).throw(RuntimeError("secret")))
-        with self.assertRaisesRegex(GitHubSkillAcquisitionError, "transport_failed"):
+        with self.assertRaisesRegex(GitHubSkillAcquisitionError, "transport_failed") as raised:
             source.acquire("example/skills", COMMIT, "skills/research")
+        self.assertIsNone(raised.exception.__cause__)
+        self.assertIsNone(raised.exception.__context__)
 
 
 if __name__ == "__main__":
