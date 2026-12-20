@@ -1248,3 +1248,18 @@ The new primitive is not yet called by `InferenceJobService`, `AuthenticatedInfe
 ## Owner-scoped reservation recovery metadata — 2026-12-20
 
 The reservation service now exposes `get_reservation_by_id(owner_id, reservation_id)` and `get_reservation_by_idempotency_key(owner_id, idempotency_key)`. Both return only non-secret reservation metadata; neither returns the raw reservation token nor its stored hash. Queries are owner-scoped, and tests cover cross-owner invisibility and secret-field absence. These are read primitives for the upcoming durable saga/reconciler, not a replacement for authenticated API authorization or operation journaling.
+
+
+## Reservation-fenced inference job lifecycle — 2026-12-20
+
+A compatible first-stage port of the historical #1087 reservation binding has been integrated into the current encrypted inference job service:
+
+- Additive migrations persist `reservation_id` and `reservation_fencing_token` on inference jobs.
+- `bind_reservation` only binds a queued job after checking the owner/device/task/generation against an active, unexpired ledger reservation while holding the pairing/jobs DB write transaction first and the ledger write lock second.
+- When a reservation service is explicitly configured, worker claims ignore unbound jobs and fail closed on stale reservation fences.
+- Job lease renewal now renews the exact resource reservation generation and job lease in the same nested-lock critical section.
+- Successful/failed completion and owner cancellation release the exact reservation generation while the job transition callback executes under both locks. Callback failure rolls back the ledger release.
+- Runtime composition accepts an explicit `device_reservations` dependency and rejects a service instance that differs from the one configured on `InferenceJobService`.
+- Tests cover unbound claim rejection, exact generation binding, claim/renew/complete, capacity release on cancellation, expiry rejection, and rollback when the dependent callback fails.
+
+This is not yet the complete #1088 durable saga. The authenticated HTTP reservation endpoint, intent journal, crash/restart reconciliation, orphan cleanup, and device-revocation-to-ledger release still need integration. Existing deployments that do not explicitly configure a reservation service retain the legacy job path; do not treat that as reservation-enforced dispatch. Production rollout must configure the same trusted reservation service in both the inference job service and canonical runtime, and keep dispatch disabled until the durable saga/revocation recovery work is complete.
