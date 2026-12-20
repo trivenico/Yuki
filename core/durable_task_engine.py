@@ -12,6 +12,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from core.json_file_store import strict_json_loads
 from core.sqlite_file_security import prepare_private_sqlite_path
 
 MAX_JSON_BYTES = 1_000_000
@@ -147,12 +148,22 @@ class DurableTaskEngine:
         return raw
 
     @staticmethod
+    def _loads(raw):
+        try:
+            return strict_json_loads(raw)
+        except (ValueError, RecursionError):
+            # Persisted task and event JSON is part of the execution record.
+            # Reject ambiguous/corrupt records rather than silently accepting
+            # duplicate keys or non-finite values from a modified database.
+            raise TaskEngineError("task store contains invalid JSON") from None
+
+    @staticmethod
     def _decode(row):
         if row is None: return None
         d = dict(row)
         for k in ("payload_json", "result_json"):
             if d.get(k) is not None:
-                d[k.removesuffix("_json")] = json.loads(d.pop(k))
+                d[k.removesuffix("_json")] = DurableTaskEngine._loads(d.pop(k))
             else:
                 d.pop(k, None)
         # Keep the public task shape stable for terminal and non-terminal rows.
@@ -609,4 +620,4 @@ class DurableTaskEngine:
     def list_events(self,goal_id,*,after_id=0,limit=100):
         if not 1<=limit<=500: raise ValueError("limit must be 1..500")
         with closing(self._connect()) as c: rows=c.execute("SELECT * FROM run_events WHERE goal_id=? AND id>? ORDER BY id LIMIT ?",(goal_id,after_id,limit)).fetchall()
-        return [{"id":r["id"],"goal_id":r["goal_id"],"task_id":r["task_id"],"event_type":r["event_type"],"detail":json.loads(r["detail_json"]),"created_at":r["created_at"]} for r in rows]
+        return [{"id":r["id"],"goal_id":r["goal_id"],"task_id":r["task_id"],"event_type":r["event_type"],"detail":self._loads(r["detail_json"]),"created_at":r["created_at"]} for r in rows]
