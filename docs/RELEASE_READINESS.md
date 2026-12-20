@@ -13,20 +13,22 @@ The active integration branches are not yet a single tested release commit. Do n
 
 ## Current integration evidence — 20 December 2026
 
-The active integration candidate is PR #1606 on
+The active integration candidate remains PR #1606 on
 `integration/conversation-erasure-knowledge-dec19`, head
-`3789a6d6377c879267a14a74ce8b0634cbf85f34`. The PR remains open and draft;
-no merge has been performed. On this exact push head, dependency manifest
-audit, execution evidence staging and durable workflow store tests have
-completed successfully. Workflow engine safety is pending; inference payload
-encryption security, authentication/login abuse and consent-aware learning
-are queued; the full Yuki quality-gates matrix is queued. These statuses are
-not a full-suite pass or release approval. The latest commits harden SQLite
-maintenance-lease numeric validation against NaN, infinities, oversized
-integers and malformed externally supplied lease records, with regression
-tests. The corresponding learning workflow has not completed on this head.
-No local test execution or clean-install acceptance was performed in this
-connector session.
+`f7d620c9b1b7b5c6063d233c8a9825cff2de8bf8` (20 December 2026 snapshot).
+The PR remains open and draft; no merge has been performed. The latest
+observed push workflows for this exact head report successful dependency
+manifest audit, workflow engine safety, execution evidence staging,
+durable workflow store, authentication/login abuse, and inference payload
+encryption checks. The full Yuki quality-gates matrix was pending at the
+latest observation. The PR-triggered matrix had 29 jobs queued, including
+the `p–t` unit-test shard on Ubuntu, Windows and macOS. Several other
+integration and security jobs were still queued or in progress. These
+statuses are not a full-suite pass or release approval. A targeted source
+review corrected four stale intelligence capability status labels in
+`intelligence/status.py`; exact-head cross-platform execution of the
+corresponding tests was not yet confirmed. No local test execution or
+clean-install acceptance was performed in this connector session.
 
 Historical PR #1605 was closed without merging after a blob-level comparison
 confirmed that all six code/test/documentation-adjacent changes are already
