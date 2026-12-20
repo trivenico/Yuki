@@ -95,6 +95,23 @@ class MaintenanceLeaseTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "lease_generation_invalid"):
                 store.release(forged)
 
+    def test_rejects_unrepresentably_large_integer_clock_and_ttl_values(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = SQLiteMaintenanceLeaseStore(str(Path(directory) / "leases.sqlite3"))
+            enormous = 10 ** 1000
+            with self.assertRaisesRegex(ValueError, "lease_clock_invalid"):
+                store.try_acquire("learning", "process-a", now=enormous)
+            with self.assertRaisesRegex(ValueError, "lease_ttl_out_of_range"):
+                store.try_acquire("learning", "process-a", ttl_seconds=enormous)
+            lease = store.try_acquire("learning", "process-a", ttl_seconds=30, now=100)
+            forged = type(lease)(lease.name, lease.holder_id, lease.generation, enormous)
+            with self.assertRaisesRegex(ValueError, "lease_expiry_invalid"):
+                store.renew(forged, now=101)
+            with self.assertRaisesRegex(ValueError, "lease_expiry_invalid"):
+                store.is_current(forged, now=101)
+            with self.assertRaisesRegex(ValueError, "lease_expiry_invalid"):
+                store.release(forged)
+
     def test_validates_ttl_and_lease_identity(self):
         with tempfile.TemporaryDirectory() as directory:
             store = SQLiteMaintenanceLeaseStore(str(Path(directory) / "leases.sqlite3"))

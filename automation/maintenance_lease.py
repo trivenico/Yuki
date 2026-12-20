@@ -57,6 +57,13 @@ class SQLiteMaintenanceLeaseStore:
         return db
 
     @staticmethod
+    def _is_finite_number(value: int | float) -> bool:
+        try:
+            return math.isfinite(float(value))
+        except (OverflowError, TypeError, ValueError):
+            return False
+
+    @staticmethod
     def _validate(name: str, holder_id: str, ttl_seconds: float) -> None:
         if not isinstance(name, str) or not name.strip() or len(name) > 120 or "\x00" in name:
             raise ValueError("lease_name_invalid")
@@ -65,7 +72,7 @@ class SQLiteMaintenanceLeaseStore:
         if (
             isinstance(ttl_seconds, bool)
             or not isinstance(ttl_seconds, (int, float))
-            or not math.isfinite(ttl_seconds)
+            or not SQLiteMaintenanceLeaseStore._is_finite_number(ttl_seconds)
             or not 5 <= ttl_seconds <= 86400
         ):
             raise ValueError("lease_ttl_out_of_range")
@@ -75,7 +82,7 @@ class SQLiteMaintenanceLeaseStore:
         if (
             isinstance(current, bool)
             or not isinstance(current, (int, float))
-            or not math.isfinite(current)
+            or not SQLiteMaintenanceLeaseStore._is_finite_number(current)
         ):
             raise ValueError("lease_clock_invalid")
 
@@ -86,7 +93,7 @@ class SQLiteMaintenanceLeaseStore:
         if (
             isinstance(lease.expires_at, bool)
             or not isinstance(lease.expires_at, (int, float))
-            or not math.isfinite(lease.expires_at)
+            or not SQLiteMaintenanceLeaseStore._is_finite_number(lease.expires_at)
         ):
             raise ValueError("lease_expiry_invalid")
 
@@ -102,7 +109,7 @@ class SQLiteMaintenanceLeaseStore:
         current = time.time() if now is None else now
         self._validate_clock(current)
         expires = float(current) + float(ttl_seconds)
-        if not math.isfinite(expires):
+        if not SQLiteMaintenanceLeaseStore._is_finite_number(expires):
             raise ValueError("lease_clock_invalid")
         holder_hash = self._holder_hash(holder_id)
         with closing(self._connect()) as db:
