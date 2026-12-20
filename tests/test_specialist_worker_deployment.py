@@ -374,5 +374,15 @@ class SpecialistWorkerDeploymentTests(unittest.TestCase):
             ))
 
 
+    def test_fleet_repeated_stop_is_idempotent_and_does_not_claim_external_worker(self):
+        deployment = self._build_deployment("research-repeat")
+        fleet = SpecialistWorkerFleet((deployment,))
+
+        self.assertEqual(fleet.start_all()[0]["status"], "running")
+        self.assertEqual(fleet.stop_all()[0]["status"], "stopped")
+        self.assertEqual(fleet.stop_all()[0]["status"], "not_owned")
+        self.assertEqual(deployment.health()["status"], "not_managed")
+
+
 if __name__ == "__main__":
     unittest.main()
