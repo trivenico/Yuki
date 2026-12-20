@@ -177,6 +177,13 @@ class DevicePairingService:
                 "DELETE FROM device_pairing_rate_limits WHERE window_started<?",
                 (now - 86400,),
             )
+            db.execute("""
+                DELETE FROM device_pairing_rate_limits
+                WHERE bucket_hash IN (
+                    SELECT bucket_hash FROM device_pairing_rate_limits
+                    ORDER BY window_started DESC LIMIT -1 OFFSET 10000
+                )
+            """)
         return allowed
 
     def create_pairing_challenge(self, owner_id: str) -> PairingChallenge:

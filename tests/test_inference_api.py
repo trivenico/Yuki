@@ -85,6 +85,8 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
         for _ in range(10):
             status, _ = self.request("POST", "/v1/devices/pairing-challenges", {}, self.owner_one.token)
             self.assertEqual(status, 201)
+        reopened = DevicePairingService(self.pairing.database_path)
+        self.assertFalse(reopened.allow_pairing_attempt("challenge", self.owner_one.user.user_id))
         status, body = self.request("POST", "/v1/devices/pairing-challenges", {}, self.owner_one.token)
         self.assertEqual((status, body["error"]), (429, "pairing_rate_limited"))
 
