@@ -1,0 +1,74 @@
+import json
+import sqlite3
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+from scripts.backup_yuki import create_backup
+
+
+class YukiBackupTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.source = self.root / "YukiData"
+        self.source.mkdir()
+        self.destination = self.root / "Backups"
+
+    def test_backup_contains_consistent_sqlite_snapshot_and_manifest(self):
+        database = self.source / "conversations.sqlite3"
+        writer = sqlite3.connect(database)
+        writer.execute("PRAGMA journal_mode=WAL")
+        writer.execute("CREATE TABLE messages (body TEXT)")
+        writer.execute("INSERT INTO messages VALUES ('committed in WAL')")
+        writer.commit()
+        # Keep the writer open so the committed transaction remains in WAL.
+        archive = create_backup(self.source, self.destination)
+        writer.close()
+
+        with zipfile.ZipFile(archive) as bundle:
+            manifest = json.loads(bundle.read("_YUKI_BACKUP_MANIFEST.json"))
+            self.assertEqual(manifest["schema_version"], 1)
+            record = next(item for item in manifest["files"] if item["path"] == "conversations.sqlite3")
+            self.assertEqual(record["kind"], "sqlite_snapshot")
+            extracted = self.root / "restored.sqlite3"
+            extracted.write_bytes(bundle.read("YukiData/conversations.sqlite3"))
+        restored = sqlite3.connect(extracted)
+        try:
+            self.assertEqual(
+                restored.execute("SELECT body FROM messages").fetchone()[0],
+                "committed in WAL",
+            )
+            self.assertEqual(restored.execute("PRAGMA quick_check").fetchone()[0], "ok")
+        finally:
+            restored.close()
+
+    def test_corrupt_database_aborts_without_publishing_archive(self):
+        (self.source / "broken.sqlite3").write_bytes(b"not sqlite")
+        with self.assertRaises(Exception):
+            create_backup(self.source, self.destination)
+        self.assertEqual(list(self.destination.glob("yuki-data-*.zip")), [])
+
+    def test_symlinked_source_file_is_rejected(self):
+        target = self.root / "outside.txt"
+        target.write_text("private")
+        try:
+            (self.source / "linked.txt").symlink_to(target)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks unavailable")
+        with self.assertRaisesRegex(RuntimeError, "unsafe_file"):
+            create_backup(self.source, self.destination)
+
+    def test_backup_destination_cannot_be_inside_source(self):
+        with self.assertRaisesRegex(ValueError, "separate"):
+            create_backup(self.source, self.source / "backups")
+
+    def test_retention_is_bounded(self):
+        with self.assertRaisesRegex(ValueError, "retention_days_invalid"):
+            create_backup(self.source, self.destination, retention_days=0)
+
+
+if __name__ == "__main__":
+    unittest.main()
