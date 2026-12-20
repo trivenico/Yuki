@@ -122,6 +122,9 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         self.assertEqual(self.jobs.get_job("owner", self.job.job_id).status, "running")
 
     def test_injected_clock_makes_expiry_and_stale_completion_deterministic(self):
+        # setUp creates a queued job; retire it so this test claims only the
+        # job whose expiry is controlled by the injected clock.
+        self.assertTrue(self.jobs.cancel_job("owner", self.job.job_id))
         current = [datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)]
         jobs = InferenceJobService(
             self.database, self.pairing, lease_seconds=15,
