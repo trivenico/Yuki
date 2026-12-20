@@ -78,6 +78,8 @@ class VerifiedSkillInstallerTests(unittest.TestCase):
         self.assertEqual(self.calls[0]["commit"], COMMIT)
         self.assertEqual(self.calls[0]["skill_path"], "skills/research")
         self.assertEqual(self.calls[0]["tree_digest"], result.tree_digest)
+        from core.verified_skill_installer import verified_skill_tree_digest
+        self.assertEqual(verified_skill_tree_digest(self.tree), result.tree_digest)
         self.assertEqual(self.calls[0]["owner_id"], "owner-123")
 
     def test_installs_verified_files_and_provenance_atomically(self):
