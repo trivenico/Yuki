@@ -36,7 +36,7 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def request(self, method, path, payload=None, token=None):
+    def request(self, method, path, payload=None, token=None, *, client=("127.0.0.1", 43210)):
         async def run():
             body = json.dumps(payload).encode() if payload is not None else b""
             consumed = False
@@ -54,7 +54,7 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
             await self.app({
                 "type": "http", "method": method, "path": path,
                 "headers": headers, "query_string": b"",
-                "client": ("127.0.0.1", 43210),
+                "client": client,
             }, receive, send)
             return sent[0]["status"], json.loads(sent[1]["body"])
         return asyncio.run(run())
@@ -125,6 +125,11 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
             "POST", "/v1/devices/pairing-challenges", {}, self.owner_two.token,
         )
         self.assertEqual((status, body["error"]), (429, "pairing_rate_limited"))
+        status, body = self.request(
+            "POST", "/v1/devices/pairing-challenges", {}, self.owner_two.token,
+            client=("127.0.0.2", 43210),
+        )
+        self.assertEqual(status, 201)
         status, body = self.request("POST", "/v1/devices/pairing-challenges", {}, self.owner_one.token)
         self.assertEqual((status, body["error"]), (429, "pairing_rate_limited"))
 
