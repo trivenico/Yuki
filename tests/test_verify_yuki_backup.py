@@ -122,6 +122,17 @@ class YukiBackupVerificationTests(unittest.TestCase):
             verify_backup(colliding)
 
 
+    def test_rejects_file_directory_prefix_conflicts(self):
+        conflict = self.root / "file-directory-conflict.zip"
+        with zipfile.ZipFile(self.archive) as source, zipfile.ZipFile(conflict, "w") as target:
+            for item in source.infolist():
+                target.writestr(item, source.read(item.filename))
+            target.writestr("YukiData/notes.txt/child.txt", b"cannot coexist with notes.txt")
+        with self.assertRaisesRegex(BackupVerificationError, "file_directory_collision"):
+            verify_backup(conflict)
+
+
+
 
 if __name__ == "__main__":
     unittest.main()
