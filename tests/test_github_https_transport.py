@@ -1,4 +1,3 @@
-import json
 import unittest
 
 from core.github_https_transport import GitHubHTTPSJSONTransport
@@ -46,6 +45,8 @@ class GitHubHTTPSJSONTransportTests(unittest.TestCase):
             "https://user@api.github.com/repos/example/skills",
             "https://api.github.com:444/repos/example/skills",
             "https://api.github.com/repos/example/skills?access_token=x",
+            "https://api.github.com/user",
+            "https://api.github.com:bad/repos/example/skills",
         ]:
             with self.subTest(url=url), self.assertRaisesRegex(ValueError, "url_rejected"):
                 transport(url)
