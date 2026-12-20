@@ -1263,3 +1263,16 @@ A compatible first-stage port of the historical #1087 reservation binding has be
 - Tests cover unbound claim rejection, exact generation binding, claim/renew/complete, capacity release on cancellation, expiry rejection, and rollback when the dependent callback fails.
 
 This is not yet the complete #1088 durable saga. The authenticated HTTP reservation endpoint, intent journal, crash/restart reconciliation, orphan cleanup, and device-revocation-to-ledger release still need integration. Existing deployments that do not explicitly configure a reservation service retain the legacy job path; do not treat that as reservation-enforced dispatch. Production rollout must configure the same trusted reservation service in both the inference job service and canonical runtime, and keep dispatch disabled until the durable saga/revocation recovery work is complete.
+
+
+## 20 December follow-up — exact-head CI refresh and revocation gap
+
+Refreshed the active #1606 branch at `a066d799ebb5d937a8c4982bf8a09aed8c0450f6` and queried its push-triggered Actions runs. Six workflows completed successfully: execution-evidence staging, workflow-engine safety, authentication/login-abuse regressions, dependency-manifest audit, inference-payload encryption security, and durable workflow-store tests. The main `Yuki quality gates` run remained queued across its unit-test, installed-CLI and desktop-smoke matrix; consent-aware learning had one Ubuntu job in progress and its macOS/Windows jobs queued. The nine-cell reservation matrix had three completed successes (macOS/Python 3.10, macOS/Python 3.12, Windows/Python 3.11) and six queued cells. This is partial exact-head evidence, not a green release gate.
+
+### Revocation integration finding
+
+The current `DevicePairingService.revoke_device` transaction revokes the paired device and cancels queued/running inference jobs in the shared pairing/jobs SQLite database. It does not directly release the corresponding rows in the separate resource-reservation ledger. Device authentication therefore fails closed immediately, and reservation capacity is bounded by lease expiry, but an active reservation can remain marked active until its ledger lease is lazily expired. This is a bounded resource-reclamation gap, not permission to dispatch after revocation.
+
+Do not patch this by adding an unjournaled second-database write to `revoke_device`. The safe completion is a durable revocation/reservation operation journal in the shared pairing/jobs database, idempotent ledger release keyed by owner/device/reservation generation, and startup reconciliation for both crash windows (journal committed before ledger release; ledger release committed before journal completion). Recovery must never resurrect or replay cancelled inference work. Add crash/restart tests and owner/device/generation isolation before calling the revocation saga complete.
+
+No source code or runtime behavior was changed by this audit refresh. PR #1606 remains draft; no PR was created or merged, and no local test or clean-install run was performed.
