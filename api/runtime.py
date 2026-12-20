@@ -12,6 +12,7 @@ from api.specialist_tool_audit import AuthenticatedSpecialistToolAuditAPI
 from api.events import AuthenticatedEventInboxAPI
 from api.income import AuthenticatedIncomeOpportunityAPI
 from api.inference import AuthenticatedInferenceAPI
+from api.cloud_consent import AuthenticatedCloudConsentAPI
 from api.evaluations import AuthenticatedEvaluationAPI
 from api.mcp_management import AuthenticatedMCPManagementAPI
 from api.sandbox_execution import AuthenticatedSandboxExecutionAPI
@@ -21,6 +22,7 @@ from api.web import YukiWebApplication
 from core.agent_execution_loop import AgentExecutionLoop
 from core.authorization import AuthorizationRequest, Principal
 from core.authorization_gateway import AuthorizationGateway
+from core.cloud_consent_store import CloudConsentGrantService
 from core.production_security import ProductionSecurityContext
 from core.auth import BuiltInAuthService
 from api.account_erasure import AuthenticatedAccountErasureAPI
@@ -393,6 +395,7 @@ def build_conversation_runtime(
     event_inbox_store: EventInboxStore | None = None,
     sandbox_execution_runtime: SandboxExecutionRuntime | None = None,
     authorization_gateway: AuthorizationGateway | None = None,
+    cloud_consent_grant_service: CloudConsentGrantService | None = None,
     production_security: ProductionSecurityContext | None = None,
     require_central_authorization: bool = False,
     knowledge_search_enabled: bool = False,
@@ -427,6 +430,11 @@ def build_conversation_runtime(
         raise ValueError("knowledge_search_requires_central_authorization")
     if authorization_gateway is not None and not isinstance(authorization_gateway, AuthorizationGateway):
         raise TypeError("authorization_gateway must be an AuthorizationGateway")
+    if cloud_consent_grant_service is not None:
+        if not isinstance(cloud_consent_grant_service, CloudConsentGrantService):
+            raise TypeError("cloud_consent_grant_service_must_be_trusted_service")
+        if production_security is None or not require_central_authorization:
+            raise ValueError("cloud_consent_requires_trusted_production_security")
     if production_security is not None and not isinstance(production_security, ProductionSecurityContext):
         raise TypeError("production_security must be a ProductionSecurityContext")
     if require_central_authorization:
@@ -685,6 +693,10 @@ def build_conversation_runtime(
             memory_service=memory_service,
             learning_service=learning_service,
         )
+        if cloud_consent_grant_service is not None:
+            app = AuthenticatedCloudConsentAPI(
+                app, auth_service, cloud_consent_grant_service, production_security,
+            )
         if evaluation_service is not None:
             app = AuthenticatedEvaluationAPI(app, auth_service, evaluation_service)
         if device_pairing is not None:
