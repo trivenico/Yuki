@@ -1,3 +1,5 @@
+import os
+import stat
 import tempfile
 import threading
 import unittest
@@ -45,6 +47,12 @@ class DeviceResourceReservationTests(unittest.TestCase):
         return self.service.reserve(
             "owner-a", "device-a", task, idempotency_key=key, **args
         )
+
+    @unittest.skipUnless(os.name == "posix", "POSIX file mode contract")
+    def test_reservation_database_is_private(self):
+        database = Path(self.tmp.name) / "resources.sqlite"
+        self.assertEqual(stat.S_IMODE(database.stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(database.parent.stat().st_mode), 0o700)
 
     def test_reservation_accounts_for_all_resources(self):
         first = self.reserve()
