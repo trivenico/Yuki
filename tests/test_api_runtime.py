@@ -46,6 +46,8 @@ from core.oauth_provider_registry import OAuthProviderPresentation, PreparedOAut
 from core.mcp_oauth_provider_bootstrap import PreparedOAuthProvider
 from types import SimpleNamespace
 from core.structured_tool_protocol import StructuredToolProtocol
+from automation.learning_reconciliation import LearningReconciliationWorker
+from automation.learning_reconciliation_supervisor import LearningReconciliationSupervisor
 
 
 class _NoApprovals:
@@ -61,6 +63,69 @@ def _loop():
 
 
 class ConversationRuntimeTests(unittest.TestCase):
+    def test_asgi_lifespan_starts_and_drains_learning_reconciliation_supervisor(self):
+        class Runtime:
+            def reconcile_learning_events(self, *, actor_id, limit):
+                return {"scanned": 0, "recorded": 0, "skipped": 0, "last_event_id": 0}
+
+        worker = LearningReconciliationWorker(
+            Runtime(), owner_authorizer=lambda _owner: True,
+        )
+        supervisor = LearningReconciliationSupervisor(
+            worker, owner_source=lambda: (), interval_seconds=3600,
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                learning_reconciliation_supervisor=supervisor,
+            )
+            messages = asyncio.Queue()
+            messages.put_nowait({"type": "lifespan.startup"})
+            sent = []
+
+            async def send(message):
+                sent.append(message)
+                if message["type"] == "lifespan.startup.complete":
+                    deadline = asyncio.get_running_loop().time() + 2
+                    while supervisor.health()["runs"] < 1 and asyncio.get_running_loop().time() < deadline:
+                        await asyncio.sleep(0.01)
+                    messages.put_nowait({"type": "lifespan.shutdown"})
+
+            asyncio.run(runtime({"type": "lifespan"}, messages.get, send))
+            self.assertGreaterEqual(supervisor.health()["runs"], 1)
+            self.assertEqual(supervisor.health()["state"], "closed")
+            self.assertTrue(worker.closed)
+            self.assertEqual(
+                [message["type"] for message in sent],
+                ["lifespan.startup.complete", "lifespan.shutdown.complete"],
+            )
+
+    def test_learning_reconciliation_supervisor_requires_async_shutdown(self):
+        class Runtime:
+            def reconcile_learning_events(self, *, actor_id, limit):
+                return {"scanned": 0, "recorded": 0, "skipped": 0, "last_event_id": 0}
+
+        supervisor = LearningReconciliationSupervisor(
+            LearningReconciliationWorker(Runtime(), owner_authorizer=lambda _owner: True),
+            owner_source=lambda: (), interval_seconds=3600,
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                learning_reconciliation_supervisor=supervisor,
+            )
+            with self.assertRaisesRegex(
+                RuntimeError, "async_runtime_shutdown_required_for_background_services"
+            ):
+                runtime.close()
+            asyncio.run(runtime.aclose())
+            self.assertEqual(supervisor.health()["state"], "closed")
+
+
     def test_startup_rollback_preserves_api_owned_resources_for_retry(self):
         from unittest.mock import patch
 

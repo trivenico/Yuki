@@ -38,6 +38,7 @@ from automation.agent_health import AgentHealthStore
 from automation.agent_deployment import AgentDeploymentSupervisor
 from automation.specialist_tool_audit import SpecialistToolAuditStore
 from automation.event_inbox import EventInboxStore
+from automation.learning_reconciliation_supervisor import LearningReconciliationSupervisor
 from core.conversation_application_runtime import (
     ConversationApplicationRuntime,
     build_conversation_application_runtime,
@@ -83,6 +84,7 @@ class ConversationRuntime:
         device_capacity_scheduler: DeviceCapacityOutboxScheduler | None = None,
         inference_jobs: InferenceJobService | None = None,
         inference_reservation_scheduler: InferenceReservationRecoveryScheduler | None = None,
+        learning_reconciliation_supervisor: LearningReconciliationSupervisor | None = None,
     ):
         self.app = app
         limited_app = SensitiveEndpointRateLimitMiddleware(
@@ -142,11 +144,17 @@ class ConversationRuntime:
         self.device_capacity_scheduler = device_capacity_scheduler
         self.inference_jobs = inference_jobs
         self.inference_reservation_scheduler = inference_reservation_scheduler
+        if learning_reconciliation_supervisor is not None and not isinstance(
+            learning_reconciliation_supervisor, LearningReconciliationSupervisor
+        ):
+            raise TypeError("learning_reconciliation_supervisor_must_be_trusted_supervisor")
+        self.learning_reconciliation_supervisor = learning_reconciliation_supervisor
         self._background_services_closed = (
             account_erasure_scheduler is None
             and device_revocation_scheduler is None
             and device_capacity_scheduler is None
             and inference_reservation_scheduler is None
+            and learning_reconciliation_supervisor is None
         )
         self._started = False
         self.auth_service = auth_service
@@ -304,6 +312,11 @@ class ConversationRuntime:
                         await self.device_capacity_scheduler.start()
                     if self.inference_reservation_scheduler is not None:
                         await self.inference_reservation_scheduler.start()
+                    # Learning reconciliation starts last: account erasure and
+                    # device recovery services are already live before it can
+                    # consume owner-scoped task events.
+                    if self.learning_reconciliation_supervisor is not None:
+                        self.learning_reconciliation_supervisor.start()
                     self._started = True
                     await send({"type": "lifespan.startup.complete"})
                 except Exception:
@@ -331,6 +344,7 @@ class ConversationRuntime:
         scheduler_errors = []
         if not self._background_services_closed:
             for scheduler in (
+                self.learning_reconciliation_supervisor,
                 self.inference_reservation_scheduler, self.device_capacity_scheduler,
                 self.device_revocation_scheduler, self.account_erasure_scheduler,
             ):
@@ -377,6 +391,7 @@ def build_conversation_runtime(
     device_pairing: DevicePairingService | None = None,
     inference_jobs: InferenceJobService | None = None,
     device_reservations: DeviceResourceReservationService | None = None,
+    learning_reconciliation_supervisor: LearningReconciliationSupervisor | None = None,
     device_agent: DeviceAgentService | None = None,
     income_opportunities: SQLiteIncomeOpportunityStore | None = None,
     oauth_connections: SQLiteOAuthConnectionRegistry | None = None,
@@ -461,6 +476,7 @@ def build_conversation_runtime(
             oauth_provider_catalog, prepared_oauth_provider_registry, evaluation_service,
             agent_manifest_store, agent_health_store, agent_activation_registry,
             agent_deployment_supervisor, specialist_tool_audit_store, event_inbox_store,
+            learning_reconciliation_supervisor,
         )):
             raise ValueError("production_runtime_feature_requires_shared_central_authorization")
         trusted_loop_factory = agent_loop_for_owner
@@ -777,6 +793,7 @@ def build_conversation_runtime(
             device_reservation_service=device_reservations,
             device_agent_service=device_agent,
             inference_jobs=inference_jobs,
+            learning_reconciliation_supervisor=learning_reconciliation_supervisor,
         )
     except Exception as startup_error:
         resources = tuple(owned_resources) + ((application,) if application is not None else ())
