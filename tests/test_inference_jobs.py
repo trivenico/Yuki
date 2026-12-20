@@ -258,6 +258,45 @@ class InferenceJobReservationFenceTests(unittest.TestCase):
         )
         return reservation, bound
 
+    def test_reserve_response_loss_is_recovered_from_durable_intent(self):
+        original_reserve = self.reservations.reserve
+        original_lookup = self.reservations.get_reservation_by_idempotency_key
+        lookup_calls = [0]
+
+        def reserve_then_lose_response(*args, **kwargs):
+            original_reserve(*args, **kwargs)
+            raise RuntimeError("simulated response loss")
+
+        def lookup_with_one_outage(*args, **kwargs):
+            lookup_calls[0] += 1
+            # Initial lookup says absent; lookup after the committed reserve
+            # is unavailable, leaving the durable intent for a later process.
+            if lookup_calls[0] == 2:
+                raise RuntimeError("simulated ledger read outage")
+            return original_lookup(*args, **kwargs)
+
+        self.reservations.reserve = reserve_then_lose_response
+        self.reservations.get_reservation_by_idempotency_key = lookup_with_one_outage
+        job = self.jobs.create_reserved_job(
+            "owner", model_id="local/model", device_id=self.device.device.device_id,
+            input_text="recover me", memory_bytes=100, cpu_millicores=100,
+            gpu_memory_bytes=0, idempotency_key="durable-create-1",
+        )
+        self.assertEqual(job.status, "queued")
+        self.assertIsNone(job.reservation_id)
+
+        self.reservations.reserve = original_reserve
+        self.reservations.get_reservation_by_idempotency_key = original_lookup
+        restarted = InferenceJobService(
+            self.database, self.pairing, reservation_service=self.reservations,
+        )
+        self.assertEqual(restarted.reconcile_pending_reservation_intents(limit=10), 1)
+        recovered = restarted.get_job("owner", job.job_id)
+        self.assertIsNotNone(recovered.reservation_id)
+        self.assertEqual(recovered.status, "queued")
+        claimed = restarted.claim_next(self.device.token)
+        self.assertEqual(claimed.job_id, job.job_id)
+
     def test_unbound_jobs_are_not_claimed_when_reservations_are_configured(self):
         self.assertIsNone(self.jobs.claim_next(self.device.token))
         self.assertEqual(self.jobs.get_job("owner", self.job.job_id).status, "queued")
