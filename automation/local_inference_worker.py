@@ -205,6 +205,12 @@ class LocalInferenceWorker:
                 return WorkerRun(True, job.job_id, "failed", "output_too_large")
             self._complete(job, result_text=output)
             return WorkerRun(True, job.job_id, "succeeded")
+        except TimeoutError:
+            try:
+                self._complete(job, error_code="inference_deadline_exceeded")
+            except (LookupError, ValueError, PermissionError):
+                pass
+            return WorkerRun(True, job.job_id, "failed", "inference_deadline_exceeded")
         except PermissionError:
             # Credential revocation is terminal for this worker process.
             raise
