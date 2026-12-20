@@ -283,14 +283,23 @@ class InferenceJobService:
             if not self.pairing.owns_active_device_in_transaction(db, owner_id, device_id):
                 raise PermissionError("device_not_owned_or_paired")
             existing = db.execute(
-                "SELECT job_id FROM inference_reservation_intents WHERE owner_id=? AND idempotency_key=?",
+                "SELECT * FROM inference_reservation_intents WHERE owner_id=? AND idempotency_key=?",
                 (owner_id, idempotency_key),
             ).fetchone()
             if existing is not None:
-                return self._job(db.execute(
+                existing_job = db.execute(
                     "SELECT * FROM inference_jobs WHERE owner_id=? AND job_id=?",
                     (owner_id, existing["job_id"]),
-                ).fetchone())
+                ).fetchone()
+                existing_value = self._job(existing_job) if existing_job is not None else None
+                if (existing_job is None or existing_job["device_id"] != device_id
+                        or existing_job["model_id"] != model_id
+                        or existing_value.input_text != input_text
+                        or int(existing["memory_bytes"]) != memory_bytes
+                        or int(existing["cpu_millicores"]) != cpu_millicores
+                        or int(existing["gpu_memory_bytes"]) != gpu_memory_bytes):
+                    raise ValueError("idempotency_key_reused")
+                return existing_value
             count = db.execute("""SELECT COUNT(*) FROM inference_jobs
                 WHERE owner_id=? AND status IN ('queued','running')""", (owner_id,)).fetchone()[0]
             if count >= self.max_jobs_per_owner:
@@ -334,8 +343,25 @@ class InferenceJobService:
         completed = 0
         for intent in intents:
             try:
+                # A cancellation may commit while the reserve intent is still
+                # pending. Do not create fresh capacity for a terminal job.
+                with self._connect() as state_db:
+                    current_job = state_db.execute(
+                        "SELECT status FROM inference_jobs WHERE owner_id=? AND job_id=?",
+                        (intent["owner_id"], intent["job_id"]),
+                    ).fetchone()
+                if current_job is None:
+                    self._set_reservation_intent_status(
+                        intent["operation_id"], "blocked", "job_missing")
+                    continue
+                terminal_before_reserve = current_job["status"] in ("cancelled", "failed", "succeeded")
                 metadata = self.reservation_service.get_reservation_by_idempotency_key(
                     intent["owner_id"], intent["idempotency_key"])
+                if metadata is None and terminal_before_reserve:
+                    self._set_reservation_intent_status(
+                        intent["operation_id"], "completed", None)
+                    completed += 1
+                    continue
                 if metadata is None:
                     try:
                         self.reservation_service.reserve(
