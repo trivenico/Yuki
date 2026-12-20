@@ -583,6 +583,51 @@ class InferenceJobReservationFenceTests(unittest.TestCase):
         self.assertEqual(self.jobs.get_job("owner", self.job.job_id).status, "queued")
 
 
+    def test_cancel_release_outage_before_ledger_commit_recovers_after_restart(self):
+        reservation, _ = self._reserve_and_bind()
+        original_release = self.reservations.release_active_reservation
+
+        def ledger_unavailable(*args, **kwargs):
+            raise OSError("simulated_reservation_ledger_unavailable")
+
+        self.reservations.release_active_reservation = ledger_unavailable
+        self.assertTrue(self.jobs.cancel_job("owner", self.job.job_id))
+        self.assertEqual(self.jobs.get_job("owner", self.job.job_id).status, "cancelled")
+        self.assertEqual(
+            self.reservations.get_reservation_by_id(
+                "owner", reservation.reservation_id,
+            )["status"],
+            "active",
+        )
+        with closing(sqlite3.connect(self.database)) as db:
+            state = db.execute(
+                "SELECT status FROM inference_reservation_operations WHERE operation_id=?",
+                ("cancel:" + self.job.job_id,),
+            ).fetchone()[0]
+        self.assertEqual(state, "pending")
+
+        self.reservations.release_active_reservation = original_release
+        restarted_jobs = InferenceJobService(
+            self.database, self.pairing, reservation_service=self.reservations,
+        )
+        self.assertEqual(
+            restarted_jobs.reconcile_pending_reservation_operations(owner_id="owner"),
+            1,
+        )
+        self.assertEqual(
+            self.reservations.get_reservation_by_id(
+                "owner", reservation.reservation_id,
+            )["status"],
+            "released",
+        )
+        with closing(sqlite3.connect(self.database)) as db:
+            state = db.execute(
+                "SELECT status FROM inference_reservation_operations WHERE operation_id=?",
+                ("cancel:" + self.job.job_id,),
+            ).fetchone()[0]
+        self.assertEqual(state, "completed")
+
+
 class _MemoryKeyProvider:
     def __init__(self):
         self.keys = {"test-aes-key-1": b"\x11" * 32}
