@@ -216,6 +216,32 @@ class WorkerProcessManagerTests(unittest.TestCase):
         })
         self.assertEqual(self.manager.snapshot(), ())
 
+    def test_stop_signal_exception_retains_handle_for_a_later_retry(self):
+        self.manager.start(worker_id="research-worker", supervisor=self.supervisor)
+        handle = self.adapter.handles[0]
+        stop_event = handle.stop_event
+        original_set = stop_event.set
+        attempts = {"count": 0}
+
+        def flaky_set():
+            attempts["count"] += 1
+            if attempts["count"] == 1:
+                raise RuntimeError("temporary stop signal failure")
+            original_set()
+
+        stop_event.set = flaky_set
+        with self.assertRaisesRegex(RuntimeError, "temporary stop signal failure"):
+            self.manager.request_stop(worker_id="research-worker")
+
+        self.assertEqual(self.manager.snapshot(worker_id="research-worker")["status"], "running")
+        stop_event.set = original_set
+        stopped = self.manager.request_stop(worker_id="research-worker")
+        self.assertEqual(stopped, {
+            "worker_id": "research-worker", "status": "stopped", "graceful": True,
+        })
+        self.assertEqual(attempts["count"], 1)
+        self.assertEqual(self.manager.snapshot(), ())
+
     def test_exited_processes_are_pruned_without_restart(self):
         self.manager.start(worker_id="research-worker", supervisor=self.supervisor)
         self.adapter.handles[0].alive = False
