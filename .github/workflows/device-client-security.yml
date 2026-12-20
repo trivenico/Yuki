@@ -39,5 +39,6 @@ jobs:
       - name: Compile device client
         run: python -m compileall -q core/device_agent_client.py core/linux_resource_limits.py tests/test_device_agent_client.py tests/test_linux_resource_limits.py
       - name: Run device client security regressions
-        run: python -m unittest discover -s tests -p "test_device_agent_client.py" -v
+        run: |
+          python -m unittest discover -s tests -p "test_device_agent_client.py" -v
           python -m unittest discover -s tests -p "test_linux_resource_limits.py" -v
