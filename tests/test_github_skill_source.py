@@ -100,14 +100,15 @@ class GitHubSkillSourceTests(unittest.TestCase):
                 source.acquire("example/skills", COMMIT, "skills/research")
 
     def test_accepts_github_base64_line_wrapping(self):
-        item = self.entries[0]
+        item = next(entry for entry in self.entries if entry["path"].endswith("/SKILL.md"))
         url = f"https://api.github.com/repos/example/skills/git/blobs/{item['sha']}"
         def wrap(responses):
             encoded = responses[url]["content"]
             responses[url] = {**responses[url], "content": encoded[:12] + chr(10) + encoded[12:]}
         source, _ = self.source(wrap)
         _, verified = source.acquire("example/skills", COMMIT, "skills/research")
-        self.assertEqual(verified.resources[0].content, self.manifest)
+        manifest = next(resource for resource in verified.resources if resource.path == "SKILL.md")
+        self.assertEqual(manifest.content, self.manifest)
 
     def test_rejects_blob_identity_and_content_corruption(self):
         item = self.entries[0]
