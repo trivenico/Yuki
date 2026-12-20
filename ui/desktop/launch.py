@@ -766,7 +766,7 @@ def run() -> int:
                 "Yuki cannot recover a lost passphrase."
             ))
             backup_layout.addWidget(QLabel(
-                "Portable memory is optional. When enabled, its profile key is included only "
+                "Account-scoped memory is optional. Only the active authenticated account key can be included; legacy shared memory remains quarantined. "
                 "inside the passphrase-encrypted archive and imported into the destination OS keyring."
             ))
             self.backup_path = QLineEdit()
@@ -786,7 +786,7 @@ def run() -> int:
             backup_layout.addWidget(self.backup_passphrase)
             backup_layout.addWidget(self.backup_confirmation)
             self.include_memory_key = QCheckBox(
-                "Include portable encrypted-memory key (recommended for cross-device restore)"
+                "Include this account's encrypted-memory key (requires the same authenticated account on restore)"
             )
             self.include_memory_key.setChecked(False)
             backup_layout.addWidget(self.include_memory_key)
@@ -817,7 +817,7 @@ def run() -> int:
             self.import_memory_key = QCheckBox(
                 "Import portable encrypted-memory key into this computer's OS keyring"
             )
-            self.import_memory_key.setChecked(True)
+            self.import_memory_key.setChecked(False)
             backup_layout.addWidget(self.import_memory_key)
             self.backup_restore_button = QPushButton("Restore profile package into selected folder")
             self.backup_restore_button.clicked.connect(self._restore_backup)
@@ -1081,7 +1081,7 @@ MIGRATION COMPLETE — verified manifest written to destination."
             answer = QMessageBox.question(
                 self, "Create encrypted backup",
                 "Yuki will create an encrypted copy of its local profile. "
-                + ("The portable memory key will be included inside the encrypted archive if saved encrypted memory exists. " if self.include_memory_key.isChecked() else "Memory will remain tied to the source OS keyring. ")
+                + ("Account-scoped memory will be included only with its authenticated account key; legacy profile-wide memory remains excluded. " if self.include_memory_key.isChecked() else "If account memory exists, backup will be refused unless its key is explicitly included. ")
                 + "Keep the passphrase safe; it cannot be recovered. Continue?",
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
             )
@@ -1111,7 +1111,7 @@ MIGRATION COMPLETE — verified manifest written to destination."
                 self, "Restore backup",
                 "Restore will create a separate YUKI_HOME package with .yuki/ profile data and workspace/ files. "
                 "To use it later, configure YUKI_HOME to the selected folder and point the workspace at its workspace/ child. "
-                + ("If this backup contains a portable memory key, Yuki will import it into this computer's OS keyring. " if self.import_memory_key.isChecked() else "Portable memory key import is disabled. ")
+                + ("If the archive contains account-scoped memory, its key is imported only for the same authenticated actor ID; a different local identity is rejected. " if self.import_memory_key.isChecked() else "Encrypted memory will not be unlocked by this restore. ")
                 + "The running profile is unchanged. Continue?",
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
             )

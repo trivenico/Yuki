@@ -382,6 +382,34 @@ class ControllerTests(unittest.TestCase):
 
 
 
+    def test_backup_requires_explicit_account_memory_key_export(self):
+        from core.profile_identity import account_memory_filename, load_or_create_profile_id
+        from ui.desktop.backup import BackupError
+        profile = Path(self.temp.name) / "account-profile"
+        profile.mkdir()
+        profile_id = load_or_create_profile_id(profile)
+        (profile / account_memory_filename(profile_id, self.identity.actor_id)).write_text(
+            "encrypted-placeholder", encoding="utf-8",
+        )
+        with patch("ui.desktop.controller.desktop_data_root", return_value=profile):
+            with self.assertRaisesRegex(BackupError, "Explicitly enable encrypted memory-key export"):
+                self.controller.create_backup(
+                    Path(self.temp.name) / "account-profile.yukibak",
+                    "a secure backup passphrase", include_memory_key=False,
+                )
+
+    def test_legacy_shared_memory_is_never_exported(self):
+        from ui.desktop.backup import BackupError
+        profile = Path(self.temp.name) / "legacy-profile"
+        profile.mkdir()
+        (profile / "memory.enc.json").write_text("legacy ciphertext", encoding="utf-8")
+        with patch("ui.desktop.controller.desktop_data_root", return_value=profile):
+            with self.assertRaisesRegex(BackupError, "Legacy profile-wide memory is quarantined"):
+                self.controller.create_backup(
+                    Path(self.temp.name) / "legacy-profile.yukibak",
+                    "a secure backup passphrase",
+                )
+
     def test_logout_invalidates_retained_memory_facade(self):
         self.controller.set_memory_context(True)
         self.assertTrue(self.controller.logout())
