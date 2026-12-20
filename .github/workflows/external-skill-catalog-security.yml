@@ -36,6 +36,8 @@ on:
       - "core/github_https_transport.py"
       - "tests/test_github_skill_source.py"
       - "tests/test_github_https_transport.py"
+      - "core/verified_skill_installer.py"
+      - "tests/test_verified_skill_installer.py"
       - ".github/workflows/external-skill-catalog-security.yml"
   workflow_dispatch:
 
