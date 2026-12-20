@@ -31,7 +31,7 @@ def _membership(text: str) -> dict[str, tuple[str, ...]]:
         if len(parts) != 3 or not parts[2].startswith("/") or ".." in PurePosixPath(parts[2]).parts:
             continue
         controllers = tuple(item for item in parts[1].split(",") if item)
-        result["v2" if not parts[0] and not controllers else "v1:" + ",".join(controllers)] = (parts[2], controllers)
+        result["v2" if parts[0] == "0" and not controllers else "v1:" + ",".join(controllers)] = (parts[2], controllers)
     return result
 
 
