@@ -3,7 +3,7 @@
 **Current snapshot:** 20 December 2026  
 **Overall completion percentage:** not reported. The previous 40% figure and workstream percentages are historical estimates from 20 November, not a current measurement; they are retained below only as archived context.
 
-**Current status update: 19 December 2026**
+**Current status update: 20 December 2026**
 
 Yuki remains a restricted developer preview and is **not production-ready**. Work is proceeding across independent draft integration branches rather than one release candidate. Current evidence: PR #1578 has passed its hosted specialist control-plane and three-OS specialist read-tool checks, along with several targeted worker/security checks, but its full quality matrix is still running. PR #1597 now integrates owner-work fencing across conversation writes, generation leases, individual deletion and account-wide conversation erasure; its exact-head quality matrix is queued/running and coordinator-level integration remains to be proven. PR #1605 has many targeted runtime/security gates passing, but its full cross-platform quality matrix is incomplete. None of these PRs is merged. No local clean-install acceptance run was performed in this connector session.
 
@@ -15,18 +15,24 @@ The active integration branches are not yet a single tested release commit. Do n
 
 The active integration candidate is PR #1606 on
 `integration/conversation-erasure-knowledge-dec19`, head
-`135cf7172ef90ea3f353407d2f13310fb1869502`. The PR is open, draft and
-reported mergeable. On this exact push head, these workflows have completed
-successfully: dependency manifest audit, execution evidence staging,
-workflow engine safety, authentication/login abuse regressions, durable
-workflow storage, and inference payload encryption security (Ubuntu,
-macOS and Windows jobs). The full Yuki quality-gates run `50594146253` subsequently completed with
-six successful jobs and 23 cancelled jobs (including most unit-test shards
-and the desktop smoke test). A cancelled job is not a pass. Therefore this is
-targeted CI evidence, not a full-suite pass or release approval. The later
-documentation-only commits `596ec572e3387f00962f14e9130a8d93133ec751` and
-`b9fa54e09e0b158e893607b0be4b401606812023` did not produce new push
-workflow runs in the current Actions query.
+`3789a6d6377c879267a14a74ce8b0634cbf85f34`. The PR remains open and draft;
+no merge has been performed. On this exact push head, dependency manifest
+audit, execution evidence staging and durable workflow store tests have
+completed successfully. Workflow engine safety is pending; inference payload
+encryption security, authentication/login abuse and consent-aware learning
+are queued; the full Yuki quality-gates matrix is queued. These statuses are
+not a full-suite pass or release approval. The latest commits harden SQLite
+maintenance-lease numeric validation against NaN, infinities, oversized
+integers and malformed externally supplied lease records, with regression
+tests. The corresponding learning workflow has not completed on this head.
+No local test execution or clean-install acceptance was performed in this
+connector session.
+
+Historical PR #1605 was closed without merging after a blob-level comparison
+confirmed that all six code/test/documentation-adjacent changes are already
+present on this integration branch; its release-readiness document was
+superseded by the newer 20 December document. Closing it did not discard
+unique implementation changes.
 
 The cloud-consent HTTP wrapper and grant/revoke service exist, but the
 canonical production host does not yet construct the trusted grant service
