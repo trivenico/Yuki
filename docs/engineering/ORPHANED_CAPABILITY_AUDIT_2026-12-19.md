@@ -1535,3 +1535,12 @@ Validation status: changes were pushed to the existing integration branch. The G
 - Added regression coverage for a committed reservation with a lost response/read, restart recovery, cancellation before allocation, and idempotency-key payload conflicts.
 
 This closes the previously documented reserve-before-bind orphan window at the service layer. It does not by itself provide a public authenticated reservation-creation API, a production remote-dispatch path, or evidence that the new code passes CI. Remote dispatch remains disabled until exact-head CI, lifecycle/revocation concurrency tests, API authorization composition, and operational acceptance pass.
+
+### Authenticated reservation-backed inference creation — 20 December 2026
+
+- The authenticated owner endpoint `POST /v1/inference/jobs` now selects the reservation-backed creation path whenever the canonical `InferenceJobService` has a reservation ledger configured. In that mode it requires explicit memory/CPU/GPU requests and an owner-scoped idempotency key; the owner ID is always taken from the authenticated session.
+- The API delegates to `create_reserved_job()`, which durably writes the queued job and reservation intent before touching the ledger. It returns only the public job representation; the worker cannot claim the job until the exact reservation generation has been bound.
+- The legacy non-reservation local mode retains its existing request shape. The reservation-backed mode rejects missing or extra fields, and reports idempotency conflicts as HTTP 409.
+- Added API regression coverage for required resource fields, capacity-backed creation, owner identity, stable retry behavior and changed-payload rejection.
+
+Remote dispatch remains gated. This endpoint is not a replacement for cloud consent, model/provider authorization, user quota policy, or a complete production operations review. Exact-head CI and the reservation/revocation concurrency matrix must pass before enabling hosted execution.
