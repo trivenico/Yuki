@@ -5,6 +5,7 @@ import json
 import urllib.error
 import urllib.request
 import re
+import time
 from urllib.parse import urlsplit
 
 
@@ -78,7 +79,7 @@ class OllamaProvider:
         return False
 
 
-    def generate_chat(self, *, messages, tools, tool_choice="auto"):
+    def generate_chat(self, *, messages, tools, tool_choice="auto", deadline_monotonic=None):
         """Generate a role-preserving chat response with normalized tool proposals."""
         if not isinstance(messages, (list, tuple)) or not 1 <= len(messages) <= 128:
             raise ValueError("messages must contain 1 to 128 entries.")
@@ -130,11 +131,33 @@ class OllamaProvider:
         class RejectRedirects(urllib.request.HTTPRedirectHandler):
             def redirect_request(self, req, fp, code, msg, headers, newurl):
                 return None
+        def remaining_timeout():
+            if deadline_monotonic is None:
+                return self.timeout
+            remaining = deadline_monotonic - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("inference_execution_deadline_exceeded")
+            return min(float(self.timeout), remaining)
+
         try:
             opener = urllib.request.build_opener(RejectRedirects())
-            with opener.open(request, timeout=self.timeout) as response:
-                raw = response.read(2_000_001)
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            with opener.open(request, timeout=remaining_timeout()) as response:
+                chunks = []
+                total = 0
+                while True:
+                    remaining_timeout()
+                    chunk = response.read(min(65_536, 2_000_001 - total))
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > 2_000_000:
+                        raise RuntimeError("Ollama response exceeded the 2 MB limit.")
+                    chunks.append(chunk)
+                    remaining_timeout()
+                raw = b"".join(chunks)
+        except TimeoutError:
+            raise
+        except (urllib.error.URLError, OSError) as exc:
             raise RuntimeError("Local Ollama chat request failed; redirects are not followed.") from exc
         if len(raw) > 2_000_000:
             raise RuntimeError("Ollama response exceeded the 2 MB limit.")
