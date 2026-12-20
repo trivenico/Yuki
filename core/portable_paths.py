@@ -10,6 +10,7 @@ import os
 import sys
 from pathlib import Path
 import re
+import unicodedata
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
@@ -146,6 +147,7 @@ def validate_portable_relative_path(
             raise ValueError("portable_path_encoding_invalid") from None
         if (
             encoded_length > 255
+            or unicodedata.normalize("NFC", part) != part
             or part[-1] in {" ", "."}
             or any(ord(char) < 32 or ord(char) == 127 or char in _WINDOWS_FORBIDDEN for char in part)
             or _WINDOWS_RESERVED_COMPONENT.match(part)
