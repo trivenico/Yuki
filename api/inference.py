@@ -111,7 +111,10 @@ class AuthenticatedInferenceAPI:
             worker_completion = re.fullmatch(
                 r"/v1/inference/(?:worker/jobs/|jobs/)?([0-9a-f]{32})/complete", path
             )
-            if path.startswith("/v1/inference/worker/") or worker_claim or worker_completion:
+            worker_renewal = re.fullmatch(
+                r"/v1/inference/worker/jobs/([0-9a-f]{32})/renew", path
+            )
+            if path.startswith("/v1/inference/worker/") or worker_claim or worker_completion or worker_renewal:
                 token = self._bearer(scope)
                 if token is None:
                     return await self._respond(send, 401, {"error": "device_authentication_required"})
@@ -131,6 +134,23 @@ class AuthenticatedInferenceAPI:
                         "lease_expires_at": job.lease_expires_at,
                         "lease_token": job.lease_token,
                     }})
+                if worker_renewal and method == "POST":
+                    payload = await self._body(receive)
+                    if set(payload) != {"lease_token"} or not isinstance(payload["lease_token"], str):
+                        return await self._respond(send, 400, {"error": "invalid_request"})
+                    try:
+                        renewed = await asyncio.to_thread(
+                            self.jobs.renew_job_lease, token, worker_renewal.group(1),
+                            lease_token=payload["lease_token"],
+                        )
+                    except PermissionError:
+                        return await self._respond(send, 401, {"error": "invalid_device_credential"})
+                    except ValueError:
+                        return await self._respond(send, 400, {"error": "invalid_lease_token"})
+                    if not renewed:
+                        return await self._respond(send, 409, {"error": "lease_rejected"})
+                    return await self._respond(send, 200, {"renewed": True})
+
                 match = worker_completion
                 if match and method == "POST":
                     payload = await self._body(receive)
