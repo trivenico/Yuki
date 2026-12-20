@@ -69,11 +69,17 @@ class InstalledSkillRegistryTests(unittest.TestCase):
         manifest = self.installed.directory / "SKILL.md"
         manifest.write_bytes(manifest.read_bytes() + b"tampered")
         with self.assertRaisesRegex(ValueError, "integrity_failed"):
-            list_installed_skills(self.root, owner_id=self.owner)
+            get_installed_skill(
+                self.root, owner_id=self.owner,
+                install_id=self.installed.install_id,
+            )
         manifest.write_bytes(next(r.content for r in self.tree.resources if r.path == "SKILL.md"))
         (self.installed.directory / "unexpected.txt").write_text("unexpected")
         with self.assertRaisesRegex(ValueError, "resource_set_mismatch"):
-            list_installed_skills(self.root, owner_id=self.owner)
+            get_installed_skill(
+                self.root, owner_id=self.owner,
+                install_id=self.installed.install_id,
+            )
 
     def test_removal_requires_confirmation_and_removes_exact_verified_version(self):
         with self.assertRaisesRegex(PermissionError, "confirmation_required"):
@@ -101,7 +107,10 @@ class InstalledSkillRegistryTests(unittest.TestCase):
             moved.rename(resource)
             self.skipTest("symlinks unavailable")
         with self.assertRaisesRegex(ValueError, "resource_missing_or_unsafe"):
-            list_installed_skills(self.root, owner_id=self.owner)
+            get_installed_skill(
+                self.root, owner_id=self.owner,
+                install_id=self.installed.install_id,
+            )
 
 
 if __name__ == "__main__":
