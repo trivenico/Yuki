@@ -91,7 +91,9 @@ def atomic_write_json(path: str | Path, value: Any, *, indent: int = 2) -> None:
     try:
         if os.name == "posix":
             os.fchmod(descriptor, 0o600)
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+        handle = os.fdopen(descriptor, "w", encoding="utf-8")
+        descriptor = None  # Ownership transferred to the file object.
+        with handle:
             json.dump(value, handle, ensure_ascii=False, indent=indent)
             handle.flush()
             os.fsync(handle.fileno())
@@ -103,6 +105,8 @@ def atomic_write_json(path: str | Path, value: Any, *, indent: int = 2) -> None:
             finally:
                 os.close(directory_fd)
     finally:
+        if descriptor is not None:
+            os.close(descriptor)
         try:
             os.unlink(temporary_name)
         except FileNotFoundError:
