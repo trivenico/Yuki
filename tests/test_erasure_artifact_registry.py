@@ -379,20 +379,21 @@ class ErasureArtifactRegistryTests(unittest.TestCase):
     def test_legacy_destination_table_migrates_writer_fence_digest(self):
         database = Path(self.temp.name) / "legacy-artifacts.sqlite3"
         with closing(sqlite3.connect(database)) as db:
-            db.execute("""
-                CREATE TABLE erasure_artifact_destinations (
-                    owner_id TEXT NOT NULL,
-                    request_id TEXT NOT NULL,
-                    destination_id TEXT NOT NULL,
-                    category TEXT NOT NULL,
-                    inventory_complete INTEGER NOT NULL,
-                    inventory_evidence_digest TEXT NOT NULL,
-                    updated_at REAL NOT NULL,
-                    PRIMARY KEY(owner_id, request_id, destination_id)
-                )
-            """)
+            with closing(db.cursor()) as cursor:
+                cursor.execute("""
+                    CREATE TABLE erasure_artifact_destinations (
+                        owner_id TEXT NOT NULL,
+                        request_id TEXT NOT NULL,
+                        destination_id TEXT NOT NULL,
+                        category TEXT NOT NULL,
+                        inventory_complete INTEGER NOT NULL,
+                        inventory_evidence_digest TEXT NOT NULL,
+                        updated_at REAL NOT NULL,
+                        PRIMARY KEY(owner_id, request_id, destination_id)
+                    )
+                """)
             db.commit()
-        ErasureArtifactRegistry(
+        migrated_registry = ErasureArtifactRegistry(
             database,
             work_fence_store=self.fence,
             inventory_verifier=lambda *args: True,
@@ -402,9 +403,12 @@ class ErasureArtifactRegistryTests(unittest.TestCase):
             clock=lambda: 1000,
         )
         with closing(sqlite3.connect(database)) as db:
-            columns = {row[1] for row in db.execute(
-                "PRAGMA table_info(erasure_artifact_destinations)"
-            )}
+            with closing(db.cursor()) as cursor:
+                cursor.execute(
+                    "PRAGMA table_info(erasure_artifact_destinations)"
+                )
+                columns = {row[1] for row in cursor.fetchall()}
+        del migrated_registry
         self.assertIn("writer_fence_evidence_digest", columns)
 
 
