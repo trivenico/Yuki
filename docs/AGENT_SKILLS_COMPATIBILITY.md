@@ -14,7 +14,9 @@ This document describes the implementation on the integration branch. It is inte
 - Parse bounded JSON skill packs with duplicate-key rejection.
 - Stage a single source file in an external metadata catalog with repository/path/immutable-commit provenance and a SHA-256 content digest.
 - Acquire one explicitly selected skill directory from GitHub using a pinned immutable commit, complete recursive tree, bounded resource preview and verified Git blob object IDs.
-- Install supported data-only resources through the interactive local CLI command yuki skills external install. The CLI displays the pinned source/resource summary, requires confirmation, issues a short-lived single-use approval bound to the owner/source/full tree digest, and atomically publishes the files with provenance.
+- Install supported data-only resources through the interactive local CLI command `yuki skills external install`. The CLI displays the pinned source/resource summary, requires confirmation, issues a short-lived single-use approval bound to the owner/source/full tree digest, and atomically publishes the files with provenance.
+- Inspect installed versions through `yuki skills external installed-list` and `yuki skills external installed-show INSTALL_ID`. Inventory verifies owner binding, provenance, exact resource membership, path safety, content hashes, Git blob IDs and the canonical tree digest.
+- Remove an exact installed version through `yuki skills external uninstall INSTALL_ID`, with explicit confirmation, revalidation under the installer inter-process lock and atomic rename to a private tombstone before cleanup.
 - Keep staged external entries quarantined until explicit security and license review. Record review, enable, disable, and revoke transitions with a bounded audit history.
 - Provide CLI inspection and lifecycle commands under `yuki skills`; external catalog operations explicitly report that they do not enable execution.
 - Remove locally installed JSON skill packs through the existing `remove_skill_pack` helper.
@@ -23,11 +25,10 @@ This document describes the implementation on the integration branch. It is inte
 
 - Fetching a moving branch or resolving an unpinned repository revision at install time.
 - A hosted/web/desktop owner-approval flow; the current one-shot approval store is local-CLI-only and its local owner identifier is not a network authentication credential.
-- Updating an installed skill in place, atomic version switching, rollback, or a complete installed-version inventory.
-- Removing installed resource trees and revoking installation approvals through a user-facing lifecycle command.
+- Updating an installed skill in place, atomic version switching, or rollback.
 - Detecting all script/runtime dependencies across a repository and producing a complete compatibility report.
 - A unified installed-skill registry shared by the CLI and desktop UI.
-- Complete list/inspect/update/remove lifecycle for installed third-party skills in both CLI and desktop.
+- Complete installed-skill lifecycle parity in desktop.
 - Automatic dependency installation, script execution, or shell/tool activation.
 
 The external catalog's `enabled` state is a metadata lifecycle state only. It does **not** register a skill for runtime execution, grant tool permissions, or make imported instructions trusted.
@@ -40,11 +41,11 @@ Yuki's `core.portable_paths.data_root()` uses these rules:
 - In a source checkout with repository-local `config.yaml`, the repository root remains the data root for developer compatibility.
 - Installed applications use the platform's per-user data directory by default.
 
-The current CLI external catalog is placed under the configured workspace as external_skill_catalog. The pinned GitHub installer publishes immutable version directories under external_skills/installed and records short-lived one-shot approvals in skill-install-approvals.sqlite3. The JSON skill-pack helper uses data_root()/skill_packs. These are not yet a single unified third-party skill registry. Desktop sharing and packaged-install parity remain open work.
+The current CLI external catalog is placed under the configured workspace as `external_skill_catalog`. The pinned GitHub installer publishes immutable version directories under `external_skills/installed` and records short-lived one-shot approvals in `skill-install-approvals.sqlite3`. Installed-version inventory and removal are available in the local CLI, but updates/rollback and desktop sharing are not yet implemented. The JSON skill-pack helper uses `data_root()/skill_packs`. These are not yet a single unified third-party skill registry.
 
 ## Security requirements for the remaining implementation
 
-1. Acquire repository content from the bounded GitHub HTTPS transport using an immutable commit SHA; do not resolve a moving branch at install time. The local CLI may use GITHUB_TOKEN from the process environment for API rate limits; credentials never belong in URLs or provenance.
+1. Acquire repository content from the bounded GitHub HTTPS transport using an immutable commit SHA; do not resolve a moving branch at install time. The local CLI may use `GITHUB_TOKEN` from the process environment for API rate limits; credentials never belong in URLs or provenance.
 2. Require an explicit skill path when more than one skill is present.
 3. Enumerate and preview the complete selected file tree before approval.
 4. Reject path traversal, absolute paths, symlinks/reparse points escaping the selected root, hard links where they undermine containment, special files, and files or aggregate trees exceeding explicit limits.
@@ -59,18 +60,16 @@ The safe parser and local skill-pack lifecycle live in `core/skill_packs.py`. Th
 
 Do not advertise full Agent Skills compatibility until repository acquisition, resource preservation, shared registry lifecycle, desktop parity, and conformance tests are implemented and passing.
 
-
 ## Installed version inventory and removal
 
-The local CLI also exposes the installed resource lifecycle:
+The local CLI exposes the installed resource lifecycle:
 
-- \`yuki skills external installed-list\` — list owner-owned installed versions after validating provenance, the complete resource set, file hashes and canonical tree digest.
-- \`yuki skills external installed-show INSTALL_ID\` — inspect one exact installed version with the same integrity checks.
-- \`yuki skills external uninstall INSTALL_ID\` — prompt for confirmation, revalidate under the installer inter-process lock, then move the exact version to a private tombstone and remove it. If deletion fails, the command attempts to restore the original directory.
+- `yuki skills external installed-list` — list owner-owned installed versions after validating provenance, the complete resource set, file hashes and canonical tree digest.
+- `yuki skills external installed-show INSTALL_ID` — inspect one exact installed version with the same integrity checks.
+- `yuki skills external uninstall INSTALL_ID` — prompt for confirmation, revalidate under the installer inter-process lock, then atomically move the exact version to a private tombstone before removing it.
 
-The registry fails closed on foreign-owner provenance, missing/extra files, symlinks, altered bytes, invalid portable paths and inconsistent tree digests. These commands only manage data-only installed files; they do not enable skill execution. Updates and rollback remain a future version-management feature rather than an implicit overwrite.
-
+The registry fails closed on foreign-owner provenance, missing/extra files, symlinks, altered bytes, invalid portable paths and inconsistent tree digests. These commands only manage data-only installed files; they do not enable skill execution. If tombstone cleanup fails after the atomic rename, the removal is logically complete and a cleanup-pending diagnostic is reported; the partially deleted directory is not restored. Updates and rollback remain a future version-management feature rather than an implicit overwrite.
 
 ### Installed resource path integrity hardening
 
-The installer and installed-version inventory reject case-folding collisions in every path component, not just complete filenames. They also reject file-versus-directory prefix conflicts (for example, a resource named \`notes.md\` alongside \`notes.md/child.txt\`). Inventory checks every parent component for symlinks before opening a resource and enforces the same resource-count, per-file and aggregate size limits as acquisition. This protects case-insensitive filesystems and prevents provenance tampering from turning inventory into an unbounded or symlink-following file read.
+The installer and installed-version inventory reject case-folding collisions in every path component, not just complete filenames. They also reject file-versus-directory prefix conflicts (for example, a resource named `notes.md` alongside `notes.md/child.txt`). Inventory checks every parent component for symlinks before opening a resource and enforces the same resource-count, per-file and aggregate size limits as acquisition. This protects case-insensitive filesystems and prevents provenance tampering from turning inventory into an unbounded or symlink-following file read.
