@@ -11,6 +11,11 @@ from core.inference_jobs import InferenceJobService
 from core.device_agent import DeviceAgentService, heartbeat_to_dict
 
 _MAX_BODY = 70_000
+
+
+class _RequestBodyTooLarge(ValueError):
+    """Request payload exceeded the API's bounded body size."""
+
 _JOB_ID = re.compile(r"^[0-9a-f]{32}$")
 _DEVICE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 
@@ -301,6 +306,8 @@ class AuthenticatedInferenceAPI:
                 return await self._respond(send, 200 if cancelled else 404,
                                            {"cancelled": True} if cancelled else {"error": "not_found"})
             return await self._respond(send, 404, {"error": "not_found"})
+        except _RequestBodyTooLarge:
+            return await self._respond(send, 413, {"error": "request_too_large"})
         except (ValueError, TypeError):
             return await self._respond(send, 400, {"error": "invalid_request"})
         except Exception:
@@ -352,7 +359,7 @@ class AuthenticatedInferenceAPI:
                 continue
             chunks.extend(event.get("body", b""))
             if len(chunks) > _MAX_BODY:
-                raise ValueError("request body too large")
+                raise _RequestBodyTooLarge("request body too large")
             if not event.get("more_body", False):
                 break
         value = json.loads(chunks.decode("utf-8") or "{}")
