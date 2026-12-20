@@ -1,0 +1,160 @@
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+from core.verified_skill_installer import install_verified_skill
+
+
+COMMIT = "a" * 40
+
+
+def make_verified_tree():
+    manifest = (
+        b"---\nname: test-research\ndescription: Research guidance\n"
+        b"---\nUse reliable sources and cite evidence.\n"
+    )
+    extra = b"Keep notes in a structured format.\n"
+    import hashlib
+    def blob_sha(content):
+        return hashlib.sha1(b"blob " + str(len(content)).encode() + b"\0" + content).hexdigest()
+    from core.skill_resource_preview import SkillResource, SkillTreePreview
+    from core.skill_resource_verification import verify_skill_tree_blobs
+    preview = SkillTreePreview(
+        repository="example/skills",
+        commit=COMMIT,
+        skill_path="skills/research",
+        resources=(
+            SkillResource("SKILL.md", blob_sha(manifest), len(manifest), "md"),
+            SkillResource("references/notes.md", blob_sha(extra), len(extra), "md"),
+        ),
+        unsupported=(),
+        total_bytes=len(manifest) + len(extra),
+        tree_complete=True,
+    )
+    return verify_skill_tree_blobs(preview, {
+        "SKILL.md": manifest,
+        "references/notes.md": extra,
+    })
+
+
+class VerifiedSkillInstallerTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name) / "installed"
+        self.tree = make_verified_tree()
+        self.calls = []
+
+    def approval(self, **kwargs):
+        self.calls.append(kwargs)
+        return True
+
+    def install(self):
+        return install_verified_skill(
+            self.tree, owner_id="owner-123", confirm=True,
+            verify_owner_approval=self.approval, directory=self.root,
+        )
+
+    def test_requires_explicit_confirmation_and_trusted_approval(self):
+        with self.assertRaisesRegex(PermissionError, "confirmation_required"):
+            install_verified_skill(
+                self.tree, owner_id="owner-123", confirm=False,
+                verify_owner_approval=self.approval, directory=self.root,
+            )
+        with self.assertRaisesRegex(PermissionError, "approval_unavailable"):
+            install_verified_skill(
+                self.tree, owner_id="owner-123", confirm=True,
+                verify_owner_approval=None, directory=self.root,
+            )
+        self.assertEqual(self.calls, [])
+
+    def test_approval_is_bound_to_exact_full_tree_digest(self):
+        result = self.install()
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.calls[0]["operation"], "install")
+        self.assertEqual(self.calls[0]["repository"], "example/skills")
+        self.assertEqual(self.calls[0]["commit"], COMMIT)
+        self.assertEqual(self.calls[0]["skill_path"], "skills/research")
+        self.assertEqual(self.calls[0]["tree_digest"], result.tree_digest)
+        self.assertEqual(self.calls[0]["owner_id"], "owner-123")
+
+    def test_installs_verified_files_and_provenance_atomically(self):
+        result = self.install()
+        self.assertTrue((result.directory / "SKILL.md").is_file())
+        self.assertEqual(
+            (result.directory / "references" / "notes.md").read_bytes(),
+            b"Keep notes in a structured format.\n",
+        )
+        provenance = json.loads((result.directory / "YUKI_PROVENANCE.json").read_text())
+        self.assertEqual(provenance["tree_digest"], result.tree_digest)
+        self.assertFalse(provenance["execution_enabled"])
+        self.assertEqual(provenance["trust_state"], "installed_untrusted")
+        self.assertEqual(result.resource_count, 2)
+        self.assertFalse((self.root / ".install.lock").exists())
+
+    def test_refuses_reinstall_of_same_immutable_version(self):
+        self.install()
+        with self.assertRaisesRegex(FileExistsError, "already_installed"):
+            self.install()
+
+    def test_denied_or_unavailable_approval_writes_nothing(self):
+        def denied(**kwargs):
+            return False
+        with self.assertRaisesRegex(PermissionError, "approval_required"):
+            install_verified_skill(
+                self.tree, owner_id="owner-123", confirm=True,
+                verify_owner_approval=denied, directory=self.root,
+            )
+        self.assertFalse(self.root.exists())
+
+    def test_approval_exception_is_sanitized_and_writes_nothing(self):
+        def failed(**kwargs):
+            raise RuntimeError("secret-bearing approval backend detail")
+        with self.assertRaisesRegex(PermissionError, "verification_failed") as raised:
+            install_verified_skill(
+                self.tree, owner_id="owner-123", confirm=True,
+                verify_owner_approval=failed, directory=self.root,
+            )
+        self.assertTrue(raised.exception.__suppress_context__)
+        self.assertFalse(self.root.exists())
+
+    def test_rejects_existing_symlink_install_root(self):
+        if not hasattr(os, "symlink"):
+            self.skipTest("symlinks unavailable")
+        real = Path(self.temp.name) / "real"
+        real.mkdir()
+        linked = Path(self.temp.name) / "linked"
+        try:
+            linked.symlink_to(real, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlink creation not permitted")
+        with self.assertRaisesRegex(ValueError, "root_reparse_point"):
+            install_verified_skill(
+                self.tree, owner_id="owner-123", confirm=True,
+                verify_owner_approval=self.approval, directory=linked,
+            )
+        self.assertEqual(list(real.iterdir()), [])
+
+    def test_rejects_unsafe_verified_paths_before_approval(self):
+        from dataclasses import replace
+        from core.skill_resource_verification import VerifiedSkillResource
+        unsafe = replace(
+            self.tree,
+            resources=self.tree.resources + (
+                VerifiedSkillResource("../escape", "b" * 40, 0, b""),
+            ),
+            total_bytes=self.tree.total_bytes,
+        )
+        with self.assertRaisesRegex(ValueError, "path_invalid"):
+            install_verified_skill(
+                unsafe, owner_id="owner-123", confirm=True,
+                verify_owner_approval=self.approval, directory=self.root,
+            )
+        self.assertEqual(self.calls, [])
+        self.assertFalse(self.root.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
