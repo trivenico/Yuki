@@ -62,9 +62,11 @@ profile UUID and opaque account namespace. The wrapped value is included only
 inside the encrypted archive. The raw memory key is never written to the
 temporary plaintext tar archive or a separate file.
 
-On restore, the user must explicitly enable memory-key import and be signed in
-as the same authenticated actor ID that created the backup. The desktop restore
-checkbox is unchecked by default because importing changes the destination
+On restore, the memory-key import checkbox is unchecked by default.
+If it remains unchecked, Yuki restores the encrypted profile but discards the
+wrapped key export without changing the destination OS keyring; the restored
+memory remains locked. If the owner opts in, Yuki requires the same authenticated
+actor ID that created the backup because importing changes the destination
 operating-system keyring. Yuki recomputes the
 account namespace from the restored profile UUID and the live authenticated
 actor ID; a mismatch fails closed before the profile is published. Built-in

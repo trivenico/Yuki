@@ -690,54 +690,50 @@ def restore_encrypted_backup(
                     )
                 ):
                     raise BackupError("Portable memory key export failed integrity validation.")
-                if not import_memory_key:
-                    # The archive's wrapped key is intentionally discarded.
-                    # Restore the encrypted profile data, but do not alter the
-                    # destination OS keyring unless the user opted in.
-                    memory_key_export = None
-                if memory_key_export is not None and keyring_module is None:
-                    raise BackupError("A secure OS keyring is required to import portable encrypted memory.")
-                try:
-                    identity_payload = json.loads(
-                        (stage / ".yuki" / "profile_identity.json").read_text(encoding="utf-8")
-                    )
-                    if (
-                        not isinstance(identity_payload, dict)
-                        or identity_payload.get("schema_version") != 1
-                        or not isinstance(identity_payload.get("profile_id"), str)
-                    ):
-                        raise ValueError("invalid restored profile identity")
-                    profile_id = identity_payload["profile_id"]
-                    from core.profile_identity import profile_memory_keyring_account, profile_memory_namespace
-                    profile_memory_keyring_account(profile_id)
-                    wrapped = json.loads(memory_key_export.decode("utf-8"))
-                    if not isinstance(wrapped, dict) or wrapped.get("profile_id") != profile_id:
-                        raise ValueError("invalid wrapped memory key envelope")
-                    schema_version = wrapped.get("schema_version")
-                    if schema_version == 1:
-                        if set(wrapped) != {"schema_version", "profile_id", "nonce", "ciphertext"} or memory_actor_id is not None:
-                            raise ValueError("legacy memory key cannot be restored into an account-bound session")
-                        memory_aad = b"yuki-memory-key-export:v1:" + profile_id.encode("ascii")
-                    elif schema_version == 2:
-                        if set(wrapped) != {"schema_version", "profile_id", "account_namespace", "nonce", "ciphertext"}:
-                            raise ValueError("invalid account memory key envelope")
-                        expected_namespace = profile_memory_namespace(profile_id, memory_actor_id or "")
-                        if not hmac.compare_digest(wrapped.get("account_namespace", ""), expected_namespace):
-                            raise ValueError("authenticated destination account does not match backup owner")
-                        memory_aad = b"yuki-memory-key-export:v2:" + profile_id.encode("ascii") + b":" + expected_namespace.encode("ascii")
-                    else:
-                        raise ValueError("unsupported wrapped key version")
-                    if not isinstance(wrapped.get("nonce"), str) or not isinstance(wrapped.get("ciphertext"), str):
-                        raise ValueError("invalid wrapped key fields")
-                    memory_nonce = base64.b64decode(wrapped["nonce"], validate=True)
-                    wrapped_ciphertext = base64.b64decode(wrapped["ciphertext"], validate=True)
-                    if len(memory_nonce) != NONCE_BYTES or len(wrapped_ciphertext) < 16:
-                        raise ValueError("invalid wrapped memory key payload")
-                    memory_key_export = AESGCM(_derive_memory_wrap_key(key, salt)).decrypt(
-                        memory_nonce, wrapped_ciphertext, memory_aad,
-                    )
-                except Exception as exc:
-                    raise BackupError("Portable memory key account envelope authentication failed.") from exc
+                if import_memory_key:
+                    if keyring_module is None:
+                        raise BackupError("A secure OS keyring is required to import portable encrypted memory.")
+                    try:
+                        identity_payload = json.loads(
+                            (stage / ".yuki" / "profile_identity.json").read_text(encoding="utf-8")
+                        )
+                        if (
+                            not isinstance(identity_payload, dict)
+                            or identity_payload.get("schema_version") != 1
+                            or not isinstance(identity_payload.get("profile_id"), str)
+                        ):
+                            raise ValueError("invalid restored profile identity")
+                        profile_id = identity_payload["profile_id"]
+                        from core.profile_identity import profile_memory_keyring_account, profile_memory_namespace
+                        profile_memory_keyring_account(profile_id)
+                        wrapped = json.loads(memory_key_export.decode("utf-8"))
+                        if not isinstance(wrapped, dict) or wrapped.get("profile_id") != profile_id:
+                            raise ValueError("invalid wrapped memory key envelope")
+                        schema_version = wrapped.get("schema_version")
+                        if schema_version == 1:
+                            if set(wrapped) != {"schema_version", "profile_id", "nonce", "ciphertext"} or memory_actor_id is not None:
+                                raise ValueError("legacy memory key cannot be restored into an account-bound session")
+                            memory_aad = b"yuki-memory-key-export:v1:" + profile_id.encode("ascii")
+                        elif schema_version == 2:
+                            if set(wrapped) != {"schema_version", "profile_id", "account_namespace", "nonce", "ciphertext"}:
+                                raise ValueError("invalid account memory key envelope")
+                            expected_namespace = profile_memory_namespace(profile_id, memory_actor_id or "")
+                            if not hmac.compare_digest(wrapped.get("account_namespace", ""), expected_namespace):
+                                raise ValueError("authenticated destination account does not match backup owner")
+                            memory_aad = b"yuki-memory-key-export:v2:" + profile_id.encode("ascii") + b":" + expected_namespace.encode("ascii")
+                        else:
+                            raise ValueError("unsupported wrapped key version")
+                        if not isinstance(wrapped.get("nonce"), str) or not isinstance(wrapped.get("ciphertext"), str):
+                            raise ValueError("invalid wrapped key fields")
+                        memory_nonce = base64.b64decode(wrapped["nonce"], validate=True)
+                        wrapped_ciphertext = base64.b64decode(wrapped["ciphertext"], validate=True)
+                        if len(memory_nonce) != NONCE_BYTES or len(wrapped_ciphertext) < 16:
+                            raise ValueError("invalid wrapped memory key payload")
+                        memory_key_export = AESGCM(_derive_memory_wrap_key(key, salt)).decrypt(
+                            memory_nonce, wrapped_ciphertext, memory_aad,
+                        )
+                    except Exception as exc:
+                        raise BackupError("Portable memory key account envelope authentication failed.") from exc
             if set(expected) != set(actual):
                 raise BackupError("Backup manifest does not match archived files.")
             if os.name == "posix":
