@@ -699,6 +699,7 @@ class ApiLauncherTests(unittest.TestCase):
     def test_create_app_builds_owner_scoped_skill_proposal_service(self):
         import tempfile
         from core.authorized_skill_proposals import AuthorizedSkillProposalService
+        from core.auth import BuiltInAuthService
 
         provider_runtime = SimpleNamespace(
             agent_loop=object(), catalog=lambda: [], select=lambda _name: {},
@@ -737,7 +738,7 @@ class ApiLauncherTests(unittest.TestCase):
 
         service = captured["skill_proposal_service"]
         self.assertIsInstance(service, AuthorizedSkillProposalService)
-        self.assertIs(service.auth, service.auth)
+        self.assertIsInstance(service.auth, BuiltInAuthService)
         self.assertTrue((Path(directory) / "skill-proposals.sqlite3").is_file())
         self.assertTrue((Path(directory) / "skill-artifacts").is_dir())
         self.assertTrue((Path(directory) / "skill-evidence").is_dir())
