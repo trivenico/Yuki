@@ -137,6 +137,18 @@ class VerifiedSkillInstallerTests(unittest.TestCase):
             )
         self.assertEqual(list(real.iterdir()), [])
 
+    def test_rejects_forged_blob_digest_before_approval(self):
+        from dataclasses import replace
+        forged_resource = replace(self.tree.resources[1], sha="b" * 40)
+        forged = replace(self.tree, resources=(self.tree.resources[0], forged_resource))
+        with self.assertRaisesRegex(ValueError, "digest_mismatch"):
+            install_verified_skill(
+                forged, owner_id="owner-123", confirm=True,
+                verify_owner_approval=self.approval, directory=self.root,
+            )
+        self.assertEqual(self.calls, [])
+        self.assertFalse(self.root.exists())
+
     def test_rejects_unsafe_verified_paths_before_approval(self):
         from dataclasses import replace
         from core.skill_resource_verification import VerifiedSkillResource
