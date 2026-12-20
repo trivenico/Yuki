@@ -40,7 +40,7 @@ class PortablePathTests(unittest.TestCase):
 
     def test_portable_relative_paths_reject_noncanonical_unicode_normalization(self):
         with self.assertRaisesRegex(ValueError, "component_unsafe"):
-            validate_portable_relative_path("references/nai\\u0308ve.md")
+            validate_portable_relative_path("references/nai\u0308ve.md")
 
     def test_portable_relative_paths_accept_nested_unicode_data_files(self):
         self.assertEqual(
