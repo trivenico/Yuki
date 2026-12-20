@@ -943,3 +943,12 @@ Issue #560 exposed a concrete mismatch in the active inference job store: `claim
 The current integration now makes the first expired running claim terminal with error code `worker_lease_expired_no_replay`, clears the lease expiry and token hash, and does not return that job to the claim queue. Tests were changed to assert terminal expiry, stale-token rejection, and repeated claim attempts cannot replay the job. Changes are in `core/inference_jobs.py` and `tests/test_inference_jobs.py` (commits `c39a834193025240eaadceac9d4cb85de34da3b9` and `6c310b59fdd89f595699c1112ee235d9e9858df4`).
 
 This closes the automatic-replay defect only. It does not implement the separate monotonic end-to-end execution deadline or active claim renewal from #562, nor resource reservation coupling from #576. Explicit retry must create a new auditable job; no automatic retry is implied.
+
+
+## Monotonic inference execution deadline — 2026-12-20
+
+Issue #562 identified that a urllib socket-operation timeout is not an end-to-end inference deadline. The local worker now establishes a monotonic deadline immediately after claiming a job, bounds the configured execution window to remain inside the job lease, checks the deadline before and after model availability and generation, and rejects late provider output rather than persisting it. The Ollama non-streaming chat adapter accepts the absolute monotonic deadline and reads the response in bounded chunks with deadline checks between reads. Deadline expiry is persisted with stable error code `inference_deadline_exceeded`. A deterministic worker regression advances an injected monotonic clock during provider generation and verifies that late output is discarded.
+
+Files changed: `automation/local_inference_worker.py`, `providers/ollama.py`, and `tests/test_local_inference_worker.py`.
+
+This is a partial #562 correction, not closure of the issue. The inference job service still lacks authenticated lease renewal bound to the exact claim token/generation; the worker therefore does not yet have the full long-running lease-heartbeat guarantee. Streaming Ollama generation is not used by this worker and has not been given the same deadline-aware read path. Exact-head CI and transport-level tests remain required before treating the deadline behavior as production-verified.
