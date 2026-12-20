@@ -1,6 +1,6 @@
 # Yuki release readiness and progress
 
-**Current snapshot:** 19 December 2026  
+**Current snapshot:** 20 December 2026  
 **Overall completion percentage:** not reported. The previous 40% figure and workstream percentages are historical estimates from 20 November, not a current measurement; they are retained below only as archived context.
 
 **Current status update: 19 December 2026**
@@ -10,6 +10,42 @@ Yuki remains a restricted developer preview and is **not production-ready**. Wor
 The active integration branches are not yet a single tested release commit. Do not combine their passing checks into a claim that the integrated application is green. Fresh-install acceptance, provider inference acceptance, backup/restore drills, cross-platform full-suite tests, security review and the full release gate remain required. Do not distribute a production build based on code presence or queued workflows. The active integration base is PR #1555, which descends from the shared application runtime in #1498. Its parent chain (#1495, #1498, #1551–#1554) must be reconciled bottom-up; #1552 and #1554 currently report merge conflicts. PR #1578 adds provider-specific live health probes, exact provider attribution, failed-probe reliability accounting, and deterministic provider-health database cleanup. It also restores the missing session-bound desktop task permission authorizer and registers the 100 specialist profiles in desktop planning.
 
 **Current release decision: NOT READY.** The integration work is in draft PRs and its exact-head GitHub Actions runs must pass. PR #1580 now connects the desktop supervisor to the same `TaskRuntime` and `tasks.sqlite3` used by plans, approvals, and task lists. It adds an explicit bounded UI-triggered cycle and owner-scoped task operations; exact-head CI is still required, and CLI/API parity remains unverified. Task ownership is persisted as a one-way owner hash; ownerless legacy rows remain hidden from user views and are not eligible for an owner-scoped desktop cycle until an explicit migration policy is approved. Fresh-install acceptance, provider inference acceptance, backup/restore drills, cross-platform tests, security review, and the full release gate remain required. Do not distribute a production build based on code presence or queued workflows.
+
+## Current integration evidence — 20 December 2026
+
+The active integration candidate is PR #1606 on
+`integration/conversation-erasure-knowledge-dec19`, head
+`135cf7172ef90ea3f353407d2f13310fb1869502`. The PR is open, draft and
+reported mergeable. On this exact push head, these workflows have completed
+successfully: dependency manifest audit, execution evidence staging,
+workflow engine safety, authentication/login abuse regressions, durable
+workflow storage, and inference payload encryption security (Ubuntu,
+macOS and Windows jobs). The full Yuki quality-gates matrix remains queued;
+therefore this is targeted CI evidence, not a full-suite pass or release
+approval.
+
+The cloud-consent HTTP wrapper and grant/revoke service exist, but the
+canonical production host does not yet construct the trusted grant service
+with an owner-approval verifier and durable consent audit writer. The
+provider application runtime also needs request-scoped authenticated owner
+identity and exact prompt/destination/policy binding at dispatch; a fixed
+startup principal must not be used for a multi-user host. Cloud inference
+must remain disabled unless all of these conditions are met and tested for
+owner isolation, replay, expiry, revocation, restart and audit failure.
+
+The historical learning reconciliation worker, supervisor and maintenance
+lease modules are present, but the canonical host does not yet supply the
+trusted owner enumeration, separate maintenance authorization and shared
+owner-erasure fence needed to start the worker safely. Storage routing and
+health primitives are also present but are not yet a production-wide routing
+authority. These are integration gaps, not reasons to weaken strict-mode
+authorization or to enable background services implicitly.
+
+Historical PRs remain capability sources, not independently releasable
+components. In particular, #1610/#1611 are stacked cloud-consent work, #1595
+contains the learning lineage, #1599 contains owner-memory/storage work, and
+#1498 contains shared application-runtime lineage. Reconcile their dependency
+chains against #1606 rather than merging stale bases or copying whole files.
 
 ## Historical workstream estimates (20 November 2026 — not current)
 
