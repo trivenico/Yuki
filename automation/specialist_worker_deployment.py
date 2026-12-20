@@ -6,7 +6,8 @@ the caller must explicitly invoke start().
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from threading import RLock
 from typing import Callable, Mapping
 
 from automation.agent_activation import AgentActivationRegistry
@@ -132,6 +133,7 @@ class SpecialistWorkerFleet:
     """Explicit lifecycle for a prevalidated collection of specialist deployments."""
 
     deployments: tuple[SpecialistWorkerDeployment, ...]
+    _lifecycle_lock: RLock = field(default_factory=RLock, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if type(self.deployments) is not tuple:
@@ -157,51 +159,53 @@ class SpecialistWorkerFleet:
         return tuple(item.health() for item in self.deployments)
 
     def start_all(self) -> tuple[dict, ...]:
-        """Start in declaration order and cooperatively roll back on failure."""
-        self.validate()
-        started: list[SpecialistWorkerDeployment] = []
-        snapshots: list[dict] = []
-        for deployment in self.deployments:
-            try:
-                snapshots.append(deployment.start())
-                started.append(deployment)
-            except Exception as exc:
-                stopped: list[str] = []
-                unresolved: list[str] = []
-                cleanup_candidates = list(started)
-                if deployment.health().get("status") != "not_managed":
-                    cleanup_candidates.append(deployment)
-                for active in reversed(cleanup_candidates):
-                    worker_id = active.worker.worker_id
-                    try:
-                        result = active.stop()
-                        if result.get("status") == "stopped":
-                            stopped.append(worker_id)
-                        else:
+        """Start in declaration order under one serialized fleet lifecycle."""
+        with self._lifecycle_lock:
+            self.validate()
+            started: list[SpecialistWorkerDeployment] = []
+            snapshots: list[dict] = []
+            for deployment in self.deployments:
+                try:
+                    snapshots.append(deployment.start())
+                    started.append(deployment)
+                except Exception as exc:
+                    stopped: list[str] = []
+                    unresolved: list[str] = []
+                    cleanup_candidates = list(started)
+                    if deployment.health().get("status") != "not_managed":
+                        cleanup_candidates.append(deployment)
+                    for active in reversed(cleanup_candidates):
+                        worker_id = active.worker.worker_id
+                        try:
+                            result = active.stop()
+                            if result.get("status") == "stopped":
+                                stopped.append(worker_id)
+                            else:
+                                unresolved.append(worker_id)
+                        except Exception:
                             unresolved.append(worker_id)
-                    except Exception:
-                        unresolved.append(worker_id)
-                raise WorkerFleetStartupError(
-                    deployment.worker.worker_id,
-                    tuple(item.worker.worker_id for item in started),
-                    tuple(stopped), tuple(unresolved),
-                ) from exc
-        return tuple(snapshots)
+                    raise WorkerFleetStartupError(
+                        deployment.worker.worker_id,
+                        tuple(item.worker.worker_id for item in started),
+                        tuple(stopped), tuple(unresolved),
+                    ) from exc
+            return tuple(snapshots)
 
     def stop_all(self) -> tuple[dict, ...]:
-        """Request cooperative shutdown in reverse declaration order."""
-        results = []
-        for deployment in reversed(self.deployments):
-            try:
-                results.append(deployment.stop())
-            except KeyError:
-                results.append({
-                    "worker_id": deployment.worker.worker_id,
-                    "status": "not_managed", "graceful": True,
-                })
-            except Exception:
-                results.append({
-                    "worker_id": deployment.worker.worker_id,
-                    "status": "stop_failed", "graceful": False,
-                })
-        return tuple(results)
+        """Serialize cooperative shutdown against startup and other shutdowns."""
+        with self._lifecycle_lock:
+            results = []
+            for deployment in reversed(self.deployments):
+                try:
+                    results.append(deployment.stop())
+                except KeyError:
+                    results.append({
+                        "worker_id": deployment.worker.worker_id,
+                        "status": "not_managed", "graceful": True,
+                    })
+                except Exception:
+                    results.append({
+                        "worker_id": deployment.worker.worker_id,
+                        "status": "stop_failed", "graceful": False,
+                    })
+            return tuple(results)

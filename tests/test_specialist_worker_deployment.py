@@ -1,4 +1,5 @@
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -225,6 +226,43 @@ class SpecialistWorkerDeploymentTests(unittest.TestCase):
         stopped = fleet.stop_all()
         self.assertEqual([item["worker_id"] for item in stopped], ["research-b", "research-a"])
         self.assertTrue(all(item["status"] == "stopped" for item in stopped))
+
+    def test_concurrent_fleet_start_does_not_roll_back_first_start(self):
+        entered = threading.Event()
+        release = threading.Event()
+
+        class BlockingAdapter(FakeProcessAdapter):
+            def start(self, target, *, stop_event, worker_id):
+                entered.set()
+                if not release.wait(timeout=5):
+                    raise RuntimeError("test_start_barrier_timeout")
+                return super().start(target, stop_event=stop_event, worker_id=worker_id)
+
+        adapter = BlockingAdapter()
+        fleet = SpecialistWorkerFleet((self._build_deployment("research-a", adapter),))
+        outcomes = []
+
+        def start_fleet():
+            try:
+                outcomes.append(("started", fleet.start_all()))
+            except Exception as exc:
+                outcomes.append(("rejected", exc))
+
+        first = threading.Thread(target=start_fleet)
+        second = threading.Thread(target=start_fleet)
+        first.start()
+        self.assertTrue(entered.wait(timeout=5))
+        second.start()
+        release.set()
+        first.join(timeout=5)
+        second.join(timeout=5)
+
+        self.assertFalse(first.is_alive())
+        self.assertFalse(second.is_alive())
+        self.assertEqual([kind for kind, _ in outcomes].count("started"), 1)
+        self.assertEqual([kind for kind, _ in outcomes].count("rejected"), 1)
+        self.assertEqual(fleet.health()[0]["status"], "running")
+        self.assertEqual(fleet.stop_all()[0]["status"], "stopped")
 
     def test_fleet_start_failure_rolls_back_prior_workers_cooperatively(self):
         class FailingAdapter(FakeProcessAdapter):
