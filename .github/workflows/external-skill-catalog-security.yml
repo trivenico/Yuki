@@ -8,6 +8,10 @@ on:
       - "core/skill_resource_preview.py"
       - "core/skill_resource_verification.py"
       - "core/github_skill_source.py"
+      - "core/skill_install_approval.py"
+      - "yuki_cli.py"
+      - "tests/test_skill_install_approval.py"
+      - "tests/test_yuki_cli.py"
       - "core/verified_skill_installer.py"
       - "core/github_https_transport.py"
       - "core/portable_paths.py"
@@ -38,6 +42,10 @@ on:
       - "core/github_https_transport.py"
       - "tests/test_github_skill_source.py"
       - "tests/test_github_https_transport.py"
+      - "core/skill_install_approval.py"
+      - "yuki_cli.py"
+      - "tests/test_skill_install_approval.py"
+      - "tests/test_yuki_cli.py"
       - "core/verified_skill_installer.py"
       - "tests/test_verified_skill_installer.py"
       - ".github/workflows/external-skill-catalog-security.yml"
@@ -78,5 +86,7 @@ jobs:
           python -m unittest discover -s tests -p "test_github_skill_source.py" -v
           python -m unittest discover -s tests -p "test_verified_skill_installer.py" -v
           python -m unittest discover -s tests -p "test_portable_paths.py" -v
+          python -m unittest discover -s tests -p "test_skill_install_approval.py" -v
+          python -m unittest discover -s tests -p "test_yuki_cli.py" -v
           python -m unittest discover -s tests -p "test_skill_resource_preview.py" -v
           python -m unittest discover -s tests -p "test_skill_resource_verification.py" -v
