@@ -1397,6 +1397,58 @@ class YukiCliTests(unittest.TestCase):
                 ["issued", "consumed"],
             )
 
+    def test_external_skill_cli_lists_and_uninstalls_owner_owned_versions(self):
+        import hashlib
+        from core.skill_resource_preview import SkillResource, SkillTreePreview
+        from core.skill_resource_verification import verify_skill_tree_blobs
+        from core.skill_install_approval import LocalSkillInstallApprovalStore
+        from core.local_owner_identity import load_or_create_local_owner_id
+
+        with tempfile.TemporaryDirectory() as workspace:
+            manifest = b"---\nname: cli-skill\ndescription: CLI skill\n---\nSafe data only.\n"
+            def blob_sha(content):
+                return hashlib.sha1(b"blob " + str(len(content)).encode() + b"\0" + content).hexdigest()
+            preview = SkillTreePreview(
+                repository="example/skills", commit="a" * 40,
+                skill_path="skills/cli",
+                resources=(SkillResource("SKILL.md", blob_sha(manifest), len(manifest), "md"),),
+                unsupported=(), total_bytes=len(manifest), tree_complete=True,
+            )
+            verified = verify_skill_tree_blobs(preview, {"SKILL.md": manifest})
+            class FakeSource:
+                def acquire(self, *_args):
+                    return preview, verified
+            with patch("core.github_skill_source.GitHubSkillSource", return_value=FakeSource()):
+                code = run_cli(
+                    ["skills", "external", "install", "--repository", "example/skills",
+                     "--commit", "a" * 40, "--skill-path", "skills/cli"],
+                    config_loader=lambda: {"workspace": workspace},
+                    input_fn=lambda _prompt: "yes", output_fn=lambda _value: None,
+                )
+            self.assertEqual(code, 0)
+            owner = load_or_create_local_owner_id(workspace)
+            install_root = Path(workspace) / "external_skills" / "installed"
+            from core.installed_skill_registry import list_installed_skills
+            installed = list_installed_skills(install_root, owner_id=owner)[0]
+
+            output = []
+            code = run_cli(
+                ["skills", "external", "installed-list"],
+                config_loader=lambda: {"workspace": workspace}, output_fn=output.append,
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual(json.loads(output[-1])["count"], 1)
+
+            output.clear()
+            code = run_cli(
+                ["skills", "external", "uninstall", installed.install_id],
+                config_loader=lambda: {"workspace": workspace},
+                input_fn=lambda _prompt: "yes", output_fn=output.append,
+            )
+            self.assertEqual(code, 0)
+            self.assertTrue(json.loads(output[-1])["removed"])
+            self.assertEqual(list_installed_skills(install_root, owner_id=owner), ())
+
     def test_external_skill_cli_lifecycle_commands_are_exposed(self):
         parser = build_parser()
         choices = parser._subparsers._group_actions[0].choices
@@ -1404,8 +1456,12 @@ class YukiCliTests(unittest.TestCase):
         external = skills["external"]._subparsers._group_actions[0].choices
         self.assertEqual(
             set(external),
-            {"install", "stage", "list", "show", "review", "enable", "disable", "revoke"},
+            {"install", "installed-list", "installed-show", "uninstall", "stage", "list", "show", "review", "enable", "disable", "revoke"},
         )
+        parsed = parser.parse_args(["skills", "external", "installed-show", "a" * 64])
+        self.assertEqual(parsed.install_id, "a" * 64)
+        parsed = parser.parse_args(["skills", "external", "uninstall", "a" * 64])
+        self.assertEqual(parsed.install_id, "a" * 64)
         for command in ("enable", "disable", "revoke"):
             parsed = parser.parse_args(["skills", "external", command, "example.skill"])
             self.assertEqual(parsed.skill_id, "example.skill")
