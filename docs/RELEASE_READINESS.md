@@ -194,3 +194,10 @@ Still missing are installed-version inventory, update/rollback, removal/revocati
 The local CLI now supports listing and inspecting installed pinned skill versions and explicitly uninstalling one exact owner-owned version. Inventory rechecks owner-bound provenance, complete resource membership, portable paths, Git blob IDs, SHA-256 content hashes and the canonical tree digest. Removal requires confirmation and uses the same inter-process installation lock with a tombstone/restore attempt.
 
 This is not yet an update/rollback manager, desktop integration or hosted skill registry. Cross-platform exact-head CI is pending; no local test execution or clean-install verification is claimed.
+
+
+### Installed skill integrity hardening — 20 December 2026
+
+The pinned local skill installer and installed-version registry now reject case-folded path-component collisions and file/directory prefix conflicts, which matter on case-insensitive filesystems. Inventory checks each path component for symlinks before reading resource bytes and enforces the acquisition limits (128 resources, 256 KiB per resource, 1 MiB aggregate). Uninstall validates owner identity and the exact install ID before entering the locked removal transaction.
+
+Regression coverage was added for directory symlinks, malformed removal identity, and path collisions. The current exact-head cross-platform and full quality workflows are queued; these changes are not yet verified by CI. No production skill execution is enabled.
