@@ -13,9 +13,9 @@
 
 ## Transport responsibility
 
-The injected `request_json(url)` callback must use HTTPS with certificate validation, bounded connect/read timeouts, redirect rejection and bounded response bodies. It receives only fixed `api.github.com` URLs created by the module. Any GitHub token must be held by that transport, never included in a URL or error string.
+By default, `GitHubSkillSource` uses `GitHubHTTPSJSONTransport`. Hosts may inject `request_json(url)` to provide OS-vault credentials, proxy policy, or deterministic tests. The transport must use HTTPS with certificate validation, bounded connect/read timeouts, redirect rejection and bounded response bodies. It receives only fixed `api.github.com` URLs created by the module. Any GitHub token must be held by that transport, never included in a URL or error string.
 
-The module intentionally does not ship a default HTTP client: transport policy, credential custody, proxy behavior and operational timeouts must be composed by the application host and tested there. A transport exception is converted to a stable error code without exposing its message.
+The default transport uses the platform TLS trust store, rejects redirects and non-GitHub URLs, enforces a bounded timeout and response size, and does not expose response bodies in errors. Private-repository credentials must still be supplied by the host from an OS credential vault. A transport exception is converted to a stable error code without exposing its message.
 
 ## Remaining installation gates
 
