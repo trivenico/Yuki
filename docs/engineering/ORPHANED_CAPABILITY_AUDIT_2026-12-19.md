@@ -1654,3 +1654,21 @@ integration branch (head observed: `ac59ab144e0dfa09f9b14d62bf6555c6c18401e6`).
 
 This addendum supersedes earlier wording that described the cloud-consent store
 itself as absent. It does not change the remaining host-composition gap.
+
+
+### Agent Skill installation and portable-path security refresh — 20 December 2026
+
+The current integration now has a complete acquisition-to-filesystem *primitive chain* for data-only Agent Skills:
+
+- GitHub HTTPS transport is restricted to the required GitHub API routes, rejects redirects and bounds time/response size.
+- Acquisition pins an immutable commit and complete recursive tree; selected resources are previewed and verified against Git blob object IDs.
+- core/verified_skill_installer.py revalidates each blob digest and the SKILL.md manifest at the filesystem boundary, then binds approval to owner, repository, immutable commit, selected skill path and a SHA-256 digest of the full resource manifest.
+- Installation uses private staging, exclusive file creation, fsync and same-filesystem atomic publication. A persistent cross-process OS advisory lock (POSIX flock, Windows byte-range locking) serializes publication and is released by the OS after process exit.
+- core/portable_paths.py now provides cross-platform relative-path validation. Windows drive/alternate-data-stream syntax, reserved device names, trailing dots/spaces, control characters, non-NFC names and oversized path components are rejected both during preview and at installation.
+- Installed content is accompanied by YUKI_PROVENANCE.json and remains installed_untrusted with execution_enabled=false.
+
+Regression coverage was added for approval binding/denial, forged blob hashes, unsafe paths, lock contention, provenance and Windows/POSIX path portability. The existing external-skill security workflow now includes these tests.
+
+**Still incomplete:** a durable production owner-approval implementation, user-facing CLI/desktop install/list/inspect/update/remove, atomic version switching/rollback, revocation lifecycle, compatibility diagnostics and reviewed runtime registration. The current installer is not a complete skill-management feature and does not activate or execute imported instructions.
+
+The latest commit-level workflow lookup did not return runs for the refreshed branch tip at this inspection. Therefore no exact-head CI pass is claimed. No local test suite or clean-install test was run. PR #1606 remains draft and unmerged.
