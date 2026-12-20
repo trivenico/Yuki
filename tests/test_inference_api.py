@@ -101,7 +101,7 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
             "POST", "/v1/devices/pairing-challenges",
             {"padding": "x" * 70_001}, self.owner_one.token,
         )
-        self.assertEqual((status, body["error"]), (413, "request_too_large"))
+        self.assertEqual((status, body["error"]), (413, "request_body_too_large"))
     def test_duplicate_authorization_headers_are_rejected(self):
         status, body = self.request(
             "GET", "/v1/devices", token=[self.owner_one.token, self.owner_one.token]
