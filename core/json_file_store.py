@@ -70,15 +70,18 @@ def file_lock(path: str | Path):
                 locked = True
             yield
         finally:
-            if locked:
-                if os.name == "posix":
-                    import fcntl
-                    fcntl.flock(descriptor, fcntl.LOCK_UN)
-                else:
-                    import msvcrt
-                    os.lseek(descriptor, 0, os.SEEK_SET)
-                    msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
-            os.close(descriptor)
+            try:
+                if locked:
+                    if os.name == "posix":
+                        import fcntl
+                        fcntl.flock(descriptor, fcntl.LOCK_UN)
+                    else:
+                        import msvcrt
+                        os.lseek(descriptor, 0, os.SEEK_SET)
+                        msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
+            finally:
+                # A failed unlock must never leak the OS file descriptor.
+                os.close(descriptor)
 
 
 def atomic_write_json(path: str | Path, value: Any, *, indent: int = 2) -> None:
