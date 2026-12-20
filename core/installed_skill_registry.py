@@ -34,10 +34,14 @@ def _root(directory: str | Path) -> Path:
         raise ValueError("installed_skill_root_reparse_point")
     if not root.exists() or not root.is_dir():
         return root
-    resolved = root.resolve(strict=True)
-    if resolved != root.absolute():
-        raise ValueError("installed_skill_root_path_mismatch")
-    return root
+    # Resolve trusted ancestor aliases (for example macOS /var -> /private/var)
+    # while rejecting a symlink at the managed installation-root leaf itself.
+    # Comparing the unresolved spelling to the canonical path incorrectly rejects
+    # ordinary platform temp/workspace paths.
+    try:
+        return root.resolve(strict=root.exists())
+    except OSError:
+        raise ValueError("installed_skill_root_path_invalid") from None
 
 
 def _record(root: Path, target: Path, owner_id: str) -> InstalledSkillRecord:
