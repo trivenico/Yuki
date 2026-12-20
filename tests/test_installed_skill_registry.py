@@ -103,6 +103,18 @@ class InstalledSkillRegistryTests(unittest.TestCase):
                     )
         provenance.write_text(original, encoding="utf-8")
 
+    def test_rejects_boolean_provenance_schema_version(self):
+        provenance = self.installed.directory / "YUKI_PROVENANCE.json"
+        original = provenance.read_text(encoding="utf-8")
+        malformed = original.replace('"schema_version": 1', '"schema_version": true', 1)
+        self.assertNotEqual(malformed, original)
+        provenance.write_text(malformed, encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "provenance_owner_or_state_mismatch"):
+            get_installed_skill(
+                self.root, owner_id=self.owner,
+                install_id=self.installed.install_id,
+            )
+
     def test_rejects_hard_linked_installed_resource(self):
         resource = self.installed.directory / "references" / "notes.md"
         external_link = Path(self.temp.name) / "external-notes.md"
