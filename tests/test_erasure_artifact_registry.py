@@ -171,6 +171,20 @@ class ErasureArtifactRegistryTests(unittest.TestCase):
             owner_id="owner-a", request_id="erase-a", categories={"replica"}
         )["verified"])
 
+    def test_legal_hold_rejects_non_finite_retention_deadlines(self):
+        for retention_until in (float("nan"), float("inf"), float("-inf")):
+            with self.subTest(retention_until=retention_until):
+                with self.assertRaisesRegex(
+                    ErasureArtifactValidationError, "retention_deadline_invalid"
+                ):
+                    self.registry.record_artifact(
+                        owner_id="owner-a", request_id="erase-a",
+                        destination_id="audit-logs", category="log",
+                        artifact_locator=f"log://owner-a/non-finite-{repr(retention_until)}",
+                        legal_hold_ref="hold-2026",
+                        retention_until=retention_until,
+                    )
+
     def test_legal_hold_blocks_delete_until_retention_expiry(self):
         self.registry.expect_destination(
             owner_id="owner-a", request_id="erase-a",
