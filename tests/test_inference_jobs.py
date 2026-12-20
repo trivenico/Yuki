@@ -156,6 +156,43 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
             jobs.get_job("owner", job.job_id).status, "failed",
         )
 
+    def test_injected_clock_controls_lease_renewal_and_completion(self):
+        self.assertTrue(self.jobs.cancel_job("owner", self.job.job_id))
+        current = [datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)]
+        jobs = InferenceJobService(
+            self.database, self.pairing, lease_seconds=15,
+            clock=lambda: current[0],
+        )
+        job = jobs.create_job(
+            "owner", model_id="local/model",
+            device_id=self.device.device.device_id, input_text="renew me",
+        )
+        claim = jobs.claim_next(self.device.token)
+        self.assertEqual(claim.job_id, job.job_id)
+        initial_expiry = datetime.fromisoformat(claim.lease_expires_at)
+
+        current[0] += timedelta(seconds=5)
+        self.assertTrue(jobs.renew_job_lease(
+            self.device.token, job.job_id, lease_token=claim.lease_token,
+        ))
+        renewed = jobs.get_job("owner", job.job_id)
+        renewed_expiry = datetime.fromisoformat(renewed.lease_expires_at)
+        self.assertGreater(renewed_expiry, initial_expiry)
+        self.assertEqual(
+            renewed_expiry, current[0] + timedelta(seconds=jobs.lease_seconds),
+        )
+
+        # Completion remains valid after the original expiry, but before the
+        # renewed expiry; this proves renewal and completion share the injected
+        # clock rather than consulting wall-clock time independently.
+        current[0] = initial_expiry + timedelta(seconds=1)
+        completed = jobs.complete_job(
+            self.device.token, job.job_id,
+            lease_token=claim.lease_token, result_text="completed after renewal",
+        )
+        self.assertEqual(completed.status, "succeeded")
+        self.assertEqual(completed.result_text, "completed after renewal")
+
     def test_injected_clock_rejects_naive_and_non_datetime_values(self):
         invalid_values = (
             datetime(2026, 12, 20, 12, 0),
