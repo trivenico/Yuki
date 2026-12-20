@@ -114,7 +114,7 @@ class GitHubSkillSource:
                 raise GitHubSkillAcquisitionError("github_skill_blob_response_too_large")
             # GitHub's JSON blob endpoint may wrap base64 with ASCII whitespace.
             # Strip only those transport line separators before strict decoding.
-            compact = re.sub(r"[ \\t\\r\\n]", "", encoded)
+            compact = re.sub(r"[ \t\r\n]", "", encoded)
             try:
                 raw = base64.b64decode(compact, validate=True)
             except (binascii.Error, ValueError) as exc:
