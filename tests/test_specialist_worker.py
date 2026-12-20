@@ -469,6 +469,59 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertTrue(all(result.state == "succeeded" for result in results))
         self.assertEqual(peak_active, 2)
 
+    def test_parallel_worker_pool_preserves_workload_credentials(self):
+        from core.workload_identity import WorkloadCredentialClaims
+        from itertools import count
+
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="parallel-authenticated-plan",
+            subtasks=[
+                SubtaskSpec("first", "First protected review", ("coding",), requires_approval=False),
+                SubtaskSpec("second", "Second protected review", ("coding",), requires_approval=False),
+            ],
+        )
+        plan = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        issued = []
+        serial = count()
+
+        def credential_provider(action, task_id, worker_id):
+            token = f"{action}|{task_id}|{worker_id}|{next(serial)}"
+            issued.append((action, task_id, worker_id))
+            return token
+
+        class Verifier:
+            def verify(self, token, *, expected_audience, expected_task_id,
+                       expected_lease_generation, now):
+                action, task_id, worker_id, token_id = token.split("|")
+                if task_id != expected_task_id:
+                    raise PermissionError("task mismatch")
+                return WorkloadCredentialClaims(
+                    issuer="test-issuer", subject=worker_id, tenant_id="test-tenant",
+                    agent_id="specialist-worker", audience=expected_audience,
+                    issued_at=now, not_before=now, expires_at=now + 60,
+                    token_id=token_id, task_id=task_id,
+                    lease_generation=expected_lease_generation,
+                    scopes=frozenset({action}),
+                )
+
+        secured_runtime = TaskRuntime(
+            self.store, authorize=self.runtime.authorize,
+            workload_credential_verifier=Verifier(), workload_audience="yuki-tests",
+        )
+        worker = SpecialistTaskWorker(
+            secured_runtime, worker_id="worker-authenticated",
+            service_actor_id="worker-service",
+            handlers={"code-review": lambda text: "reviewed: " + text},
+            lease_seconds=10, heartbeat_interval_seconds=1,
+            workload_credential_provider=credential_provider,
+        )
+        results = worker.run_concurrently(max_workers=2, max_tasks=2)
+        self.assertEqual(len(results), 2)
+        self.assertTrue(all(result.state == "succeeded" for result in results))
+        self.assertTrue(any(action == "task:complete" for action, _, _ in issued))
+        self.assertTrue(all(worker_id.startswith("worker-authenticated.pool-")
+                            for _, _, worker_id in issued))
+
     def test_parallel_worker_pool_respects_task_budget_and_argument_bounds(self):
         plan = self.coordinator.submit(
             actor_id="alice", idempotency_key="parallel-budget-plan",
