@@ -173,7 +173,7 @@ def test_authenticated_device_reservation_recovers_lost_response_safely(tmp_path
     assert recovered.reservation_id == first.reservation_id
     assert recovered.fencing_token == first.fencing_token
     assert recovered.token == secret
-    assert "token=" not in repr(recovered)
+    assert secret not in repr(recovered)
 
     with pytest.raises(ReservationConflict, match="recovery_secret_required"):
         agent.reserve_authenticated_device(
