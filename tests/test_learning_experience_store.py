@@ -185,7 +185,7 @@ class ExperienceStoreTests(unittest.TestCase):
             results.close()
             results.join_thread()
 
-        self.assertEqual(outcomes, [("writer-one", "ok"), ("writer-two", "ok")])
+        self.assertCountEqual(outcomes, [("writer-one", "ok"), ("writer-two", "ok")])
         self.assertEqual(self.store.summary()["total"], 16)
 
     def test_strategy_performance_returns_only_aggregates_and_excludes_human_feedback(self):
