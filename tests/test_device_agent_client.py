@@ -142,6 +142,15 @@ class DeviceAgentClientTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "not a regular file"):
             self.client()._next_sequence()
 
+    def test_symlinked_lock_file_is_rejected_on_posix(self):
+        if os.name != "posix":
+            self.skipTest("POSIX symlink contract")
+        target = Path(self.temp.name) / "lock-target"
+        target.write_text("lock")
+        self.sequence.with_name("sequence.lock").symlink_to(target)
+        with self.assertRaisesRegex(RuntimeError, "lock is unavailable"):
+            self.client()._next_sequence()
+
     def test_multiple_processes_allocate_unique_monotonic_sequences(self):
         context = multiprocessing.get_context("spawn")
         output = context.Queue()
