@@ -418,7 +418,7 @@ class DesktopBackupTests(unittest.TestCase):
 
             destination = root / "restored-as-bob"
             destination_keyring = Keyring()
-            with self.assertRaisesRegex(BackupError, "Portable memory key import"):
+            with self.assertRaisesRegex(BackupError, "Portable memory key account envelope authentication failed"):
                 restore_encrypted_backup(
                     backup, destination, "a sufficiently long passphrase",
                     keyring_module=destination_keyring, import_memory_key=True,
