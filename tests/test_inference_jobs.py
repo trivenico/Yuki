@@ -221,6 +221,117 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         self.assertEqual(stored.error_code, "worker_lease_expired_no_replay")
 
 
+class InferenceJobReservationFenceTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.database = Path(self.tmp.name) / "devices.sqlite"
+        self.pairing = DevicePairingService(self.database)
+        challenge = self.pairing.create_pairing_challenge("owner")
+        self.device = self.pairing.pair_device(challenge.code, "reservation-worker")
+        self.reservations = DeviceResourceReservationService(
+            Path(self.tmp.name) / "reservations.sqlite",
+        )
+        self.reservations.publish_capacity(
+            "owner", self.device.device.device_id,
+            memory_bytes=1_000_000, cpu_millicores=10_000,
+            gpu_memory_bytes=1_000_000,
+        )
+        self.jobs = InferenceJobService(
+            self.database, self.pairing, reservation_service=self.reservations,
+        )
+        self.job = self.jobs.create_job(
+            "owner", model_id="local/model",
+            device_id=self.device.device.device_id, input_text="reserved task",
+        )
+
+    def _reserve_and_bind(self):
+        reservation = self.reservations.reserve(
+            "owner", self.device.device.device_id, self.job.job_id,
+            memory_bytes=100, cpu_millicores=100, gpu_memory_bytes=0,
+            idempotency_key="reserve-" + self.job.job_id,
+        )
+        bound = self.jobs.bind_reservation(
+            "owner", self.job.job_id, reservation_id=reservation.reservation_id,
+            fencing_token=reservation.fencing_token,
+        )
+        return reservation, bound
+
+    def test_unbound_jobs_are_not_claimed_when_reservations_are_configured(self):
+        self.assertIsNone(self.jobs.claim_next(self.device.token))
+        self.assertEqual(self.jobs.get_job("owner", self.job.job_id).status, "queued")
+
+    def test_binding_requires_exact_owner_device_task_and_generation(self):
+        reservation = self.reservations.reserve(
+            "owner", self.device.device.device_id, self.job.job_id,
+            memory_bytes=100, cpu_millicores=100, idempotency_key="bind-exact",
+        )
+        with self.assertRaisesRegex(StaleReservation, "fence_not_active"):
+            self.jobs.bind_reservation(
+                "owner", self.job.job_id, reservation_id=reservation.reservation_id,
+                fencing_token=reservation.fencing_token + 1,
+            )
+        bound = self.jobs.bind_reservation(
+            "owner", self.job.job_id, reservation_id=reservation.reservation_id,
+            fencing_token=reservation.fencing_token,
+        )
+        self.assertEqual(bound.reservation_id, reservation.reservation_id)
+        self.assertEqual(bound.reservation_fencing_token, reservation.fencing_token)
+
+    def test_claim_renew_and_completion_are_fenced_and_release_capacity(self):
+        reservation, _ = self._reserve_and_bind()
+        claim = self.jobs.claim_next(self.device.token)
+        self.assertEqual(claim.job_id, self.job.job_id)
+        self.assertTrue(self.jobs.renew_job_lease(
+            self.device.token, claim.job_id, lease_token=claim.lease_token,
+        ))
+        completed = self.jobs.complete_job(
+            self.device.token, claim.job_id, lease_token=claim.lease_token,
+            result_text="done",
+        )
+        self.assertEqual(completed.status, "succeeded")
+        stored = self.reservations.get_reservation_by_id(
+            "owner", reservation.reservation_id,
+        )
+        self.assertEqual(stored["status"], "released")
+
+    def test_cancel_releases_exact_reservation_generation(self):
+        reservation, _ = self._reserve_and_bind()
+        self.assertTrue(self.jobs.cancel_job("owner", self.job.job_id))
+        stored = self.reservations.get_reservation_by_id(
+            "owner", reservation.reservation_id,
+        )
+        self.assertEqual(stored["status"], "released")
+        self.assertIsNone(self.jobs.claim_next(self.device.token))
+
+    def test_expired_reservation_blocks_claim_without_replay(self):
+        reservation, _ = self._reserve_and_bind()
+        with closing(sqlite3.connect(self.reservations.path)) as db:
+            db.execute(
+                "UPDATE resource_reservations SET expires_at=? WHERE reservation_id=?",
+                ("2000-01-01T00:00:00+00:00", reservation.reservation_id),
+            )
+            db.commit()
+        self.assertIsNone(self.jobs.claim_next(self.device.token))
+        stored = self.jobs.get_job("owner", self.job.job_id)
+        self.assertEqual(stored.status, "failed")
+        self.assertEqual(stored.error_code, "reservation_invalid")
+
+    def test_reservation_release_callback_failure_rolls_back_both_states(self):
+        reservation, _ = self._reserve_and_bind()
+        with self.assertRaisesRegex(RuntimeError, "simulated_job_write_failure"):
+            self.reservations.release_active_reservation(
+                "owner", self.device.device.device_id, self.job.job_id,
+                reservation.reservation_id, reservation.fencing_token,
+                lambda row: (_ for _ in ()).throw(RuntimeError("simulated_job_write_failure")),
+            )
+        stored = self.reservations.get_reservation_by_id(
+            "owner", reservation.reservation_id,
+        )
+        self.assertEqual(stored["status"], "active")
+        self.assertEqual(self.jobs.get_job("owner", self.job.job_id).status, "queued")
+
+
 class _MemoryKeyProvider:
     def __init__(self):
         self.keys = {"test-aes-key-1": b"\x11" * 32}
