@@ -1,0 +1,40 @@
+name: Device client security regressions
+
+on:
+  pull_request:
+    paths:
+      - "core/device_agent_client.py"
+      - "tests/test_device_agent_client.py"
+      - "pyproject.toml"
+      - "docs/DEVICE_AGENT_CLIENT.md"
+      - ".github/workflows/device-client-security.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: device-client-security-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  device-client:
+    name: Device client / ${{ matrix.os }} / Python ${{ matrix.python-version }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python-version: ["3.10", "3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[test]"
+      - name: Compile device client
+        run: python -m compileall -q core/device_agent_client.py tests/test_device_agent_client.py
+      - name: Run device client security regressions
+        run: python -m unittest discover -s tests -p "test_device_agent_client.py" -v
