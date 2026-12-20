@@ -35,7 +35,7 @@ class SkillResourceVerificationTests(unittest.TestCase):
         ]
         self.preview = preview_skill_tree(
             self.entries, repository="example/skills", commit=COMMIT,
-            skill_path="skills/research",
+            skill_path="skills/research", tree_complete=True,
         )
         self.blobs = {
             "SKILL.md": self.manifest,
