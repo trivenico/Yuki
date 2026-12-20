@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 
 from core.device_pairing import DevicePairingService
+from core.device_resource_reservations import DeviceResourceReservationService
 
 
 def _paired(tmp_path):
@@ -64,3 +65,26 @@ def test_revocation_journal_is_owner_scoped_and_page_bounded(tmp_path):
     with pytest.raises(ValueError, match="limit_must_be_between_1_and_500"):
         service.pending_device_revocations(limit=501)
     assert service.pending_device_revocations(limit=1)[0]["owner_id"] == "owner-1"
+
+def test_revocation_reconciler_releases_all_device_reservations_idempotently(tmp_path):
+    service, credential = _paired(tmp_path)
+    ledger = DeviceResourceReservationService(tmp_path / "reservations.sqlite3")
+    device_id = credential.device.device_id
+    ledger.publish_capacity(
+        "owner-1", device_id, memory_bytes=4096,
+        cpu_millicores=2000, gpu_memory_bytes=0,
+    )
+    reservation = ledger.reserve(
+        "owner-1", device_id, "task-1", memory_bytes=512,
+        cpu_millicores=250, gpu_memory_bytes=0, idempotency_key="idem-1",
+    )
+    assert service.revoke_device("owner-1", device_id)
+
+    def release(owner_id, requested_device_id):
+        assert requested_device_id == device_id
+        return ledger.revoke_device_reservations(owner_id, requested_device_id)
+
+    assert service.complete_device_revocation("owner-1", device_id, release) is True
+    assert service.complete_device_revocation("owner-1", device_id, release) is True
+    record = ledger.get_reservation_by_id("owner-1", reservation.reservation_id)
+    assert record["status"] == "released"
