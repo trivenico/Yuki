@@ -98,6 +98,7 @@ class DesktopMemoryTests(unittest.TestCase):
             self.assertTrue(bob.context_entries(query="bob private memory"))
             self.assertFalse(bob.context_entries(query="alice private memory"))
             self.assertFalse(bob.forget(alice_entry["id"]))
+            self.assertFalse(alice.forget(bob_entry["id"]))
             self.assertEqual(bob.clear(), 1)
             self.assertTrue(alice.list_memories())
             self.assertFalse(bob.list_memories())
