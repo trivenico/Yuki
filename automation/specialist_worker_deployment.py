@@ -169,6 +169,9 @@ class SpecialistWorkerFleet:
                 try:
                     snapshots.append(deployment.start())
                     started.append(deployment)
+                    # Record ownership immediately so an incomplete rollback
+                    # remains retryable by this fleet after startup fails.
+                    self._owned_worker_ids.add(deployment.worker.worker_id)
                 except Exception as exc:
                     stopped: list[str] = []
                     unresolved: list[str] = []
@@ -182,7 +185,10 @@ class SpecialistWorkerFleet:
                             result = active.stop()
                             if result.get("status") == "stopped":
                                 stopped.append(worker_id)
+                                self._owned_worker_ids.discard(worker_id)
                             else:
+                                # Keep ownership of a live/stopping process;
+                                # stop_all() can retry cooperative shutdown.
                                 unresolved.append(worker_id)
                         except Exception:
                             unresolved.append(worker_id)
@@ -191,7 +197,6 @@ class SpecialistWorkerFleet:
                         tuple(item.worker.worker_id for item in started),
                         tuple(stopped), tuple(unresolved),
                     ) from exc
-            self._owned_worker_ids.update(item.worker.worker_id for item in started)
             return tuple(snapshots)
 
     def stop_all(self) -> tuple[dict, ...]:
