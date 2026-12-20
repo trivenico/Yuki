@@ -1567,3 +1567,12 @@ Selective port from the divergent `integration/classified-cloud-consent-dec19` /
 - Added dedicated consent-store and classified-routing regression suites plus provider-routing documentation.
 
 Integration boundary: the canonical launcher currently does not construct a trusted UI approval verifier or issue cloud-consent grants. Therefore these primitives are deliberately not wired to live cloud dispatch. Without explicit host composition, the hybrid provider denies cloud generation. Do not enable cloud routing until the authenticated approval UI/API, provider identity/destination binding, policy configuration and end-to-end production acceptance tests are integrated.
+
+### Device heartbeat client security recovered from historical #533 — 20 December 2026
+
+- Added `core/device_agent_client.py` and the `yuki-device-agent` CLI entry point. The client reports bounded hardware metadata and submits heartbeat sequence/status only; it does not accept remote commands or dispatch workloads.
+- Endpoint validation rejects URL user-info, query strings, fragments, malformed hosts/ports and non-HTTPS remote endpoints. HTTP is allowed only for loopback development.
+- Production requests use an opener with a redirect-denying handler. All redirects, including same-origin redirects, are rejected before any second request can receive the bearer token.
+- Sequence allocation uses a cross-process advisory lock (`flock` on POSIX, `msvcrt.locking` on Windows), unique same-directory temporary files, file fsync, atomic replacement and POSIX directory fsync. Lock/state symlinks are rejected where the platform supports `O_NOFOLLOW`; sequence files fail closed when missing after initialization or corrupt.
+- Added tests for multi-process monotonic allocation, corrupt/missing state, symlink rejection, private file modes, HTTPS/loopback validation and same-/cross-origin redirect rejection. Added a Windows/macOS/Linux × Python 3.10–3.12 CI matrix and operational documentation.
+- The client is not yet composed into the launcher or device enrollment UX. Operators must securely provision the bearer token and sequence-file path; server-side monotonic sequence enforcement remains authoritative.
