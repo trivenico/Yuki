@@ -223,9 +223,14 @@ def create_app(*, production_security: ProductionSecurityContext | None = None,
             try:
                 configure_revocation = getattr(runtime, "configure_device_revocation_supervision", None)
                 configure_capacity = getattr(runtime, "configure_device_capacity_recovery", None)
+                configure_reservations = getattr(
+                    runtime, "configure_inference_reservation_recovery", None,
+                )
                 if callable(configure_revocation) and callable(configure_capacity):
                     configure_revocation()
                     configure_capacity()
+                if callable(configure_reservations) and inference_jobs is not None:
+                    configure_reservations()
             except Exception as startup_error:
                 rollback_resources(startup_error, (runtime,))
                 raise
