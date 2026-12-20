@@ -49,8 +49,9 @@ class GitHubSkillSource:
     def _get(self, url: str) -> dict[str, Any]:
         try:
             value = self._request_json(url)
-        except Exception as exc:
-            raise GitHubSkillAcquisitionError("github_skill_transport_failed") from exc
+        except Exception:
+            # Do not retain transport exception text or headers in chained traces.
+            raise GitHubSkillAcquisitionError("github_skill_transport_failed") from None
         if not isinstance(value, dict):
             raise GitHubSkillAcquisitionError("github_skill_response_invalid")
         return value
@@ -66,6 +67,9 @@ class GitHubSkillSource:
         if not isinstance(commit, str) or not _COMMIT_RE.fullmatch(commit):
             raise GitHubSkillAcquisitionError("github_skill_commit_must_be_immutable_sha")
 
+        owner, name = repository.split("/", 1)
+        if owner in {".", ".."} or name in {".", ".."}:
+            raise GitHubSkillAcquisitionError("github_skill_repository_invalid")
         root = _API_ROOT + repository
         commit_data = self._get(root + "/commits/" + commit)
         returned_commit = commit_data.get("sha")
@@ -110,7 +114,7 @@ class GitHubSkillSource:
                 raise GitHubSkillAcquisitionError("github_skill_blob_response_too_large")
             # GitHub's JSON blob endpoint may wrap base64 with ASCII whitespace.
             # Strip only those transport line separators before strict decoding.
-            compact = "".join(encoded.split())
+            compact = re.sub(r"[ \\t\\r\\n]", "", encoded)
             try:
                 raw = base64.b64decode(compact, validate=True)
             except (binascii.Error, ValueError) as exc:
