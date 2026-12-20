@@ -63,6 +63,22 @@ class YukiCliTests(unittest.TestCase):
         audit.assert_called_once()
         self.assertEqual(json.loads(output[0]), report)
 
+    def test_external_skill_inventory_resolves_relative_workspace_through_portable_root(self):
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Path(directory) / "workspace"
+            output = []
+            with patch("yuki_cli.workspace_path", return_value=workspace) as resolve, patch(
+                "core.installed_skill_registry.list_installed_skills", return_value=(),
+            ):
+                code = run_cli(
+                    ["skills", "external", "installed-list"],
+                    config_loader=lambda: {"workspace": "./yuki_workspace"},
+                    output_fn=output.append,
+                )
+            self.assertEqual(code, 0)
+            resolve.assert_called_once_with("./yuki_workspace")
+            self.assertEqual(json.loads(output[0])["count"], 0)
+
     def test_skills_audit_command_is_exposed_in_cli_parser(self):
         parser = build_parser()
         choices = parser._subparsers._group_actions[0].choices
