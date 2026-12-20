@@ -327,6 +327,40 @@ class InferenceJobReservationFenceTests(unittest.TestCase):
         )
         self.assertEqual(stored["status"], "released")
 
+    def test_cancel_release_response_loss_is_reconciled_from_durable_outbox(self):
+        reservation, _ = self._reserve_and_bind()
+        original_release = self.reservations.release_active_reservation
+
+        def release_then_lose_response(*args, **kwargs):
+            original_release(*args, **kwargs)
+            raise RuntimeError("simulated_response_loss_after_ledger_commit")
+
+        self.reservations.release_active_reservation = release_then_lose_response
+        self.assertTrue(self.jobs.cancel_job("owner", self.job.job_id))
+        self.assertEqual(self.jobs.get_job("owner", self.job.job_id).status, "cancelled")
+        stored = self.reservations.get_reservation_by_id(
+            "owner", reservation.reservation_id,
+        )
+        self.assertEqual(stored["status"], "released")
+        with closing(sqlite3.connect(self.database)) as db:
+            state = db.execute(
+                "SELECT status FROM inference_reservation_operations WHERE operation_id=?",
+                ("cancel:" + self.job.job_id,),
+            ).fetchone()[0]
+        self.assertEqual(state, "pending")
+
+        self.reservations.release_active_reservation = original_release
+        self.assertEqual(
+            self.jobs.reconcile_pending_reservation_operations(owner_id="owner"),
+            1,
+        )
+        with closing(sqlite3.connect(self.database)) as db:
+            state = db.execute(
+                "SELECT status FROM inference_reservation_operations WHERE operation_id=?",
+                ("cancel:" + self.job.job_id,),
+            ).fetchone()[0]
+        self.assertEqual(state, "completed")
+
     def test_cancel_releases_exact_reservation_generation(self):
         reservation, _ = self._reserve_and_bind()
         self.assertTrue(self.jobs.cancel_job("owner", self.job.job_id))
