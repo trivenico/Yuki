@@ -225,6 +225,33 @@ class AuthenticatedDesktopCompositionTests(unittest.TestCase):
         self.assertIsInstance(send_errors[0], PermissionError)
         self.assertEqual(self.provider.close_count, 0)
 
+    def test_session_close_retries_transient_memory_invalidation_failure(self):
+        class FlakyMemory:
+            def __init__(self):
+                self.attempts = 0
+                self.invalidated = False
+
+            def context_entries(self, *, query, limit):
+                return []
+
+            def invalidate(self):
+                self.attempts += 1
+                if self.attempts == 1:
+                    raise OSError("temporary keyring teardown failure")
+                self.invalidated = True
+
+        memory = FlakyMemory()
+        session = self.build(memory=memory)
+        with self.assertRaisesRegex(RuntimeError, "shutdown"):
+            session.close()
+        self.assertTrue(session.runtime.closed)
+        self.assertFalse(memory.invalidated)
+
+        session.close()
+
+        self.assertEqual(memory.attempts, 2)
+        self.assertTrue(memory.invalidated)
+
     def test_session_close_irreversibly_invalidates_memory_and_write_consent(self):
         memory = CompanionMemory(
             MemoryStore(Path(self.tempdir.name) / "account-memory.json")
