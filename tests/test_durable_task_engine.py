@@ -353,7 +353,7 @@ class DurableTaskEngineTests(unittest.TestCase):
             recovered_goal, "recovery-audit-work", {},
             idempotency_key="recovery-audit-rollback", max_attempts=2,
         )
-        recovery_engine.claim("recovery-audit-worker", lease_seconds=5)
+        recovery_engine.claim("recovery-audit-worker", lease_seconds=5, task_types=["recovery-audit-work"])
         now[0] += 6
         with sqlite3.connect(self.db) as connection:
             connection.execute(
