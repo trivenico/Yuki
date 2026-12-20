@@ -44,6 +44,7 @@ from core.resource_lifecycle import ResourceLifecycle, ResourceShutdownError, ro
 from core.device_pairing import DevicePairingService
 from core.income_opportunities import SQLiteIncomeOpportunityStore
 from core.inference_jobs import InferenceJobService
+from core.device_resource_reservations import DeviceResourceReservationService
 from core.http_rate_limit import SensitiveEndpointRateLimitMiddleware
 from core.oauth_connection_registry import SQLiteOAuthConnectionRegistry
 from core.oauth_erasure_service import OAuthErasureService
@@ -248,6 +249,7 @@ def build_conversation_runtime(
     provider_selector: Callable[[str], dict[str, Any]] | None = None,
     device_pairing: DevicePairingService | None = None,
     inference_jobs: InferenceJobService | None = None,
+    device_reservations: DeviceResourceReservationService | None = None,
     income_opportunities: SQLiteIncomeOpportunityStore | None = None,
     oauth_connections: SQLiteOAuthConnectionRegistry | None = None,
     oauth_disconnect_service_for_provider: Callable[[str], Any] | None = None,
@@ -320,7 +322,7 @@ def build_conversation_runtime(
             raise ValueError("production_sandbox_runtime_requires_shared_central_authorization")
         if any(value is not None for value in (
             tools_for_user, memory_for_owner, memory_consent_store, learning_service,
-            device_pairing, inference_jobs, income_opportunities, oauth_connections,
+            device_pairing, inference_jobs, device_reservations, income_opportunities, oauth_connections,
             oauth_disconnect_service_for_provider, oauth_authorization_service_for_provider,
             oauth_provider_catalog, prepared_oauth_provider_registry, evaluation_service,
             agent_manifest_store, agent_health_store, agent_activation_registry,
@@ -395,6 +397,15 @@ def build_conversation_runtime(
         raise ValueError("inference_jobs must use the configured device_pairing service")
     if inference_jobs is not None and not inference_jobs.encryption_enabled:
         raise ValueError("hosted inference jobs require authenticated payload encryption")
+    if device_reservations is not None and not isinstance(
+        device_reservations, DeviceResourceReservationService
+    ):
+        raise TypeError("device_reservations must be a DeviceResourceReservationService")
+    if device_reservations is not None:
+        if inference_jobs is None:
+            raise ValueError("device_reservations_require_inference_jobs")
+        if inference_jobs.reservation_service is not device_reservations:
+            raise ValueError("inference_jobs_must_use_configured_device_reservations")
     if income_opportunities is not None and not isinstance(
         income_opportunities, SQLiteIncomeOpportunityStore
     ):
