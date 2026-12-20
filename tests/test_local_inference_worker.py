@@ -158,6 +158,9 @@ class LocalWorkerTests(unittest.TestCase):
    time.sleep(0.16)
    return original_generate(**kwargs)
   self.provider.generate_chat=slow_generate
+  # This fixture uses a 15-second job lease; keep the provider timeout
+  # below the worker's required 15-second lease safety margin.
+  self.provider.timeout=1
   worker=self.make_worker(heartbeat_interval=0.02, execution_timeout=10)
   result=worker.run_once()
   self.assertEqual(result.status,"succeeded")
