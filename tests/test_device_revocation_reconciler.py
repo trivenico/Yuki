@@ -13,16 +13,14 @@ def _services(tmp_path):
     return pairing, reservations
 
 
-def _revoke(pairing, owner="owner-1"):
+def _paired(pairing, owner="owner-1"):
     challenge = pairing.create_pairing_challenge(owner)
-    device = pairing.pair_device(challenge.code, "worker")
-    assert pairing.revoke_device(owner, device.device.device_id)
-    return device.device.device_id
+    return pairing.pair_device(challenge.code, "worker").device.device_id
 
 
 def test_reconciler_releases_reservations_and_completes_pending_intent(tmp_path):
     pairing, reservations = _services(tmp_path)
-    device_id = _revoke(pairing)
+    device_id = _paired(pairing)
     reservations.publish_capacity(
         "owner-1", device_id, memory_bytes=2048, cpu_millicores=1000,
     )
@@ -30,6 +28,7 @@ def test_reconciler_releases_reservations_and_completes_pending_intent(tmp_path)
         "owner-1", device_id, "task-1", memory_bytes=256,
         cpu_millicores=100, idempotency_key="task-1",
     )
+    assert pairing.revoke_device("owner-1", device_id)
 
     report = DeviceRevocationReconciler(pairing, reservations).run_once()
 
@@ -42,8 +41,10 @@ def test_reconciler_releases_reservations_and_completes_pending_intent(tmp_path)
 
 def test_reconciler_keeps_failed_intent_and_continues_other_devices(tmp_path, monkeypatch):
     pairing, reservations = _services(tmp_path)
-    first = _revoke(pairing, "owner-1")
-    second = _revoke(pairing, "owner-2")
+    first = _paired(pairing, "owner-1")
+    second = _paired(pairing, "owner-2")
+    assert pairing.revoke_device("owner-1", first)
+    assert pairing.revoke_device("owner-2", second)
     original = reservations.revoke_device_reservations
 
     def fail_first(owner_id, device_id):
