@@ -30,7 +30,7 @@ def _security_context():
 
 
 async def _request(app, path, payload=None, token="session-valid", method="POST"):
-    body = json.dumps(payload or {}).encode("utf-8")
+    body = payload if isinstance(payload, bytes) else json.dumps(payload or {}).encode("utf-8")
     sent = False
     messages = []
 
@@ -163,6 +163,28 @@ class AuthenticatedCloudConsentAPITests(unittest.IsolatedAsyncioTestCase):
         status, result = await _request(self.app, "/v1/cloud-consent/grants", payload)
         self.assertEqual(status, 413)
         self.assertEqual(result["error"], "request_body_too_large")
+        self.assertEqual(self.audit_events, [])
+
+
+    async def test_duplicate_json_keys_are_rejected_before_grant_issue(self):
+        body = (
+            b'{"task_id":"first","task_id":"second",'
+            b'"classification":"public","prompt_digest":"' + b'a' * 64
+            + b'","destination_digest":"' + b'b' * 64
+            + b'","approval_reference":"approval-ref-1"}'
+        )
+        status, result = await _request(self.app, "/v1/cloud-consent/grants", body)
+        self.assertEqual(status, 400)
+        self.assertEqual(result["error"], "invalid_request")
+        self.assertEqual(self.audit_events, [])
+
+    async def test_non_standard_json_constants_are_rejected(self):
+        body = b'{"grant":"token","unexpected":NaN}'
+        status, result = await _request(
+            self.app, "/v1/cloud-consent/grants/revoke", body,
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(result["error"], "invalid_request")
         self.assertEqual(self.audit_events, [])
 
     async def test_missing_session_is_rejected(self):
