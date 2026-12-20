@@ -168,6 +168,13 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
         status, repeated = self.request(
             "POST", "/v1/inference/jobs", payload, self.owner_one.token,
         )
+        self.assertEqual(status, 201)
+        self.assertEqual(repeated["job"]["job_id"], job_id)
+        status, body = self.request(
+            "POST", "/v1/inference/jobs",
+            dict(payload, input_text="tampered request"), self.owner_one.token,
+        )
+        self.assertEqual((status, body["error"]), (409, "idempotency_key_reused"))
         status, claimed = self.request(
             "POST", "/v1/inference/worker/jobs/claim", {}, paired["device_token"],
         )
@@ -190,13 +197,6 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
             {"lease_token": "wrong" + claimed["job"]["lease_token"]}, paired["device_token"],
         )
         self.assertEqual((status, rejected["error"]), (400, "invalid_lease_token"))
-        self.assertEqual(status, 201)
-        self.assertEqual(repeated["job"]["job_id"], job_id)
-        status, body = self.request(
-            "POST", "/v1/inference/jobs",
-            dict(payload, input_text="tampered request"), self.owner_one.token,
-        )
-        self.assertEqual((status, body["error"]), (409, "idempotency_key_reused"))
 
     def test_revoked_device_cannot_claim_jobs_and_owner_cannot_revoke_another_device(self):
         paired = self._pair_device()
