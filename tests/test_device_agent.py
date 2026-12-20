@@ -147,6 +147,55 @@ def test_heartbeat_capacity_publication_serializes_with_device_revocation(tmp_pa
         )
 
 
+def test_authenticated_device_reservation_recovers_lost_response_safely(tmp_path):
+    from core.device_resource_reservations import ReservationConflict
+    import secrets
+
+    pairing, credential, _, ledger, _, agent = _services(tmp_path)
+    secret = secrets.token_urlsafe(32)
+    args = dict(
+        memory_bytes=1024, cpu_millicores=500, gpu_memory_bytes=512,
+        idempotency_key="request-retry-1", reservation_secret=secret,
+    )
+
+    first = agent.reserve_authenticated_device(
+        credential.token, "task-retry-1", **args,
+    )
+    recovered = agent.reserve_authenticated_device(
+        credential.token, "task-retry-1", **args,
+    )
+    assert recovered.reservation_id == first.reservation_id
+    assert recovered.fencing_token == first.fencing_token
+    assert recovered.token == secret
+    assert "token=" not in repr(recovered)
+
+    with pytest.raises(ReservationConflict, match="recovery_secret_required"):
+        agent.reserve_authenticated_device(
+            credential.token, "task-retry-1",
+            memory_bytes=1024, cpu_millicores=500, gpu_memory_bytes=512,
+            idempotency_key="request-retry-1",
+            reservation_secret=secrets.token_urlsafe(32),
+        )
+
+    with pytest.raises(PermissionError, match="invalid_device_credential"):
+        agent.reserve_authenticated_device(
+            "invalid-device-credential", "task-other", **{
+                **args, "idempotency_key": "request-other",
+            },
+        )
+
+    assert ledger.get_reservation_by_idempotency_key(
+        "owner-1", "request-retry-1",
+    )["reservation_id"] == first.reservation_id
+    pairing.revoke_device("owner-1", credential.device.device_id)
+    with pytest.raises(PermissionError, match="invalid_device_credential"):
+        agent.reserve_authenticated_device(
+            credential.token, "task-after-revoke", **{
+                **args, "idempotency_key": "request-after-revoke",
+            },
+        )
+
+
 def test_capacity_publication_requires_complete_bounded_metrics(tmp_path):
     _, credential, _, _, _, agent = _services(tmp_path)
 
