@@ -62,6 +62,10 @@ class WorkerProcessManager:
             if self.activation_registry.resolve(agent_id=agent_id) is None:
                 raise ValueError("worker_agent_not_activatable:" + agent_id)
 
+    def validate_supervisor(self, supervisor: WorkerSupervisor) -> None:
+        """Public, side-effect-free preflight used by fleet composition."""
+        self._validate_supervisor(supervisor)
+
     def start(self, *, worker_id: str, supervisor: WorkerSupervisor):
         if not isinstance(worker_id, str) or not _WORKER_ID.fullmatch(worker_id):
             raise ValueError("worker_id_invalid")
@@ -123,6 +127,16 @@ class WorkerProcessManager:
                 "graceful": not alive,
             }
 
+    @staticmethod
+    def _process_status(handle: object) -> str:
+        """Return unknown when the host adapter cannot establish liveness."""
+        try:
+            return "running" if bool(handle.is_alive()) else "exited"
+        except Exception:
+            # Observability must remain available during adapter failures. An
+            # unknown process is never treated as exited or safe to forget.
+            return "unknown"
+
     def snapshot(self, *, worker_id: str | None = None) -> dict | tuple[dict, ...]:
         with self._lock:
             items = (
@@ -132,7 +146,7 @@ class WorkerProcessManager:
             )
             result = tuple({
                 "worker_id": key,
-                "status": "running" if handle.is_alive() else "exited",
+                "status": self._process_status(handle),
             } for key, (handle, _stop_event) in items)
             return result[0] if worker_id is not None and result else (
                 {"worker_id": worker_id, "status": "not_managed"}
@@ -144,7 +158,7 @@ class WorkerProcessManager:
         with self._lock:
             exited = tuple(
                 worker_id for worker_id, (handle, _event) in self._handles.items()
-                if not handle.is_alive()
+                if self._process_status(handle) == "exited"
             )
             for worker_id in exited:
                 del self._handles[worker_id]

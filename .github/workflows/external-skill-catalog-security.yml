@@ -5,19 +5,53 @@ on:
     paths:
       - "core/external_skill_catalog.py"
       - "core/skill_packs.py"
+      - "core/skill_resource_preview.py"
+      - "core/skill_resource_verification.py"
+      - "core/github_skill_source.py"
+      - "core/skill_install_approval.py"
+      - "yuki_cli.py"
+      - "tests/test_skill_install_approval.py"
+      - "tests/test_yuki_cli.py"
+      - "core/installed_skill_registry.py"
+      - "tests/test_installed_skill_registry.py"
+      - "core/verified_skill_installer.py"
+      - "core/github_https_transport.py"
       - "core/portable_paths.py"
+      - "tests/test_portable_paths.py"
       - "skills/__init__.py"
       - "skills/registry.py"
       - "tests/test_external_skill_catalog.py"
+      - "tests/test_skill_resource_preview.py"
+      - "tests/test_skill_resource_verification.py"
+      - "tests/test_github_skill_source.py"
+      - "tests/test_verified_skill_installer.py"
+      - "tests/test_github_https_transport.py"
       - ".github/workflows/external-skill-catalog-security.yml"
   push:
     paths:
       - "core/external_skill_catalog.py"
       - "core/skill_packs.py"
+      - "core/skill_resource_preview.py"
+      - "core/skill_resource_verification.py"
       - "core/portable_paths.py"
+      - "tests/test_portable_paths.py"
       - "skills/__init__.py"
       - "skills/registry.py"
       - "tests/test_external_skill_catalog.py"
+      - "tests/test_skill_resource_preview.py"
+      - "tests/test_skill_resource_verification.py"
+      - "core/github_skill_source.py"
+      - "core/github_https_transport.py"
+      - "tests/test_github_skill_source.py"
+      - "tests/test_github_https_transport.py"
+      - "core/skill_install_approval.py"
+      - "yuki_cli.py"
+      - "tests/test_skill_install_approval.py"
+      - "tests/test_yuki_cli.py"
+      - "core/installed_skill_registry.py"
+      - "tests/test_installed_skill_registry.py"
+      - "core/verified_skill_installer.py"
+      - "tests/test_verified_skill_installer.py"
       - ".github/workflows/external-skill-catalog-security.yml"
   workflow_dispatch:
 
@@ -46,7 +80,18 @@ jobs:
         run: python -m pip install --requirement requirements.txt
       - name: Validate dependency consistency
         run: python -m pip check
-      - name: Compile external skill file-boundary implementation
-        run: python -m compileall -q core/external_skill_catalog.py core/skill_packs.py core/portable_paths.py
+      - name: Compile external skill and resource-boundary implementation
+        run: python -m compileall -q core/external_skill_catalog.py core/skill_packs.py core/skill_resource_preview.py core/skill_resource_verification.py core/github_skill_source.py core/github_https_transport.py core/verified_skill_installer.py core/skill_install_approval.py core/installed_skill_registry.py core/portable_paths.py yuki_cli.py
       - name: Run external skill catalog security regressions
         run: python -m unittest discover -s tests -p "test_external_skill_catalog.py" -v
+      - name: Run Agent Skill resource acquisition, preview and verification regressions
+        run: |
+          python -m unittest discover -s tests -p "test_github_https_transport.py" -v
+          python -m unittest discover -s tests -p "test_github_skill_source.py" -v
+          python -m unittest discover -s tests -p "test_verified_skill_installer.py" -v
+          python -m unittest discover -s tests -p "test_portable_paths.py" -v
+          python -m unittest discover -s tests -p "test_skill_install_approval.py" -v
+          python -m unittest discover -s tests -p "test_installed_skill_registry.py" -v
+          python -m unittest discover -s tests -p "test_yuki_cli.py" -v
+          python -m unittest discover -s tests -p "test_skill_resource_preview.py" -v
+          python -m unittest discover -s tests -p "test_skill_resource_verification.py" -v

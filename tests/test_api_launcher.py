@@ -52,6 +52,10 @@ class ApiLauncherTests(unittest.TestCase):
             ), patch.object(
                 launcher, "DevicePairingService", return_value=object()
             ), patch.object(
+                launcher, "DeviceResourceReservationService", return_value=object()
+            ), patch.object(
+                launcher, "DeviceAgentService", return_value=object()
+            ), patch.object(
                 launcher, "build_inference_job_service", return_value=object()
             ), patch.object(
                 launcher, "SQLiteIncomeOpportunityStore", return_value=object()
@@ -98,6 +102,10 @@ class ApiLauncherTests(unittest.TestCase):
                 launcher, "build_provider_application_runtime", return_value=provider_runtime
             ), patch.object(
                 launcher, "DevicePairingService", return_value=object()
+            ), patch.object(
+                launcher, "DeviceResourceReservationService", return_value=object()
+            ), patch.object(
+                launcher, "DeviceAgentService", return_value=object()
             ), patch.object(
                 launcher, "build_inference_job_service", return_value=object()
             ), patch.object(
@@ -207,6 +215,10 @@ class ApiLauncherTests(unittest.TestCase):
             launcher, "build_provider_application_runtime", return_value=provider_runtime
         ), patch.object(
             launcher, "DevicePairingService", return_value=object()
+        ), patch.object(
+            launcher, "DeviceResourceReservationService", return_value=object()
+        ), patch.object(
+            launcher, "DeviceAgentService", return_value=object()
         ), patch.object(launcher, "build_inference_job_service", return_value=object()), patch.object(
             launcher, "SQLiteIncomeOpportunityStore", return_value=object()
         ), patch.object(
@@ -271,6 +283,10 @@ class ApiLauncherTests(unittest.TestCase):
         ), patch.object(
             launcher, "DevicePairingService", return_value=object()
         ), patch.object(
+            launcher, "DeviceResourceReservationService", return_value=object()
+        ), patch.object(
+            launcher, "DeviceAgentService", return_value=object()
+        ), patch.object(
             launcher, "build_inference_job_service", return_value=object()
         ), patch.object(
             launcher, "SQLiteIncomeOpportunityStore", return_value=object()
@@ -305,6 +321,10 @@ class ApiLauncherTests(unittest.TestCase):
             launcher, "build_provider_application_runtime", return_value=provider_runtime
         ), patch.object(
             launcher, "DevicePairingService", return_value=object()
+        ), patch.object(
+            launcher, "DeviceResourceReservationService", return_value=object()
+        ), patch.object(
+            launcher, "DeviceAgentService", return_value=object()
         ), patch.object(
             launcher, "build_inference_job_service", return_value=object()
         ), patch.object(
@@ -397,6 +417,65 @@ class ApiLauncherTests(unittest.TestCase):
             self.assertIsNone(captured["agent_activation_registry"].resolve(agent_id="research"))
             self.assertEqual(captured["agent_health_store"].snapshot(), ())
             self.assertEqual(captured["specialist_tool_audit_store"].get_status()["entries"], 0)
+
+    def test_create_app_composes_shared_device_services_and_recovery_schedulers(self):
+        import tempfile
+
+        provider_runtime = SimpleNamespace(
+            agent_loop=object(), catalog=lambda: [], select=lambda _name: {},
+            adapter=SimpleNamespace(provider=object()), manager=object(), close=Mock(),
+        )
+        pairing = object()
+        reservations = object()
+        agent = object()
+        jobs = object()
+        runtime = SimpleNamespace(
+            configure_device_revocation_supervision=Mock(),
+            configure_device_capacity_recovery=Mock(),
+        )
+        captured = {}
+
+        def capture_runtime(*args, **kwargs):
+            captured.update(kwargs)
+            return runtime
+
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            launcher, "_strict_security_required", return_value=False
+        ), patch.object(
+            launcher, "load_config",
+            return_value={"workspace": directory, "storage_backend": "sqlite"},
+        ), patch.object(
+            launcher, "BuiltInAuthService", return_value=object()
+        ), patch.object(
+            launcher, "build_provider_application_runtime", return_value=provider_runtime
+        ), patch.object(
+            launcher, "DevicePairingService", return_value=pairing
+        ), patch.object(
+            launcher, "DeviceResourceReservationService", return_value=reservations
+        ) as build_reservations, patch.object(
+            launcher, "DeviceAgentService", return_value=agent
+        ) as build_agent, patch.object(
+            launcher, "build_inference_job_service", return_value=jobs
+        ) as build_jobs, patch.object(
+            launcher, "SQLiteIncomeOpportunityStore", return_value=object()
+        ), patch.object(
+            launcher, "build_hosted_specialist_runtime", return_value=_hosted_specialists()
+        ), patch.object(
+            launcher, "build_conversation_runtime", side_effect=capture_runtime
+        ):
+            launcher.create_app()
+
+        self.assertIs(captured["device_reservations"], reservations)
+        self.assertIs(captured["device_agent"], agent)
+        self.assertIs(captured["inference_jobs"], jobs)
+        build_reservations.assert_called_once()
+        self.assertEqual(build_reservations.call_args.kwargs["pairing_service"], pairing)
+        build_agent.assert_called_once()
+        self.assertIs(build_agent.call_args.kwargs["reservation_service"], reservations)
+        build_jobs.assert_called_once()
+        self.assertIs(build_jobs.call_args.kwargs["reservation_service"], reservations)
+        runtime.configure_device_revocation_supervision.assert_called_once_with()
+        runtime.configure_device_capacity_recovery.assert_called_once_with()
 
     def test_default_bind_is_loopback_and_uses_configured_port(self):
         app = object()
@@ -582,6 +661,10 @@ class ApiLauncherTests(unittest.TestCase):
                 launcher, "build_provider_application_runtime", return_value=provider_runtime
             ), patch.object(
                 launcher, "DevicePairingService", return_value=object()
+            ), patch.object(
+                launcher, "DeviceResourceReservationService", return_value=object()
+            ), patch.object(
+                launcher, "DeviceAgentService", return_value=object()
             ), patch.object(
                 launcher, "build_inference_job_service", return_value=object()
             ), patch.object(

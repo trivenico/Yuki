@@ -7,6 +7,7 @@ durable coordinator under its existing approval and concurrency limits.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import re
 from typing import Callable, Mapping
 
 from automation.agent_coordinator import SpecialistAgent
@@ -280,7 +281,13 @@ def resolve_specialist_capabilities(
         return required_capabilities
     text = description.casefold()
     for phrases, capability in rules:
-        if any(phrase in text for phrase in phrases):
+        # Match complete words/phrases, not arbitrary substrings. Plain
+        # substring checks misroute terms such as "rapid" to the "api"
+        # specialist and can trigger acronym rules inside unrelated words.
+        if any(
+            re.search(r"(?<!\w)" + re.escape(phrase.strip()) + r"(?!\w)", text)
+            for phrase in phrases
+        ):
             return (capability,)
     return required_capabilities
 

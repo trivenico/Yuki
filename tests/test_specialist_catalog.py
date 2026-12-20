@@ -66,6 +66,21 @@ class SpecialistCatalogTests(unittest.TestCase):
                 task = next(item for item in tasks if item.task_id == task_id)
                 self.assertEqual(task.required_capabilities, (capability,))
 
+    def test_intent_routing_requires_word_boundaries(self):
+        planner = SpecialistIntentPlanner(Planner(max_steps=5))
+
+        rapid = planner.decompose("Build a rapid deployment system")
+        rapid_task = next(task for task in rapid if task.task_id == "implementation")
+        self.assertEqual(rapid_task.required_capabilities, ("coding",))
+
+        api = planner.decompose("Build an API endpoint")
+        api_task = next(task for task in api if task.task_id == "implementation")
+        self.assertEqual(api_task.required_capabilities, ("api_engineering",))
+
+        ml = planner.decompose("Build an ML inference pipeline")
+        ml_task = next(task for task in ml if task.task_id == "implementation")
+        self.assertEqual(ml_task.required_capabilities, ("ml_engineering",))
+
     def test_coordinator_definitions_are_valid_and_unique(self):
         agents = build_specialist_agents()
         self.assertEqual(len(agents), 100)

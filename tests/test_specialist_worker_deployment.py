@@ -1,11 +1,16 @@
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
 from automation.agent_activation import AgentActivationRegistry, TrustedHandlerBinding
 from automation.agent_catalog import AgentManifestStore
 from automation.agent_health import AgentHealthStore
-from automation.specialist_worker_deployment import build_specialist_worker_deployment
+from dataclasses import replace
+
+from automation.specialist_worker_deployment import (
+    SpecialistWorkerFleet, WorkerFleetStartupError, build_specialist_worker_deployment,
+)
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
 from core.authorization import AuthorizationDecision, Principal
@@ -199,6 +204,255 @@ class SpecialistWorkerDeploymentTests(unittest.TestCase):
                 workload_credential_provider=self.credential_provider,
             )
         self.assertEqual(self.adapter.started, [])
+
+
+    def _build_deployment(self, worker_id, adapter=None):
+        return build_specialist_worker_deployment(
+            runtime=self.runtime, worker_id=worker_id,
+            service_actor_id="worker", handlers={"research": lambda value: value},
+            activation_registry=self.registry, agent_health_store=self.health,
+            process_adapter=adapter or self.adapter,
+            workload_credential_provider=self.credential_provider,
+        )
+
+    def test_fleet_starts_in_declared_order_and_stops_in_reverse(self):
+        fleet = SpecialistWorkerFleet((
+            self._build_deployment("research-a"),
+            self._build_deployment("research-b"),
+        ))
+        started = fleet.start_all()
+        self.assertEqual([item["status"] for item in started], ["running", "running"])
+        self.assertEqual([item[1] for item in self.adapter.started], ["research-a", "research-b"])
+        stopped = fleet.stop_all()
+        self.assertEqual([item["worker_id"] for item in stopped], ["research-b", "research-a"])
+        self.assertTrue(all(item["status"] == "stopped" for item in stopped))
+
+    def test_fleet_cannot_stop_deployment_owned_by_another_fleet(self):
+        deployment = self._build_deployment("research-shared")
+        owner = SpecialistWorkerFleet((deployment,))
+        observer = SpecialistWorkerFleet((deployment,))
+
+        self.assertEqual(owner.start_all()[0]["status"], "running")
+        refused = observer.stop_all()
+        self.assertEqual(refused[0]["status"], "not_owned")
+        self.assertEqual(deployment.health()["status"], "running")
+
+        stopped = owner.stop_all()
+        self.assertEqual(stopped[0]["status"], "stopped")
+        self.assertEqual(deployment.health()["status"], "not_managed")
+
+    def test_concurrent_fleet_start_does_not_roll_back_first_start(self):
+        entered = threading.Event()
+        release = threading.Event()
+
+        class BlockingAdapter(FakeProcessAdapter):
+            def start(self, target, *, stop_event, worker_id):
+                entered.set()
+                if not release.wait(timeout=5):
+                    raise RuntimeError("test_start_barrier_timeout")
+                return super().start(target, stop_event=stop_event, worker_id=worker_id)
+
+        adapter = BlockingAdapter()
+        fleet = SpecialistWorkerFleet((self._build_deployment("research-a", adapter),))
+        outcomes = []
+
+        def start_fleet():
+            try:
+                outcomes.append(("started", fleet.start_all()))
+            except Exception as exc:
+                outcomes.append(("rejected", exc))
+
+        first = threading.Thread(target=start_fleet)
+        second = threading.Thread(target=start_fleet)
+        first.start()
+        self.assertTrue(entered.wait(timeout=5))
+        second.start()
+        release.set()
+        first.join(timeout=5)
+        second.join(timeout=5)
+
+        self.assertFalse(first.is_alive())
+        self.assertFalse(second.is_alive())
+        self.assertEqual([kind for kind, _ in outcomes].count("started"), 1)
+        self.assertEqual([kind for kind, _ in outcomes].count("rejected"), 1)
+        self.assertEqual(fleet.health()[0]["status"], "running")
+        self.assertEqual(fleet.stop_all()[0]["status"], "stopped")
+
+    def test_duplicate_start_from_another_fleet_does_not_stop_live_worker(self):
+        entered = threading.Event()
+        release = threading.Event()
+
+        class BlockingAdapter(FakeProcessAdapter):
+            def start(self, target, *, stop_event, worker_id):
+                entered.set()
+                if not release.wait(timeout=5):
+                    raise RuntimeError("test_start_barrier_timeout")
+                return super().start(target, stop_event=stop_event, worker_id=worker_id)
+
+        adapter = BlockingAdapter()
+        deployment = self._build_deployment("research-shared", adapter)
+        first_fleet = SpecialistWorkerFleet((deployment,))
+        second_fleet = SpecialistWorkerFleet((deployment,))
+        outcomes = []
+
+        def start_first():
+            try:
+                outcomes.append(("first", first_fleet.start_all()))
+            except Exception as exc:
+                outcomes.append(("first_error", exc))
+
+        def start_second():
+            try:
+                outcomes.append(("second", second_fleet.start_all()))
+            except Exception as exc:
+                outcomes.append(("second_error", exc))
+
+        first = threading.Thread(target=start_first)
+        second = threading.Thread(target=start_second)
+        first.start()
+        self.assertTrue(entered.wait(timeout=5))
+        second.start()
+        release.set()
+        first.join(timeout=5)
+        second.join(timeout=5)
+
+        self.assertFalse(first.is_alive())
+        self.assertFalse(second.is_alive())
+        self.assertEqual([kind for kind, _ in outcomes].count("first"), 1)
+        self.assertEqual([kind for kind, _ in outcomes].count("second_error"), 1)
+        self.assertEqual(deployment.health()["status"], "running")
+        self.assertEqual(deployment.stop()["status"], "stopped")
+
+    def test_fleet_start_failure_rolls_back_prior_workers_cooperatively(self):
+        class FailingAdapter(FakeProcessAdapter):
+            def start(self, target, *, stop_event, worker_id):
+                if worker_id == "research-b":
+                    raise RuntimeError("simulated_start_failure")
+                return super().start(target, stop_event=stop_event, worker_id=worker_id)
+
+        adapter = FailingAdapter()
+        fleet = SpecialistWorkerFleet((
+            self._build_deployment("research-a", adapter),
+            self._build_deployment("research-b", adapter),
+        ))
+        with self.assertRaises(WorkerFleetStartupError) as raised:
+            fleet.start_all()
+        error = raised.exception
+        self.assertEqual(error.failed_worker_id, "research-b")
+        self.assertEqual(error.started_worker_ids, ("research-a",))
+        self.assertEqual(error.stopped_worker_ids, ("research-a",))
+        self.assertEqual(error.unresolved_worker_ids, ())
+        self.assertEqual(fleet.health()[0]["status"], "not_managed")
+
+    def test_rollback_stop_exception_retains_ownership_for_retry(self):
+        class FailingSecondStartAdapter(FakeProcessAdapter):
+            def start(self, target, *, stop_event, worker_id):
+                if worker_id == "research-b":
+                    raise RuntimeError("simulated_start_failure")
+                return super().start(
+                    target, stop_event=stop_event, worker_id=worker_id,
+                )
+
+        adapter = FailingSecondStartAdapter()
+        first = self._build_deployment("research-a", adapter)
+        second = self._build_deployment("research-b", adapter)
+        original_stop = first.stop
+        attempts = {"count": 0}
+
+        def fail_once():
+            attempts["count"] += 1
+            if attempts["count"] == 1:
+                raise RuntimeError("simulated_cooperative_stop_failure")
+            return original_stop()
+
+        object.__setattr__(first, "stop", fail_once)
+        fleet = SpecialistWorkerFleet((first, second))
+        with self.assertRaises(WorkerFleetStartupError) as raised:
+            fleet.start_all()
+        self.assertEqual(raised.exception.unresolved_worker_ids, ("research-a",))
+        self.assertEqual(fleet.health()[0]["status"], "running")
+        retried = fleet.stop_all()
+        self.assertEqual(
+            next(item for item in retried if item["worker_id"] == "research-a")["status"],
+            "stopped",
+        )
+        self.assertEqual(fleet.health()[0]["status"], "not_managed")
+
+    def test_incomplete_startup_rollback_retains_ownership_for_retry(self):
+        class DelayedStopEvent(FakeStopEvent):
+            def __init__(self):
+                super().__init__()
+                self.calls = 0
+
+            def set(self):
+                self.calls += 1
+                if self.calls >= 2:
+                    self.stopped = True
+
+        class DelayedStopAdapter(FakeProcessAdapter):
+            def create_stop_event(self):
+                return DelayedStopEvent()
+
+            def start(self, target, *, stop_event, worker_id):
+                if worker_id == "research-b":
+                    raise RuntimeError("simulated_start_failure")
+                return super().start(target, stop_event=stop_event, worker_id=worker_id)
+
+        adapter = DelayedStopAdapter()
+        fleet = SpecialistWorkerFleet((
+            self._build_deployment("research-a", adapter),
+            self._build_deployment("research-b", adapter),
+        ))
+        with self.assertRaises(WorkerFleetStartupError) as raised:
+            fleet.start_all()
+        self.assertEqual(raised.exception.unresolved_worker_ids, ("research-a",))
+        self.assertEqual(fleet.health()[0]["status"], "running")
+
+        retried = fleet.stop_all()
+        retried_worker = next(
+            item for item in retried if item["worker_id"] == "research-a"
+        )
+        self.assertEqual(retried_worker["status"], "stopped")
+        self.assertEqual(fleet.health()[0]["status"], "not_managed")
+
+    def test_fleet_preflight_rejects_revoked_specialist_before_any_start(self):
+        fleet = SpecialistWorkerFleet((
+            self._build_deployment("research-a"),
+            self._build_deployment("research-b"),
+        ))
+        self.registry.deactivate(
+            actor_id="admin", agent_id="research", expected_version="1.0.0",
+            expected_digest=self.catalog.get(agent_id="research", version="1.0.0")["digest"],
+        )
+        with self.assertRaisesRegex(ValueError, "worker_agent_not_activatable"):
+            fleet.start_all()
+        self.assertEqual(self.adapter.started, [])
+
+    def test_fleet_rejects_worker_object_mismatch_even_when_ids_match(self):
+        deployment = self._build_deployment("research-a")
+        other = self._build_deployment("research-a")
+        mismatched = replace(deployment, worker=other.worker)
+        fleet = SpecialistWorkerFleet((mismatched,))
+        with self.assertRaisesRegex(ValueError, "worker_fleet_identity_mismatch"):
+            fleet.validate()
+        self.assertEqual(self.adapter.started, [])
+
+    def test_fleet_rejects_duplicate_worker_ids(self):
+        with self.assertRaisesRegex(ValueError, "worker_fleet_duplicate_id"):
+            SpecialistWorkerFleet((
+                self._build_deployment("research-a"),
+                self._build_deployment("research-a"),
+            ))
+
+
+    def test_fleet_repeated_stop_is_idempotent_and_does_not_claim_external_worker(self):
+        deployment = self._build_deployment("research-repeat")
+        fleet = SpecialistWorkerFleet((deployment,))
+
+        self.assertEqual(fleet.start_all()[0]["status"], "running")
+        self.assertEqual(fleet.stop_all()[0]["status"], "stopped")
+        self.assertEqual(fleet.stop_all()[0]["status"], "not_owned")
+        self.assertEqual(deployment.health()["status"], "not_managed")
 
 
 if __name__ == "__main__":

@@ -349,17 +349,32 @@ class SpecialistWorkerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             handlers["research"]("x" * 2_001)
 
-    def test_hybrid_specialists_use_only_explicit_cloud_task_allowlist(self):
+    def test_hybrid_compatibility_specialists_remain_local_without_trusted_consent(self):
         from providers.hybrid import HybridProvider
         local = FakeProvider(output="local result")
         cloud = FakeProvider(output="cloud result")
         hybrid = HybridProvider(local, cloud, cloud_tasks=("research",))
         handlers = build_provider_specialist_handlers(hybrid)
 
-        self.assertEqual(handlers["research"]("Research this"), "cloud result")
+        # A task allowlist alone is not user consent or a trusted authorization
+        # decision. The compatibility handler must never export prompts.
+        self.assertEqual(handlers["research"]("Research this"), "local result")
         self.assertEqual(handlers["coding"]("Review this"), "local result")
-        self.assertEqual(len(cloud.prompts), 1)
-        self.assertEqual(len(local.prompts), 1)
+        self.assertEqual(len(cloud.prompts), 0)
+        self.assertEqual(len(local.prompts), 2)
+
+    def test_hybrid_classified_cloud_route_requires_trusted_gateway(self):
+        from providers.hybrid import HybridProvider
+        local = FakeProvider(output="local result")
+        cloud = FakeProvider(output="cloud result")
+        hybrid = HybridProvider(local, cloud, cloud_tasks=("research",))
+
+        with self.assertRaisesRegex(PermissionError, "trusted_cloud_authorization_unavailable"):
+            hybrid.generate_classified(
+                "research", "Research this", data_classification="public",
+                cloud_consent=True, cloud_consent_id="owner-approved-reference",
+            )
+        self.assertEqual(len(cloud.prompts), 0)
 
     def test_provider_unavailable_fails_closed(self):
         handlers = build_provider_specialist_handlers(FakeProvider(available=False))

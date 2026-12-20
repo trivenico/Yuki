@@ -37,11 +37,12 @@ def test_scheduler_runs_and_stops_cleanly():
         await scheduler.start()
         await scheduler.start()
         for _ in range(100):
-            if reconciler.calls:
+            if reconciler.calls and scheduler.last_report is not None:
                 break
             await asyncio.sleep(0.005)
         assert reconciler.calls == 1
         assert scheduler.running
+        assert scheduler.last_report is not None
         assert scheduler.last_report.completed == 1
         await scheduler.close()
         assert not scheduler.running

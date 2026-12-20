@@ -85,6 +85,44 @@ validate the isolated worker tests, then wire trusted host lifecycle ownership
 only after shared-fence identity is proven. Never start a background learning thread from import or generic
 launcher construction.
 
+## Production composition findings — 20 December 2026
+
+### Cloud consent and multi-user provider identity
+
+The authenticated consent API resolves a session and derives a human
+`Principal` from `ProductionSecurityContext`; the grant service binds the
+grant to that principal, task, classification, prompt digest and destination
+digest. The API wrapper is available through `build_conversation_runtime`,
+but the canonical launcher currently only forwards an optional
+`cloud_consent_grant_service`; it does not construct the service with a
+trusted owner-approval verifier and durable consent audit writer.
+
+Do not solve this by creating one `Principal` at process startup and injecting
+it into `HybridProvider`. A multi-user server must resolve the authenticated
+owner for each request and ensure the same identity is used for grant issue,
+authorization, single-use consumption and dispatch. Provider identity,
+prompt digest and current policy revision must be recomputed immediately
+before the cloud request. The legacy provider API remains local-only. Cloud
+routing remains disabled until host composition and tests prove cross-owner
+isolation, expiry, revocation, replay rejection, restart durability and
+fail-closed audit behavior.
+
+### Learning and storage lifecycle
+
+The consent-aware learning stores, event replay, reconciliation worker,
+supervisor and maintenance lease are present in the current integration
+lineage. The canonical host still lacks the complete trusted owner enumerator,
+separate maintenance authorization and shared owner-erasure-fence composition
+required to start background reconciliation. Keep the worker inert until
+those exact dependencies are injected and restart/lease-takeover/erasure-race
+tests pass.
+
+Storage routing and health checks are implemented as explicit primitives and
+facades, but they are not yet the authoritative router for every canonical
+request path. The PostgreSQL owner-operation coordinator remains deferred
+because its historical constructor performs schema DDL; redesign migration
+ownership before porting it into production lifecycle code.
+
 ## Integration rules
 
 - Treat old PRs as capability sources, not merge instructions.
@@ -1385,3 +1423,340 @@ No branch was rebased, force-pushed, merged, or cherry-picked during this audit.
 - `build_conversation_runtime` accepts an optional `DeviceAgentService` only when it shares the exact configured pairing and reservation service instances. It is passed into the existing authenticated inference API wrapper; no new listener or unauthenticated route is introduced.
 - Added API regressions for heartbeat, owner-scoped presence, stale sequence conflict and revoked credentials, plus a concurrent heartbeat/revocation race test. The focused workflow now compiles the API modules and runs both API and service tests.
 - The route is opt-in and the remote agent does not dispatch jobs. Production enablement still requires full CI, host startup recovery of pending outbox rows, revocation/outbox crash tests, and clean-install validation.
+
+
+## 20 December follow-up — legacy PR inventory and safe extraction order
+
+### Historical reservation/device-agent PR #1088
+- PR #1088 remains open/draft on the older inference-reservation lineage. Current integration contains an adapted heartbeat service, durable capacity outbox, sequence watermark, authenticated API routes, and pairing/revocation fences; it is not a wholesale integration of #1088.
+- Remaining gap: automatic host-startup reconciliation of pending capacity outbox entries is not composed into the runtime lifecycle. The explicit authenticated retry endpoint is available, but it is not equivalent to host-owned recovery. Keep remote dispatch disabled until startup recovery, crash/restart and revocation-race tests, and exact-head CI are complete.
+
+### Learning and preference PR #1595
+- PR #1595 remains open/draft and non-mergeable against an older approval-bound sandbox base. The current integration branch already contains the principal learning experience/preference stores, insight engine, learning service, reconciliation supervisor and maintenance lease modules. Matching filenames are not proof of semantic equivalence; review consent revocation, owner isolation, bounded retention, lease fencing and idempotent reconciliation before porting anything.
+- Preserve the distinction between conversational memory/preferences and explicit offline-training consent. Ordinary conversation is not permission to train model weights.
+
+### Owner-memory/storage PR #1599
+- PR #1599 remains open/draft and non-mergeable against the older approval-bound sandbox base. Current integration contains selected semantic-memory, memory-conflict, retrieval-metrics, owner-memory and authorization-audit maintenance capabilities.
+- These changed paths were not present on the current integration branch during this audit: `core/storage_health.py`, `core/storage_routing.py`, and `core/postgres_owner_operation_coordinator.py`. Treat them as candidates for dependency/security review, not blind file copies. The PostgreSQL coordinator must not introduce implicit startup DDL and must share the canonical conversation owner-work fence. Storage routing/health need explicit lifecycle ownership, bounded retries and fail-closed behavior.
+
+### Classified cloud-consent PRs #1610 and #1611
+- PR #1610 remains open/draft and non-mergeable, based on the current integration branch. It introduces `core/cloud_consent_store.py` and classified provider-routing policy changes; the consent store is absent from current integration.
+- PR #1611 remains open/draft and mergeable relative to #1610, not relative to current integration. It adds provider/local-brain application composition and factory integration. Evaluate it only after #1610 is reconciled.
+- Acceptance gates: local-only default, explicit per-request consent, trusted authorization bound to principal/policy/provider/prompt digest, replay prevention, immutable provider destination, revocation, durable audit and restart/failure tests. No cloud route should be enabled through compatibility fallback.
+
+### Live CI snapshot and integration policy
+- At integration head `f7915f8febeb70c7b68293f440505b1e2625245a`, the PR-triggered workflow query returned 34 runs: 7 completed successfully, 1 in progress, 22 queued and 4 pending; no completed failure was reported in that snapshot. This is not a full required-check pass.
+- PR #1606 remains draft and unmerged. No new PR, branch rebase, force-push or merge was performed during this audit.
+- Extraction order: (1) finish device outbox host recovery and exact-head tests; (2) reconcile #1610 cloud consent and then #1611 provider composition; (3) extract missing storage health/routing and PostgreSQL coordination from #1599 after owner-fence and migration contracts are settled; (4) finish semantic review of #1595 consent-aware learning and lease/reconciliation integration.
+- Keep Python as canonical orchestration and policy. Add Rust/CUDA/C++/Triton/JAX/Mojo/MAX only where profiling demonstrates a concrete bottleneck or isolation boundary.
+
+
+## 20 December follow-up — reservation cancellation semantics
+
+- Added host-owned device capacity-outbox recovery and ASGI lifecycle integration in the current branch (see the earlier scheduler follow-up in the integration PR). This closes the previously documented startup-recovery gap at the runtime API level; production launcher opt-in and exact-head CI remain required.
+- Reconciled one concrete lifecycle edge case from historical reservation work: cancelling a queued/running job whose exact bound reservation generation has already expired must still cancel the job. The cancellation transition now treats a stale active-generation fence as proof that the exact generation cannot be released; it cancels only the job row while leaving the stale ledger record untouched. It never attempts to release a newer or unrelated generation.
+- Added a regression proving the job becomes cancelled after reservation expiry, while the ledger record is not falsely reported as released and the old generation still fails its active fence.
+- Commits: `2c855218fbce36586cc1c2354a7fa60e4c0260f3` and `adb0cc8882c7d26bdb8bd5e8c600e44c70d70915`.
+- The existing `.github/workflows/tests.yml` discovers `tests/test_inference_jobs.py` in its bounded unit-test shards; no additional workflow or PR was created.
+- Exact-head workflow results for this latest commit were not yet returned by the GitHub query. No local test run or clean-install verification is claimed.
+
+### Canonical device-agent launcher reachability — 20 December 2026
+
+A source-level review of the current canonical local web composition found that
+the device-agent recovery work is not yet reachable through `api/launcher.py`:
+
+- The non-strict launcher constructs `DevicePairingService` and encrypted
+  `InferenceJobService`, but does not construct or pass a
+  `DeviceResourceReservationService` or `DeviceAgentService`.
+- `build_conversation_runtime` accepts both services and validates that they
+  share the exact pairing and reservation instances. `ConversationRuntime`
+  exposes explicit pre-startup configuration for device-revocation supervision
+  and capacity-outbox recovery, and its ASGI lifespan owns scheduler startup
+  and shutdown.
+- The canonical launcher currently calls neither configuration method. Thus
+  the reservation/heartbeat/capacity-outbox recovery path added to the runtime
+  is not composed by the ordinary local web entry point. The existence of the
+  API endpoints and schedulers is not evidence that this path is active.
+- Strict production mode intentionally rejects the hosted device execution
+  feature set until it is composed under the central authorization gateway.
+  Do not weaken that restriction as part of the local launcher fix.
+
+Required implementation sequence:
+
+1. Extend the trusted inference-job factory to accept an explicit reservation
+   service; keep database paths, key custody and service identity explicit.
+2. In the non-strict local launcher, construct the private reservation ledger
+   and device-agent store under the configured private workspace, bind the
+   ledger to the exact pairing service, and pass the same instances to the
+   inference-job service and `build_conversation_runtime`.
+3. Configure device-revocation and capacity-outbox schedulers before ASGI
+   startup, with bounded defaults and the existing runtime-owned lifespan.
+4. Add launcher composition tests proving exact-instance identity, opt-in
+   lifecycle behavior, startup rollback and scheduler shutdown. Preserve strict
+   production-mode rejection tests and ensure no import-time/background startup.
+5. Run the focused device-agent, reservation, launcher and runtime suites on
+   the exact integration head before claiming this capability is usable.
+
+No code was changed by this audit entry. This is a confirmed integration gap,
+not a claim that the existing service implementations are defective.
+
+### Local launcher device-agent composition — 20 December 2026
+
+The previously recorded launcher gap has now been addressed on the integration branch:
+
+- The non-strict local launcher creates the private reservation ledger and device-agent SQLite stores beneath the already-private Yuki workspace.
+- The reservation service is bound to the exact `DevicePairingService`. `DeviceAgentService` receives that same pairing and reservation instance.
+- `build_inference_job_service` now accepts the typed optional reservation service and passes it into `InferenceJobService`; the canonical launcher supplies the exact same ledger instance.
+- `build_conversation_runtime` receives `device_reservations` and `device_agent`, where its existing identity checks reject mismatched dependencies.
+- Before returning the local runtime, the launcher opts into the runtime-owned device-revocation reconciler and capacity-outbox recovery scheduler. ASGI lifespan remains responsible for starting and draining them; imports and construction do not start background work.
+- Strict production mode continues not to construct or expose these hosted device execution services until the central authorization composition is completed.
+
+Regression coverage was added to `tests/test_api_launcher.py` for shared service identity and both scheduler configuration calls. The existing device-revocation cross-platform workflow now includes launcher/factory compilation and launcher tests on its Ubuntu/macOS/Windows × Python 3.10–3.12 matrix.
+
+This is a source-level implementation and test addition only. No local test execution, exact-head CI pass, clean-install result, or production deployment has been established yet. Remote inference dispatch remains gated on the separate durable reservation-operation saga and authenticated dispatch API.
+
+### Device-agent workflow coverage correction — 20 December 2026
+
+A follow-up review of `.github/workflows/device-revocation-saga.yml` found two concrete CI wiring defects after launcher composition:
+
+- The `push.paths` filter omitted `api/launcher.py`, `core/inference_runtime.py`, and `tests/test_api_launcher.py`, so a direct push affecting only those paths would not trigger this focused workflow.
+- The compile step referenced `api/inference_runtime.py`, but the factory module lives at `core/inference_runtime.py`. That would make the focused compile command target a nonexistent path.
+
+Both defects are corrected in commit `e6d17b79aef2e9b236a65dd5382e53912d14b570`: push path filters now include all three launcher/factory paths, and the compile target uses `core/inference_runtime.py`. Source-level verification confirms the wrong path is absent. No workflow run is currently reported for this exact commit, so the correction is not yet CI-verified.
+
+### Reservation/job cross-database crash boundary — still a release blocker
+
+The reservation ledger and inference jobs share no SQLite transaction. Existing callbacks preserve the normal lock order and roll back both states when a callback raises, but a process crash after the reservation database commits and before the jobs database commits can still leave a terminal reservation with a non-terminal job (or the inverse for other transitions). Reserve-then-bind can also leave an active reservation if the process exits between the two operations. Exact-generation fencing prevents stale generations from authorizing work, but it does not itself provide durable saga recovery.
+
+Do not enable remote inference dispatch or mark the reservation lifecycle production-complete until a durable prepare/commit journal and idempotent restart reconciler cover reserve/bind, cancel, complete/release, expiry, and revocation. Recovery must verify owner, device, job, reservation ID, and fencing generation; it must never release a newer generation. This gap remains intentionally open rather than papered over with a best-effort cross-database transaction.
+
+### Exact-generation reservation binding retry — 20 December 2026
+
+The inference-job reservation bind operation previously rejected every retry once a job already held a reservation ID. A caller that successfully committed the bind but lost its response could not safely distinguish that success from a conflicting bind. The integration now treats a retry as idempotent only when the job remains queued and the supplied reservation ID and fencing generation exactly match the persisted binding; it revalidates the exact reservation under the ledger write fence before returning the existing job. A different ID or generation is rejected as `job_reservation_binding_conflict`, and a released/expired reservation cannot be accepted as a successful retry.
+
+Regression tests cover same-generation retry and mismatched-generation rejection. The focused device-revocation workflow now includes `core/inference_jobs.py` and `tests/test_inference_jobs.py` in both pull-request and push path filters, compilation, and pytest selection. This narrows one important retry ambiguity but does not solve the separate process-crash window between commits to the reservation ledger and job database; the durable cross-database saga remains a production blocker.
+
+### Inference-job regression workflow inclusion — 20 December 2026
+
+A final workflow review found that `tests/test_inference_jobs.py` had been added to the path filters and compile command but was not yet included in the focused workflow's pytest invocation. Commit `a69c35bd449fed2624c853c57b11da0dc7578d59` adds that test module to the executed pytest command. The latest exact-head workflow set has started; at the time of this audit, the focused revocation matrix was queued and the reservation regression matrix had one Windows job in progress. No result for the newly included inference-job tests is available yet.
+
+Historical issue #574 documents the original reservation primitive's integration boundary. Current work now connects reservation admission, exact-generation job binding, lease/terminal transitions, device revocation and launcher lifecycle, but does not yet close the durable cross-database crash-recovery gap. Historical PR #1088 remains a source for selected lifecycle ideas, not a safe bulk-merge candidate. Its branch and schema history must be reconciled semantically against the current encrypted inference-job and reservation contracts.
+
+### Durable cancellation-release outbox — 20 December 2026
+
+The first terminal-transition crash-recovery slice is now implemented for **job cancellation**. The jobs database commits the cancelled state and a reservation-release outbox record in the same SQLite transaction. The outbox stores owner, device, job/task, reservation ID and fencing generation; it contains no reservation bearer token. Reconciliation verifies all of those fields before releasing, treats an already released or expired exact generation as resolved, and blocks identity mismatches rather than touching another generation. Transient ledger failures leave the operation pending.
+
+The runtime builder performs a bounded startup reconciliation (up to 1,000 pending operations), so a process restart can recover a cancellation whose release response was lost or whose process stopped after the jobs-DB commit. The focused regression test simulates a lost response after the ledger commit, reconstructs the job service, and verifies that the durable outbox converges to completed.
+
+**Scope remains partial:** completion/release, reservation renewal, reserve-then-bind, expiry and device-revocation transitions still need equivalent durable operation intents and recovery semantics. Startup reconciliation is bounded; operations beyond the limit remain pending for a later startup. The distributed inference dispatcher remains gated. Exact-head CI must pass before this change is considered validated; no local test execution is claimed.
+
+## 2026-12-20 follow-up: recoverable inference completion
+
+The inference completion path now uses the existing durable reservation-operation outbox instead of attempting to commit the job terminal transition inside the reservation-ledger callback.
+
+- The job database commits the terminal status, encrypted result payload (when configured), cleared worker lease, and exact reservation-release intent in one transaction.
+- The outbox operation ID is `complete:<job_id>`; its record binds owner, device, job, reservation ID, and fencing generation.
+- The bounded reconciler releases only that exact generation. If the ledger release commits but the caller loses the response, the pending outbox remains and a later pass observes the already-released exact generation and marks the operation completed.
+- A new regression test simulates response loss after ledger commit, constructs a fresh job service, reconciles the pending operation, and verifies both the terminal result and outbox completion survive.
+
+This closes the specific completion-release response-loss/crash window by making the job-side terminal result and release intent durable before touching the separate ledger. It does **not** implement reserve-before-job creation recovery, nor does it prove production startup supervision for every lifecycle operation. Remote dispatch remains gated until those gaps, authenticated lifecycle composition, and exact-head CI are verified.
+
+Validation status: changes were pushed to the existing integration branch. The GitHub push-run query returned no runs for the new commit at the time of this update; no local test execution or passing CI result is claimed.
+
+### Durable reserve-before-bind inference saga — 20 December 2026
+
+- Added `inference_reservation_intents` in the jobs database. `create_reserved_job()` commits the queued job and its stable owner-scoped idempotency intent together before calling the separate reservation ledger.
+- Reservation creation is recovered by the stable idempotency key. If the ledger commits but its response/read is lost, a later reconciler discovers non-secret reservation metadata and binds the exact reservation ID and fencing generation. The bearer token is neither persisted nor reconstructed.
+- Reconciliation is bounded, validates owner/device/job/resource amounts and active expiry, preserves the pairing/jobs DB → reservation ledger lock order, and never binds an expired/released generation. Terminal jobs are handled without allocating fresh capacity; if a reservation was already created, only that exact generation is released.
+- `claim_next()` performs recovery only after authenticating the worker and limits work to that device. Runtime composition performs a bounded startup reconciliation before serving traffic.
+- Reusing an idempotency key with changed request data is rejected. Capacity/ledger outages leave the intent pending for retry; ambiguous or mismatched states are blocked rather than dispatched.
+- Added regression coverage for a committed reservation with a lost response/read, restart recovery, cancellation before allocation, and idempotency-key payload conflicts.
+
+This closes the previously documented reserve-before-bind orphan window at the service layer. It does not by itself provide a public authenticated reservation-creation API, a production remote-dispatch path, or evidence that the new code passes CI. Remote dispatch remains disabled until exact-head CI, lifecycle/revocation concurrency tests, API authorization composition, and operational acceptance pass.
+
+### Authenticated reservation-backed inference creation — 20 December 2026
+
+- The authenticated owner endpoint `POST /v1/inference/jobs` now selects the reservation-backed creation path whenever the canonical `InferenceJobService` has a reservation ledger configured. In that mode it requires explicit memory/CPU/GPU requests and an owner-scoped idempotency key; the owner ID is always taken from the authenticated session.
+- The API delegates to `create_reserved_job()`, which durably writes the queued job and reservation intent before touching the ledger. It returns only the public job representation; the worker cannot claim the job until the exact reservation generation has been bound.
+- The legacy non-reservation local mode retains its existing request shape. The reservation-backed mode rejects missing or extra fields, and reports idempotency conflicts as HTTP 409.
+- Added API regression coverage for required resource fields, capacity-backed creation, owner identity, stable retry behavior and changed-payload rejection.
+
+Remote dispatch remains gated. This endpoint is not a replacement for cloud consent, model/provider authorization, user quota policy, or a complete production operations review. Exact-head CI and the reservation/revocation concurrency matrix must pass before enabling hosted execution.
+
+### Secret-bound idempotent reservation retry — 20 December 2026
+
+- `DeviceResourceReservationService.reserve()` now accepts an optional caller-generated `reservation_secret`. Callers opting in must generate a high-entropy URL-safe value (e.g. `secrets.token_urlsafe(32)`) and retain it securely for retry.
+- The ledger persists only SHA-256 of the secret. A retry returns the original active reservation only when owner, idempotency key, device, task, resource vector and secret hash all match. Comparisons use constant-time `hmac.compare_digest`.
+- A missing or different recovery secret cannot recover the token. Changed request data remains an idempotency conflict. Expired/released reservations cannot be revived through retry. Existing callers that omit the optional secret keep the previous non-recoverable-token behavior.
+- The inference job saga continues to use owner-scoped non-secret metadata lookup and exact reservation ID/fencing generation; it does not persist or reconstruct the bearer token.
+- Added regression tests for same-secret retry, mismatched/missing secrets, token-hash-only persistence, and malformed recovery secrets.
+
+Callers must treat the recovery secret as a credential: do not log it, put it in URLs, or persist it in plaintext. The API endpoint has not yet been extended to expose raw reservation-token recovery; this is a service-level capability pending an authenticated lifecycle API and exact-head CI.
+
+### Classified cloud-consent capability recovered from historical PRs — 20 December 2026
+
+Selective port from the divergent `integration/classified-cloud-consent-dec19` / PR #1610 and provider-composition work, without merging either historical branch:
+
+- Added `core/cloud_consent_store.py`: SQLite single-use consent grants bind owner, task, public classification, exact prompt digest and provider-destination digest. Only grant/binding hashes are stored; TTL is bounded; consume/revoke are atomic conditional transitions.
+- Added an optional PostgreSQL adapter with verified TLS by default, bounded pool configuration, database-clock expiry, explicit schema initialization and health check. It is not enabled by default; production migrations remain the deployment responsibility.
+- Added `CloudConsentGrantService`: grant issuance requires a trusted human principal, a host-supplied explicit-approval verifier and durable audit callbacks. If the post-issue audit fails, it revokes the not-yet-returned token.
+- Added `CloudConsentAuthorizationPolicy`: requires the base policy to approve first, then consumes the exact single-use public export grant. The shared `AuthorizationGateway` still audits the decision; audit failure denies the operation (and the one-shot grant remains burned).
+- Restored deterministic local-first provider routing and `HybridProvider.generate_classified()`. Cloud generation requires a named allowlisted task, public classification, explicit consent, provider capability, trusted principal, policy revision and the shared audited gateway. Compatibility/default generation remains local-only.
+- Added dedicated consent-store and classified-routing regression suites plus provider-routing documentation.
+
+Integration boundary: the canonical launcher currently does not construct a trusted UI approval verifier or issue cloud-consent grants. Therefore these primitives are deliberately not wired to live cloud dispatch. Without explicit host composition, the hybrid provider denies cloud generation. Do not enable cloud routing until the authenticated approval UI/API, provider identity/destination binding, policy configuration and end-to-end production acceptance tests are integrated.
+
+### Device heartbeat client security recovered from historical #533 — 20 December 2026
+
+- Added `core/device_agent_client.py` and the `yuki-device-agent` CLI entry point. The client reports bounded hardware metadata and submits heartbeat sequence/status only; it does not accept remote commands or dispatch workloads.
+- Endpoint validation rejects URL user-info, query strings, fragments, malformed hosts/ports and non-HTTPS remote endpoints. HTTP is allowed only for loopback development.
+- Production requests use an opener with a redirect-denying handler. All redirects, including same-origin redirects, are rejected before any second request can receive the bearer token.
+- Sequence allocation uses a cross-process advisory lock (`flock` on POSIX, `msvcrt.locking` on Windows), unique same-directory temporary files, file fsync, atomic replacement and POSIX directory fsync. Lock/state symlinks are rejected where the platform supports `O_NOFOLLOW`; sequence files fail closed when missing after initialization or corrupt.
+- Added tests for multi-process monotonic allocation, corrupt/missing state, symlink rejection, private file modes, HTTPS/loopback validation and same-/cross-origin redirect rejection. Added a Windows/macOS/Linux × Python 3.10–3.12 CI matrix and operational documentation.
+- The client is not yet composed into the launcher or device enrollment UX. Operators must securely provision the bearer token and sequence-file path; server-side monotonic sequence enforcement remains authoritative.
+
+### Owner-memory PR #1599: deterministic storage routing and health recovery — 20 December 2026
+
+Recovered the standalone, policy-only storage capability set into the current integration branch:
+
+- `core/storage_routing.py`: typed storage domains, local/cloud/device classifications, operation allowlists, single-authority registration, owner-scoped resolution and fail-closed route selection. It never opens connections, runs SQL, infers privacy from prompts or falls back to another backend.
+- `core/storage_health.py`: explicit health probes; only literal `True` marks a route healthy; failed/non-boolean probes fail closed; withdrawal serializes with probes. Includes read-only SQLite probes and concrete PostgreSQL conversation-store probes; PostgreSQL owner-coordinator probes remain deferred.
+- `core/storage_health_supervisor.py`: opt-in lifecycle supervisor with inert construction, bounded interval, synchronous initial checks, periodic monitoring and route withdrawal on stop.
+- `core/storage_composition.py`: explicit facade adapters for task runtime, conversation, knowledge and specialist control. Approval/health defaults remain false; adapters expose facades rather than raw connections.
+- Added four focused test modules, two operational documents and a Windows/macOS/Linux × Python 3.10–3.12 PR CI matrix.
+
+Important scope boundary: these are recovered, tested-by-CI-target policy/composition primitives, not a live application-wide storage router. They are not injected into the canonical launcher or request paths. Do not route production traffic through them until trusted runtime composition, real startup health probes, authorization checks and cross-platform CI have passed. The 918-line `PostgresOwnerOperationCoordinator` from #1599 was deliberately not copied: its constructor runs schema migrations, so it requires a separate explicit migration/lifecycle redesign before production composition. Owner-memory erasure/fencing changes from #1599 also require separate dependency review; no blind merge was performed.
+
+### Specialist cloud authorization regression
+
+At the exact preceding integration head, the approved-specialist-activation job failed one stale test that expected an allowlisted research role to call the cloud provider without a trusted authorization gateway. Updated `tests/test_specialist_worker.py` to assert compatibility handlers remain local and classified cloud execution fails closed without the gateway. This is a test correction to the new consent contract, not a relaxation of the cloud policy; the rerun is pending.
+
+### Reservation-backed worker lease renewal API — 20 December 2026
+
+- Added `POST /v1/inference/worker/jobs/{job_id}/renew` for paired device workers. The route accepts only a claim `lease_token`, authenticates the device bearer, and delegates to `InferenceJobService.renew_job_lease`.
+- For reserved jobs, the existing service validates the active claim token and renews the job lease and exact active reservation fencing generation under the established jobs database → reservation ledger lock order. Owner browser sessions cannot use worker routes; stale claim tokens are rejected.
+- Added API regression assertions for reservation expiry extension, stale token rejection and browser-session rejection. Existing idempotency assertions execute before a worker claims the job.
+- No raw reservation token or reservation secret is exposed by this API. This does not complete the reservation saga: reserve-intent recovery, expiry/revocation restart reconciliation, authenticated owner reservation inspection/renewal policy, and dispatch gating still require work. Remote inference dispatch remains disabled.
+- Existing device client security from issues #563/#564 is present on this branch: cross-process sequence lock and atomic durable state, URL user-info rejection, HTTPS/loopback validation, and a redirect-denying urllib opener. Cross-platform CI for these paths remains required before issue closure.
+
+
+### Inference reservation saga supervision — 20 December 2026
+
+- Added `core/inference_reservation_scheduler.py`, an explicitly started, bounded host scheduler for both reserve-before-bind intents and terminal-job reservation-release outbox rows.
+- Each cycle calls the existing idempotent `InferenceJobService.reconcile_pending_reservation_intents` and `reconcile_pending_reservation_operations` with a bounded batch. Exceptions are sanitized; durable pending rows remain available for retry.
+- Wired scheduler ownership into `ConversationRuntime` ASGI startup/shutdown and non-strict local launcher composition. Construction/import remain inert; startup and shutdown are owned by the host. Startup composition still performs the existing synchronous recovery before worker routes are exposed.
+- Added scheduler tests for bounded calls, idempotent start, graceful drain, sanitized errors, invalid bounds and ASGI lifecycle ownership. The existing device-revocation CI matrix now compiles and runs these tests.
+- This closes the gap where recovery ran only during startup or opportunistically on create/cancel/complete/claim. It does not make the reservation saga production-complete: distributed multi-process scheduling/leases, crash injection across both SQLite databases, expiry/renewal policy, operational metrics/alerts and remote-dispatch acceptance remain required. No remote dispatch is enabled by this change.
+
+
+### Windows Python 3.12 CI corrections — 20 December 2026
+
+- The first reservation-recovery scheduler matrix exposed four test-fixture errors: `InferenceJobService` and `DevicePairingService` must share the same SQLite database. Updated both the shared fixture and runtime-lifespan test to use one jobs/pairing database while retaining a separate reservation ledger.
+- The same run exposed an existing race in `test_device_revocation_scheduler.py`: the test observed the reconciler's thread-side call counter before the event-loop task had assigned `last_report`. The test now waits for both the call and the report before asserting the report's contents. Scheduler semantics were not weakened.
+- Latest fixes are committed to the existing integration branch; the device-revocation matrix has been triggered again. The new run is pending at the time of this audit update. No pass is claimed yet.
+
+
+### Exact integration refresh — 20 December 2026, 10:12 UTC
+
+Rechecked the canonical launcher/runtime and cloud-consent source on the current
+integration branch (head observed: `ac59ab144e0dfa09f9b14d62bf6555c6c18401e6`).
+
+- `core/cloud_consent_store.py` is present. The durable grant store and
+  request-bound one-shot authorization policy have been selectively recovered
+  from the #1610/#1611 lineage; do not copy those files again.
+- `api/launcher.py` does **not** construct or inject a
+  `CloudConsentGrantService`, consent store, authenticated human-approval
+  verifier, or durable cloud-consent audit writer. `api/runtime.py` likewise
+  does not expose an owner-authenticated grant issue/revoke surface.
+- The local-first provider policy therefore remains a useful fail-closed
+  foundation, not a complete owner-facing cloud-consent feature. Do not enable
+  cloud generation merely because the store and policy modules exist.
+- Next safe integration unit: define a host-owned approval-verification
+  contract; bind grants to the authenticated principal, task, exact prompt
+  digest, immutable provider destination/model identity and policy revision;
+  compose one shared store/service/audit writer through the canonical runtime;
+  expose narrow authenticated issue/revoke operations; then test replay,
+  expiry, restart, audit outage, owner isolation and provider-identity changes.
+  If a host cannot provide those trust anchors, cloud generation must remain
+  disabled.
+- The launcher currently composes local owner memory/learning and local device
+  services only in non-strict mode. The learning reconciliation worker and
+  maintenance lease are present but are not started by the launcher; trusted
+  owner enumeration, separate maintenance authorization and shared erasure
+  fence identity remain required before enabling it.
+- Exact-head Actions snapshot for this refresh: canonical launcher/runtime
+  checks passed on Ubuntu and macOS, with Windows still running. Cloud-consent,
+  device-reservation/revocation and learning matrices were queued/in progress.
+  These partial results do not establish a full CI pass. No local test suite,
+  clean-install, multi-process production, or release acceptance is claimed.
+
+This addendum supersedes earlier wording that described the cloud-consent store
+itself as absent. It does not change the remaining host-composition gap.
+
+
+### Agent Skill installation and portable-path security refresh — 20 December 2026
+
+The current integration now has a complete acquisition-to-filesystem *primitive chain* for data-only Agent Skills:
+
+- GitHub HTTPS transport is restricted to the required GitHub API routes, rejects redirects and bounds time/response size.
+- Acquisition pins an immutable commit and complete recursive tree; selected resources are previewed and verified against Git blob object IDs.
+- core/verified_skill_installer.py revalidates each blob digest and the SKILL.md manifest at the filesystem boundary, then binds approval to owner, repository, immutable commit, selected skill path and a SHA-256 digest of the full resource manifest.
+- Installation uses private staging, exclusive file creation, fsync and same-filesystem atomic publication. A persistent cross-process OS advisory lock (POSIX flock, Windows byte-range locking) serializes publication and is released by the OS after process exit.
+- core/portable_paths.py now provides cross-platform relative-path validation. Windows drive/alternate-data-stream syntax, reserved device names, trailing dots/spaces, control characters, non-NFC names and oversized path components are rejected both during preview and at installation.
+- Installed content is accompanied by YUKI_PROVENANCE.json and remains installed_untrusted with execution_enabled=false.
+
+Regression coverage was added for approval binding/denial, forged blob hashes, unsafe paths, lock contention, provenance and Windows/POSIX path portability. The existing external-skill security workflow now includes these tests.
+
+**Still incomplete:** a durable production owner-approval implementation, user-facing CLI/desktop install/list/inspect/update/remove, atomic version switching/rollback, revocation lifecycle, compatibility diagnostics and reviewed runtime registration. The current installer is not a complete skill-management feature and does not activate or execute imported instructions.
+
+The latest commit-level workflow lookup did not return runs for the refreshed branch tip at this inspection. Therefore no exact-head CI pass is claimed. No local test suite or clean-install test was run. PR #1606 remains draft and unmerged.
+
+
+### Local CLI Agent Skill install workflow — 20 December 2026
+
+The guarded installer is now reachable through the existing CLI as:
+
+- yuki skills external install --repository OWNER/REPO --commit FULL_SHA --skill-path RELATIVE/DIRECTORY
+
+The command fetches only from the pinned GitHub API source, previews the complete supported resource list, parses the already-verified SKILL.md for display, and asks for an explicit local confirmation. It then issues a short-lived, single-use SQLite approval bound to the local owner identity, repository, commit, selected path and complete resource-tree digest. The installer consumes that exact grant before publishing files. Raw approval tokens are never persisted; the audit stores hashes and binding metadata.
+
+This approval store is deliberately local-CLI-only. The local owner ID is not an authentication credential and must not be reused as a hosted/web/desktop trust anchor. A separate authenticated host-owned approval service is still required for those surfaces.
+
+The command does not register or execute imported instructions, scripts or dependencies. Installed content remains untrusted and execution-disabled. The installed-version list/update/rollback/remove/revoke commands and desktop integration remain outstanding. The existing external catalog lifecycle is a separate metadata quarantine and must not be confused with installed resource trees.
+
+
+### Specialist worker fleet recovery — 20 December 2026
+
+The active integration already contains the production-oriented single-worker
+composition in `automation/specialist_worker_deployment.py` and the
+host-injected process manager in `automation/worker_process_manager.py`.
+The earlier note that the fleet type was absent from the deployment module was
+accurate for the historical PR branch comparison, but should not be read as a
+claim that the single-worker foundation is missing from the current branch.
+
+The current integration now adds `SpecialistWorkerFleet` and
+`WorkerFleetStartupError` on top of those existing contracts:
+
+- Validate every deployment and its activation registry before starting any
+  process, so a known inactive specialist cannot cause a partial fleet start.
+- Start workers in declared order and request cooperative rollback in reverse
+  order after a startup failure; report started, stopped and unresolved worker
+  IDs separately.
+- Stop workers in reverse order and return explicit per-worker outcomes.
+- Expose a side-effect-free public process-manager preflight method and reject
+  duplicate worker IDs or already-managed fleet members.
+
+Regression tests cover ordered startup/shutdown, duplicate IDs, revocation
+preflight and cooperative rollback. The change is committed as
+`6210dab7e1101d68d725716344afeb9be1e179fd` on the existing #1606 branch.
+It has not yet been validated by exact-head CI at the time this note is written.
+
+This is a lifecycle primitive, not a complete operator feature. The legacy
+`api/worker_fleet.py`, hash-chained audit store and observability API have not
+been ported. In particular, the old API's privileged stop action does not
+persist an authenticated operator identity in its audit record, and the old
+SQLite audit store performs schema DDL in its constructor. Do not expose the
+stop route until actor attribution is derived from the authenticated session,
+audit schema changes are handled by an explicit migration, and the audit sink
+has a documented single-host or shared-durable deployment contract. The
+canonical launcher/ASGI host also does not yet compose or start a fleet.

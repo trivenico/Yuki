@@ -1,4 +1,6 @@
 import os
+import hashlib
+import secrets
 import sqlite3
 import stat
 import tempfile
@@ -236,6 +238,29 @@ class DeviceResourceReservationTests(unittest.TestCase):
         second = self.reserve(task="task-b", key="key-b")
         self.assertGreater(second.fencing_token, first.fencing_token)
 
+    def test_idempotent_retry_recovers_only_with_same_caller_secret(self):
+        secret = secrets.token_urlsafe(32)
+        first = self.reserve(reservation_secret=secret)
+        repeated = self.reserve(reservation_secret=secret)
+        self.assertEqual(repeated.reservation_id, first.reservation_id)
+        self.assertEqual(repeated.fencing_token, first.fencing_token)
+        self.assertEqual(repeated.token, secret)
+        with self.assertRaisesRegex(ReservationConflict, "recovery_secret_required"):
+            self.reserve()
+        with self.assertRaisesRegex(ReservationConflict, "recovery_secret_required"):
+            self.reserve(reservation_secret=secrets.token_urlsafe(32))
+        with self.service._db() as db:
+            row = db.execute(
+                "SELECT token_hash FROM resource_reservations WHERE reservation_id=?",
+                (first.reservation_id,),
+            ).fetchone()
+        self.assertEqual(row["token_hash"], hashlib.sha256(secret.encode("ascii")).hexdigest())
+        self.assertNotEqual(row["token_hash"], secret)
+
+    def test_recovery_secret_must_be_high_entropy_urlsafe_token(self):
+        with self.assertRaisesRegex(ValueError, "invalid_reservation_secret"):
+            self.reserve(reservation_secret="short")
+
     def test_idempotency_key_cannot_change_request(self):
         self.reserve()
         with self.assertRaises(ReservationConflict):
@@ -245,6 +270,23 @@ class DeviceResourceReservationTests(unittest.TestCase):
         self.reserve()
         with self.assertRaises(ReservationConflict):
             self.reserve(task="task-a", key="key-other")
+
+    def test_accepts_urlsafe_identifiers_with_leading_dash_or_underscore(self):
+        # Authenticated owner IDs are generated with secrets.token_urlsafe(), whose
+        # first character may legally be '-' or '_'. Device/task identifiers also
+        # use URL-safe alphabets and must not be rejected by the reservation layer.
+        self.service.publish_capacity(
+            "-owner", "_device", memory_bytes=1000,
+            cpu_millicores=1500, gpu_memory_bytes=500,
+        )
+        reservation = self.service.reserve(
+            "-owner", "_device", "-task",
+            memory_bytes=100, cpu_millicores=100, gpu_memory_bytes=0,
+            idempotency_key="_retry-key",
+        )
+        self.assertEqual(reservation.owner_id, "-owner")
+        self.assertEqual(reservation.device_id, "_device")
+        self.assertEqual(reservation.task_id, "-task")
 
     def test_validation_rejects_bool_and_bad_identifiers(self):
         with self.assertRaisesRegex(ValueError, "invalid_cpu_millicores"):
