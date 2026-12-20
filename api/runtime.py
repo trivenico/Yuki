@@ -45,6 +45,8 @@ from core.device_pairing import DevicePairingService
 from core.income_opportunities import SQLiteIncomeOpportunityStore
 from core.inference_jobs import InferenceJobService
 from core.device_resource_reservations import DeviceResourceReservationService
+from core.device_revocation_reconciler import DeviceRevocationReconciler
+from core.device_revocation_scheduler import DeviceRevocationScheduler
 from core.http_rate_limit import SensitiveEndpointRateLimitMiddleware
 from core.oauth_connection_registry import SQLiteOAuthConnectionRegistry
 from core.oauth_erasure_service import OAuthErasureService
@@ -69,6 +71,9 @@ class ConversationRuntime:
         owner_memory_service: OwnerMemoryService | None = None,
         learning_service: Any | None = None,
         oauth_erasure_service: OAuthErasureService | None = None,
+        device_pairing_service: DevicePairingService | None = None,
+        device_reservation_service: DeviceResourceReservationService | None = None,
+        device_revocation_scheduler: DeviceRevocationScheduler | None = None,
     ):
         self.app = app
         limited_app = SensitiveEndpointRateLimitMiddleware(
@@ -82,7 +87,24 @@ class ConversationRuntime:
         ):
             raise TypeError("account_erasure_scheduler_must_be_trusted_scheduler")
         self.account_erasure_scheduler = account_erasure_scheduler
-        self._background_services_closed = account_erasure_scheduler is None
+        if device_pairing_service is not None and not isinstance(device_pairing_service, DevicePairingService):
+            raise TypeError("device_pairing_service_must_be_device_pairing_service")
+        if device_reservation_service is not None and not isinstance(device_reservation_service, DeviceResourceReservationService):
+            raise TypeError("device_reservation_service_must_be_device_resource_reservation_service")
+        if (device_pairing_service is None) != (device_reservation_service is None):
+            raise ValueError("device_revocation_supervision_requires_pairing_and_reservation_services")
+        if device_revocation_scheduler is not None and not isinstance(device_revocation_scheduler, DeviceRevocationScheduler):
+            raise TypeError("device_revocation_scheduler_must_be_trusted_scheduler")
+        if device_revocation_scheduler is not None and (device_pairing_service is None or device_reservation_service is None):
+            raise ValueError("device_revocation_scheduler_requires_pairing_and_reservation_services")
+        if device_revocation_scheduler is not None:
+            reconciler = device_revocation_scheduler.reconciler
+            if reconciler.pairing is not device_pairing_service or reconciler.reservations is not device_reservation_service:
+                raise ValueError("device_revocation_scheduler_service_mismatch")
+        self.device_pairing_service = device_pairing_service
+        self.device_reservation_service = device_reservation_service
+        self.device_revocation_scheduler = device_revocation_scheduler
+        self._background_services_closed = account_erasure_scheduler is None and device_revocation_scheduler is None
         self._started = False
         self.auth_service = auth_service
         self.account_erasure_ledger = account_erasure_ledger
@@ -146,6 +168,23 @@ class ConversationRuntime:
         self._background_services_closed = False
         return scheduler
 
+    def configure_device_revocation_supervision(self, *, interval_seconds: float = 15.0, batch_size: int = 100) -> DeviceRevocationScheduler:
+        """Attach trusted recovery before ASGI startup using runtime-owned services."""
+        if self._started:
+            raise RuntimeError("device_revocation_supervision_must_be_configured_before_startup")
+        if self.device_revocation_scheduler is not None:
+            raise RuntimeError("device_revocation_supervision_already_configured")
+        if self.device_pairing_service is None or self.device_reservation_service is None:
+            raise RuntimeError("device_revocation_runtime_dependencies_unavailable")
+        reconciler = DeviceRevocationReconciler(
+            self.device_pairing_service, self.device_reservation_service,
+            batch_size=batch_size,
+        )
+        scheduler = DeviceRevocationScheduler(reconciler, interval_seconds=interval_seconds)
+        self.device_revocation_scheduler = scheduler
+        self._background_services_closed = False
+        return scheduler
+
     async def __call__(self, scope, receive, send):
         if scope.get("type") == "http":
             if (
@@ -182,6 +221,8 @@ class ConversationRuntime:
                 try:
                     if self.account_erasure_scheduler is not None:
                         await self.account_erasure_scheduler.start()
+                    if self.device_revocation_scheduler is not None:
+                        await self.device_revocation_scheduler.start()
                     self._started = True
                     await send({"type": "lifespan.startup.complete"})
                 except Exception:
@@ -206,22 +247,24 @@ class ConversationRuntime:
 
     async def aclose(self) -> None:
         """Drain async host services before closing application-owned resources."""
-        scheduler_error = None
+        scheduler_errors = []
         if not self._background_services_closed:
-            try:
-                await self.account_erasure_scheduler.close()
-            except Exception as exc:
-                scheduler_error = exc
-            finally:
-                self._background_services_closed = True
+            for scheduler in (self.device_revocation_scheduler, self.account_erasure_scheduler):
+                if scheduler is None:
+                    continue
+                try:
+                    await scheduler.close()
+                except Exception as exc:
+                    scheduler_errors.append(exc)
+            self._background_services_closed = not scheduler_errors
         try:
             self.close()
         except Exception:
-            if scheduler_error is not None:
-                raise RuntimeError("API and background service shutdown failed") from scheduler_error
+            if scheduler_errors:
+                raise RuntimeError("API and background service shutdown failed") from scheduler_errors[0]
             raise
-        if scheduler_error is not None:
-            raise RuntimeError("trusted background service shutdown failed") from scheduler_error
+        if scheduler_errors:
+            raise RuntimeError("trusted background service shutdown failed") from scheduler_errors[0]
 
     def close(self) -> None:
         """Close sync resources; async host services require aclose()/ASGI lifespan."""
@@ -616,6 +659,8 @@ def build_conversation_runtime(
             owner_memory_service=memory_service,
             learning_service=learning_service,
             oauth_erasure_service=oauth_erasure_service,
+            device_pairing_service=device_pairing,
+            device_reservation_service=device_reservations,
         )
     except Exception as startup_error:
         resources = tuple(owned_resources) + ((application,) if application is not None else ())
