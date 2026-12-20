@@ -90,6 +90,21 @@ class DevicePairingService:
                 )
             """)
             db.execute("CREATE INDEX IF NOT EXISTS idx_paired_devices_owner ON paired_devices(owner_id, created_at)")
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS device_revocation_operations (
+                    owner_id TEXT NOT NULL,
+                    device_id TEXT NOT NULL,
+                    status TEXT NOT NULL CHECK(status IN ('pending','completed')),
+                    requested_at TEXT NOT NULL,
+                    completed_at TEXT,
+                    PRIMARY KEY(owner_id, device_id),
+                    FOREIGN KEY(device_id) REFERENCES paired_devices(device_id)
+                )
+            """)
+            db.execute("""
+                CREATE INDEX IF NOT EXISTS idx_device_revocation_pending
+                ON device_revocation_operations(status, requested_at)
+            """)
 
     def _connect(self):
         return _Connection(sqlite3.connect(self.database_path, timeout=5.0))
@@ -177,6 +192,12 @@ class DevicePairingService:
         row = db.execute("""
             SELECT * FROM paired_devices
             WHERE token_hash=? AND revoked_at IS NULL
+              AND NOT EXISTS (
+                  SELECT 1 FROM device_revocation_operations r
+                  WHERE r.owner_id=paired_devices.owner_id
+                    AND r.device_id=paired_devices.device_id
+                    AND r.status='pending'
+              )
         """, (_digest(token),)).fetchone()
         if row is None:
             return None
@@ -197,7 +218,13 @@ class DevicePairingService:
         if not isinstance(device_id, str) or not 1 <= len(device_id) <= 128:
             return False
         row = db.execute(
-            "SELECT 1 FROM paired_devices WHERE device_id=? AND owner_id=? AND revoked_at IS NULL",
+            """SELECT 1 FROM paired_devices p
+               WHERE p.device_id=? AND p.owner_id=? AND p.revoked_at IS NULL
+                 AND NOT EXISTS (
+                   SELECT 1 FROM device_revocation_operations r
+                   WHERE r.owner_id=p.owner_id AND r.device_id=p.device_id
+                     AND r.status='pending'
+                 )""",
             (device_id, owner_id),
         ).fetchone()
         return row is not None
@@ -223,6 +250,63 @@ class DevicePairingService:
             """, (owner_id,)).fetchall()
             return [self._device(row) for row in rows]
 
+
+    def is_device_revocation_pending_in_transaction(self, db, owner_id: str, device_id: str) -> bool:
+        """Return whether a device is fenced by an unfinished revocation saga."""
+        owner_id = self._owner(owner_id)
+        if not isinstance(device_id, str) or not 1 <= len(device_id) <= 128:
+            return False
+        row = db.execute("""
+            SELECT 1 FROM device_revocation_operations
+            WHERE owner_id=? AND device_id=? AND status='pending'
+        """, (owner_id, device_id)).fetchone()
+        return row is not None
+
+    def pending_device_revocations(self, *, limit: int = 100) -> list[dict[str, str]]:
+        """List a bounded page of durable revocation intents for reconciliation."""
+        if type(limit) is not int or not 1 <= limit <= 500:
+            raise ValueError("limit_must_be_between_1_and_500")
+        with self._connect() as db:
+            rows = db.execute("""
+                SELECT owner_id,device_id,requested_at
+                FROM device_revocation_operations
+                WHERE status='pending'
+                ORDER BY requested_at,owner_id,device_id LIMIT ?
+            """, (limit,)).fetchall()
+            return [dict(row) for row in rows]
+
+    def complete_device_revocation(self, owner_id: str, device_id: str,
+                                   release_reservations) -> bool:
+        """Release external reservations then acknowledge the durable intent.
+
+        The callback must be idempotent: if this process crashes after releasing
+        the ledger but before this SQLite transaction commits, reconciliation
+        invokes it again. It runs while the pairing DB write lock is held, which
+        establishes the required pairing DB -> reservation ledger lock order.
+        """
+        owner_id = self._owner(owner_id)
+        if not isinstance(device_id, str) or not 1 <= len(device_id) <= 128:
+            return False
+        if not callable(release_reservations):
+            raise TypeError("release_reservations_must_be_callable")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("""
+                SELECT status FROM device_revocation_operations
+                WHERE owner_id=? AND device_id=?
+            """, (owner_id, device_id)).fetchone()
+            if row is None:
+                return False
+            if row["status"] == "completed":
+                return True
+            release_reservations(owner_id, device_id)
+            changed = db.execute("""
+                UPDATE device_revocation_operations
+                SET status='completed', completed_at=?
+                WHERE owner_id=? AND device_id=? AND status='pending'
+            """, (_stamp(_now()), owner_id, device_id)).rowcount
+            return changed == 1
+
     def revoke_device(self, owner_id: str, device_id: str) -> bool:
         owner_id = self._owner(owner_id)
         if not isinstance(device_id, str) or not 1 <= len(device_id) <= 128:
@@ -238,6 +322,14 @@ class DevicePairingService:
             """, (_stamp(_now()), owner_id, device_id)).rowcount
             if changed != 1:
                 return False
+            db.execute("""
+                INSERT INTO device_revocation_operations(
+                    owner_id,device_id,status,requested_at,completed_at
+                ) VALUES(?,?,'pending',?,NULL)
+                ON CONFLICT(owner_id,device_id) DO UPDATE SET
+                    status='pending', requested_at=excluded.requested_at,
+                    completed_at=NULL
+            """, (owner_id, device_id, _stamp(_now())))
             has_jobs = db.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='inference_jobs'"
             ).fetchone()
