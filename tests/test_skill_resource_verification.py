@@ -1,5 +1,6 @@
 import hashlib
 import unittest
+from dataclasses import replace
 
 from core.skill_resource_preview import preview_skill_tree
 from core.skill_resource_verification import verify_skill_tree_blobs
@@ -98,6 +99,11 @@ class SkillResourceVerificationTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "unsupported_resources"):
             verify_skill_tree_blobs(preview, self.blobs)
+
+    def test_rejects_manually_constructed_or_incomplete_preview(self):
+        incomplete = replace(self.preview, tree_complete=False)
+        with self.assertRaisesRegex(ValueError, "preview_incomplete"):
+            verify_skill_tree_blobs(incomplete, self.blobs)
 
     def test_requires_byte_values(self):
         with self.assertRaisesRegex(TypeError, "must_be_bytes"):
