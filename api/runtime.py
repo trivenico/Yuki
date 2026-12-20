@@ -449,6 +449,9 @@ def build_conversation_runtime(
             raise ValueError("device_reservations_require_inference_jobs")
         if inference_jobs.reservation_service is not device_reservations:
             raise ValueError("inference_jobs_must_use_configured_device_reservations")
+        if device_pairing is None:
+            raise ValueError("device_reservations_require_device_pairing")
+        device_reservations.bind_pairing_service(device_pairing)
     if income_opportunities is not None and not isinstance(
         income_opportunities, SQLiteIncomeOpportunityStore
     ):
