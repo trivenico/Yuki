@@ -78,11 +78,24 @@ class DurableTaskEngine:
               event_type TEXT NOT NULL, detail_json TEXT NOT NULL, created_at REAL NOT NULL);
             CREATE INDEX IF NOT EXISTS events_goal_idx ON run_events(goal_id,id);
             """)
-            # Existing databases need an additive migration. Old rows have no
-            # trustworthy fingerprint, so replaying them is rejected safely.
-            task_columns = {row["name"] for row in c.execute("PRAGMA table_info(tasks)")}
-            if "submission_fingerprint" not in task_columns:
-                c.execute("ALTER TABLE tasks ADD COLUMN submission_fingerprint TEXT")
+            # Serialize additive schema migrations. Multiple processes may
+            # start against the same database during a restart/deploy; inspect
+            # the schema only after acquiring the SQLite write reservation.
+            c.execute("BEGIN IMMEDIATE")
+            try:
+                task_columns = {
+                    row["name"] for row in c.execute("PRAGMA table_info(tasks)")
+                }
+                if "submission_fingerprint" not in task_columns:
+                    # Old rows have no trustworthy fingerprint, so replaying
+                    # them is rejected safely.
+                    c.execute(
+                        "ALTER TABLE tasks ADD COLUMN submission_fingerprint TEXT"
+                    )
+                c.commit()
+            except Exception:
+                c.rollback()
+                raise
 
     def close(self):
         """Release engine-owned resources. Safe to call more than once."""
