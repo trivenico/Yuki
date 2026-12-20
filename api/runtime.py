@@ -14,6 +14,7 @@ from api.income import AuthenticatedIncomeOpportunityAPI
 from api.inference import AuthenticatedInferenceAPI
 from api.cloud_consent import AuthenticatedCloudConsentAPI
 from api.evaluations import AuthenticatedEvaluationAPI
+from api.skill_proposals import AuthenticatedSkillProposalAPI
 from api.mcp_management import AuthenticatedMCPManagementAPI
 from api.sandbox_execution import AuthenticatedSandboxExecutionAPI
 from api.oauth_connections import AuthenticatedOAuthConnectionAPI
@@ -25,6 +26,7 @@ from core.authorization_gateway import AuthorizationGateway
 from core.cloud_consent_store import CloudConsentGrantService
 from core.production_security import ProductionSecurityContext
 from core.auth import BuiltInAuthService
+from core.authorized_skill_proposals import AuthorizedSkillProposalService
 from api.account_erasure import AuthenticatedAccountErasureAPI
 from core.account_erasure_ledger import AccountErasureLedger
 from core.account_erasure_scheduler import AccountErasureScheduler
@@ -404,6 +406,7 @@ def build_conversation_runtime(
     prepared_oauth_provider_registry: PreparedOAuthProviderRegistry | None = None,
     mcp_runtime: MCPRuntimeService | None = None,
     evaluation_service: EvaluationService | None = None,
+    skill_proposal_service: AuthorizedSkillProposalService | None = None,
     agent_coordinator: SpecialistAgentCoordinator | None = None,
     agent_manifest_store: AgentManifestStore | None = None,
     agent_health_store: AgentHealthStore | None = None,
@@ -440,6 +443,10 @@ def build_conversation_runtime(
         raise TypeError("semantic_embedder_for_owner_must_be_callable")
     if semantic_embedder_for_owner is not None and memory_consent_store is None:
         raise ValueError("semantic_memory_requires_explicit_owner_consent_store")
+    if skill_proposal_service is not None and not isinstance(skill_proposal_service, AuthorizedSkillProposalService):
+        raise TypeError("skill_proposal_service_must_be_authorized_skill_proposal_service")
+    if skill_proposal_service is not None and skill_proposal_service.auth is not auth_service:
+        raise ValueError("skill_proposal_service_must_use_runtime_auth_service")
     if type(require_central_authorization) is not bool:
         raise TypeError("require_central_authorization must be a boolean")
     if type(knowledge_search_enabled) is not bool:
@@ -716,6 +723,8 @@ def build_conversation_runtime(
             app = AuthenticatedCloudConsentAPI(
                 app, auth_service, cloud_consent_grant_service, production_security,
             )
+        if skill_proposal_service is not None:
+            app = AuthenticatedSkillProposalAPI(app, skill_proposal_service)
         if evaluation_service is not None:
             app = AuthenticatedEvaluationAPI(app, auth_service, evaluation_service)
         if device_pairing is not None:
