@@ -14,7 +14,7 @@ from core.production_security import ProductionSecurityContext
 
 class _Auth:
     def resolve_session(self, token):
-        return SimpleNamespace(user_id="owner-1") if token == "session-valid" else None
+        return SimpleNamespace(user_id=("owner-2" if token == "session-owner-2" else "owner-1")) if token in {"session-valid", "session-owner-2"} else None
 
 
 def _security_context():
@@ -109,6 +109,31 @@ class AuthenticatedCloudConsentAPITests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(status, 401)
         self.assertEqual(result["error"], "authentication_required")
+
+    async def test_grant_cannot_be_revoked_by_another_owner(self):
+        payload = {
+            "task_id": "summarize-public-report",
+            "classification": "public",
+            "prompt_digest": "a" * 64,
+            "destination_digest": "b" * 64,
+            "approval_reference": "approval-ref-1",
+        }
+        status, result = await _request(self.app, "/v1/cloud-consent/grants", payload)
+        self.assertEqual(status, 201)
+        grant = result["grant"]
+
+        status, result = await _request(
+            self.app, "/v1/cloud-consent/grants/revoke", {"grant": grant},
+            token="session-owner-2",
+        )
+        self.assertEqual(status, 409)
+        self.assertEqual(result["error"], "grant_revoke_not_confirmed")
+
+        status, result = await _request(
+            self.app, "/v1/cloud-consent/grants/revoke", {"grant": grant},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(result, {"revoked": True})
 
     async def test_invalid_owner_approval_is_rejected(self):
         payload = {
