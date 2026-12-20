@@ -64,6 +64,11 @@ class GitHubSkillSourceTests(unittest.TestCase):
         self.assertEqual(len(requested), 4)
         self.assertTrue(all(url.startswith("https://api.github.com/repos/example/skills/") for url in requested))
 
+    def test_default_source_uses_bounded_github_transport(self):
+        from core.github_https_transport import GitHubHTTPSJSONTransport
+        source = GitHubSkillSource()
+        self.assertIsInstance(source._request_json, GitHubHTTPSJSONTransport)
+
     def test_rejects_non_immutable_commit_and_repository_input(self):
         source, _ = self.source()
         with self.assertRaisesRegex(GitHubSkillAcquisitionError, "immutable_sha"):
