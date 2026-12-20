@@ -992,8 +992,8 @@ class ReservationRuntimeCompositionTests(unittest.TestCase):
                 auth_service=auth, agent_loop=_loop(),
                 skill_proposal_service=service,
             )
-            self.assertIsInstance(runtime.app, AuthenticatedSkillProposalAPI)
-            self.assertIs(runtime.app.service, service)
+            self.assertIsInstance(runtime.app.app, AuthenticatedSkillProposalAPI)
+            self.assertIs(runtime.app.app.service, service)
             runtime.close()
 
     def test_runtime_rejects_skill_proposal_service_with_different_auth(self):
