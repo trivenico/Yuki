@@ -292,7 +292,7 @@ def _run_external_skill_command(args, *, config_loader, input_fn, output_fn) -> 
                         for item in matching_versions
                     ],
                     "rollback_note": "Previous immutable versions remain on disk; automatic activation rollback is not implemented.",
-                })
+                }, output_fn)
                 prompt = "Install this newer pinned version and retain every previous version? [y/N] "
             else:
                 prompt = "Install this exact pinned skill as untrusted data-only content? [y/N] "
