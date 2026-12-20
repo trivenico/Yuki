@@ -11,7 +11,7 @@ The host must inject verify_owner_approval. The callback is invoked with the own
 - Validates every resource path, collision, byte length, Git SHA shape and aggregate size again at the filesystem boundary.
 - Creates a private per-user installation root and a private same-filesystem staging directory.
 - Writes files exclusively (no overwrite), fsyncs each file and the staging directory, and atomically renames the completed tree into its immutable version directory.
-- Uses an exclusive transaction lock to prevent concurrent installers from publishing the same root at once.
+- Uses a cross-process OS advisory lock (POSIX `flock` / Windows byte-range lock) to prevent concurrent publication. The persistent lock file is not unlinked, avoiding inode-replacement races; the OS releases the lock automatically after process exit.
 - Writes YUKI_PROVENANCE.json with owner, source commit, full tree digest and resource identities.
 - Rejects reinstall of an existing immutable version; updates are separate versions and require separate approval.
 
