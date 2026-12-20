@@ -272,6 +272,39 @@ class DeviceAgentService:
             """, (device.device_id, device.owner_id, sequence))
         return True
 
+    def reserve_authenticated_device(
+        self, token: str, task_id: str, *, memory_bytes: int,
+        cpu_millicores: int, idempotency_key: str,
+        reservation_secret: str, gpu_memory_bytes: int = 0,
+    ):
+        """Reserve this authenticated device's capacity with safe retry recovery.
+
+        The device bearer credential establishes owner/device identity. A
+        caller-generated high-entropy secret is mandatory so a lost response
+        can be recovered without treating the idempotency key as a credential.
+        Pairing's revocation fence is held while the reservation ledger commits;
+        the global lock order remains pairing database -> reservation ledger.
+        """
+        if self.reservation_service is None:
+            raise RuntimeError("reservation_service_unavailable")
+        if not isinstance(reservation_secret, str):
+            raise ValueError("reservation_secret_required")
+
+        def reserve(device):
+            return self.reservation_service._reserve_unfenced(
+                device.owner_id, device.device_id, task_id,
+                memory_bytes=memory_bytes,
+                cpu_millicores=cpu_millicores,
+                gpu_memory_bytes=gpu_memory_bytes,
+                idempotency_key=idempotency_key,
+                reservation_secret=reservation_secret,
+            )
+
+        result = self.pairing.with_authenticated_device(token, reserve)
+        if result is None:
+            raise PermissionError("invalid_device_credential")
+        return result
+
     def retry_pending_capacity(self, token: str) -> bool:
         if self.reservation_service is None:
             return False
