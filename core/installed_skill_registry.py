@@ -174,15 +174,16 @@ def list_installed_skills(
     if not root.is_dir():
         raise ValueError("installed_skill_root_unsafe")
     records = []
-    for child in sorted(root.iterdir(), key=lambda item: item.name):
-        if child.name.startswith(".") or child.name == _PROVENANCE:
-            continue
-        try:
-            records.append(_record(root, child, owner_id.strip()))
-        except ValueError as exc:
-            # Do not silently present corrupt, foreign-owner or unsafe content
-            # as an installed skill. Surface a stable fail-closed diagnostic.
-            raise ValueError("installed_skill_inventory_invalid") from None
+    with _installation_lock(root):
+        for child in sorted(root.iterdir(), key=lambda item: item.name):
+            if child.name.startswith(".") or child.name == _PROVENANCE:
+                continue
+            try:
+                records.append(_record(root, child, owner_id.strip()))
+            except ValueError:
+                # Do not silently present corrupt, foreign-owner or unsafe content
+                # as an installed skill. Surface a stable fail-closed diagnostic.
+                raise ValueError("installed_skill_inventory_invalid") from None
     return tuple(records)
 
 
@@ -196,7 +197,8 @@ def get_installed_skill(
     ):
         raise ValueError("installed_skill_id_invalid")
     root = _root(directory)
-    return _record(root, root / install_id, owner_id.strip())
+    with _installation_lock(root):
+        return _record(root, root / install_id, owner_id.strip())
 
 
 def uninstall_skill(
@@ -205,23 +207,16 @@ def uninstall_skill(
     if confirmed is not True:
         raise PermissionError("explicit_installed_skill_removal_confirmation_required")
     root = _root(directory)
-    record = get_installed_skill(
-        root, owner_id=owner_id, install_id=install_id,
-    )
     with _installation_lock(root):
-        # Revalidate under the same inter-process lock used by installation.
-        record = get_installed_skill(
-            root, owner_id=owner_id, install_id=install_id,
-        )
+        # Revalidate while holding the same inter-process lock as install and inventory.
+        record = _record(root, root / install_id, owner_id.strip())
         tombstone = root / (".remove-" + uuid.uuid4().hex)
         os.rename(record.directory, tombstone)
         try:
             shutil.rmtree(tombstone)
         except Exception:
-            try:
-                if not record.directory.exists():
-                    os.rename(tombstone, record.directory)
-            except Exception:
-                pass
-            raise RuntimeError("installed_skill_removal_failed") from None
+            # The logical removal is complete after the atomic rename. Do not
+            # restore a potentially partially deleted tree; leave the hidden
+            # tombstone for explicit operator cleanup instead.
+            raise RuntimeError("installed_skill_removal_cleanup_pending") from None
     return record
