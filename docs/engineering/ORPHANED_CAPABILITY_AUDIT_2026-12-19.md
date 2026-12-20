@@ -1074,3 +1074,22 @@ The full-suite output explicitly records:
 The downloaded job log does not contain the unittest traceback / assertion-detail section for these entries. Therefore no root cause is assigned. Do not patch based only on test names. Required next evidence is the full traceback output for the failed full-suite step (or a rerun with `python -m unittest discover -s tests -p <test-file> -v` for each failing module), then repair the actual exception/assertion and rerun the full Windows matrix. The two targeted regression steps passing does not override the full-suite failure.
 
 For the current #1606 head before this audit append, the exact-head pull-request workflow run list showed all 32 checks queued/pending (no completed conclusions in that run snapshot). Continue to gate release on the exact latest head; do not transfer success from historical PRs or earlier commits.
+
+
+## 20 December — OAuth composition reconciliation and classified-cloud CI repair
+
+### OAuth erasure composition (#1608)
+Compared historical PR #1608's six-file delta against the active #1606 head. The active integration already contains the host-injected `OAuthErasureService` parameter and same-`ConversationStore` fence validation in `ConversationRuntime`, canonical launcher forwarding, opt-in account-erasure scheduler composition, and the associated runtime/launcher tests. The historical PR's documentation is also represented in the active security recovery guide. Do not replay these six changes as a duplicate port. PR #1608 remains a historical review item because its quality-gate run failed on Windows in `test_legacy_destination_table_migrates_writer_fence_digest`: temporary-directory cleanup received `WinError 32` because the SQLite database file was still held open. The source-level context manager closes its SQLite connection, so the remaining Windows handle source is not proven by this log; do not mask it with ignored cleanup errors.
+
+### Classified cloud consent (#1610)
+Historical CI on head `77af48d...` exposed a deterministic contract mismatch across macOS, Windows and Ubuntu: `HybridProvider.generate_for()` is deliberately local-only, but an old specialist-worker test still expected an allowlisted task to route to cloud. The same outdated expectation existed in `tests/test_hybrid_providers.py`, where a task allowlist was treated as sufficient cloud authorization. The classified provider implementation correctly requires a trusted authorization gateway, principal, policy revision and request-bound consent for cloud execution; an allowlist is not user consent.
+
+Updated the existing #1610 branch `integration/classified-cloud-consent-dec19` (no new PR):
+- `tests/test_specialist_worker.py`: renamed and corrected the compatibility test to assert that ordinary specialist handlers remain local and never call the cloud provider without request-bound consent.
+- `tests/test_hybrid_providers.py`: corrected `generate_for` expectations to local-only and changed the unavailable-provider test to exercise the classified route's fail-closed behavior.
+
+Commits:
+- `43121fb224306fb919578737c8cd1400b981e8df`
+- `e2dd9be8dca34f2da0435a26713b28c65e39f43e`
+
+The push triggered a fresh CI run on #1610 head `e2dd9be...` (including the Yuki quality gates). At the time of this audit, the run had just queued; no passing result is claimed. PR #1611's branch contains the same corrected specialist compatibility test but is now behind the updated #1610 base and needs a controlled branch reconciliation before merge. Cloud routing remains disabled unless the trusted host composition and per-request authorization are present.
