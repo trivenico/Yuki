@@ -51,11 +51,14 @@ class StreamSocket:
 
 
 class StreamResponse(Response):
-    def __init__(self, lines, sock):
+    def __init__(self, lines, sock, *, on_read=None):
         self.lines = list(lines)
         self.fp = SimpleNamespace(raw=SimpleNamespace(_sock=sock))
+        self.on_read = on_read
 
     def readline(self, size=-1):
+        if self.on_read is not None:
+            self.on_read()
         return self.lines.pop(0) if self.lines else b""
 
 
@@ -157,15 +160,15 @@ class HybridProviderTests(unittest.TestCase):
         sock = StreamSocket()
         clock = [100.0]
         body = json.dumps({"message": {"content": "partial"}, "done": False}).encode() + b"\\n"
-        response = StreamResponse([body], sock)
-
-        def read_then_expire(*args, **kwargs):
-            clock[0] = 105.0
-            return response
+        # The clock advances after the worker has applied the socket timeout,
+        # simulating a read that consumes the remaining execution budget.
+        response = StreamResponse(
+            [body], sock, on_read=lambda: clock.__setitem__(0, 105.0),
+        )
 
         with patch("providers.ollama.time.monotonic", side_effect=lambda: clock[0]):
             with patch("providers.ollama.urllib.request.build_opener") as builder:
-                builder.return_value.open.side_effect = read_then_expire
+                builder.return_value.open.return_value = response
                 stream = provider.generate_chat_stream(
                     messages=[{"role": "user", "content": "hi"}],
                     tools=[], tool_choice="none", deadline_monotonic=104.0,
