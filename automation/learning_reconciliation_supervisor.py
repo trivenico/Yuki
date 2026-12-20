@@ -5,6 +5,7 @@ an owner enumerator and an independent authorization callback.
 """
 from __future__ import annotations
 
+import asyncio
 from threading import Event, Lock, Thread
 from time import time
 from typing import Any, Callable, Iterable
@@ -196,3 +197,7 @@ class LearningReconciliationSupervisor:
 
     def close(self) -> None:
         self.stop()
+
+    async def aclose(self) -> None:
+        """Drain the supervisor without blocking the ASGI event loop."""
+        await asyncio.to_thread(self.close)

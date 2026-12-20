@@ -351,7 +351,10 @@ class ConversationRuntime:
                 if scheduler is None:
                     continue
                 try:
-                    await scheduler.close()
+                    if scheduler is self.learning_reconciliation_supervisor:
+                        await scheduler.aclose()
+                    else:
+                        await scheduler.close()
                 except Exception as exc:
                     scheduler_errors.append(exc)
             self._background_services_closed = not scheduler_errors
