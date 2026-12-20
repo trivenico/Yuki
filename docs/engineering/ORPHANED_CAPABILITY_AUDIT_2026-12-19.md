@@ -1042,3 +1042,18 @@ Historical PR #1088's previously inspected Windows Python 3.11 full-suite run ha
 At the current #1606 head, exact-commit CI has returned successful results for durable workflow storage, workflow-engine safety, specialist manifest catalog, worker process manager, supervised lifecycle, provider-worker integration, worker service, event inbox, execution evidence staging, hosted specialist control plane, recovered evidence contracts, dependency audit, PostgreSQL migration manifest, engineering workflow and approved specialist activation. Specialist coordinator, canonical launcher/runtime composition, built-in authentication security and authorized read-only tool integration were still running; quality gates, owner-memory security, consent-aware learning, and several specialist/task-runtime checks were queued at the time of inspection. This is a partial matrix only, not a green release gate. No local tests or clean-install checks were run in this session.
 
 No PR was created or merged. PR #1606 remains draft. Issue #576 remains open until the complete reservation-bound lifecycle above is integrated and validated.
+
+
+## 20 December — active reservation dispatch gap verified in source
+
+A second source-level check against #1606 head `4698fe6b2377791bba31cb008052ae0c8f121aa6` confirms the reservation gap is present in the live integration files, not only in issue metadata:
+
+- `core/inference_jobs.py` has the encrypted job store and exact-token claim/renew/complete contract, but its schema and job model do not include a reservation ID or reservation fencing generation.
+- `core/device_pairing.py` owns the shared pairing database and exposes `authenticate_device_in_transaction`; this is the natural trusted transaction boundary for device authentication and revocation serialization.
+- `api/inference.py` composes the authenticated inference API with the pairing and job services only; it does not receive or validate a reservation service.
+- `api/runtime.py` accepts paired-device and inference-job services as a matched pair, verifies encrypted job storage, and wraps the API. It does not compose a resource reservation ledger or saga reconciler.
+- There is no active `core/device_resource_reservations.py` file at this head (the attempted exact-path read returned 404).
+
+This means importing only the historical reservation ledger would still be unsafe: it would not prevent the current API/worker path from dispatching unbound jobs, nor provide crash-safe cross-database recovery. Do not add a decorative reservation table or a best-effort preflight check. The first code slice must introduce a trusted reservation-service interface and transaction/lock contract, then wire it into job creation/binding, claim, renewal, completion, cancellation, revocation and startup recovery as one compatible lifecycle. Until that lifecycle exists, #576 remains open and reservation-backed dispatch must not be described as implemented.
+
+At this head, PR #1606 has 30 visible check runs: 29 queued and one in progress when checked; none had completed in the returned check-run page. The earlier run summary for the same SHA showed the broader matrix was still queued/pending. This is not a release pass. The PR remains open/draft and has not been merged.
