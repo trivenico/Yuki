@@ -207,7 +207,6 @@ def create_app(*, production_security: ProductionSecurityContext | None = None,
                 workspace, provider_runtime.adapter,
                 provider_manager=provider_runtime.manager,
                 learning_service=learning_service,
-            skill_proposal_service=skill_proposal_service,
             )
         # Ownership of provider_runtime transfers to build_conversation_runtime
         # at this call. That builder marks exceptions after its rollback attempt;
@@ -227,6 +226,7 @@ def create_app(*, production_security: ProductionSecurityContext | None = None,
             memory_consent_store=memory_consent_store,
             memory_for_owner=memory_for_owner,
             learning_service=learning_service,
+            skill_proposal_service=skill_proposal_service,
             agent_coordinator=(specialists.coordinator if specialists is not None else None),
             agent_manifest_store=(specialists.manifest_store if specialists is not None else None),
             agent_activation_registry=(specialists.activation_registry if specialists is not None else None),
