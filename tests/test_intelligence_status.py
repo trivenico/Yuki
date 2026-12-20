@@ -1,4 +1,7 @@
 import unittest
+from unittest.mock import patch
+
+from yuki_cli import build_parser, run_cli
 from dataclasses import dataclass
 
 from intelligence.status import build_intelligence_status
@@ -94,6 +97,41 @@ class IntelligenceStatusTests(unittest.TestCase):
         )
         self.assertEqual(result["selected_provider"]["name"], "unconfigured")
         self.assertNotIn("secret", str(result))
+
+    def test_foundation_presence_is_not_misreported_as_acceptance(self):
+        report = build_intelligence_status(
+            {"provider": "mock"},
+            resource_profile_builder=FakeProfile,
+            provider_catalog_builder=lambda **kwargs: [],
+        )
+        self.assertEqual(
+            report["foundations_note"],
+            "Repository component presence is not evidence of end-to-end production acceptance.",
+        )
+        self.assertTrue(all(
+            item["status"] == "component_present_not_end_to_end_verified"
+            for item in report["model_independent_foundations"]
+        ))
+
+    def test_cli_status_command_is_exposed_and_does_not_initialize_provider(self):
+        parser = build_parser()
+        choices = parser._subparsers._group_actions[0].choices
+        intelligence_choices = choices["intelligence"]._subparsers._group_actions[0].choices
+        self.assertIn("status", intelligence_choices)
+        report = {"read_only": True, "agi_claim": False, "asi_claim": False}
+        output = []
+        with patch("intelligence.status.build_intelligence_status", return_value=report) as build:
+            code = run_cli(
+                ["intelligence", "status"],
+                config_loader=lambda: {"provider": "offline"},
+                provider_factory=lambda _config: (_ for _ in ()).throw(
+                    AssertionError("status must not initialize a provider")
+                ),
+                output_fn=output.append,
+            )
+        self.assertEqual(code, 0)
+        build.assert_called_once_with({"provider": "offline"})
+        self.assertEqual(json.loads(output[0]), report)
 
     def test_invalid_config_is_rejected(self):
         with self.assertRaisesRegex(TypeError, "config must be a dictionary"):
