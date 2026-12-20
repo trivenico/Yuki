@@ -77,7 +77,7 @@ def discover_capabilities() -> dict[str, Any]:
     if sys.platform.startswith("linux"):
         try:
             affinity = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else cpu_count
-            cpu_millicores = max(0, min(cpu_count, affinity)) * 1000
+            cpu_millicores = max(0, min(cpu_count, affinity, 4096)) * 1000
             limits = discover_linux_limits()
             if "cpu_millicores" in limits:
                 cpu_millicores = min(cpu_millicores, limits["cpu_millicores"])
