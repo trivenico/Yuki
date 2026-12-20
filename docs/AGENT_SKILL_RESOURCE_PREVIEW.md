@@ -4,9 +4,10 @@
 
 ## Contract
 
-- The caller supplies Git tree entries obtained from a trusted transport and a full immutable commit SHA.
+- The caller supplies Git tree entries obtained from a trusted transport and a full immutable commit SHA, and must explicitly assert `tree_complete=True` only when the Git Trees API response has `truncated=false` and the listing represents the complete repository tree at that commit.
 - The user must select an explicit skill directory; only entries beneath that directory are included.
 - A selected tree must contain `SKILL.md`.
+- Truncated or unverified tree listings are rejected; callers must not turn a partial GitHub tree response into an installable preview.
 - The preview records every supported regular resource by relative path, blob SHA, byte size and type.
 - Symlinks, submodules, executable blobs, path traversal, case-colliding paths and special file types fail closed or are marked unsupported.
 - Per-file, aggregate-byte, file-count, depth and listing-size bounds are enforced.
