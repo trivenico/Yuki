@@ -24,6 +24,7 @@ _ID_RE = re.compile(r"^[a-z][a-z0-9_.-]{1,95}$")
 _COMMIT_RE = re.compile(r"^[0-9a-f]{40,64}$")
 _PATH_RE = re.compile(r"^[A-Za-z0-9_.@/-]{1,240}$")
 _LICENSE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.+() _-]{0,79}$")
+_LICENSE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.+() _-]{0,79}$")
 _ALLOWED_STATES = {"quarantined", "reviewed", "enabled", "disabled", "revoked"}
 _LOCK = RLock()
 
