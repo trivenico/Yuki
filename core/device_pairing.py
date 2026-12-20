@@ -142,7 +142,7 @@ class DevicePairingService:
         Only a digest of the supplied identity is persisted. Callers must pass
         an authenticated owner ID or the ASGI server's trusted peer address.
         """
-        if scope not in {"challenge", "pair"}:
+        if scope not in {"challenge", "challenge-ip", "pair"}:
             raise ValueError("unsupported pairing rate-limit scope")
         if not isinstance(identity, str) or not identity or len(identity) > 256:
             raise ValueError("invalid pairing rate-limit identity")
