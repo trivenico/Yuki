@@ -121,6 +121,23 @@ class JsonFileStoreTests(unittest.TestCase):
                     self.fail("symlink lock must not be followed")
             self.assertEqual(target.read_text(encoding="utf-8"), "untouched")
 
+    @unittest.skipUnless(os.name == "posix", "POSIX flock semantics")
+    def test_file_lock_closes_descriptor_when_unlock_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            lock_path = Path(directory) / "state.json"
+            original_close = os.close
+            with patch(
+                "fcntl.flock",
+                side_effect=[None, OSError("simulated unlock failure")],
+            ), patch(
+                "core.json_file_store.os.close", wraps=original_close
+            ) as close_descriptor:
+                with self.assertRaises(OSError):
+                    with file_lock(lock_path):
+                        pass
+
+            close_descriptor.assert_called_once()
+
     def test_gitignore_excludes_local_transaction_and_sqlite_artifacts(self):
         root = Path(__file__).resolve().parents[1]
         patterns = [
