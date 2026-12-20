@@ -47,7 +47,7 @@ def _portable_path_key(name: str) -> tuple[str, ...]:
             part.endswith((".", " "))
             or unicodedata.normalize("NFC", part) != part
             or any(ord(char) < 32 or char in _WINDOWS_FORBIDDEN for char in part)
-            or part.split(".", 1)[0].upper() in _WINDOWS_RESERVED_NAMES
+            or part.split(".", 1)[0].rstrip(". ").upper() in _WINDOWS_RESERVED_NAMES
         ):
             raise BackupVerificationError("backup_archive_contains_unsafe_member")
     return tuple(part.casefold() for part in parts)
@@ -232,6 +232,8 @@ def verify_backup(archive_path: str | Path) -> dict[str, object]:
                         if not chunk:
                             break
                         read_size += len(chunk)
+                        if read_size > size:
+                            raise BackupVerificationError("backup_member_size_mismatch")
                         digest_state.update(chunk)
                     if read_size != size:
                         raise BackupVerificationError("backup_member_size_mismatch")
