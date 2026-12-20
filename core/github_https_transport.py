@@ -7,6 +7,7 @@ response bodies are capped before JSON parsing.
 from __future__ import annotations
 
 import json
+import re
 import ssl
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -21,6 +22,12 @@ from urllib.request import (
 
 _MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 _DEFAULT_TIMEOUT_SECONDS = 10.0
+_API_PATH_RE = re.compile(
+    r"^/repos/(?!\\.\\.?/)[A-Za-z0-9_.-]{1,100}/(?!\\.\\.?$)[A-Za-z0-9_.-]{1,100}/"
+    r"(?:commits/(?:[0-9a-f]{40}|[0-9a-f]{64})|"
+    r"git/trees/(?:[0-9a-f]{40}|[0-9a-f]{64})|"
+    r"git/blobs/(?:[0-9a-f]{40}|[0-9a-f]{64}))$"
+)
 
 
 class _RejectRedirects(HTTPRedirectHandler):
@@ -83,8 +90,8 @@ class GitHubHTTPSJSONTransport:
             or parsed.username is not None
             or parsed.password is not None
             or port not in (None, 443)
-            or not parsed.path.startswith("/repos/")
-            or parsed.query not in ("", "recursive=1")
+            or not _API_PATH_RE.fullmatch(parsed.path)
+            or (parsed.query and not (parsed.path.startswith("/repos/") and "/git/trees/" in parsed.path and parsed.query == "recursive=1"))
             or parsed.fragment
         ):
             raise ValueError("github_transport_url_rejected")
