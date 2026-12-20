@@ -1336,6 +1336,57 @@ class YukiCliTests(unittest.TestCase):
             catalog = ExternalSkillCatalog(Path(workspace) / "external_skill_catalog")
             self.assertEqual(catalog.get("example.test-external")["trust_state"], "quarantined")
 
+    def test_external_skill_cli_reports_unsupported_resources_without_installing(self):
+        from core.github_skill_source import GitHubSkillAcquisitionError
+        from core.skill_resource_preview import SkillResource, SkillTreePreview
+
+        with tempfile.TemporaryDirectory() as workspace:
+            preview = SkillTreePreview(
+                repository="example/skills", commit="a" * 40,
+                skill_path="skills/research",
+                resources=(
+                    SkillResource("SKILL.md", "b" * 40, 64, "md"),
+                ),
+                unsupported=("run.sh (executable file)",),
+                total_bytes=64, tree_complete=True,
+            )
+
+            class FakeSource:
+                def acquire(self, repository, commit, skill_path):
+                    self.request = (repository, commit, skill_path)
+                    raise GitHubSkillAcquisitionError(
+                        "github_skill_unsupported_resources", preview=preview,
+                    )
+
+            output = []
+            with patch(
+                "core.github_skill_source.GitHubSkillSource",
+                return_value=FakeSource(),
+            ):
+                code = run_cli(
+                    [
+                        "skills", "external", "install",
+                        "--repository", "example/skills",
+                        "--commit", "a" * 40,
+                        "--skill-path", "skills/research",
+                    ],
+                    config_loader=lambda: {"workspace": workspace},
+                    input_fn=lambda _prompt: self.fail(
+                        "unsupported skill must not request installation approval"
+                    ),
+                    output_fn=output.append,
+                )
+
+            self.assertEqual(code, 2)
+            payload = json.loads(output[0])
+            self.assertEqual(payload["compatibility_status"], "incomplete")
+            self.assertEqual(payload["unsupported"], ["run.sh (executable file)"])
+            self.assertFalse(payload["installable"])
+            self.assertEqual(payload["trust_state"], "not_installed")
+            self.assertFalse(
+                (Path(workspace) / "external_skills" / "installed").exists()
+            )
+
     def test_external_skill_cli_installs_exact_pinned_tree_after_local_approval(self):
         import hashlib
         from core.skill_resource_preview import SkillResource, SkillTreePreview
