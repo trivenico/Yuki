@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "core/owner_memory_service.py"
+      - "tests/test_owner_memory_erasure.py"
       - "companion/memory.py"
       - "companion/secure_memory.py"
       - "core/memory_context.py"
