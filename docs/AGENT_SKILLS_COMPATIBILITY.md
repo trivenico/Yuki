@@ -58,3 +58,14 @@ The current CLI external catalog is placed under the configured workspace as ext
 The safe parser and local skill-pack lifecycle live in `core/skill_packs.py`. The quarantined metadata catalog lives in `core/external_skill_catalog.py`. The CLI entry points are in `yuki_cli.py`. The broader implementation and acceptance criteria are tracked in [issue #368](https://github.com/trivenico/Yuki/issues/368).
 
 Do not advertise full Agent Skills compatibility until repository acquisition, resource preservation, shared registry lifecycle, desktop parity, and conformance tests are implemented and passing.
+
+
+## Installed version inventory and removal
+
+The local CLI also exposes the installed resource lifecycle:
+
+- \`yuki skills external installed-list\` — list owner-owned installed versions after validating provenance, the complete resource set, file hashes and canonical tree digest.
+- \`yuki skills external installed-show INSTALL_ID\` — inspect one exact installed version with the same integrity checks.
+- \`yuki skills external uninstall INSTALL_ID\` — prompt for confirmation, revalidate under the installer inter-process lock, then move the exact version to a private tombstone and remove it. If deletion fails, the command attempts to restore the original directory.
+
+The registry fails closed on foreign-owner provenance, missing/extra files, symlinks, altered bytes, invalid portable paths and inconsistent tree digests. These commands only manage data-only installed files; they do not enable skill execution. Updates and rollback remain a future version-management feature rather than an implicit overwrite.
