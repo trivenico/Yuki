@@ -60,6 +60,15 @@ class SkillResourcePreviewTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "traversal"):
             self.preview([blob("skills/research/../other/SKILL.md")])
 
+    def test_rejects_windows_reserved_names_and_alternate_data_stream_paths(self):
+        for path in (
+            "skills/research/CON.txt",
+            "skills/research/note:secret.md",
+            "skills/research/trailing-dot./file.md",
+        ):
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, "not_portable"):
+                self.preview([blob("skills/research/SKILL.md"), blob(path)])
+
     def test_rejects_symlink_submodule_and_executable_resources(self):
         with self.assertRaisesRegex(ValueError, "symlink_or_submodule"):
             self.preview([
