@@ -368,7 +368,7 @@ class ControllerTests(unittest.TestCase):
         ):
             with self.assertRaisesRegex(RuntimeError, "logout operation"):
                 self.controller.logout()
-        self.assertEqual(calls, ["conversation", "memory"])
+        self.assertEqual(calls, ["memory", "conversation"])
         self.assertFalse(self.memory.context_enabled)
 
     def test_logout_clears_session_conversation_and_memory_context(self):
@@ -380,6 +380,15 @@ class ControllerTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             self.controller.respond("after logout")
 
+
+
+    def test_logout_invalidates_retained_memory_facade(self):
+        self.controller.set_memory_context(True)
+        self.assertTrue(self.controller.logout())
+        with self.assertRaisesRegex(RuntimeError, "invalidated"):
+            self.memory.list_memories()
+        with self.assertRaisesRegex(RuntimeError, "invalidated"):
+            self.memory.enable_context()
 
     def test_logout_cancels_tasks_approved_by_the_revoked_session(self):
         task = self.runtime.enqueue(

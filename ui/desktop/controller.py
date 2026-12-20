@@ -162,17 +162,22 @@ class DesktopCompanionController:
             if self.workspace_path.exists() or self.workspace_path.is_symlink():
                 additional_roots["workspace"] = self.workspace_path
         memory_key_export = None
+        memory_actor_id = None
         if include_memory_key:
-            from core.profile_identity import load_or_create_profile_id
+            from core.profile_identity import account_memory_filename, load_or_create_profile_id
             profile_root = desktop_data_root()
-            memory_file = profile_root / "memory.enc.json"
-            if memory_file.exists() or memory_file.is_symlink():
-                profile_id = load_or_create_profile_id(profile_root)
-                memory_key_export = self.application.memory.export_key_for_encrypted_backup(profile_id)
+            profile_id = load_or_create_profile_id(profile_root)
+            account_memory = profile_root / account_memory_filename(profile_id, self.identity.actor_id)
+            if account_memory.exists() or account_memory.is_symlink():
+                memory_key_export = self.application.memory.export_key_for_encrypted_backup(
+                    profile_id, actor_id=self.identity.actor_id,
+                )
+                memory_actor_id = self.identity.actor_id
         return create_encrypted_backup(
             desktop_data_root(), Path(destination), passphrase,
             additional_roots=additional_roots,
             memory_key_export=memory_key_export,
+            memory_actor_id=memory_actor_id,
         )
 
     def restore_backup(
@@ -203,12 +208,20 @@ class DesktopCompanionController:
             Path(backup), target, passphrase,
             keyring_module=keyring_module,
             import_memory_key=import_memory_key,
+            memory_actor_id=self.identity.actor_id if import_memory_key else None,
         )
 
     def logout(self) -> bool:
         """Revoke the authenticated session before best-effort local cleanup."""
         errors: list[Exception] = []
         revoked = False
+
+        # Invalidate account memory before any potentially slow logout work.
+        try:
+            self.application.memory.invalidate()
+        except Exception as exc:
+            errors.append(exc)
+
         try:
             # Cancel work authorized by this exact session before revoking its
             # credentials. The store serializes this against worker claims.
@@ -224,7 +237,6 @@ class DesktopCompanionController:
 
         for cleanup in (
             self.application.reset_conversation,
-            self.application.memory.disable,
         ):
             try:
                 cleanup()
