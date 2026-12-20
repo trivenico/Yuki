@@ -198,6 +198,24 @@ class WorkerProcessManagerTests(unittest.TestCase):
         self.assertEqual(attempts["count"], 2)
         self.assertEqual(self.manager.snapshot(worker_id="research-worker")["status"], "not_managed")
 
+    def test_shutdown_liveness_check_exception_retains_handle_for_retry(self):
+        self.manager.start(worker_id="research-worker", supervisor=self.supervisor)
+        handle = self.adapter.handles[0]
+        handle.fail_alive_check = True
+
+        with self.assertRaisesRegex(RuntimeError, "adapter liveness failure"):
+            self.manager.request_stop(worker_id="research-worker")
+
+        self.assertEqual(len(self.manager.snapshot()), 1)
+        self.assertTrue(handle.stop_event.stopped)
+
+        handle.fail_alive_check = False
+        stopped = self.manager.request_stop(worker_id="research-worker")
+        self.assertEqual(stopped, {
+            "worker_id": "research-worker", "status": "stopped", "graceful": True,
+        })
+        self.assertEqual(self.manager.snapshot(), ())
+
     def test_exited_processes_are_pruned_without_restart(self):
         self.manager.start(worker_id="research-worker", supervisor=self.supervisor)
         self.adapter.handles[0].alive = False
