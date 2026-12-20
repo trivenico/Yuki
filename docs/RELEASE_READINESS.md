@@ -180,3 +180,10 @@ Work continues on the existing draft integration PR #1606; no new PR was created
 These additions do **not** complete the Agent Skill product workflow: durable production approval, CLI/desktop management, update/rollback, removal/revocation and runtime registration are still outstanding. Imported content remains untrusted and non-executable.
 
 The exact-head Actions lookup returned no workflow runs for the most recent code commits at the time of this update. Older-head workflow results do not certify the current branch tip. No local test run, clean install, upgrade, backup/restore drill or production acceptance is claimed. Release decision remains **NOT READY**; keep PR #1606 draft and unmerged until exact-head CI and release gates pass.
+
+
+### Local Agent Skill installation milestone — 20 December 2026
+
+The existing CLI now has a pinned GitHub installation path for supported data-only Agent Skills. It previews the exact immutable source and resources, requires interactive confirmation, issues and consumes a short-lived owner/source/tree-bound local approval, and publishes the verified resource tree atomically with provenance. This makes a narrow local installation workflow usable; it does not complete hosted or desktop skill management.
+
+Still missing are installed-version inventory, update/rollback, removal/revocation, compatibility diagnostics for unsupported resources, desktop parity and a hosted approval authority. Imported content remains untrusted and cannot execute scripts or install dependencies. The exact-head security workflow must pass before this milestone is treated as verified.
