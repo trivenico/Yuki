@@ -51,6 +51,12 @@ class SkillResourcePreviewTests(unittest.TestCase):
                 repository="example/skills", commit="main",
                 skill_path="skills/research", tree_complete=True,
             )
+        with self.assertRaisesRegex(ValueError, "immutable_sha"):
+            preview_skill_tree(
+                [blob("skills/research/SKILL.md")],
+                repository="example/skills", commit="a" * 41,
+                skill_path="skills/research", tree_complete=True,
+            )
         with self.assertRaisesRegex(ValueError, "traversal"):
             self.preview([blob("skills/research/../other/SKILL.md")])
 
