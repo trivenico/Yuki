@@ -1218,3 +1218,16 @@ Commits pushed to the existing #1606 branch:
 - `9f354cd5770e84f72d7bf52316f338abc49a4f7b` — apply injected clock consistently to all lease/job state timestamps.
 
 Verification status at this update: source and test files were re-fetched from the branch and the new regression is present. No local test execution was performed; the latest commit did not yet expose a new Actions run in the connector response. Keep issue #560 open until exact-head CI and broader worker/reservation race tests pass.
+
+
+## Reservation ledger port update — 2026-12-20
+
+The first narrow slice of historical PR #574 has now been ported onto the active #1606 branch; this supersedes only the earlier statement that the standalone ledger files were entirely absent:
+
+- `core/device_resource_reservations.py` now provides atomic SQLite capacity accounting, owner-scoped idempotency, hashed reservation tokens, bounded expiry/renew/release, and monotonically increasing fencing generations.
+- The port rejects stale and future-dated capacity snapshots, validates integer resource quantities without accepting booleans, and rejects non-ASCII reservation tokens rather than normalizing them.
+- The database now uses `prepare_private_sqlite_path`, protecting the database inode and parent directory (including SQLite WAL/SHM sidecars) under the repository's existing private-file policy.
+- `tests/test_device_resource_reservations.py` covers resource accounting, concurrent overcommit prevention, stale/future capacity, expiry, renewal/release fencing, idempotency, owner isolation, invalid input, token encoding and POSIX file permissions.
+- `.github/workflows/device-resource-reservations.yml` adds a nine-cell Python 3.10–3.12 × Ubuntu/macOS/Windows matrix. At the first exact-head refresh, Ubuntu/Python 3.10 compile and test steps passed; the other eight cells were queued. This is partial evidence, not a full matrix pass.
+
+**Important boundary:** this ledger is not yet bound to `InferenceJobService`, `api/inference.py`, device revocation, or the canonical launcher. It must not authorize dispatch by itself. The remaining #576 work is the compatible port of the historical #1084–#1088 durable reservation-to-job saga, adapted to the current encrypted inference schema, owner-erasure fence, authenticated device identity, exact job lease tokens, and existing database lock order. Required acceptance includes crash/restart windows, orphan reservation recovery, cancellation/completion/revocation, stale worker rejection, cross-owner isolation and cross-platform CI. Keep reservation-aware dispatch disabled until these are implemented and proven.
