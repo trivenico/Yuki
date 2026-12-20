@@ -1,3 +1,5 @@
+import os
+import stat
 import sqlite3
 import tempfile
 import threading
@@ -64,6 +66,31 @@ class DurableTaskEngineTests(unittest.TestCase):
         completed = engine.complete(task["id"], "memory-worker", {"done": True})
         self.assertEqual(completed["state"], "succeeded")
         self.assertEqual(engine.get_task(task["id"])["result"], {"done": True})
+
+    @unittest.skipUnless(os.name == "posix", "POSIX permission semantics only")
+    def test_database_and_parent_directory_are_private(self):
+        path = self.tmp.name
+        self.assertEqual(stat.S_IMODE(Path(path).stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE(self.db.stat().st_mode), 0o600)
+
+    @unittest.skipUnless(hasattr(os, "O_NOFOLLOW"), "O_NOFOLLOW is unavailable")
+    def test_database_symlink_is_rejected_without_modifying_target(self):
+        target = self.db.parent / "target.sqlite"
+        target.write_bytes(b"do not modify")
+        link = self.db.parent / "linked.sqlite"
+        link.symlink_to(target)
+        with self.assertRaises(OSError):
+            DurableTaskEngine(link)
+        self.assertEqual(target.read_bytes(), b"do not modify")
+
+    @unittest.skipUnless(os.name == "posix", "POSIX hard-link semantics only")
+    def test_database_hard_link_is_rejected(self):
+        target = self.db.parent / "hardlink-target.sqlite"
+        target.write_bytes(b"not a task database")
+        alias = self.db.parent / "hardlink-alias.sqlite"
+        os.link(target, alias)
+        with self.assertRaisesRegex(ValueError, "database_hard_links_not_allowed"):
+            DurableTaskEngine(alias)
 
     def test_corrupt_database_fails_closed_without_reinitializing_it(self):
         corrupt_path = self.db.parent / "corrupt.sqlite"
