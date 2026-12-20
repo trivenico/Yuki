@@ -1672,3 +1672,16 @@ Regression coverage was added for approval binding/denial, forged blob hashes, u
 **Still incomplete:** a durable production owner-approval implementation, user-facing CLI/desktop install/list/inspect/update/remove, atomic version switching/rollback, revocation lifecycle, compatibility diagnostics and reviewed runtime registration. The current installer is not a complete skill-management feature and does not activate or execute imported instructions.
 
 The latest commit-level workflow lookup did not return runs for the refreshed branch tip at this inspection. Therefore no exact-head CI pass is claimed. No local test suite or clean-install test was run. PR #1606 remains draft and unmerged.
+
+
+### Local CLI Agent Skill install workflow — 20 December 2026
+
+The guarded installer is now reachable through the existing CLI as:
+
+- yuki skills external install --repository OWNER/REPO --commit FULL_SHA --skill-path RELATIVE/DIRECTORY
+
+The command fetches only from the pinned GitHub API source, previews the complete supported resource list, parses the already-verified SKILL.md for display, and asks for an explicit local confirmation. It then issues a short-lived, single-use SQLite approval bound to the local owner identity, repository, commit, selected path and complete resource-tree digest. The installer consumes that exact grant before publishing files. Raw approval tokens are never persisted; the audit stores hashes and binding metadata.
+
+This approval store is deliberately local-CLI-only. The local owner ID is not an authentication credential and must not be reused as a hosted/web/desktop trust anchor. A separate authenticated host-owned approval service is still required for those surfaces.
+
+The command does not register or execute imported instructions, scripts or dependencies. Installed content remains untrusted and execution-disabled. The installed-version list/update/rollback/remove/revoke commands and desktop integration remain outstanding. The existing external catalog lifecycle is a separate metadata quarantine and must not be confused with installed resource trees.
