@@ -182,7 +182,7 @@ class LocalInferenceWorker:
             if self.monotonic_clock() >= deadline:
                 self._complete(job, error_code="inference_deadline_exceeded")
                 return WorkerRun(True, job.job_id, "failed", "inference_deadline_exceeded")
-            if not provider.is_available():
+            if not provider.is_available(deadline_monotonic=deadline):
                 self._complete(job, error_code="model_unavailable")
                 return WorkerRun(True, job.job_id, "failed", "model_unavailable")
             if self.monotonic_clock() >= deadline:
