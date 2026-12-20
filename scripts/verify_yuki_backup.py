@@ -52,13 +52,16 @@ def _check_sqlite(stream, expected_size: int) -> None:
             target.flush()
         if copied != expected_size:
             raise BackupVerificationError("backup_member_size_mismatch")
-        connection = sqlite3.connect(temp_path.resolve().as_uri() + "?mode=ro", uri=True, timeout=10.0)
         try:
-            rows = connection.execute("PRAGMA quick_check").fetchall()
-            if not rows or any(not row or row[0] != "ok" for row in rows):
-                raise BackupVerificationError("backup_sqlite_integrity_check_failed")
-        finally:
-            connection.close()
+            connection = sqlite3.connect(temp_path.resolve().as_uri() + "?mode=ro", uri=True, timeout=10.0)
+            try:
+                rows = connection.execute("PRAGMA quick_check").fetchall()
+                if not rows or any(not row or row[0] != "ok" for row in rows):
+                    raise BackupVerificationError("backup_sqlite_integrity_check_failed")
+            finally:
+                connection.close()
+        except sqlite3.Error as exc:
+            raise BackupVerificationError("backup_sqlite_integrity_check_failed") from exc
     finally:
         if temp_path is not None:
             temp_path.unlink(missing_ok=True)
