@@ -359,8 +359,14 @@ class InferenceJobService:
                       AND lease_expires_at>? AND lease_token_hash=?""",
                     (expiry, stamp, job_id, device.device_id, stamp, token_hash)).rowcount
             if self.reservation_service is not None:
+                if not row["reservation_id"] or row["reservation_fencing_token"] is None:
+                    return False
                 try:
-                    changed = self._with_reservation(row, renew)
+                    changed = self.reservation_service.renew_active_reservation(
+                        row["owner_id"], row["device_id"], row["job_id"],
+                        row["reservation_id"], int(row["reservation_fencing_token"]),
+                        renew,
+                    )
                 except StaleReservation:
                     return False
             else:
@@ -439,15 +445,18 @@ class InferenceJobService:
                     (stamp, owner_id, job_id)).rowcount
                 return changed == 1
             if self.reservation_service is not None:
-                if not row["reservation_id"] or row["reservation_fencing_token"] is None:
-                    raise StaleReservation("job_reservation_required")
-                try:
-                    return self.reservation_service.release_active_reservation(
-                        owner_id, row["device_id"], job_id, row["reservation_id"],
-                        int(row["reservation_fencing_token"]), cancel,
-                    )
-                except StaleReservation:
-                    raise ValueError("job_reservation_expired_or_not_owned") from None
+                has_id = row["reservation_id"] is not None
+                has_fence = row["reservation_fencing_token"] is not None
+                if has_id != has_fence:
+                    raise StaleReservation("job_reservation_binding_invalid")
+                if has_id:
+                    try:
+                        return self.reservation_service.release_active_reservation(
+                            owner_id, row["device_id"], job_id, row["reservation_id"],
+                            int(row["reservation_fencing_token"]), cancel,
+                        )
+                    except StaleReservation:
+                        raise ValueError("job_reservation_expired_or_not_owned") from None
             return cancel()
 
     def get_job(self, owner_id, job_id):
