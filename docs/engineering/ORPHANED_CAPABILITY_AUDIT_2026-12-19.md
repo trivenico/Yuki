@@ -1354,3 +1354,11 @@ Rechecked the live branch graph after the latest #1606 updates. These comparison
 - #1595 and #1599 remain on the older approval-bound sandbox foundation rather than the current #1606 lineage. Their unique preference-learning and owner-memory capabilities should be extracted selectively after the cloud-consent and current runtime contracts are stable; do not merge their stale branches wholesale.
 
 No branch was rebased, force-pushed, merged, or cherry-picked during this audit. Exact-head CI for #1606 remains required before release.
+
+## 20 December follow-up — device-agent pairing contracts
+
+- Added DevicePairingService.with_authenticated_device(token, callback). Authentication, last-seen update and callback execution occur while the pairing/jobs SQLite BEGIN IMMEDIATE lock is held, so a heartbeat-style state transition cannot pass a concurrent revocation fence.
+- Added with_active_device_ids(owner_id, callback) to provide a bounded active-device snapshot while the same write lock prevents a concurrent revocation from changing the set during the callback.
+- Added the public is_device_revocation_pending(owner_id, device_id) query backed by the durable revocation journal.
+- Added focused tests for callback identity, invalid/revoked credentials, active-device filtering and callback validation. The device-revocation matrix now includes this module in both path filters, compileall and pytest commands.
+- These methods are compatibility primitives only. The historical DeviceAgentService is still not ported into this branch: its capacity-sequence APIs and atomic durable outbox integration are absent from the current reservation ledger. Do not enable heartbeat-driven capacity admission until sequence watermark persistence, staged-publication crash recovery, runtime composition and race/restart tests are implemented.
