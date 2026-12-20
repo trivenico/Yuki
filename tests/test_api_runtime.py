@@ -74,12 +74,16 @@ class ConversationRuntimeTests(unittest.TestCase):
             reservations = DeviceResourceReservationService(
                 root / "reservations.sqlite", pairing_service=pairing,
             )
+            # The production contract requires jobs and pairing to share a
+            # database. Two service instances over that same database still
+            # let this test prove the runtime rejects a scheduler bound to a
+            # different service object.
             runtime_jobs = InferenceJobService(
-                root / "runtime-jobs.sqlite", pairing,
+                pairing.database_path, pairing,
                 reservation_service=reservations,
             )
             scheduler_jobs = InferenceJobService(
-                root / "scheduler-jobs.sqlite", pairing,
+                pairing.database_path, pairing,
                 reservation_service=reservations,
             )
             scheduler = InferenceReservationRecoveryScheduler(scheduler_jobs)
