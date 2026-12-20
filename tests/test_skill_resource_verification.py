@@ -80,7 +80,7 @@ class SkillResourceVerificationTests(unittest.TestCase):
         ]
         preview = preview_skill_tree(
             entries, repository="example/skills", commit=COMMIT,
-            skill_path="skills/research",
+            skill_path="skills/research", tree_complete=True,
         )
         with self.assertRaisesRegex(ValueError, "SKILL.md"):
             verify_skill_tree_blobs(preview, {"SKILL.md": bad})
@@ -94,7 +94,7 @@ class SkillResourceVerificationTests(unittest.TestCase):
         }
         preview = preview_skill_tree(
             self.entries + [unsupported], repository="example/skills",
-            commit=COMMIT, skill_path="skills/research",
+            commit=COMMIT, skill_path="skills/research", tree_complete=True,
         )
         with self.assertRaisesRegex(ValueError, "unsupported_resources"):
             verify_skill_tree_blobs(preview, self.blobs)
