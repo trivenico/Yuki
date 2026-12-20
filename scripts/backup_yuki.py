@@ -123,12 +123,13 @@ def create_backup(source: str | Path, destination: str | Path, *, retention_days
         raise ValueError("backup_retention_days_invalid")
 
     stamp = time.strftime("%Y%m%d_%H%M%S", time.gmtime())
-    archive = destination_path / f"{_ARCHIVE_PREFIX}{stamp}.zip"
-    if archive.exists():
-        archive = destination_path / f"{_ARCHIVE_PREFIX}{stamp}_{os.getpid()}.zip"
     descriptor, temporary_name = tempfile.mkstemp(prefix=".yuki-backup-", suffix=".zip.tmp", dir=destination_path)
     os.close(descriptor)
     temporary = Path(temporary_name)
+    # The unique staging token prevents same-second concurrent runs from
+    # replacing one another's published archive.
+    unique_token = temporary.name.removeprefix(".yuki-backup-").removesuffix(".zip.tmp")
+    archive = destination_path / f"{_ARCHIVE_PREFIX}{stamp}_{unique_token}.zip"
     try:
         with tempfile.TemporaryDirectory(prefix=".yuki-snapshot-", dir=destination_path) as work:
             staging = Path(work)
