@@ -14,6 +14,7 @@ This document describes the implementation on the integration branch. It is inte
 - Parse bounded JSON skill packs with duplicate-key rejection.
 - Stage a single source file in an external metadata catalog with repository/path/immutable-commit provenance and a SHA-256 content digest.
 - Acquire one explicitly selected skill directory from GitHub using a pinned immutable commit, complete recursive tree, bounded resource preview and verified Git blob object IDs.
+- When a selected tree contains unsupported resources (including executable files), return a metadata-only compatibility report with the unsupported paths/reasons and `installable=false`; do not fetch unsupported blob contents, request install approval, or publish any files.
 - Install supported data-only resources through the interactive local CLI command `yuki skills external install`. The CLI displays the pinned source/resource summary, requires confirmation, issues a short-lived single-use approval bound to the owner/source/full tree digest, and atomically publishes the files with provenance.
 - Inspect installed versions through `yuki skills external installed-list` and `yuki skills external installed-show INSTALL_ID`. Inventory verifies owner binding, provenance, exact resource membership, path safety, content hashes, Git blob IDs and the canonical tree digest.
 - Remove an exact installed version through `yuki skills external uninstall INSTALL_ID`, with explicit confirmation, revalidation under the installer inter-process lock and atomic rename to a private tombstone before cleanup.
@@ -26,7 +27,7 @@ This document describes the implementation on the integration branch. It is inte
 - Fetching a moving branch or resolving an unpinned repository revision at install time.
 - A hosted/web/desktop owner-approval flow; the current one-shot approval store is local-CLI-only and its local owner identifier is not a network authentication credential.
 - Updating an installed skill in place, atomic version switching, or rollback.
-- Detecting all script/runtime dependencies across a repository and producing a complete compatibility report.
+- Detecting all script/runtime dependencies across a repository and producing a complete compatibility report. The current report identifies unsupported tree entries and executable files, but does not infer every runtime dependency or claim complete ecosystem compatibility.
 - A unified installed-skill registry shared by the CLI and desktop UI.
 - Complete installed-skill lifecycle parity in desktop.
 - Automatic dependency installation, script execution, or shell/tool activation.
