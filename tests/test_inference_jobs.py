@@ -283,6 +283,26 @@ class InferenceJobReservationFenceTests(unittest.TestCase):
         self.assertEqual(bound.reservation_id, reservation.reservation_id)
         self.assertEqual(bound.reservation_fencing_token, reservation.fencing_token)
 
+    def test_binding_same_active_reservation_generation_is_idempotent(self):
+        reservation, first = self._reserve_and_bind()
+        second = self.jobs.bind_reservation(
+            "owner", self.job.job_id, reservation_id=reservation.reservation_id,
+            fencing_token=reservation.fencing_token,
+        )
+        self.assertEqual(second.reservation_id, first.reservation_id)
+        self.assertEqual(
+            second.reservation_fencing_token, first.reservation_fencing_token,
+        )
+        self.assertEqual(second.status, "queued")
+
+    def test_binding_rejects_a_different_generation_after_initial_bind(self):
+        reservation, _ = self._reserve_and_bind()
+        with self.assertRaisesRegex(ValueError, "job_reservation_binding_conflict"):
+            self.jobs.bind_reservation(
+                "owner", self.job.job_id, reservation_id=reservation.reservation_id,
+                fencing_token=reservation.fencing_token + 1,
+            )
+
     def test_claim_renew_and_completion_are_fenced_and_release_capacity(self):
         reservation, _ = self._reserve_and_bind()
         claim = self.jobs.claim_next(self.device.token)
