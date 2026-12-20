@@ -11,7 +11,8 @@ on:
       - "tests/test_api_runtime.py"
       - "tests/test_device_pairing_revocation_saga.py"
       - "tests/test_device_revocation_reconciler.py"
-      - "tests/test_device_revocation_scheduler.py tests/test_device_reservation_admission_fence.py"
+      - "tests/test_device_revocation_scheduler.py"
+      - "tests/test_device_reservation_admission_fence.py"
       - ".github/workflows/device-revocation-saga.yml"
   push:
     paths:
@@ -23,7 +24,8 @@ on:
       - "tests/test_api_runtime.py"
       - "tests/test_device_pairing_revocation_saga.py"
       - "tests/test_device_revocation_reconciler.py"
-      - "tests/test_device_revocation_scheduler.py tests/test_device_reservation_admission_fence.py"
+      - "tests/test_device_revocation_scheduler.py"
+      - "tests/test_device_reservation_admission_fence.py"
       - ".github/workflows/device-revocation-saga.yml"
   workflow_dispatch:
 
@@ -54,6 +56,6 @@ jobs:
       - name: Install test dependencies
         run: python -m pip install -e ".[test]"
       - name: Compile revocation services, runtime and tests
-        run: python -m compileall -q api/runtime.py core/device_pairing.py core/device_resource_reservations.py core/device_revocation_reconciler.py core/device_revocation_scheduler.py tests/test_device_reservation_admission_fence.py tests/test_api_runtime.py tests/test_device_pairing_revocation_saga.py tests/test_device_revocation_reconciler.py tests/test_device_revocation_scheduler.py tests/test_device_reservation_admission_fence.py
+        run: python -m compileall -q api/runtime.py core/device_pairing.py core/device_resource_reservations.py core/device_revocation_reconciler.py core/device_revocation_scheduler.py tests/test_api_runtime.py tests/test_device_pairing_revocation_saga.py tests/test_device_revocation_reconciler.py tests/test_device_revocation_scheduler.py tests/test_device_reservation_admission_fence.py
       - name: Run revocation and runtime lifecycle regressions
         run: python -m pytest -q tests/test_device_pairing_revocation_saga.py tests/test_device_revocation_reconciler.py tests/test_device_revocation_scheduler.py tests/test_device_reservation_admission_fence.py tests/test_api_runtime.py
