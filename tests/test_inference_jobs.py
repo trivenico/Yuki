@@ -297,6 +297,38 @@ class InferenceJobReservationFenceTests(unittest.TestCase):
         claimed = restarted.claim_next(self.device.token)
         self.assertEqual(claimed.job_id, job.job_id)
 
+    def test_cancelled_pending_intent_does_not_allocate_capacity(self):
+        original_reserve = self.reservations.reserve
+        def unavailable(*args, **kwargs):
+            raise RuntimeError("temporary capacity store outage")
+        self.reservations.reserve = unavailable
+        job = self.jobs.create_reserved_job(
+            "owner", model_id="local/model", device_id=self.device.device.device_id,
+            input_text="cancel before allocation", memory_bytes=100,
+            cpu_millicores=100, idempotency_key="cancel-before-reserve",
+        )
+        self.assertIsNone(job.reservation_id)
+        self.assertTrue(self.jobs.cancel_job("owner", job.job_id))
+        self.reservations.reserve = original_reserve
+        self.assertEqual(self.jobs.reconcile_pending_reservation_intents(limit=10), 1)
+        self.assertIsNone(self.reservations.get_reservation_by_idempotency_key(
+            "owner", "cancel-before-reserve",
+        ))
+        self.assertEqual(self.jobs.get_job("owner", job.job_id).status, "cancelled")
+
+    def test_reserved_job_idempotency_key_rejects_changed_request(self):
+        args = dict(
+            model_id="local/model", device_id=self.device.device.device_id,
+            input_text="same request", memory_bytes=100, cpu_millicores=100,
+            idempotency_key="stable-reserved-create",
+        )
+        first = self.jobs.create_reserved_job("owner", **args)
+        second = self.jobs.create_reserved_job("owner", **args)
+        self.assertEqual(second.job_id, first.job_id)
+        changed = dict(args, input_text="different request")
+        with self.assertRaisesRegex(ValueError, "idempotency_key_reused"):
+            self.jobs.create_reserved_job("owner", **changed)
+
     def test_unbound_jobs_are_not_claimed_when_reservations_are_configured(self):
         self.assertIsNone(self.jobs.claim_next(self.device.token))
         self.assertEqual(self.jobs.get_job("owner", self.job.job_id).status, "queued")
