@@ -119,6 +119,12 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
             self.assertEqual(status, 201)
         reopened = DevicePairingService(self.pairing.database_path)
         self.assertFalse(reopened.allow_pairing_attempt("challenge", self.owner_one.user.user_id))
+        # A second owner behind the same peer cannot bypass the independent
+        # per-peer issuance budget by rotating authenticated accounts.
+        status, body = self.request(
+            "POST", "/v1/devices/pairing-challenges", {}, self.owner_two.token,
+        )
+        self.assertEqual((status, body["error"]), (429, "pairing_rate_limited"))
         status, body = self.request("POST", "/v1/devices/pairing-challenges", {}, self.owner_one.token)
         self.assertEqual((status, body["error"]), (429, "pairing_rate_limited"))
 
