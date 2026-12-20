@@ -952,3 +952,9 @@ Issue #562 identified that a urllib socket-operation timeout is not an end-to-en
 Files changed: `automation/local_inference_worker.py`, `providers/ollama.py`, and `tests/test_local_inference_worker.py`.
 
 This is a partial #562 correction, not closure of the issue. The inference job service still lacks authenticated lease renewal bound to the exact claim token/generation; the worker therefore does not yet have the full long-running lease-heartbeat guarantee. Streaming Ollama generation is not used by this worker and has not been given the same deadline-aware read path. Exact-head CI and transport-level tests remain required before treating the deadline behavior as production-verified.
+
+## Exact-token inference lease renewal primitive — 2026-12-20
+
+The active inference job service now exposes `renew_job_lease(device_token, job_id, lease_token=...)`. Renewal authenticates the paired device in the same SQLite transaction, hashes the supplied claim token, and updates expiry only when the job is still running, the current lease has not expired, the device binding matches, and the stored token hash matches. It returns false for stale/expired/wrong claim tokens and does not expose lease credentials in job serialization.
+
+Regression tests cover successful renewal, stale token rejection, expired-lease rejection, and invalid device credentials. This is a protocol primitive only: the local worker does not yet run a renewal heartbeat, and resource reservation fencing from #576 is not integrated. Do not close #562 or #576 based on this change alone. Exact-head CI remains pending.
