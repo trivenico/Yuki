@@ -66,6 +66,26 @@ class LocalWorkerTests(unittest.TestCase):
   self.provider.response={"text":"too long"}
   self.assertEqual(worker.run_once().error_code,"output_too_large")
   self.assertEqual(self.jobs.get_job("owner",job.job_id).status,"failed")
+ def test_execution_deadline_must_fit_inside_job_lease(self):
+  with self.assertRaisesRegex(ValueError,"execution_timeout_must_fit_inside_job_lease"):
+   self.make_worker(execution_timeout=self.jobs.lease_seconds - 4)
+
+ def test_late_provider_result_is_rejected_after_monotonic_deadline(self):
+  job=self.submit(); clock=[10.0]
+  original=self.provider.generate_chat
+  def slow_generate(**kwargs):
+   self.assertGreater(kwargs["deadline_monotonic"],clock[0])
+   clock[0]=kwargs["deadline_monotonic"] + 0.01
+   return original(**kwargs)
+  self.provider.generate_chat=slow_generate
+  worker=self.make_worker(monotonic_clock=lambda:clock[0],execution_timeout=2)
+  result=worker.run_once()
+  self.assertEqual(result.error_code,"inference_deadline_exceeded")
+  stored=self.jobs.get_job("owner",job.job_id)
+  self.assertEqual(stored.status,"failed")
+  self.assertIsNone(stored.result_text)
+  self.assertEqual(stored.error_code,"inference_deadline_exceeded")
+
  def test_lease_must_outlast_provider_timeout(self):
   class SlowProvider(FakeOllamaProvider):
    def __init__(self): super().__init__(); self.timeout=120
