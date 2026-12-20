@@ -297,6 +297,45 @@ class InferenceJobReservationFenceTests(unittest.TestCase):
         claimed = restarted.claim_next(self.device.token)
         self.assertEqual(claimed.job_id, job.job_id)
 
+    def test_cancellation_during_reserve_releases_orphaned_capacity(self):
+        original_reserve = self.reservations.reserve
+        observed = {}
+
+        def reserve_then_cancel(*args, **kwargs):
+            reservation = original_reserve(*args, **kwargs)
+            owner_id, _device_id, job_id = args[:3]
+            observed["reservation"] = reservation
+            self.assertTrue(self.jobs.cancel_job(owner_id, job_id))
+            return reservation
+
+        self.reservations.reserve = reserve_then_cancel
+        try:
+            job = self.jobs.create_reserved_job(
+                "owner", model_id="local/model",
+                device_id=self.device.device.device_id,
+                input_text="cancel while reservation admission is in flight",
+                memory_bytes=100, cpu_millicores=100,
+                idempotency_key="cancel-during-reserve",
+            )
+        finally:
+            self.reservations.reserve = original_reserve
+
+        self.assertEqual(job.status, "cancelled")
+        reservation = observed["reservation"]
+        ledger = self.reservations.get_reservation_by_id(
+            "owner", reservation.reservation_id,
+        )
+        self.assertEqual(ledger["status"], "released")
+        with closing(sqlite3.connect(self.database)) as db:
+            intent = db.execute(
+                "SELECT status,reservation_id,fencing_token "
+                "FROM inference_reservation_intents WHERE owner_id=? AND idempotency_key=?",
+                ("owner", "cancel-during-reserve"),
+            ).fetchone()
+        self.assertEqual(intent["status"], "completed")
+        self.assertEqual(intent["reservation_id"], reservation.reservation_id)
+        self.assertEqual(intent["fencing_token"], reservation.fencing_token)
+
     def test_cancelled_pending_intent_does_not_allocate_capacity(self):
         original_reserve = self.reservations.reserve
         def unavailable(*args, **kwargs):
