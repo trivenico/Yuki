@@ -211,7 +211,10 @@ def create_backup(source: str | Path, destination: str | Path, *, retention_days
                     raise RuntimeError("backup_manifest_missing")
             # Verify manifest schema, membership, hashes and SQLite integrity
             # before the archive becomes visible as a completed backup.
-            from scripts.verify_yuki_backup import verify_backup
+            if __package__:
+                from .verify_yuki_backup import verify_backup
+            else:  # Support direct `python scripts/backup_yuki.py` execution.
+                from verify_yuki_backup import verify_backup
             verify_backup(temporary)
         if os.name == "posix":
             temporary.chmod(0o600)
