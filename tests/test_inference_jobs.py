@@ -531,6 +531,32 @@ class InferenceJobReservationFenceTests(unittest.TestCase):
         self.assertEqual(stored["status"], "released")
         self.assertIsNone(self.jobs.claim_next(self.device.token))
 
+    def test_expired_worker_claim_releases_its_exact_reservation(self):
+        reservation, _ = self._reserve_and_bind()
+        claimed = self.jobs.claim_next(self.device.token)
+        self.assertEqual(claimed.job_id, self.job.job_id)
+        with closing(sqlite3.connect(self.database)) as db:
+            db.execute(
+                "UPDATE inference_jobs SET lease_expires_at=? WHERE job_id=?",
+                ("2000-01-01T00:00:00+00:00", self.job.job_id),
+            )
+            db.commit()
+
+        self.assertIsNone(self.jobs.claim_next(self.device.token))
+        failed = self.jobs.get_job("owner", self.job.job_id)
+        self.assertEqual(failed.status, "failed")
+        self.assertEqual(failed.error_code, "worker_lease_expired_no_replay")
+        stored = self.reservations.get_reservation_by_id(
+            "owner", reservation.reservation_id,
+        )
+        self.assertEqual(stored["status"], "released")
+        with closing(sqlite3.connect(self.database)) as db:
+            operation = db.execute(
+                "SELECT status FROM inference_reservation_operations WHERE operation_id=?",
+                ("expire:" + self.job.job_id,),
+            ).fetchone()[0]
+        self.assertEqual(operation, "completed")
+
     def test_expired_reservation_blocks_claim_without_replay(self):
         reservation, _ = self._reserve_and_bind()
         with closing(sqlite3.connect(self.reservations.path)) as db:
