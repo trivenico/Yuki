@@ -245,6 +245,22 @@ class WorkerProcessManagerTests(unittest.TestCase):
         self.assertEqual(attempts["count"], 1)
         self.assertEqual(self.manager.snapshot(), ())
 
+    def test_prune_retains_handle_when_liveness_is_unknown(self):
+        self.manager.start(worker_id="research-worker", supervisor=self.supervisor)
+        handle = self.adapter.handles[0]
+        handle.fail_alive_check = True
+
+        self.assertEqual(self.manager.prune_exited(), ())
+        self.assertEqual(len(self.manager.snapshot()), 1)
+        self.assertEqual(
+            self.manager.snapshot(worker_id="research-worker")["status"], "unknown",
+        )
+
+        handle.fail_alive_check = False
+        handle.alive = False
+        self.assertEqual(self.manager.prune_exited(), ("research-worker",))
+        self.assertEqual(self.manager.snapshot(), ())
+
     def test_exited_processes_are_pruned_without_restart(self):
         self.manager.start(worker_id="research-worker", supervisor=self.supervisor)
         self.adapter.handles[0].alive = False
