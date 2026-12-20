@@ -106,6 +106,50 @@ class ConversationRuntimeTests(unittest.TestCase):
                     inference_reservation_scheduler=scheduler,
                 )
 
+    def test_asgi_lifespan_starts_and_drains_inference_reservation_recovery(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(
+                str(root / "auth.sqlite"), password_iterations=100_000,
+            )
+            pairing = DevicePairingService(root / "inference.sqlite")
+            reservations = DeviceResourceReservationService(
+                root / "reservations.sqlite", pairing_service=pairing,
+            )
+            jobs = InferenceJobService(
+                pairing.database_path, pairing, reservation_service=reservations,
+            )
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                device_pairing=pairing, device_reservations=reservations,
+                inference_jobs=jobs,
+            )
+            scheduler = runtime.configure_inference_reservation_recovery(
+                interval_seconds=3600, batch_size=10,
+            )
+            messages = asyncio.Queue()
+            messages.put_nowait({"type": "lifespan.startup"})
+            sent = []
+
+            async def send(message):
+                sent.append(message)
+                if message["type"] == "lifespan.startup.complete":
+                    deadline = asyncio.get_running_loop().time() + 2
+                    while scheduler.cycles_started < 1 and asyncio.get_running_loop().time() < deadline:
+                        await asyncio.sleep(0.01)
+                    messages.put_nowait({"type": "lifespan.shutdown"})
+
+            asyncio.run(runtime({"type": "lifespan"}, messages.get, send))
+            self.assertGreaterEqual(scheduler.cycles_started, 1)
+            self.assertFalse(scheduler.running)
+            self.assertTrue(scheduler._closed)
+            self.assertEqual(
+                [message["type"] for message in sent],
+                ["lifespan.startup.complete", "lifespan.shutdown.complete"],
+            )
+            self.assertTrue(runtime._closed)
+
     def test_asgi_lifespan_starts_and_drains_learning_reconciliation_supervisor(self):
         class Runtime:
             def reconcile_learning_events(self, *, actor_id, limit):
