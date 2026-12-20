@@ -327,6 +327,51 @@ class InferenceJobReservationFenceTests(unittest.TestCase):
         )
         self.assertEqual(stored["status"], "released")
 
+    def test_completion_release_response_loss_is_reconciled_from_durable_outbox(self):
+        reservation, _ = self._reserve_and_bind()
+        claim = self.jobs.claim_next(self.device.token)
+        original_release = self.reservations.release_active_reservation
+
+        def release_then_lose_response(*args, **kwargs):
+            original_release(*args, **kwargs)
+            raise RuntimeError("simulated_response_loss_after_ledger_commit")
+
+        self.reservations.release_active_reservation = release_then_lose_response
+        completed = self.jobs.complete_job(
+            self.device.token, self.job.job_id,
+            lease_token=claim.lease_token, result_text="durable result",
+        )
+        self.assertEqual(completed.status, "succeeded")
+        self.assertEqual(completed.result_text, "durable result")
+        stored = self.reservations.get_reservation_by_id(
+            "owner", reservation.reservation_id,
+        )
+        self.assertEqual(stored["status"], "released")
+        with closing(sqlite3.connect(self.database)) as db:
+            operation = db.execute(
+                "SELECT status FROM inference_reservation_operations WHERE operation_id=?",
+                ("complete:" + self.job.job_id,),
+            ).fetchone()[0]
+        self.assertEqual(operation, "pending")
+
+        self.reservations.release_active_reservation = original_release
+        restarted_jobs = InferenceJobService(
+            self.database, self.pairing, reservation_service=self.reservations,
+        )
+        self.assertEqual(
+            restarted_jobs.reconcile_pending_reservation_operations(owner_id="owner"),
+            1,
+        )
+        with closing(sqlite3.connect(self.database)) as db:
+            operation = db.execute(
+                "SELECT status FROM inference_reservation_operations WHERE operation_id=?",
+                ("complete:" + self.job.job_id,),
+            ).fetchone()[0]
+        self.assertEqual(operation, "completed")
+        recovered = restarted_jobs.get_job("owner", self.job.job_id)
+        self.assertEqual(recovered.status, "succeeded")
+        self.assertEqual(recovered.result_text, "durable result")
+
     def test_cancel_release_response_loss_is_reconciled_from_durable_outbox(self):
         reservation, _ = self._reserve_and_bind()
         original_release = self.reservations.release_active_reservation
