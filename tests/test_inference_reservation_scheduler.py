@@ -12,7 +12,7 @@ from core.inference_reservation_scheduler import InferenceReservationRecoverySch
 
 
 def _jobs(tmp_path):
-    pairing = DevicePairingService(tmp_path / "pairing.sqlite3")
+    pairing = DevicePairingService(tmp_path / "jobs.sqlite3")
     reservations = DeviceResourceReservationService(
         tmp_path / "reservations.sqlite3", pairing_service=pairing,
     )
@@ -113,7 +113,7 @@ def test_runtime_lifespan_owns_reservation_recovery_scheduler(tmp_path, monkeypa
     from core.conversation_application_runtime import ConversationApplicationRuntime
     from core.conversation_store import ConversationStore
 
-    pairing = DevicePairingService(tmp_path / "runtime-pairing.sqlite3")
+    pairing = DevicePairingService(tmp_path / "runtime-jobs.sqlite3")
     reservations = DeviceResourceReservationService(
         tmp_path / "runtime-reservations.sqlite3", pairing_service=pairing,
     )
