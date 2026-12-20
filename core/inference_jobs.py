@@ -456,7 +456,10 @@ class InferenceJobService:
                             int(row["reservation_fencing_token"]), cancel,
                         )
                     except StaleReservation:
-                        raise ValueError("job_reservation_expired_or_not_owned") from None
+                        # The exact bound reservation generation is no longer
+                        # active. Do not touch a newer/unrelated generation;
+                        # cancellation can still safely fence the job itself.
+                        return cancel()
             return cancel()
 
     def get_job(self, owner_id, job_id):
