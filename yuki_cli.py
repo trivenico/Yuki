@@ -154,7 +154,7 @@ def _run_external_skill_command(args, *, config_loader, input_fn, output_fn) -> 
         if not isinstance(workspace_value, (str, Path)) or not str(workspace_value).strip():
             raise ValueError("A configured local workspace is required.")
         workspace = workspace_path(str(workspace_value))
-        workspace.mkdir(parents=True, exist_ok=True)
+        ensure_private_directory(workspace)
         actor = load_or_create_local_owner_id(workspace)
         catalog = ExternalSkillCatalog(workspace / "external_skill_catalog")
 
@@ -635,7 +635,7 @@ def run_cli(
             if not isinstance(workspace_value, (str, Path)) or not str(workspace_value).strip():
                 raise ValueError("A configured local workspace is required.")
             workspace = workspace_path(str(workspace_value))
-            workspace.mkdir(parents=True, exist_ok=True)
+            ensure_private_directory(workspace)
             store = SkillApprovalStore(workspace / "skill-approvals.sqlite3")
 
             if args.skill_command == "approvals":
