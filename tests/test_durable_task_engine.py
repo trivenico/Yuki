@@ -284,6 +284,46 @@ class DurableTaskEngineTests(unittest.TestCase):
         self.assertEqual(len(claimed), 2)
         self.assertEqual(set(claimed), {first["id"], second["id"]})
 
+    def test_concurrent_initialization_serializes_legacy_schema_migration(self):
+        path = self.db.parent / "concurrent-migration.sqlite"
+        legacy = DurableTaskEngine(path)
+        legacy.close()
+        with sqlite3.connect(path) as connection:
+            connection.execute(
+                "ALTER TABLE tasks DROP COLUMN submission_fingerprint"
+            )
+
+        barrier = threading.Barrier(3)
+        engines = []
+        errors = []
+
+        def initialize():
+            try:
+                barrier.wait(timeout=10)
+                engines.append(DurableTaskEngine(path))
+            except Exception as exc:
+                errors.append(exc)
+
+        threads = [threading.Thread(target=initialize) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        barrier.wait(timeout=10)
+        for thread in threads:
+            thread.join(timeout=20)
+
+        try:
+            self.assertTrue(all(not thread.is_alive() for thread in threads))
+            self.assertEqual(errors, [])
+            self.assertEqual(len(engines), 2)
+            with sqlite3.connect(path) as connection:
+                columns = {
+                    row[1] for row in connection.execute("PRAGMA table_info(tasks)")
+                }
+            self.assertIn("submission_fingerprint", columns)
+        finally:
+            for engine in engines:
+                engine.close()
+
     def test_existing_database_gets_fingerprint_migration(self):
         # Simulate the pre-fingerprint schema; opening the engine must migrate
         # additively rather than requiring a destructive database rebuild.
