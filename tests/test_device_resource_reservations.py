@@ -271,6 +271,23 @@ class DeviceResourceReservationTests(unittest.TestCase):
         with self.assertRaises(ReservationConflict):
             self.reserve(task="task-a", key="key-other")
 
+    def test_accepts_urlsafe_identifiers_with_leading_dash_or_underscore(self):
+        # Authenticated owner IDs are generated with secrets.token_urlsafe(), whose
+        # first character may legally be '-' or '_'. Device/task identifiers also
+        # use URL-safe alphabets and must not be rejected by the reservation layer.
+        self.service.publish_capacity(
+            "-owner", "_device", memory_bytes=1000,
+            cpu_millicores=1500, gpu_memory_bytes=500,
+        )
+        reservation = self.service.reserve(
+            "-owner", "_device", "-task",
+            memory_bytes=100, cpu_millicores=100, gpu_memory_bytes=0,
+            idempotency_key="_retry-key",
+        )
+        self.assertEqual(reservation.owner_id, "-owner")
+        self.assertEqual(reservation.device_id, "_device")
+        self.assertEqual(reservation.task_id, "-task")
+
     def test_validation_rejects_bool_and_bad_identifiers(self):
         with self.assertRaisesRegex(ValueError, "invalid_cpu_millicores"):
             self.reserve(cpu_millicores=True)
