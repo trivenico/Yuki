@@ -19,7 +19,7 @@ The daily wrapper scripts delegate to this command. Defaults remain `YUKI_HOME` 
 - SQLite databases (`.db`, `.sqlite`, `.sqlite3`) are snapshotted through Python's SQLite backup API. Committed WAL transactions are included; raw WAL/SHM/journal sidecars are not copied independently.
 - Each SQLite snapshot passes `PRAGMA quick_check` before it is archived.
 - Ordinary files are copied into a private staging directory. Symlinks, hard-linked files and special files fail closed.
-- The ZIP archive is integrity-tested before atomic publication. A failed snapshot does not publish a completed archive.
+- The ZIP archive is integrity-tested before atomic publication. A failed snapshot does not publish a completed archive. Verify an archive before restore with `python scripts/verify_yuki_backup.py BACKUP_FILE.zip`; this checks manifest membership, hashes, archive paths and SQLite `quick_check` without extracting untrusted paths.
 - The manifest records relative paths, file sizes, SHA-256 digests and whether a file is a SQLite snapshot.
 - Retention deletes only old files matching `yuki-data-*.zip` in the selected destination.
 - Backups are local only. Nothing is uploaded or encrypted by Yuki; use an encrypted destination volume and keep a separate copy.
