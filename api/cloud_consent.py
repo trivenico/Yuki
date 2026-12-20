@@ -1,0 +1,138 @@
+"""Authenticated owner API for short-lived cloud export consent grants.
+
+The host supplies the grant service only after composing a trusted approval
+verifier and durable audit sink. This API never accepts a boolean as consent.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+
+from core.cloud_consent_store import CloudConsentGrantService
+from core.production_security import ProductionSecurityContext
+
+_MAX_BODY = 8_192
+
+
+class AuthenticatedCloudConsentAPI:
+    """Issue and revoke request-bound grants for the authenticated human owner."""
+
+    def __init__(self, app, auth_service, grant_service: CloudConsentGrantService,
+                 production_security: ProductionSecurityContext):
+        if not isinstance(grant_service, CloudConsentGrantService):
+            raise TypeError("cloud_consent_grant_service_required")
+        if not isinstance(production_security, ProductionSecurityContext):
+            raise TypeError("trusted_production_security_context_required")
+        self.app = app
+        self.auth = auth_service
+        self.grants = grant_service
+        self.security = production_security
+
+    def __getattr__(self, name):
+        return getattr(self.app, name)
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http" or scope.get("path") not in {
+            "/v1/cloud-consent/grants", "/v1/cloud-consent/grants/revoke",
+        }:
+            await self.app(scope, receive, send)
+            return
+        method = scope.get("method", "GET").upper()
+        path = scope.get("path", "")
+        if method != "POST":
+            return await self._respond(send, 405, {"error": "method_not_allowed"})
+        try:
+            user = await self._user(scope)
+            if user is None:
+                return await self._respond(send, 401, {"error": "authentication_required"})
+            principal = self.security.require_actor(user.user_id)
+            if principal.kind != "human":
+                return await self._respond(send, 403, {"error": "human_owner_required"})
+            payload = await self._body(receive)
+            if path == "/v1/cloud-consent/grants":
+                required = {
+                    "task_id", "classification", "prompt_digest",
+                    "destination_digest", "approval_reference",
+                }
+                if not required.issubset(payload) or set(payload) - required - {"ttl_seconds"}:
+                    return await self._respond(send, 400, {"error": "invalid_request"})
+                if not all(isinstance(payload.get(key), str) for key in required):
+                    return await self._respond(send, 400, {"error": "invalid_request"})
+                ttl = payload.get("ttl_seconds", 300)
+                if type(ttl) is not int or not 1 <= ttl <= 900:
+                    return await self._respond(send, 400, {"error": "invalid_request"})
+                token = await asyncio.to_thread(
+                    self.grants.issue,
+                    principal=principal,
+                    task_id=payload["task_id"],
+                    classification=payload["classification"],
+                    prompt_digest=payload["prompt_digest"],
+                    destination_digest=payload["destination_digest"],
+                    approval_reference=payload["approval_reference"],
+                    ttl_seconds=ttl,
+                )
+                return await self._respond(send, 201, {
+                    "grant": token, "expires_in_seconds": ttl,
+                })
+            if set(payload) != {"grant"} or not isinstance(payload.get("grant"), str):
+                return await self._respond(send, 400, {"error": "invalid_request"})
+            revoked = await asyncio.to_thread(
+                self.grants.revoke, principal=principal, token=payload["grant"],
+            )
+            if not revoked:
+                return await self._respond(send, 409, {"error": "grant_revoke_not_confirmed"})
+            return await self._respond(send, 200, {"revoked": True})
+        except PermissionError:
+            return await self._respond(send, 403, {"error": "cloud_consent_denied"})
+        except (ValueError, TypeError):
+            return await self._respond(send, 400, {"error": "invalid_request"})
+        except Exception:
+            return await self._respond(send, 503, {"error": "cloud_consent_unavailable"})
+
+    async def _user(self, scope):
+        headers = {
+            key.lower(): value for key, value in scope.get("headers", [])
+            if isinstance(key, bytes) and isinstance(value, bytes)
+        }
+        authorization = headers.get(b"authorization", b"").decode("latin-1")
+        scheme, separator, token = authorization.partition(" ")
+        if not separator or scheme.lower() != "bearer" or not token or len(token) > 256:
+            return None
+        return await asyncio.to_thread(self.auth.resolve_session, token)
+
+    @staticmethod
+    async def _body(receive):
+        chunks = bytearray()
+        while True:
+            event = await receive()
+            if event["type"] == "http.disconnect":
+                raise ValueError("client_disconnected")
+            if event["type"] != "http.request":
+                continue
+            chunks.extend(event.get("body", b""))
+            if len(chunks) > _MAX_BODY:
+                raise ValueError("request_body_too_large")
+            if not event.get("more_body", False):
+                break
+        try:
+            value = json.loads(chunks.decode("utf-8") or "{}")
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            raise ValueError("invalid_json") from None
+        if not isinstance(value, dict):
+            raise ValueError("json_object_required")
+        return value
+
+    @staticmethod
+    async def _respond(send, status, value):
+        body = json.dumps(value, separators=(",", ":")).encode("utf-8")
+        await send({
+            "type": "http.response.start",
+            "status": status,
+            "headers": [
+                (b"content-type", b"application/json; charset=utf-8"),
+                (b"content-length", str(len(body)).encode("ascii")),
+                (b"cache-control", b"no-store"),
+                (b"pragma", b"no-cache"),
+            ],
+        })
+        await send({"type": "http.response.body", "body": body, "more_body": False})
