@@ -45,6 +45,9 @@ class AuthenticatedCloudConsentAPI:
             user = await self._user(scope)
             if user is None:
                 return await self._respond(send, 401, {"error": "authentication_required"})
+            # Recheck the independently anchored production audit chain for
+            # every grant mutation; constructor-time validation alone is stale.
+            await asyncio.to_thread(self.security.verify_audit_integrity)
             principal = self.security.require_actor(user.user_id)
             if principal.kind != "human":
                 return await self._respond(send, 403, {"error": "human_owner_required"})
