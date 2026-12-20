@@ -344,6 +344,42 @@ class SpecialistWorkerDeploymentTests(unittest.TestCase):
         self.assertEqual(error.unresolved_worker_ids, ())
         self.assertEqual(fleet.health()[0]["status"], "not_managed")
 
+    def test_rollback_stop_exception_retains_ownership_for_retry(self):
+        class FailFirstStopAdapter(FakeProcessAdapter):
+            def __init__(self):
+                super().__init__()
+                self.stop_attempts = 0
+
+            def request_stop(self, *, worker_id):
+                self.stop_attempts += 1
+                if self.stop_attempts == 1:
+                    raise RuntimeError("simulated_stop_adapter_failure")
+                return super().request_stop(worker_id=worker_id)
+
+        class StopFailureProcessManager:
+            pass
+
+        adapter = FailFirstStopAdapter()
+        first = self._build_deployment("research-a", adapter)
+        second = self._build_deployment("research-b", adapter)
+        original_stop = first.stop
+        attempts = {"count": 0}
+
+        def fail_once():
+            attempts["count"] += 1
+            if attempts["count"] == 1:
+                raise RuntimeError("simulated_cooperative_stop_failure")
+            return original_stop()
+
+        object.__setattr__(first, "stop", fail_once)
+        fleet = SpecialistWorkerFleet((first, second))
+        with self.assertRaises(WorkerFleetStartupError) as raised:
+            fleet.start_all()
+        self.assertEqual(raised.exception.unresolved_worker_ids, ("research-a",))
+        self.assertEqual(fleet.health()[0]["status"], "running")
+        self.assertEqual(fleet.stop_all()[0]["status"], "stopped")
+        self.assertEqual(fleet.health()[0]["status"], "not_managed")
+
     def test_incomplete_startup_rollback_retains_ownership_for_retry(self):
         class DelayedStopEvent(FakeStopEvent):
             def __init__(self):
