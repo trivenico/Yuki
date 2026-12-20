@@ -92,7 +92,7 @@ class VerifiedSkillInstallerTests(unittest.TestCase):
         self.assertFalse(provenance["execution_enabled"])
         self.assertEqual(provenance["trust_state"], "installed_untrusted")
         self.assertEqual(result.resource_count, 2)
-        self.assertFalse((self.root / ".install.lock").exists())
+        self.assertTrue((self.root / ".install.lock").is_file())
 
     def test_refuses_reinstall_of_same_immutable_version(self):
         self.install()
@@ -149,12 +149,17 @@ class VerifiedSkillInstallerTests(unittest.TestCase):
         self.assertEqual(self.calls, [])
         self.assertFalse(self.root.exists())
 
-    def test_existing_transaction_lock_fails_closed(self):
+    def test_live_transaction_lock_fails_closed(self):
+        from unittest.mock import patch
+        import core.verified_skill_installer as installer
         self.root.mkdir(mode=0o700, parents=True)
-        (self.root / ".install.lock").write_text("another-process\\n")
-        with self.assertRaisesRegex(RuntimeError, "transaction_busy"):
-            self.install()
-        self.assertEqual(list(self.root.iterdir()), [self.root / ".install.lock"])
+        with patch.object(
+            installer, "_installation_lock",
+            side_effect=RuntimeError("skill_install_transaction_busy"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "transaction_busy"):
+                self.install()
+        self.assertFalse(any(path.name.startswith(".skill-stage-") for path in self.root.iterdir()))
 
     def test_rejects_unsafe_verified_paths_before_approval(self):
         from dataclasses import replace
