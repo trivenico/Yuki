@@ -761,7 +761,7 @@ def restore_encrypted_backup(
             target.parent.mkdir(parents=True, exist_ok=True)
             imported_key = False
             imported_account = None
-            if memory_key_export is not None:
+            if memory_key_export is not None and import_memory_key:
                 try:
                     identity_payload = json.loads(
                         (stage / ".yuki" / "profile_identity.json").read_text(encoding="utf-8")
