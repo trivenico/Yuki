@@ -76,19 +76,43 @@ def _fsync_directory(directory: Path) -> None:
     finally:
         os.close(descriptor)
 
-def _copy_sqlite(source: Path, destination: Path) -> None:
-    source_uri = source.resolve(strict=True).as_uri() + "?mode=ro"
-    reader = sqlite3.connect(source_uri, uri=True, timeout=10.0)
-    writer = sqlite3.connect(destination, timeout=10.0)
+def _copy_sqlite(source: Path, destination: Path, expected: os.stat_result) -> None:
+    # Hold a no-follow descriptor and compare path identity around SQLite's
+    # own online-backup API. A replacement during the operation aborts the
+    # whole staging snapshot before anything is published.
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    descriptor = os.open(source, flags)
+    reader = None
+    writer = None
     try:
+        opened = os.fstat(descriptor)
+        if not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1:
+            raise RuntimeError("backup_source_changed_during_snapshot")
+        if (opened.st_dev, opened.st_ino) != (expected.st_dev, expected.st_ino):
+            raise RuntimeError("backup_source_changed_during_snapshot")
+        current = source.lstat()
+        if stat.S_ISLNK(current.st_mode) or (current.st_dev, current.st_ino) != (opened.st_dev, opened.st_ino):
+            raise RuntimeError("backup_source_changed_during_snapshot")
+        source_uri = source.resolve(strict=True).as_uri() + "?mode=ro"
+        reader = sqlite3.connect(source_uri, uri=True, timeout=10.0)
+        writer = sqlite3.connect(destination, timeout=10.0)
         reader.backup(writer, pages=256, sleep=0.05)
         result = writer.execute("PRAGMA quick_check").fetchall()
         if not result or any(not row or row[0] != "ok" for row in result):
             raise RuntimeError("sqlite_backup_integrity_check_failed")
         writer.commit()
+        after = os.fstat(descriptor)
+        current = source.lstat()
+        if (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns) != (
+            opened.st_dev, opened.st_ino, opened.st_size, opened.st_mtime_ns, opened.st_ctime_ns
+        ) or stat.S_ISLNK(current.st_mode) or (current.st_dev, current.st_ino) != (opened.st_dev, opened.st_ino):
+            raise RuntimeError("backup_source_changed_during_snapshot")
     finally:
-        writer.close()
-        reader.close()
+        if writer is not None:
+            writer.close()
+        if reader is not None:
+            reader.close()
+        os.close(descriptor)
     if os.name == "posix":
         destination.chmod(0o600)
 
@@ -118,7 +142,7 @@ def _snapshot_tree(source: Path, staging: Path) -> list[dict[str, object]]:
             relative = (relative_dir / name).as_posix()
             output = output_dir / name
             if _is_database(entry):
-                _copy_sqlite(entry, output)
+                _copy_sqlite(entry, output, info)
                 kind = "sqlite_snapshot"
             elif _is_sqlite_sidecar(entry):
                 # SQLite backup API captures committed WAL state. Raw sidecars
@@ -185,6 +209,10 @@ def create_backup(source: str | Path, destination: str | Path, *, retention_days
                     raise RuntimeError("backup_archive_validation_failed")
                 if _MANIFEST not in bundle.namelist():
                     raise RuntimeError("backup_manifest_missing")
+            # Verify manifest schema, membership, hashes and SQLite integrity
+            # before the archive becomes visible as a completed backup.
+            from scripts.verify_yuki_backup import verify_backup
+            verify_backup(temporary)
         if os.name == "posix":
             temporary.chmod(0o600)
             with temporary.open("rb+") as completed_archive:
