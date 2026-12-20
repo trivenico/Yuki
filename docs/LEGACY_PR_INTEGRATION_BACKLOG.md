@@ -57,6 +57,37 @@ Several heads are hundreds of commits behind the active integration branch;
 some report non-mergeable. Treat branch ancestry and changed-file overlap as
 mandatory review inputs. A green check on one branch does not certify another.
 
+### Additional selective source-presence checks
+
+The following historical capability source files were fetched from the current
+#1606 branch and confirmed present:
+
+- **#1600 OAuth owner erasure adapters:** `core/oauth_connection_registry.py`
+  and `core/oauth_credential_vault.py` are present. This confirms the
+  adapters exist, but does not certify provider revocation, secret-vault
+  security or erasure end-to-end without the dedicated tests and host
+  composition.
+- **#1597 conversation deletion:** `api/conversations.py` and
+  `core/conversation_store.py` are present. The current integration also
+  includes the owner-work fence/deletion lineage. Full API, concurrency,
+  recovery and cross-owner acceptance still require exact-head tests.
+- **#1595 consent-aware learning:** `learning/consent.py` and
+  `automation/learning_reconciliation_supervisor.py` are present, along with
+  the experience/preference stores and service. The production host still
+  needs trusted owner enumeration, maintenance authorization and the shared
+  erasure fence before reconciliation can be enabled. Do not start it by
+  default or treat ordinary conversation as model-training consent.
+- **#1599 PostgreSQL owner coordinator:** `core/postgres_owner_operation_coordinator.py`
+  is absent from #1606. Its historical implementation performs schema DDL
+  during construction; defer porting until migrations are moved into an
+  explicit, separately owned lifecycle. `api/production_bootstrap.py` is
+  also absent, so do not claim the historical production bootstrap is
+  integrated.
+
+These checks establish file presence/absence only. They do not establish
+behavioral equivalence or passing tests; inspect each changed-file patch and
+run the relevant exact-head suites before closing a historical PR.
+
 ### Exact-head CI — 20 December 2026
 
 For #1606 head `4253e8c494315319356fdf99df60d954b6b385b2`, the current push
