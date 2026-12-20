@@ -5,7 +5,7 @@ import zipfile
 from pathlib import Path
 
 from scripts.backup_yuki import create_backup
-from scripts.restore_yuki_backup import restore_backup
+from scripts.restore_yuki_backup import _publish_directory_no_replace, restore_backup
 from scripts.verify_yuki_backup import BackupVerificationError
 
 
@@ -46,6 +46,22 @@ class YukiBackupRestoreTests(unittest.TestCase):
             self.assertEqual(connection.execute("PRAGMA quick_check").fetchone()[0], "ok")
         finally:
             connection.close()
+
+    def test_atomic_publish_never_replaces_an_empty_destination(self):
+        import os
+        import sys
+
+        if os.name != "nt" and not (sys.platform.startswith("linux") or sys.platform == "darwin"):
+            self.skipTest("no-replace directory rename primitive is unsupported")
+        source = self.destination.parent / ".staged"
+        source.mkdir()
+        (source / "restored.txt").write_text("restored", encoding="utf-8")
+        self.destination.mkdir()
+        with self.assertRaises(FileExistsError):
+            _publish_directory_no_replace(source, self.destination)
+        self.assertTrue((self.destination).is_dir())
+        self.assertEqual(list(self.destination.iterdir()), [])
+        self.assertTrue((source / "restored.txt").is_file())
 
     def test_refuses_to_overwrite_existing_destination(self):
         self.destination.mkdir()
