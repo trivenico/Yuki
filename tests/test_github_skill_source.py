@@ -96,7 +96,7 @@ class GitHubSkillSourceTests(unittest.TestCase):
         url = f"https://api.github.com/repos/example/skills/git/blobs/{item['sha']}"
         def wrap(responses):
             encoded = responses[url]["content"]
-            responses[url] = {**responses[url], "content": encoded[:12] + "\\n" + encoded[12:]}
+            responses[url] = {**responses[url], "content": encoded[:12] + chr(10) + encoded[12:]}
         source, _ = self.source(wrap)
         _, verified = source.acquire("example/skills", COMMIT, "skills/research")
         self.assertEqual(verified.resources[0].content, self.manifest)
