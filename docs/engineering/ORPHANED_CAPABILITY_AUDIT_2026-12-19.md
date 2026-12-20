@@ -1093,3 +1093,20 @@ Commits:
 - `e2dd9be8dca34f2da0435a26713b28c65e39f43e`
 
 The push triggered a fresh CI run on #1610 head `e2dd9be...` (including the Yuki quality gates). At the time of this audit, the run had just queued; no passing result is claimed. PR #1611's branch contains the same corrected specialist compatibility test but is now behind the updated #1610 base and needs a controlled branch reconciliation before merge. Cloud routing remains disabled unless the trusted host composition and per-request authorization are present.
+
+
+## 20 December — refresh of stacked cloud-consent CI and Windows erasure-artifact failure
+
+### Stacked cloud-consent runtime PR (#1611)
+
+Re-fetched workflow run `50492783078` for PR #1611's source head `64bc2f142bae59b8b5870b1926bf0775e6a196e0`. The Actions merge ref checked out by that run was `95c8599f8549488f849e645e62a72e5c20871587`, explicitly merging the #1611 source into the older #1610 base `77af48dda753355d86f23ae5e031ed495b815a37`. That base predates the two #1610 compatibility-test corrections now present at `e2dd9be8dca34f2da0435a26713b28c65e39f43e`. The run's unit-test output includes obsolete `test_hybrid_providers.py` expectations that treated the compatibility `generate_for()` path and task allowlist as sufficient for cloud routing. The corrected #1610 tests now require that compatibility path to remain local absent request-bound authorization. This is a stale stacked-branch validation result, not evidence that the corrected #1610 head fails. #1611 still needs its merge base refreshed and a new exact-merge-ref matrix; do not merge from the stale run.
+
+The same #1611 quality-gate run contains a separate Windows Python 3.11 full-suite failure in `test_legacy_destination_table_migrates_writer_fence_digest`. The test's temporary `legacy-artifacts.sqlite3` file could not be unlinked during `TemporaryDirectory` cleanup (`WinError 32`). The current registry opens SQLite through a context-managed connection whose `finally` closes the handle, and the test explicitly uses `contextlib.closing` for its setup/read connections. The log proves a lingering Windows file handle but does not identify its owner. Do not suppress cleanup errors or add retry loops without a reproducer; isolate the handle lifetime and rerun the focused test on Windows.
+
+### Current integration CI snapshot
+
+PR #1606 was refreshed to head `20ad639c61c3110373ab69935bbe5ddbbb17e1c2`. The returned exact-commit workflow list contains completed successes for workflow-store, workflow safety, dependency audit, event inbox, execution evidence, hosted specialist control plane, supervised agent lifecycle, approved activation, manifest catalog and engineering workflow. Several other matrix entries were cancelled, including quality gates, canonical runtime composition, owner-memory security and learning regressions. This is not a complete green matrix. No local tests or clean-install run were performed in this review.
+
+### Reservation lifecycle remains the next integrated code priority
+
+Rechecked the live #1606 API/runtime composition and historical #1088 changed-file inventory. The active API/runtime still composes pairing and encrypted inference jobs without a reservation service or reservation saga. Historical #1088 provides the missing service/API/test surfaces, but its implementation is coupled to its old pairing/jobs schema and revocation transactions. The compatibility sequence already documented above remains required; do not transplant the historical files wholesale or allow provider dispatch for unbound jobs.
