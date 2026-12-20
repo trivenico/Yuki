@@ -14,6 +14,11 @@ from core.production_security import ProductionSecurityContext
 _MAX_BODY = 8_192
 
 
+class _RequestBodyTooLarge(Exception):
+    """Request body exceeded the cloud-consent endpoint's hard limit."""
+
+
+
 class AuthenticatedCloudConsentAPI:
     """Issue and revoke request-bound grants for the authenticated human owner."""
 
@@ -85,6 +90,8 @@ class AuthenticatedCloudConsentAPI:
             if not revoked:
                 return await self._respond(send, 409, {"error": "grant_revoke_not_confirmed"})
             return await self._respond(send, 200, {"revoked": True})
+        except _RequestBodyTooLarge:
+            return await self._respond(send, 413, {"error": "request_body_too_large"})
         except PermissionError:
             return await self._respond(send, 403, {"error": "cloud_consent_denied"})
         except (ValueError, TypeError):
@@ -114,7 +121,7 @@ class AuthenticatedCloudConsentAPI:
                 continue
             chunks.extend(event.get("body", b""))
             if len(chunks) > _MAX_BODY:
-                raise ValueError("request_body_too_large")
+                raise _RequestBodyTooLarge("request_body_too_large")
             if not event.get("more_body", False):
                 break
         try:
