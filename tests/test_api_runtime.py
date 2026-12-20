@@ -29,6 +29,9 @@ from api.oauth_authorization import AuthenticatedOAuthAuthorizationAPI
 from api.oauth_connections import AuthenticatedOAuthConnectionAPI
 from core.agent_execution_loop import AgentExecutionLoop
 from core.auth import BuiltInAuthService
+from core.device_pairing import DevicePairingService
+from core.device_resource_reservations import DeviceResourceReservationService
+from core.inference_jobs import InferenceJobService
 from core.owner_memory_service import OwnerMemoryService
 from learning.service import OwnerLearningService
 from core.conversation_store import ConversationStore
@@ -731,6 +734,43 @@ class ConversationRuntimeTests(unittest.TestCase):
             # trusted supervisor is not mounted as a user-selectable route.
             self.assertFalse(hasattr(runtime.app, "supervisor"))
             runtime.close()
+
+class ReservationRuntimeCompositionTests(unittest.TestCase):
+    def test_runtime_rejects_jobs_bound_to_different_reservation_service(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            pairing = DevicePairingService(str(root / "devices.sqlite"))
+            cipher = SimpleNamespace(
+                encrypt=lambda value, associated_data=None: ("key", b"x" * 32),
+                decrypt=lambda key_id, value, associated_data=None: b"",
+            )
+            configured = DeviceResourceReservationService(root / "configured-reservations.sqlite")
+            foreign = DeviceResourceReservationService(root / "foreign-reservations.sqlite")
+            jobs = InferenceJobService(
+                root / "devices.sqlite", pairing, cipher=cipher,
+                reservation_service=foreign,
+            )
+            with self.assertRaisesRegex(ValueError, "configured_device_reservations"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(),
+                    device_pairing=pairing, inference_jobs=jobs,
+                    device_reservations=configured,
+                )
+
+    def test_runtime_rejects_reservations_without_inference_jobs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            reservations = DeviceResourceReservationService(root / "reservations.sqlite")
+            with self.assertRaisesRegex(ValueError, "require_inference_jobs"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(),
+                    device_reservations=reservations,
+                )
+
 
 if __name__ == "__main__":
     unittest.main()
