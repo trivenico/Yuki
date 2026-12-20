@@ -1384,6 +1384,8 @@ class YukiCliTests(unittest.TestCase):
                     )
             self.assertEqual(code, 0)
             source.assert_called_once()
+            self.assertEqual(source.return_value.request, ("example/skills", "a" * 40, "skills/research"))
+            self.assertNotIn("test-token", "\n".join(output))
             payload = json.loads(output[-1])
             self.assertEqual(payload["trust_state"], "installed_untrusted")
             self.assertFalse(payload["execution_enabled"])
