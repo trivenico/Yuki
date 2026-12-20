@@ -49,7 +49,7 @@ class SkillResourceVerificationTests(unittest.TestCase):
         self.assertEqual(verified.commit, COMMIT)
         self.assertEqual(verified.total_bytes, len(self.manifest) + len(self.reference))
         self.assertEqual([item.path for item in verified.resources],
-                         ["SKILL.md", "references/source.md"])
+                         ["references/source.md", "SKILL.md"])
 
     def test_rejects_missing_or_extra_resources(self):
         with self.assertRaisesRegex(ValueError, "resource_set_mismatch"):
