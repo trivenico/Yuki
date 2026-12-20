@@ -69,3 +69,8 @@ The local CLI also exposes the installed resource lifecycle:
 - \`yuki skills external uninstall INSTALL_ID\` — prompt for confirmation, revalidate under the installer inter-process lock, then move the exact version to a private tombstone and remove it. If deletion fails, the command attempts to restore the original directory.
 
 The registry fails closed on foreign-owner provenance, missing/extra files, symlinks, altered bytes, invalid portable paths and inconsistent tree digests. These commands only manage data-only installed files; they do not enable skill execution. Updates and rollback remain a future version-management feature rather than an implicit overwrite.
+
+
+### Installed resource path integrity hardening
+
+The installer and installed-version inventory reject case-folding collisions in every path component, not just complete filenames. They also reject file-versus-directory prefix conflicts (for example, a resource named \`notes.md\` alongside \`notes.md/child.txt\`). Inventory checks every parent component for symlinks before opening a resource and enforces the same resource-count, per-file and aggregate size limits as acquisition. This protects case-insensitive filesystems and prevents provenance tampering from turning inventory into an unbounded or symlink-following file read.
