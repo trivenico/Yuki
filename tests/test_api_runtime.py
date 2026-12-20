@@ -116,8 +116,13 @@ class ConversationRuntimeTests(unittest.TestCase):
             reservations = DeviceResourceReservationService(
                 root / "reservations.sqlite", pairing_service=pairing,
             )
+            cipher = SimpleNamespace(
+                encrypt=lambda value, associated_data=None: ("test-key", b"x" * 32),
+                decrypt=lambda key_id, value, associated_data=None: b"",
+            )
             jobs = InferenceJobService(
-                pairing.database_path, pairing, reservation_service=reservations,
+                pairing.database_path, pairing, cipher=cipher,
+                reservation_service=reservations,
             )
             runtime = build_conversation_runtime(
                 {"storage_backend": "sqlite", "workspace": directory},
