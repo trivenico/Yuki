@@ -47,6 +47,7 @@ class RemoteClientTests(unittest.TestCase):
             lease_seconds=120
             pairing = type("Pairing", (), {"authenticate_device": lambda self, token: object()})()
             def claim_next(self,token): return None
+            def renew_job_lease(self,*args,**kwargs): return True
             def complete_job(self,*args,**kwargs): pass
         class Policy:
             def authorize(self, request):
