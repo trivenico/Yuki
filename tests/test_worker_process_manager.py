@@ -172,6 +172,32 @@ class WorkerProcessManagerTests(unittest.TestCase):
         self.assertEqual(len(handle.join_calls), 2)
         self.assertEqual(self.manager.snapshot(worker_id="research-worker")["status"], "not_managed")
 
+    def test_join_exception_retains_handle_for_a_later_shutdown_retry(self):
+        self.manager.start(worker_id="research-worker", supervisor=self.supervisor)
+        handle = self.adapter.handles[0]
+        original_join = handle.join
+        attempts = {"count": 0}
+
+        def flaky_join(timeout):
+            attempts["count"] += 1
+            if attempts["count"] == 1:
+                raise RuntimeError("temporary join failure")
+            original_join(timeout)
+
+        handle.join = flaky_join
+        with self.assertRaisesRegex(RuntimeError, "temporary join failure"):
+            self.manager.request_stop(worker_id="research-worker")
+
+        self.assertEqual(self.manager.snapshot(worker_id="research-worker")["status"], "running")
+        self.assertTrue(handle.stop_event.stopped)
+
+        stopped = self.manager.request_stop(worker_id="research-worker")
+        self.assertEqual(stopped, {
+            "worker_id": "research-worker", "status": "stopped", "graceful": True,
+        })
+        self.assertEqual(attempts["count"], 2)
+        self.assertEqual(self.manager.snapshot(worker_id="research-worker")["status"], "not_managed")
+
     def test_exited_processes_are_pruned_without_restart(self):
         self.manager.start(worker_id="research-worker", supervisor=self.supervisor)
         self.adapter.handles[0].alive = False
