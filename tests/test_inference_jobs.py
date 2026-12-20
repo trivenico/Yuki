@@ -153,6 +153,24 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
             jobs.get_job("owner", job.job_id).status, "failed",
         )
 
+    def test_injected_clock_rejects_naive_and_non_datetime_values(self):
+        invalid_values = (
+            datetime(2026, 12, 20, 12, 0),
+            "2026-12-20T12:00:00Z",
+        )
+        for value in invalid_values:
+            with self.subTest(value=value):
+                jobs = InferenceJobService(
+                    self.database, self.pairing, clock=lambda: value,
+                )
+                with self.assertRaisesRegex(
+                    ValueError, "inference_clock_must_return_timezone_aware_datetime",
+                ):
+                    jobs.create_job(
+                        "owner", model_id="local/model",
+                        device_id=self.device.device.device_id, input_text="clock check",
+                    )
+
     def test_first_expired_worker_lease_is_terminal_without_retry_budget(self):
         claimed = self.jobs.claim_next(self.device.token)
         self.assertIsNotNone(claimed)
