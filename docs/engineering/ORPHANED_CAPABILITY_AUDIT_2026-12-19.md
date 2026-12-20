@@ -1326,3 +1326,15 @@ The current integration branch now contains:
 - `.github/workflows/device-revocation-saga.yml`: 9-cell OS/Python matrix now includes runtime compile and targeted regression execution.
 
 This closes the missing scheduler/lifecycle composition slice only when the embedding host explicitly calls the configure method before ASGI startup. It does not yet fence all device heartbeat/capacity/admission operations, and it does not establish an authenticated remote device API. The exact new head must pass the updated workflow and broader quality/security gates before release. No local tests or exact-head CI pass is claimed.
+
+
+## 20 December follow-up — revocation-fenced reservation admission
+
+Added directly to the existing integration branch:
+- `DevicePairingService.with_active_device()` holds the pairing/jobs SQLite `BEGIN IMMEDIATE` write lock while a dependent admission callback runs, and fails closed for revoked or pending-revocation devices.
+- `DeviceResourceReservationService.bind_pairing_service()` binds one canonical pairing authority. When bound, `publish_capacity()` and `reserve()` execute under that lock before opening the reservation ledger. This preserves the documented pairing DB → reservation DB lock order used by job claim/renew/complete and revocation compensation.
+- Canonical `build_conversation_runtime()` binds the exact configured `device_pairing` instance to the exact `device_reservations` instance after validating the inference service shares the same reservation service.
+- `tests/test_device_reservation_admission_fence.py` covers active-device admission, post-revocation reserve rejection, pending-revocation capacity publication rejection, and pairing-authority rebinding rejection.
+- The 9-cell revocation workflow now compiles and executes the new admission tests.
+
+This closes the admission race only for reservation services bound through canonical runtime composition. Standalone unbound ledger instances retain the low-level behavior for existing internal/test uses; they must not be exposed as a production admission API. Device heartbeat/capacity-outbox registration and authenticated remote worker lifecycle remain outstanding. No local tests or exact-head CI pass is claimed.
