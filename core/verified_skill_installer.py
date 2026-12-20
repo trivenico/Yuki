@@ -233,44 +233,44 @@ def install_verified_skill(
     ).hexdigest()
     target = root / install_id
     with _INSTALL_LOCK, _installation_lock(root):
-            if target.exists() or target.is_symlink():
-                raise FileExistsError("external_skill_version_already_installed")
-            staging = Path(tempfile.mkdtemp(prefix=".skill-stage-", dir=str(root)))
-            try:
-                if os.name == "posix":
-                    staging.chmod(0o700)
-                for resource in tree.resources:
-                    destination = staging.joinpath(*resource.path.split("/"))
-                    _write_file(destination, resource.content)
-                provenance = {
-                    "schema_version": 1,
-                    **identity,
-                    "owner_id": owner_id.strip(),
-                    "tree_digest": tree_digest,
-                    "installed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                    "execution_enabled": False,
-                    "trust_state": "installed_untrusted",
-                }
-                _write_file(
-                    staging / "YUKI_PROVENANCE.json",
-                    (json.dumps(provenance, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode("utf-8"),
-                )
-                if os.name == "posix":
-                    directory_fd = os.open(staging, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
-                    try:
-                        os.fsync(directory_fd)
-                    finally:
-                        os.close(directory_fd)
-                os.rename(staging, target)
-                if os.name == "posix":
-                    root_fd = os.open(root, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
-                    try:
-                        os.fsync(root_fd)
-                    finally:
-                        os.close(root_fd)
-            except Exception:
-                shutil.rmtree(staging, ignore_errors=True)
-                raise
+        if target.exists() or target.is_symlink():
+            raise FileExistsError("external_skill_version_already_installed")
+        staging = Path(tempfile.mkdtemp(prefix=".skill-stage-", dir=str(root)))
+        try:
+            if os.name == "posix":
+                staging.chmod(0o700)
+            for resource in tree.resources:
+                destination = staging.joinpath(*resource.path.split("/"))
+                _write_file(destination, resource.content)
+            provenance = {
+                "schema_version": 1,
+                **identity,
+                "owner_id": owner_id.strip(),
+                "tree_digest": tree_digest,
+                "installed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                "execution_enabled": False,
+                "trust_state": "installed_untrusted",
+            }
+            _write_file(
+                staging / "YUKI_PROVENANCE.json",
+                (json.dumps(provenance, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode("utf-8"),
+            )
+            if os.name == "posix":
+                directory_fd = os.open(staging, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+                try:
+                    os.fsync(directory_fd)
+                finally:
+                    os.close(directory_fd)
+            os.rename(staging, target)
+            if os.name == "posix":
+                root_fd = os.open(root, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+                try:
+                    os.fsync(root_fd)
+                finally:
+                    os.close(root_fd)
+        except Exception:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
     return InstalledSkill(
         install_id=install_id,
         directory=target,
