@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sqlite3
 from dataclasses import asdict
 import uuid
@@ -87,6 +88,12 @@ def build_parser() -> argparse.ArgumentParser:
     skill_commands.add_parser("audit", help="Compare skill modules with static registry wiring")
     external = skill_commands.add_parser("external", help="Manage quarantined third-party skill metadata; never executes imported code")
     external_commands = external.add_subparsers(dest="external_command", required=True)
+    external_install = external_commands.add_parser(
+        "install", help="Acquire and install one pinned GitHub skill after explicit local approval"
+    )
+    external_install.add_argument("--repository", required=True)
+    external_install.add_argument("--commit", required=True, help="Immutable 40- or 64-character Git commit SHA")
+    external_install.add_argument("--skill-path", required=True, help="Explicit repository-relative skill directory")
     external_stage = external_commands.add_parser("stage", help="Import a bounded skill pack into quarantine")
     external_stage.add_argument("source_file")
     external_stage.add_argument("--id", required=True, dest="skill_id")
@@ -137,6 +144,77 @@ def _run_external_skill_command(args, *, config_loader, input_fn, output_fn) -> 
         workspace.mkdir(parents=True, exist_ok=True)
         actor = load_or_create_local_owner_id(workspace)
         catalog = ExternalSkillCatalog(workspace / "external_skill_catalog")
+
+        if args.external_command == "install":
+            from core.github_https_transport import GitHubHTTPSJSONTransport
+            from core.github_skill_source import GitHubSkillSource
+            from core.skill_install_approval import LocalSkillInstallApprovalStore
+            from core.skill_packs import read_skill_pack_bytes
+            from core.verified_skill_installer import install_verified_skill, _canonical_tree
+
+            token = os.environ.get("GITHUB_TOKEN")
+            transport = GitHubHTTPSJSONTransport(token=token if token else None)
+            source = GitHubSkillSource(request_json=transport)
+            preview, verified = source.acquire(
+                args.repository, args.commit, args.skill_path,
+            )
+            manifest = next(item for item in verified.resources if item.path == "SKILL.md")
+            metadata = read_skill_pack_bytes(manifest.content, ".md")
+            output_fn("Pinned external skill preview (untrusted; scripts and dependencies are never executed):")
+            _write_json({
+                "repository": preview.repository,
+                "commit": preview.commit,
+                "skill_path": preview.skill_path,
+                "name": metadata["name"],
+                "description": metadata["description"],
+                "license": metadata.get("license", "unspecified"),
+                "resources": [{"path": item.path, "size": item.size} for item in preview.resources],
+                "total_bytes": preview.total_bytes,
+                "execution_enabled": False,
+            }, output_fn)
+            confirmation = input_fn(
+                "Install this exact pinned skill as untrusted data-only content? [y/N] "
+            )
+            if not isinstance(confirmation, str) or confirmation.strip().lower() not in {"y", "yes"}:
+                output_fn("Yuki: External skill installation cancelled; no files were installed.")
+                return 2
+
+            approval_store = LocalSkillInstallApprovalStore(
+                workspace / "skill-install-approvals.sqlite3",
+            )
+            approval_token = approval_store.issue(
+                owner_id=actor,
+                repository=preview.repository,
+                commit=preview.commit,
+                skill_path=preview.skill_path,
+                tree_digest=_canonical_tree(verified)[1],
+                confirmed=True,
+                ttl_seconds=120,
+            )
+
+            def verify_local_owner_approval(**binding):
+                return approval_store.consume(token=approval_token, **binding)
+
+            installed = install_verified_skill(
+                verified,
+                owner_id=actor,
+                confirm=True,
+                verify_owner_approval=verify_local_owner_approval,
+                directory=workspace / "external_skills" / "installed",
+            )
+            _write_json({
+                "install_id": installed.install_id,
+                "directory": str(installed.directory),
+                "repository": preview.repository,
+                "commit": preview.commit,
+                "skill_path": preview.skill_path,
+                "tree_digest": installed.tree_digest,
+                "resource_count": installed.resource_count,
+                "total_bytes": installed.total_bytes,
+                "trust_state": "installed_untrusted",
+                "execution_enabled": False,
+            }, output_fn)
+            return 0
 
         if args.external_command == "stage":
             record = catalog.stage(
