@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import uuid
 
 from core.portable_paths import validate_portable_relative_path
@@ -58,6 +59,12 @@ def _record(root: Path, target: Path, owner_id: str) -> InstalledSkillRecord:
     provenance_path = target / _PROVENANCE
     if provenance_path.is_symlink() or not provenance_path.is_file():
         raise ValueError("installed_skill_provenance_missing")
+    try:
+        provenance_stat = provenance_path.lstat()
+    except OSError:
+        raise ValueError("installed_skill_provenance_missing") from None
+    if not stat.S_ISREG(provenance_stat.st_mode) or provenance_stat.st_nlink != 1:
+        raise ValueError("installed_skill_provenance_hardlink_or_special_file")
     try:
         raw = provenance_path.read_bytes()
         if len(raw) > 64 * 1024:
@@ -142,9 +149,12 @@ def _record(root: Path, target: Path, owner_id: str) -> InstalledSkillRecord:
         if not file_path.is_file():
             raise ValueError("installed_skill_resource_missing_or_unsafe")
         try:
-            file_size = file_path.stat().st_size
+            file_stat = file_path.lstat()
         except OSError:
             raise ValueError("installed_skill_resource_missing_or_unsafe") from None
+        if not stat.S_ISREG(file_stat.st_mode) or file_stat.st_nlink != 1:
+            raise ValueError("installed_skill_resource_hardlink_or_special_file")
+        file_size = file_stat.st_size
         if size > _MAX_FILE_BYTES or total + size > _MAX_TOTAL_BYTES:
             raise ValueError("installed_skill_resource_size_limit")
         if file_size != size:
