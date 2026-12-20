@@ -143,8 +143,10 @@ def _record(root: Path, target: Path, owner_id: str) -> InstalledSkillRecord:
             file_size = file_path.stat().st_size
         except OSError:
             raise ValueError("installed_skill_resource_missing_or_unsafe") from None
-        if file_size != size or size > _MAX_FILE_BYTES or total + size > _MAX_TOTAL_BYTES:
+        if size > _MAX_FILE_BYTES or total + size > _MAX_TOTAL_BYTES:
             raise ValueError("installed_skill_resource_size_limit")
+        if file_size != size:
+            raise ValueError("installed_skill_resource_integrity_failed")
         content = file_path.read_bytes()
         blob_header = b"blob " + str(len(content)).encode("ascii") + b"\0"
         git_digest = (
