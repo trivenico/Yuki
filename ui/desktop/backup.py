@@ -840,7 +840,7 @@ def restore_encrypted_backup(
                 "size_bytes": total,
                 "memory_key_imported": imported_key,
             }
-        except (tarfile.TarError, OSError, ValueError, KeyError, TypeError) as exc:
+        except (tarfile.TarError, OSError, ValueError, KeyError, TypeError, RecursionError) as exc:
             if isinstance(exc, BackupError):
                 raise
             raise BackupError("Backup contents are invalid; no existing data was overwritten.") from exc
