@@ -2,6 +2,7 @@ import sqlite3
 from contextlib import closing
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from core.device_pairing import DevicePairingService
@@ -119,6 +120,38 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
                 lease_token="z" * 43, result_text="forged",
             )
         self.assertEqual(self.jobs.get_job("owner", self.job.job_id).status, "running")
+
+    def test_injected_clock_makes_expiry_and_stale_completion_deterministic(self):
+        current = [datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)]
+        jobs = InferenceJobService(
+            self.database, self.pairing, lease_seconds=15,
+            clock=lambda: current[0],
+        )
+        job = jobs.create_job(
+            "owner", model_id="local/model",
+            device_id=self.device.device.device_id, input_text="slow inference",
+        )
+        claim = jobs.claim_next(self.device.token)
+        self.assertEqual(claim.job_id, job.job_id)
+        self.assertEqual(
+            jobs.get_job("owner", job.job_id).status, "running",
+        )
+
+        current[0] += timedelta(seconds=16)
+        self.assertIsNone(jobs.claim_next(self.device.token))
+        expired = jobs.get_job("owner", job.job_id)
+        self.assertEqual(expired.status, "failed")
+        self.assertEqual(
+            expired.error_code, "worker_lease_expired_no_replay",
+        )
+        with self.assertRaisesRegex(ValueError, "not_owned"):
+            jobs.complete_job(
+                self.device.token, job.job_id,
+                lease_token=claim.lease_token, result_text="late result",
+            )
+        self.assertEqual(
+            jobs.get_job("owner", job.job_id).status, "failed",
+        )
 
     def test_first_expired_worker_lease_is_terminal_without_retry_budget(self):
         claimed = self.jobs.claim_next(self.device.token)
