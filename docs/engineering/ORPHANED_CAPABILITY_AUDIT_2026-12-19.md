@@ -85,6 +85,44 @@ validate the isolated worker tests, then wire trusted host lifecycle ownership
 only after shared-fence identity is proven. Never start a background learning thread from import or generic
 launcher construction.
 
+## Production composition findings — 20 December 2026
+
+### Cloud consent and multi-user provider identity
+
+The authenticated consent API resolves a session and derives a human
+`Principal` from `ProductionSecurityContext`; the grant service binds the
+grant to that principal, task, classification, prompt digest and destination
+digest. The API wrapper is available through `build_conversation_runtime`,
+but the canonical launcher currently only forwards an optional
+`cloud_consent_grant_service`; it does not construct the service with a
+trusted owner-approval verifier and durable consent audit writer.
+
+Do not solve this by creating one `Principal` at process startup and injecting
+it into `HybridProvider`. A multi-user server must resolve the authenticated
+owner for each request and ensure the same identity is used for grant issue,
+authorization, single-use consumption and dispatch. Provider identity,
+prompt digest and current policy revision must be recomputed immediately
+before the cloud request. The legacy provider API remains local-only. Cloud
+routing remains disabled until host composition and tests prove cross-owner
+isolation, expiry, revocation, replay rejection, restart durability and
+fail-closed audit behavior.
+
+### Learning and storage lifecycle
+
+The consent-aware learning stores, event replay, reconciliation worker,
+supervisor and maintenance lease are present in the current integration
+lineage. The canonical host still lacks the complete trusted owner enumerator,
+separate maintenance authorization and shared owner-erasure-fence composition
+required to start background reconciliation. Keep the worker inert until
+those exact dependencies are injected and restart/lease-takeover/erasure-race
+tests pass.
+
+Storage routing and health checks are implemented as explicit primitives and
+facades, but they are not yet the authoritative router for every canonical
+request path. The PostgreSQL owner-operation coordinator remains deferred
+because its historical constructor performs schema DDL; redesign migration
+ownership before porting it into production lifecycle code.
+
 ## Integration rules
 
 - Treat old PRs as capability sources, not merge instructions.
