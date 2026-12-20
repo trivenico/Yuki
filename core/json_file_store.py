@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import json
+import math
 import os
 from pathlib import Path
 import stat
@@ -28,6 +29,14 @@ def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return result
 
 
+def _finite_json_float(value: str) -> float:
+    """Reject exponent overflow instead of admitting an infinite float."""
+    parsed = float(value)
+    if not math.isfinite(parsed):
+        raise ValueError("non-finite JSON numbers are not permitted")
+    return parsed
+
+
 def _reject_json_constant(_value: str) -> None:
     """Reject non-standard NaN and Infinity tokens accepted by json.loads."""
     raise ValueError("non-finite JSON numbers are not permitted")
@@ -38,6 +47,7 @@ def strict_json_loads(value: str) -> Any:
     return json.loads(
         value,
         object_pairs_hook=_unique_json_object,
+        parse_float=_finite_json_float,
         parse_constant=_reject_json_constant,
     )
 
@@ -126,7 +136,7 @@ def atomic_write_json(path: str | Path, value: Any, *, indent: int = 2) -> None:
         handle = os.fdopen(descriptor, "w", encoding="utf-8")
         descriptor = None  # Ownership transferred to the file object.
         with handle:
-            json.dump(value, handle, ensure_ascii=False, indent=indent)
+            json.dump(value, handle, ensure_ascii=False, indent=indent, allow_nan=False)
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(temporary_name, target)
