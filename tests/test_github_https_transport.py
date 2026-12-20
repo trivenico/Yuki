@@ -46,6 +46,9 @@ class GitHubHTTPSJSONTransportTests(unittest.TestCase):
             "https://api.github.com:444/repos/example/skills",
             "https://api.github.com/repos/example/skills?access_token=x",
             "https://api.github.com/user",
+            "https://api.github.com/repos/../skills/commits/" + "a" * 40,
+            "https://api.github.com/repos/example/skills/../../user",
+            "https://api.github.com/repos/example/skills/issues/1",
             "https://api.github.com:bad/repos/example/skills",
         ]:
             with self.subTest(url=url), self.assertRaisesRegex(ValueError, "url_rejected"):
