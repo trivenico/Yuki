@@ -69,6 +69,7 @@ def preview_skill_tree(
     repository: str,
     commit: str,
     skill_path: str,
+    tree_complete: bool,
 ) -> SkillTreePreview:
     """Validate all entries below one explicit skill directory and return a preview.
 
@@ -77,6 +78,8 @@ def preview_skill_tree(
     resource-limit violations fail closed. Unsupported regular files are reported
     but never considered installable.
     """
+    if tree_complete is not True:
+        raise ValueError("skill_tree_listing_must_be_complete")
     if not isinstance(repository, str) or not re.fullmatch(
         r"[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}", repository
     ):
