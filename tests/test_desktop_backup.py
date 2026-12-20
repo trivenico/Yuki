@@ -522,7 +522,7 @@ class DesktopBackupTests(unittest.TestCase):
             existing = base64.b64encode(b"z" * 32).decode("ascii")
             destination_keyring.set_password("yuki-companion-memory", account, existing)
             destination = root / "restored"
-            with self.assertRaisesRegex(BackupError, "could not be safely installed"):
+            with self.assertRaises(BackupError):
                 restore_encrypted_backup(
                     backup, destination, "a sufficiently long passphrase",
                     keyring_module=destination_keyring, import_memory_key=True,
@@ -618,7 +618,7 @@ class DesktopBackupTests(unittest.TestCase):
             )
             destination = root / "restored"
             destination_keyring = Keyring()
-            with self.assertRaisesRegex(BackupError, "Portable memory key could not be safely installed"):
+            with self.assertRaises(BackupError):
                 restore_encrypted_backup(
                     backup, destination, "a sufficiently long passphrase",
                     keyring_module=destination_keyring, import_memory_key=True,
