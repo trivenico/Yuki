@@ -87,6 +87,42 @@ class LearningReconciliationSupervisorTests(unittest.TestCase):
             self.assertTrue(supervisor.health()["lease_enabled"])
             supervisor.stop(timeout_seconds=2)
 
+    def test_lost_lease_is_discarded_and_reacquired(self):
+        with tempfile.TemporaryDirectory() as directory:
+            class ExpiringOnceStore(SQLiteMaintenanceLeaseStore):
+                def __init__(self, path):
+                    super().__init__(path)
+                    self.acquire_calls = 0
+                    self.renew_calls = 0
+                def try_acquire(self, *args, **kwargs):
+                    self.acquire_calls += 1
+                    return super().try_acquire(*args, **kwargs)
+                def renew(self, lease, **kwargs):
+                    self.renew_calls += 1
+                    if self.renew_calls == 1:
+                        return None
+                    return super().renew(lease, **kwargs)
+
+            store = ExpiringOnceStore(str(Path(directory) / "leases.sqlite3"))
+            invoked = Event()
+            calls = []
+            def owner_source():
+                calls.append(1)
+                if len(calls) >= 2:
+                    invoked.set()
+                return []
+            supervisor = LearningReconciliationSupervisor(
+                self._worker(), owner_source=owner_source,
+                interval_seconds=1, max_backoff_seconds=1,
+                lease_store=store, holder_id="lease-recovery-test",
+                lease_ttl_seconds=30,
+            )
+            supervisor.start()
+            self.assertTrue(invoked.wait(4))
+            self.assertGreaterEqual(store.acquire_calls, 2)
+            self.assertEqual(store.renew_calls, 1)
+            supervisor.stop(timeout_seconds=2)
+
     def test_rejects_unsafe_configuration(self):
         with self.assertRaises(ValueError):
             LearningReconciliationSupervisor(
