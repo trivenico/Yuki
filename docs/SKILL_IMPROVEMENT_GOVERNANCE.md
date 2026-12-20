@@ -1,6 +1,6 @@
 # Skill improvement governance primitives
 
-**Status: implemented as isolated storage and verification primitives; not yet composed into the authenticated application API or runtime.**
+**Status: authenticated proposal API and launcher composition implemented; candidate activation remains deliberately disabled.**
 
 Yuki needs a safe path for improving skills without allowing an assistant, imported skill, or proposal author to silently modify active capabilities. The recovered proposal subsystem provides the first half of that lifecycle.
 
@@ -31,4 +31,4 @@ The proposal is a governance record, not a route to autonomous self-modification
 
 ## Validation
 
-The focused workflow runs the four test modules on Ubuntu and Windows with Python 3.11 and 3.12. This validates these primitives only; it does not establish end-to-end application composition or production readiness.
+The added focused tests cover the proposal ledger, authenticated service, HTTP API, runtime composition, and launcher wiring. Exact-head CI must pass before treating these changes as validated; these tests do not establish production readiness or safe autonomous skill modification.
