@@ -142,6 +142,21 @@ class EncryptedMemoryTests(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), original)
         self.assertEqual(migrated.list()[0]["text"], "preserve old memory")
 
+    def test_authenticated_account_never_inherits_legacy_shared_key(self):
+        self.store.add("legacy shared-profile memory")
+        self.assertIsNotNone(
+            self.keyring.get_password("yuki-companion-memory", "default")
+        )
+        with self.assertRaisesRegex(RuntimeError, "Could not safely access"):
+            EncryptedMemoryStore(
+                self.path, keyring_module=self.keyring, aesgcm_class=self.aesgcm,
+                keyring_account="account:authenticated-owner",
+            )
+        self.assertNotIn(
+            ("yuki-companion-memory", "account:authenticated-owner"),
+            self.keyring.values,
+        )
+
     def test_existing_memory_without_legacy_or_profile_key_still_fails_closed(self):
         self.path.write_text('{"version":1,"nonce":"AAAAAAAAAAAAAAAA","ciphertext":"AAAAAAAAAAAAAAAAAAAAAA=="}')
         # setUp creates the default account for the fixture initial empty store.
