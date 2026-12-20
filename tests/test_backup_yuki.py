@@ -82,6 +82,14 @@ class YukiBackupTests(unittest.TestCase):
         self.assertTrue(first.is_file())
         self.assertTrue(second.is_file())
 
+    @unittest.skipUnless(__import__('os').name == 'posix', 'POSIX fsync semantics')
+    def test_archive_file_fsync_failure_does_not_publish_backup(self):
+        from unittest.mock import patch
+        with patch('scripts.backup_yuki.os.fsync', side_effect=OSError('simulated disk failure')):
+            with self.assertRaises(OSError):
+                create_backup(self.source, self.destination)
+        self.assertEqual(list(self.destination.glob('yuki-data-*.zip')), [])
+
     def test_retention_is_bounded(self):
         with self.assertRaisesRegex(ValueError, "retention_days_invalid"):
             create_backup(self.source, self.destination, retention_days=0)
