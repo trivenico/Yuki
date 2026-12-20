@@ -8,7 +8,7 @@ The host must inject verify_owner_approval. The callback is invoked with the own
 
 ## Transaction contract
 
-- Validates every resource path, collision, byte length, Git SHA shape and aggregate size again at the filesystem boundary.
+- Validates every resource path, collision, byte length, Git SHA shape and aggregate size again at the filesystem boundary. Paths are portable across Windows and POSIX: drive/alternate-stream syntax, reserved device names, trailing dots/spaces, control characters, non-NFC names and oversized components are rejected.
 - Creates a private per-user installation root and a private same-filesystem staging directory.
 - Writes files exclusively (no overwrite), fsyncs each file and the staging directory, and atomically renames the completed tree into its immutable version directory.
 - Uses a cross-process OS advisory lock (POSIX `flock` / Windows byte-range lock) to prevent concurrent publication. The persistent lock file is not unlinked, avoiding inode-replacement races; the OS releases the lock automatically after process exit.
