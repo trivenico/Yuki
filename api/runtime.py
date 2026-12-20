@@ -47,6 +47,7 @@ from core.inference_jobs import InferenceJobService
 from core.device_resource_reservations import DeviceResourceReservationService
 from core.device_revocation_reconciler import DeviceRevocationReconciler
 from core.device_revocation_scheduler import DeviceRevocationScheduler
+from core.device_agent import DeviceAgentService
 from core.http_rate_limit import SensitiveEndpointRateLimitMiddleware
 from core.oauth_connection_registry import SQLiteOAuthConnectionRegistry
 from core.oauth_erasure_service import OAuthErasureService
@@ -293,6 +294,7 @@ def build_conversation_runtime(
     device_pairing: DevicePairingService | None = None,
     inference_jobs: InferenceJobService | None = None,
     device_reservations: DeviceResourceReservationService | None = None,
+    device_agent: DeviceAgentService | None = None,
     income_opportunities: SQLiteIncomeOpportunityStore | None = None,
     oauth_connections: SQLiteOAuthConnectionRegistry | None = None,
     oauth_disconnect_service_for_provider: Callable[[str], Any] | None = None,
@@ -452,6 +454,15 @@ def build_conversation_runtime(
         if device_pairing is None:
             raise ValueError("device_reservations_require_device_pairing")
         device_reservations.bind_pairing_service(device_pairing)
+    if device_agent is not None:
+        if not isinstance(device_agent, DeviceAgentService):
+            raise TypeError("device_agent_must_be_device_agent_service")
+        if device_pairing is None or device_reservations is None:
+            raise ValueError("device_agent_requires_pairing_and_reservations")
+        if device_agent.pairing is not device_pairing:
+            raise ValueError("device_agent_must_share_device_pairing")
+        if device_agent.reservation_service is not device_reservations:
+            raise ValueError("device_agent_must_share_device_reservations")
     if income_opportunities is not None and not isinstance(
         income_opportunities, SQLiteIncomeOpportunityStore
     ):
@@ -592,7 +603,10 @@ def build_conversation_runtime(
         if evaluation_service is not None:
             app = AuthenticatedEvaluationAPI(app, auth_service, evaluation_service)
         if device_pairing is not None:
-            app = AuthenticatedInferenceAPI(app, auth_service, device_pairing, inference_jobs)
+            app = AuthenticatedInferenceAPI(
+                app, auth_service, device_pairing, inference_jobs,
+                device_agent=device_agent,
+            )
         if income_opportunities is not None:
             app = AuthenticatedIncomeOpportunityAPI(app, auth_service, income_opportunities)
         if oauth_connections is not None:
