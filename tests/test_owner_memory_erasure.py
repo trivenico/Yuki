@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import hashlib
 import os
-
-import pytest
+import tempfile
+import unittest
+from pathlib import Path
 
 from core.owner_memory_service import OwnerMemoryService
 
@@ -43,69 +44,75 @@ class _WorkFence:
         return True
 
 
-def _make_service(tmp_path, *, callback=None):
-    owner = "owner-a"
-    digest = hashlib.sha256(owner.encode("utf-8")).hexdigest()
-    keyring = _Keyring({("yuki-companion-memory", "owner-" + digest): "encoded-key"})
-    consent = _Consent()
-    consent.set_enabled(owner, True)
-    service = OwnerMemoryService(
-        tmp_path / "owner-memory",
-        consent,
-        keyring_module=keyring,
-        work_fence_store=_WorkFence(callback),
-    )
-    return service, consent, keyring, digest
+class OwnerMemoryErasureDescriptorTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.owner = "owner-a"
+        self.digest = hashlib.sha256(self.owner.encode("utf-8")).hexdigest()
+        self.keyring = _Keyring({
+            ("yuki-companion-memory", "owner-" + self.digest): "encoded-key",
+        })
+        self.consent = _Consent()
+        self.consent.set_enabled(self.owner, True)
+        self.service = OwnerMemoryService(
+            self.root / "owner-memory",
+            self.consent,
+            keyring_module=self.keyring,
+            work_fence_store=_WorkFence(),
+        )
 
-
-@pytest.mark.skipif(os.name != "posix", reason="POSIX directory-descriptor behavior")
-def test_erasure_stays_on_pinned_namespace_after_path_swap(tmp_path):
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    protected = outside / "protected.txt"
-    protected.write_text("must remain", encoding="utf-8")
-    state = {}
-
-    def swap_namespace():
-        namespace = state["namespace"]
-        moved = state["moved"]
-        namespace.rename(moved)
+    @unittest.skipUnless(os.name == "posix", "POSIX directory-descriptor behavior")
+    def test_erasure_stays_on_pinned_namespace_after_path_swap(self):
+        outside = self.root / "outside"
+        outside.mkdir()
+        protected = outside / "protected.txt"
+        protected.write_text("must remain", encoding="utf-8")
+        namespace = self.service.root / self.digest
         namespace.mkdir(mode=0o700)
-        (namespace / "memory.enc.json").symlink_to(protected)
+        (namespace / "memory.enc.json").write_text("ciphertext", encoding="utf-8")
+        moved = self.service.root / (self.digest + ".pinned")
 
-    service, consent, keyring, digest = _make_service(tmp_path, callback=swap_namespace)
-    namespace = service.root / digest
-    namespace.mkdir(mode=0o700)
-    (namespace / "memory.enc.json").write_text("ciphertext", encoding="utf-8")
-    state["namespace"] = namespace
-    state["moved"] = service.root / (digest + ".pinned")
+        def swap_namespace():
+            namespace.rename(moved)
+            namespace.mkdir(mode=0o700)
+            (namespace / "memory.enc.json").symlink_to(protected)
 
-    result = service.delete_owner("owner-a", request_id="erase-1")
+        self.service.work_fence_store.callback = swap_namespace
+        result = self.service.delete_owner(self.owner, request_id="erase-1")
 
-    assert result["files_unlinked"] == 1
-    assert result["namespace_removed"] is False
-    assert result["tombstone_persisted"] is True
-    assert protected.read_text(encoding="utf-8") == "must remain"
-    assert (namespace / "memory.enc.json").is_symlink()
-    assert not (state["moved"] / "memory.enc.json").exists()
-    assert consent.is_enabled("owner-a") is False
-    assert keyring.get_password("yuki-companion-memory", "owner-" + digest) is None
+        self.assertEqual(result["files_unlinked"], 1)
+        self.assertFalse(result["namespace_removed"])
+        self.assertTrue(result["tombstone_persisted"])
+        self.assertEqual(protected.read_text(encoding="utf-8"), "must remain")
+        self.assertTrue((namespace / "memory.enc.json").is_symlink())
+        self.assertFalse((moved / "memory.enc.json").exists())
+        self.assertFalse(self.consent.is_enabled(self.owner))
+        self.assertIsNone(self.keyring.get_password(
+            "yuki-companion-memory", "owner-" + self.digest,
+        ))
+
+    @unittest.skipUnless(os.name == "posix", "POSIX directory-descriptor behavior")
+    def test_unknown_file_is_rejected_before_fence_or_mutation(self):
+        callback_calls = []
+        self.service.work_fence_store.callback = lambda: callback_calls.append(True)
+        namespace = self.service.root / self.digest
+        namespace.mkdir(mode=0o700)
+        unexpected = namespace / "unexpected.db"
+        unexpected.write_text("preserve", encoding="utf-8")
+
+        with self.assertRaisesRegex(RuntimeError, "unmanaged_files"):
+            self.service.delete_owner(self.owner, request_id="erase-2")
+
+        self.assertEqual(callback_calls, [])
+        self.assertTrue(self.consent.is_enabled(self.owner))
+        self.assertEqual(
+            self.keyring.get_password("yuki-companion-memory", "owner-" + self.digest),
+            "encoded-key",
+        )
+        self.assertEqual(unexpected.read_text(encoding="utf-8"), "preserve")
 
 
-def test_unknown_namespace_file_is_rejected_before_fence_or_mutation(tmp_path):
-    callback_calls = []
-    service, consent, keyring, digest = _make_service(
-        tmp_path, callback=lambda: callback_calls.append(True),
-    )
-    namespace = service.root / digest
-    namespace.mkdir(mode=0o700)
-    unexpected = namespace / "unexpected.db"
-    unexpected.write_text("preserve", encoding="utf-8")
-
-    with pytest.raises(RuntimeError, match="unmanaged_files"):
-        service.delete_owner("owner-a", request_id="erase-2")
-
-    assert callback_calls == []
-    assert consent.is_enabled("owner-a") is True
-    assert keyring.get_password("yuki-companion-memory", "owner-" + digest) == "encoded-key"
-    assert unexpected.read_text(encoding="utf-8") == "preserve"
+if __name__ == "__main__":
+    unittest.main()
