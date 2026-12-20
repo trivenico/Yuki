@@ -416,6 +416,8 @@ class InferenceJobService:
         if error_code is not None and (not isinstance(error_code, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", error_code)):
             raise ValueError("invalid_error_code")
         stamp = _stamp(self._now())
+        operation_id = "complete:" + job_id
+        needs_release = False
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             device = self.pairing.authenticate_device_in_transaction(db, device_token)
@@ -436,27 +438,53 @@ class InferenceJobService:
                 job_id, row["owner_id"], "result", result_text)
                 if self._cipher is not None and result_text is not None else (None, None))
             stored_result = None if self._cipher is not None else result_text
-            def finish(_reservation=None):
-                changed = db.execute("""UPDATE inference_jobs SET status=?,result_text=?,error_code=?,
-                    lease_expires_at=NULL,lease_token_hash=NULL,updated_at=?,
-                    result_key_id=?,result_ciphertext=?
-                    WHERE job_id=? AND status='running' AND lease_token_hash=?""",
-                    (state, stored_result, error_code, stamp, result_key, result_cipher,
-                     job_id, token_hash)).rowcount
-                if changed != 1:
-                    raise ValueError("job_lease_expired_or_not_owned")
-                return db.execute("SELECT * FROM inference_jobs WHERE job_id=?",
-                                  (job_id,)).fetchone()
+
+            has_id = row["reservation_id"] is not None
+            has_fence = row["reservation_fencing_token"] is not None
+            if has_id != has_fence:
+                raise StaleReservation("job_reservation_binding_invalid")
+            if self.reservation_service is not None and not has_id:
+                raise StaleReservation("job_reservation_required")
+            if has_id and self.reservation_service is None:
+                raise RuntimeError("reservation_service_required_for_completion")
+
+            changed = db.execute("""UPDATE inference_jobs SET status=?,result_text=?,error_code=?,
+                lease_expires_at=NULL,lease_token_hash=NULL,updated_at=?,
+                result_key_id=?,result_ciphertext=?
+                WHERE job_id=? AND status='running' AND lease_token_hash=?""",
+                (state, stored_result, error_code, stamp, result_key, result_cipher,
+                 job_id, token_hash)).rowcount
+            if changed != 1:
+                raise ValueError("job_lease_expired_or_not_owned")
+
             if self.reservation_service is not None:
-                try:
-                    updated = self.reservation_service.release_active_reservation(
-                        row["owner_id"], row["device_id"], job_id,
-                        row["reservation_id"], int(row["reservation_fencing_token"]), finish,
-                    )
-                except StaleReservation:
-                    raise ValueError("job_reservation_expired_or_not_owned") from None
-            else:
-                updated = finish()
+                # Persist the terminal result and exact release intent in one
+                # jobs-database transaction. The reservation ledger is updated
+                # only afterwards by the idempotent outbox reconciler. This
+                # closes the crash window where the ledger committed release
+                # but the job/result transaction had not committed yet.
+                db.execute("""INSERT OR IGNORE INTO inference_reservation_operations(
+                    operation_id,owner_id,device_id,job_id,reservation_id,fencing_token,
+                    status,last_error_code,created_at,updated_at
+                ) VALUES(?,?,?,?,?,?,'pending',NULL,?,?)""",
+                    (operation_id, row["owner_id"], row["device_id"], job_id,
+                     row["reservation_id"], int(row["reservation_fencing_token"]),
+                     stamp, stamp))
+                needs_release = True
+            updated = db.execute(
+                "SELECT * FROM inference_jobs WHERE job_id=?", (job_id,),
+            ).fetchone()
+
+        if needs_release:
+            # Failure is safe: the terminal result and release intent are
+            # durable, and startup/periodic reconciliation can retry.
+            self.reconcile_pending_reservation_operations(
+                owner_id=updated["owner_id"], limit=100,
+            )
+            with self._connect() as db:
+                updated = db.execute(
+                    "SELECT * FROM inference_jobs WHERE job_id=?", (job_id,),
+                ).fetchone()
         return self._job(updated)
 
     def cancel_job(self, owner_id, job_id):
