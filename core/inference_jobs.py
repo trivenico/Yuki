@@ -511,7 +511,8 @@ class InferenceJobService:
             raise ValueError("invalid_limit")
         if self.reservation_service is None:
             return 0
-        stamp = _stamp(self._now())
+        now = self._now()
+        stamp = _stamp(now)
         with self._connect() as db:
             if owner_id is None:
                 rows = db.execute("""SELECT * FROM inference_reservation_operations
@@ -523,9 +524,13 @@ class InferenceJobService:
                     ORDER BY created_at LIMIT ?""", (owner_id, limit)).fetchall()
         completed = 0
         for operation in rows:
-            metadata = self.reservation_service.get_reservation_by_id(
-                operation["owner_id"], operation["reservation_id"],
-            )
+            try:
+                metadata = self.reservation_service.get_reservation_by_id(
+                    operation["owner_id"], operation["reservation_id"],
+                )
+            except Exception:
+                # Ledger unavailability is retryable; retain the durable intent.
+                continue
             if (metadata is None
                     or metadata["device_id"] != operation["device_id"]
                     or metadata["task_id"] != operation["job_id"]
@@ -536,7 +541,7 @@ class InferenceJobService:
                             updated_at=? WHERE operation_id=? AND status='pending'""",
                         (stamp, operation["operation_id"]))
                 continue
-            expired = metadata["expires_at"] <= stamp
+            expired = datetime.fromisoformat(metadata["expires_at"]) <= now
             if metadata["status"] == "released" or metadata["status"] == "expired" or expired:
                 resolved = True
             elif metadata["status"] == "active":
@@ -557,7 +562,7 @@ class InferenceJobService:
                         and latest["task_id"] == operation["job_id"]
                         and int(latest["fencing_token"]) == int(operation["fencing_token"])
                         and (latest["status"] in ("released", "expired")
-                             or latest["expires_at"] <= stamp)
+                             or datetime.fromisoformat(latest["expires_at"]) <= now)
                     )
                 except Exception:
                     # Keep transient storage/provider failures retryable.
