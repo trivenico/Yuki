@@ -197,6 +197,11 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
             {"lease_token": "wrong" + claimed["job"]["lease_token"]}, paired["device_token"],
         )
         self.assertEqual((status, rejected["error"]), (409, "lease_rejected"))
+        status, rejected_owner = self.request(
+            "POST", f"/v1/inference/worker/jobs/{job_id}/renew",
+            {"lease_token": claimed["job"]["lease_token"]}, self.owner_one.token,
+        )
+        self.assertEqual((status, rejected_owner["error"]), (401, "invalid_device_credential"))
 
     def test_revoked_device_cannot_claim_jobs_and_owner_cannot_revoke_another_device(self):
         paired = self._pair_device()
