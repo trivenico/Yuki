@@ -8,6 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import hashlib
 import json
+import time
 from typing import Callable, Mapping, TYPE_CHECKING
 
 from core.authorization import AuthorizationRequest, Principal
@@ -37,6 +38,8 @@ class LocalInferenceWorker:
         authorization_gateway: AuthorizationGateway,
         principal_for_device: Callable[[object], Principal],
         policy_revision: str | None = None,
+        execution_timeout: float | None = None,
+        monotonic_clock: Callable[[], float] = time.monotonic,
     ):
         if not callable(getattr(jobs, "claim_next", None)) or not callable(
             getattr(jobs, "complete_job", None)
@@ -77,7 +80,17 @@ class LocalInferenceWorker:
         self.max_output_bytes = max_output_bytes
         self.authorization_gateway = authorization_gateway
         self.principal_for_device = principal_for_device
+        if execution_timeout is None:
+            execution_timeout = min(90.0, float(jobs.lease_seconds - 5))
+        if (isinstance(execution_timeout, bool)
+                or not isinstance(execution_timeout, (int, float))
+                or not 1 <= execution_timeout <= jobs.lease_seconds - 5):
+            raise ValueError("execution_timeout_must_fit_inside_job_lease")
+        if not callable(monotonic_clock):
+            raise TypeError("monotonic_clock_must_be_callable")
         self.policy_revision = policy_revision
+        self.execution_timeout = float(execution_timeout)
+        self.monotonic_clock = monotonic_clock
 
     def _principal(self):
         device = self.jobs.pairing.authenticate_device(self.device_token)
@@ -145,6 +158,7 @@ class LocalInferenceWorker:
         job = self.jobs.claim_next(self.device_token)
         if job is None:
             return WorkerRun(False, None, "idle")
+        deadline = self.monotonic_clock() + self.execution_timeout
         provider = self.providers.get(job.model_id)
         if provider is None:
             self._complete(job, error_code="model_not_allowlisted")
@@ -165,14 +179,24 @@ class LocalInferenceWorker:
             except PermissionError:
                 self._complete(job, error_code="inference_not_authorized")
                 return WorkerRun(True, job.job_id, "failed", "inference_not_authorized")
+            if self.monotonic_clock() >= deadline:
+                self._complete(job, error_code="inference_deadline_exceeded")
+                return WorkerRun(True, job.job_id, "failed", "inference_deadline_exceeded")
             if not provider.is_available():
                 self._complete(job, error_code="model_unavailable")
                 return WorkerRun(True, job.job_id, "failed", "model_unavailable")
+            if self.monotonic_clock() >= deadline:
+                self._complete(job, error_code="inference_deadline_exceeded")
+                return WorkerRun(True, job.job_id, "failed", "inference_deadline_exceeded")
             response = provider.generate_chat(
                 messages=[{"role": "user", "content": job.input_text}],
                 tools=[],
                 tool_choice="none",
+                deadline_monotonic=deadline,
             )
+            if self.monotonic_clock() >= deadline:
+                self._complete(job, error_code="inference_deadline_exceeded")
+                return WorkerRun(True, job.job_id, "failed", "inference_deadline_exceeded")
             if not isinstance(response, dict) or not isinstance(response.get("text"), str):
                 raise ValueError("invalid_provider_response")
             output = response["text"]
