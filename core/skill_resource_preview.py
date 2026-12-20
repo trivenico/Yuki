@@ -65,7 +65,9 @@ def _normalise_relative_path(value: object) -> str:
     if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
         raise ValueError("skill_tree_path_control_character")
     try:
-        validate_portable_relative_path(value, max_length=1024, max_depth=16)
+        # The Git tree path includes the repository prefix; enforce the selected
+        # skill-relative depth separately after removing that prefix.
+        validate_portable_relative_path(value, max_length=1024, max_depth=64)
     except ValueError as exc:
         raise ValueError("skill_tree_path_not_portable") from exc
     return value
