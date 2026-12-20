@@ -497,9 +497,9 @@ def build_conversation_runtime(
         if device_pairing is None:
             raise ValueError("device_reservations_require_device_pairing")
         device_reservations.bind_pairing_service(device_pairing)
-        # Recover cancellation releases committed before a previous process
-        # stopped. The outbox lives in the jobs DB; release is idempotent and
-        # fenced by reservation ID plus generation in the separate ledger.
+        # Recover reserve-before-bind intents before any worker can claim jobs.
+        inference_jobs.reconcile_pending_reservation_intents(limit=1000)
+        # Recover terminal-job release intents committed by a previous process.
         inference_jobs.reconcile_pending_reservation_operations(limit=1000)
     if device_agent is not None:
         if not isinstance(device_agent, DeviceAgentService):
