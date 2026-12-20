@@ -113,6 +113,45 @@ class HybridProviderTests(unittest.TestCase):
             mocked_builder.return_value.open.side_effect = OSError("offline")
             self.assertFalse(provider.is_available())
 
+    def test_ollama_nonstreaming_chat_applies_deadline_to_socket_read(self):
+        provider = OllamaProvider(model="local-model", timeout=30)
+        sock = StreamSocket()
+        clock = [100.0]
+        body = json.dumps({"message": {"content": "late", "tool_calls": []}}).encode()
+
+        class DeadlineResponse(Response):
+            def __init__(self, payload):
+                super().__init__(payload)
+                self.fp = SimpleNamespace(raw=SimpleNamespace(_sock=sock))
+
+            def read(self, size=-1):
+                chunk = super().read(size)
+                clock[0] = 105.0
+                return chunk
+
+        with patch("providers.ollama.time.monotonic", side_effect=lambda: clock[0]):
+            with patch("providers.ollama.urllib.request.build_opener") as builder:
+                builder.return_value.open.return_value = DeadlineResponse(body)
+                with self.assertRaisesRegex(TimeoutError, "deadline"):
+                    provider.generate_chat(
+                        messages=[{"role": "user", "content": "hi"}],
+                        tools=[], tool_choice="none", deadline_monotonic=104.0,
+                    )
+        self.assertEqual(len(sock.timeouts), 1)
+        self.assertLessEqual(sock.timeouts[0], 4.0)
+
+    def test_ollama_nonstreaming_chat_rejects_deadline_without_socket_timeout_support(self):
+        provider = OllamaProvider(model="local-model")
+        response = Response(b"{}")
+        response.fp = SimpleNamespace(raw=SimpleNamespace(_sock=object()))
+        with patch("providers.ollama.urllib.request.build_opener") as builder:
+            builder.return_value.open.return_value = response
+            with self.assertRaisesRegex(TimeoutError, "transport_unsupported"):
+                provider.generate_chat(
+                    messages=[{"role": "user", "content": "hi"}],
+                    tools=[], tool_choice="none", deadline_monotonic=9999999999.0,
+                )
+
     def test_ollama_stream_applies_deadline_to_each_socket_read(self):
         provider = OllamaProvider(model="local-model", timeout=30)
         sock = StreamSocket()
