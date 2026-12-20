@@ -78,7 +78,7 @@ jobs:
           python-version: ${{ matrix.python }}
           cache: pip
       - name: Install test dependencies
-        run: python -m pip install -e ".[test]"
+        run: python -m pip install -e ".[test,workload-security]"
       - name: Compile revocation services, runtime and tests
         run: python -m compileall -q api/runtime.py api/launcher.py core/inference_runtime.py core/inference_jobs.py api/inference.py core/device_pairing.py core/device_agent.py core/device_capacity_outbox_scheduler.py core/device_resource_reservations.py core/device_revocation_reconciler.py core/device_revocation_scheduler.py tests/test_api_runtime.py tests/test_api_launcher.py tests/test_inference_jobs.py tests/test_device_pairing_revocation_saga.py tests/test_device_revocation_reconciler.py tests/test_device_revocation_scheduler.py tests/test_device_reservation_admission_fence.py tests/test_device_pairing_agent_contracts.py tests/test_device_capacity_sequence_fencing.py tests/test_device_agent.py tests/test_device_capacity_outbox_scheduler.py
       - name: Run revocation and runtime lifecycle regressions
