@@ -1341,3 +1341,16 @@ This closes the admission race only for reservation services bound through canon
 
 
 Concurrency regression added for revocation-fenced admission: the test pauses reservation creation while the pairing write lock is held, starts revocation on a second thread, verifies revocation cannot overtake admission, then runs the durable reconciler and asserts the just-created reservation is released. This exercises the documented pairing DB → reservation ledger ordering without relying on sleeps for the admission boundary.
+
+
+## 20 December follow-up — current branch reconciliation check
+
+Rechecked the live branch graph after the latest #1606 updates. These comparisons are directional (base → candidate) and are not merge approvals:
+
+- #1610 (integration/classified-cloud-consent-dec19) is 10 commits ahead and 210 behind the current #1606 integration branch; GitHub reports it diverged/non-mergeable. Reconcile it against the latest #1606 head before attempting integration. Do not merge or rebase blindly.
+- #1611 (integration/cloud-consent-provider-composition-dec19) is 15 commits ahead and 3 behind #1610; it remains stacked on #1610 and should be reconciled only after #1610 is stable.
+- #1088 (fix/inference-cancel-releases-reservation-20261121) is 289 commits ahead and 2,187 behind #1606; it is not a safe cherry-pick or merge source.
+- The heartbeat/capability implementation in #1088 includes core/device_agent.py, replay-resistant sequence tracking, bounded hardware metadata, and a durable capacity outbox. The current #1606 branch does not contain that module. The historical implementation expects pairing helpers (with_authenticated_device, with_active_device_ids, and is_device_revocation_pending) and reservation-ledger capacity-sequence methods that are not present in the current services. It must be adapted to the current pairing/revocation transaction model and ledger schema; copying the file alone would leave runtime errors and could weaken revocation fencing.
+- #1595 and #1599 remain on the older approval-bound sandbox foundation rather than the current #1606 lineage. Their unique preference-learning and owner-memory capabilities should be extracted selectively after the cloud-consent and current runtime contracts are stable; do not merge their stale branches wholesale.
+
+No branch was rebased, force-pushed, merged, or cherry-picked during this audit. Exact-head CI for #1606 remains required before release.
