@@ -81,6 +81,12 @@ class InstalledSkillRegistryTests(unittest.TestCase):
                 install_id=self.installed.install_id,
             )
 
+    def test_inventory_bounds_unexpected_directory_entries(self):
+        for index in range(2200):
+            (self.installed.directory / f"unexpected-{index}").mkdir()
+        with self.assertRaisesRegex(ValueError, "inventory_invalid"):
+            list_installed_skills(self.root, owner_id=self.owner)
+
     def test_rejects_symlinked_parent_directory_before_reading_resource(self):
         references = self.installed.directory / "references"
         moved = self.installed.directory / "references-moved"

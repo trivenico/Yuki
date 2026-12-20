@@ -16,6 +16,8 @@ _PROVENANCE = "YUKI_PROVENANCE.json"
 _MAX_RESOURCES = 128
 _MAX_FILE_BYTES = 256 * 1024
 _MAX_TOTAL_BYTES = 1024 * 1024
+# Bound directory enumeration even when an installed tree is tampered with.
+_MAX_TREE_ENTRIES = _MAX_RESOURCES * 17 + 1
 
 
 @dataclass(frozen=True)
@@ -164,7 +166,11 @@ def _record(root: Path, target: Path, owner_id: str) -> InstalledSkillRecord:
             "path": path, "sha": sha, "size": size, "content_sha256": content_hash,
         })
     actual_paths = {_PROVENANCE}
+    tree_entries = 1
     for current, dirs, files in os.walk(target, topdown=True, followlinks=False):
+        tree_entries += len(dirs) + len(files)
+        if tree_entries > _MAX_TREE_ENTRIES:
+            raise ValueError("installed_skill_resource_count_limit")
         current_path = Path(current)
         for name in dirs:
             candidate = current_path / name
