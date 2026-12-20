@@ -87,6 +87,20 @@ class SkillResourcePreviewTests(unittest.TestCase):
         self.assertFalse(result.to_dict()["installable"])
         self.assertIn("run.sh (executable file)", result.to_dict()["unsupported"])
 
+    def test_rejects_malformed_directory_tree_metadata(self):
+        with self.assertRaisesRegex(ValueError, "directory_mode_invalid"):
+            self.preview([
+                blob("skills/research/SKILL.md"),
+                {"path": "skills/research/references", "mode": "100644",
+                 "type": "tree", "sha": SHA},
+            ])
+        with self.assertRaisesRegex(ValueError, "directory_sha_invalid"):
+            self.preview([
+                blob("skills/research/SKILL.md"),
+                {"path": "skills/research/references", "mode": "040000",
+                 "type": "tree", "sha": "not-a-git-object-id"},
+            ])
+
     def test_rejects_case_collisions_and_missing_manifest(self):
         with self.assertRaisesRegex(ValueError, "case_collision"):
             self.preview([
