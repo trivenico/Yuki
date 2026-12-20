@@ -285,7 +285,7 @@ def resolve_specialist_capabilities(
         # substring checks misroute terms such as "rapid" to the "api"
         # specialist and can trigger acronym rules inside unrelated words.
         if any(
-            re.search(r"(?<!\\w)" + re.escape(phrase.strip()) + r"(?!\\w)", text)
+            re.search(r"(?<!\w)" + re.escape(phrase.strip()) + r"(?!\w)", text)
             for phrase in phrases
         ):
             return (capability,)
