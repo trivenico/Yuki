@@ -54,7 +54,7 @@ class InferenceJobService:
     MAX_ATTEMPTS = 5
 
     def __init__(self, database_path, pairing, *, lease_seconds=120,
-                 max_jobs_per_owner=1000, cipher=None):
+                 max_jobs_per_owner=1000, cipher=None, clock=None):
         if not isinstance(pairing, DevicePairingService):
             raise TypeError("pairing must be a DevicePairingService")
         if type(lease_seconds) is not int or not 15 <= lease_seconds <= 3600:
@@ -64,6 +64,9 @@ class InferenceJobService:
         if cipher is not None and not all(callable(getattr(cipher, name, None))
                                           for name in ("encrypt", "decrypt")):
             raise TypeError("cipher must implement authenticated encrypt/decrypt")
+        if clock is not None and not callable(clock):
+            raise TypeError("clock must be callable")
+        self._clock = clock or _now
         self.database_path = prepare_private_sqlite_path(database_path)
         self.pairing = pairing
         self.lease_seconds = lease_seconds
@@ -184,7 +187,7 @@ class InferenceJobService:
             raise ValueError("invalid_device_id")
         if not isinstance(input_text, str) or not input_text.strip() or len(input_text.encode()) > 64000:
             raise ValueError("invalid_input")
-        now = _now()
+        now = self._clock()
         stamp = _stamp(now)
         job_id = uuid.uuid4().hex
         with self._connect() as db:
@@ -208,8 +211,9 @@ class InferenceJobService:
         return self._job(row)
 
     def claim_next(self, device_token):
-        stamp = _stamp(_now())
-        expiry = _stamp(_now() + timedelta(seconds=self.lease_seconds))
+        now = self._clock()
+        stamp = _stamp(now)
+        expiry = _stamp(now + timedelta(seconds=self.lease_seconds))
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             device = self.pairing.authenticate_device_in_transaction(db, device_token)
@@ -275,7 +279,7 @@ class InferenceJobService:
             raise ValueError("invalid_result")
         if error_code is not None and (not isinstance(error_code, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", error_code)):
             raise ValueError("invalid_error_code")
-        stamp = _stamp(_now())
+        stamp = _stamp(self._clock())
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             device = self.pairing.authenticate_device_in_transaction(db, device_token)
