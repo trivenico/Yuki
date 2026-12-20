@@ -74,6 +74,22 @@ class LocalWorkerTests(unittest.TestCase):
   with self.assertRaisesRegex(ValueError,"execution_timeout_must_fit_inside_job_lease"):
    self.make_worker(execution_timeout=self.jobs.lease_seconds - 4)
 
+ def test_slow_model_availability_cannot_start_generation_after_deadline(self):
+  job=self.submit(); clock=[10.0]
+  def slow_availability(**kwargs):
+   self.assertGreater(kwargs["deadline_monotonic"],clock[0])
+   clock[0]=kwargs["deadline_monotonic"] + 0.01
+   return True
+  self.provider.is_available=slow_availability
+  worker=self.make_worker(monotonic_clock=lambda:clock[0],execution_timeout=2)
+  result=worker.run_once()
+  self.assertEqual(result.error_code,"inference_deadline_exceeded")
+  self.assertEqual(self.provider.calls,[])
+  persisted=self.jobs.get_job("owner",job.job_id)
+  self.assertEqual(persisted.status,"failed")
+  self.assertIsNone(persisted.result_text)
+  self.assertEqual(persisted.error_code,"inference_deadline_exceeded")
+
  def test_late_provider_result_is_rejected_after_monotonic_deadline(self):
   job=self.submit(); clock=[10.0]
   original=self.provider.generate_chat
