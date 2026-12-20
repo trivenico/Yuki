@@ -139,6 +139,23 @@ class AuthenticatedInferenceAPI:
                 revoked = await asyncio.to_thread(
                     self.pairing.revoke_device, user.user_id, match.group(1)
                 )
+                if revoked:
+                    # Device revocation and inference-job cancellation are
+                    # committed atomically by DevicePairingService. Resource
+                    # reservations live in a separate SQLite ledger, so finish
+                    # the durable saga before acknowledging DELETE whenever the
+                    # optional ledger is configured. The callback is idempotent;
+                    # the host reconciler remains the crash-recovery fallback.
+                    reservations = self.jobs.reservation_service
+                    release = (
+                        reservations.revoke_device_reservations
+                        if reservations is not None
+                        else (lambda _owner_id, _device_id: None)
+                    )
+                    await asyncio.to_thread(
+                        self.pairing.complete_device_revocation,
+                        user.user_id, match.group(1), release,
+                    )
                 return await self._respond(send, 200 if revoked else 404,
                                            {"revoked": True} if revoked else {"error": "not_found"})
 
