@@ -127,30 +127,6 @@ def sqlite_workflow_store_probe(store: object) -> Callable[[], bool]:
     return probe
 
 
-def postgres_owner_coordinator_probe(coordinator: object) -> Callable[[], bool]:
-    """Build a bounded SELECT 1 probe for the trusted PostgreSQL coordinator.
-
-    The coordinator owns its pool and configures a finite pool acquisition
-    timeout. The probe uses that pool through a short-lived connection and
-    does not expose it to the router or application callers.
-    """
-    from core.postgres_owner_operation_coordinator import PostgresOwnerOperationCoordinator
-
-    if not isinstance(coordinator, PostgresOwnerOperationCoordinator):
-        raise TypeError("probe_requires_postgres_owner_operation_coordinator")
-    pool = getattr(coordinator, "_pool", None)
-    if pool is None or not callable(getattr(pool, "connection", None)):
-        raise TypeError("postgres_owner_coordinator_pool_unavailable")
-
-    def probe() -> bool:
-        with pool.connection() as connection:
-            row = connection.execute("SELECT 1").fetchone()
-            if isinstance(row, dict):
-                return row.get("?column?") == 1 or next(iter(row.values()), None) == 1
-            return row is not None and row[0] == 1
-
-    return probe
-
 
 def sqlite_specialist_coordinator_probe(coordinator: object) -> Callable[[], bool]:
     """Build a read-only SELECT 1 probe for the specialist control-plane DB."""
