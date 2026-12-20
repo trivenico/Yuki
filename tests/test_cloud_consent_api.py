@@ -151,6 +151,20 @@ class AuthenticatedCloudConsentAPITests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status, 200)
         self.assertEqual(result, {"revoked": True})
 
+    async def test_oversized_body_returns_413_without_issuing_grant(self):
+        payload = {
+            "task_id": "summarize-public-report",
+            "classification": "public",
+            "prompt_digest": "a" * 64,
+            "destination_digest": "b" * 64,
+            "approval_reference": "approval-ref-1",
+            "padding": "x" * 9000,
+        }
+        status, result = await _request(self.app, "/v1/cloud-consent/grants", payload)
+        self.assertEqual(status, 413)
+        self.assertEqual(result["error"], "request_body_too_large")
+        self.assertEqual(self.audit_events, [])
+
     async def test_missing_session_is_rejected(self):
         status, result = await _request(
             self.app, "/v1/cloud-consent/grants", {}, token=None
