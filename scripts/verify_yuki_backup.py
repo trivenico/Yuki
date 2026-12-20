@@ -36,7 +36,7 @@ def _portable_path_key(name: str) -> tuple[str, ...]:
     """Validate a ZIP path on Windows and POSIX and return its collision key."""
     if (
         not isinstance(name, str) or not name or name.startswith("/")
-        or "\\\\" in name or "\\x00" in name
+        or "\\" in name or "\x00" in name
     ):
         raise BackupVerificationError("backup_archive_contains_unsafe_member")
     parts = name.split("/")
