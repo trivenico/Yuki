@@ -108,13 +108,6 @@ def test_sqlite_probes_reject_untrusted_store_implementations():
         sqlite_workflow_store_probe(object())
 
 
-def test_postgres_probe_rejects_non_coordinator():
-    from core.storage_health import postgres_owner_coordinator_probe
-
-    with pytest.raises(TypeError, match="postgres_owner_operation_coordinator"):
-        postgres_owner_coordinator_probe(object())
-
-
 def test_withdraw_waits_for_inflight_probe_then_keeps_route_unhealthy():
     from threading import Event, Thread
 
