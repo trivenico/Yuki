@@ -28,6 +28,8 @@ on:
       - "tests/test_external_skill_catalog.py"
       - "tests/test_skill_resource_preview.py"
       - "tests/test_skill_resource_verification.py"
+      - "core/github_skill_source.py"
+      - "tests/test_github_skill_source.py"
       - ".github/workflows/external-skill-catalog-security.yml"
   workflow_dispatch:
 
