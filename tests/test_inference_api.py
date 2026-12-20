@@ -59,6 +59,32 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
             return sent[0]["status"], json.loads(sent[1]["body"])
         return asyncio.run(run())
 
+    def request_with_headers(self, method, path, payload=None, token=None):
+        async def run():
+            body = json.dumps(payload).encode() if payload is not None else b""
+            consumed = False
+            sent = []
+            async def receive():
+                nonlocal consumed
+                if consumed:
+                    return {"type": "http.disconnect"}
+                consumed = True
+                return {"type": "http.request", "body": body, "more_body": False}
+            async def send(message):
+                sent.append(message)
+            tokens = token if isinstance(token, (list, tuple)) else ([token] if token else [])
+            headers = [(b"authorization", f"Bearer {value}".encode()) for value in tokens]
+            await self.app({
+                "type": "http", "method": method, "path": path,
+                "headers": headers, "query_string": b"",
+                "client": ("127.0.0.1", 43210),
+            }, receive, send)
+            response_headers = {
+                key.lower(): value for key, value in sent[0].get("headers", [])
+            }
+            return sent[0]["status"], json.loads(sent[1]["body"]), response_headers
+        return asyncio.run(run())
+
     def _pair_device(self, session=None):
         status, challenge = self.request(
             "POST", "/v1/devices/pairing-challenges", {}, session or self.owner_one.token
@@ -99,6 +125,34 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
             "code": "y" * 43, "name": "rate-limited",
         })
         self.assertEqual((status, body["error"]), (429, "pairing_rate_limited"))
+
+    def test_pairing_secrets_and_owner_device_lists_are_never_cacheable_or_leaked(self):
+        status, challenge, headers = self.request_with_headers(
+            "POST", "/v1/devices/pairing-challenges", {}, self.owner_one.token,
+        )
+        self.assertEqual(status, 201)
+        self.assertEqual(headers.get(b"cache-control"), b"no-store")
+        self.assertNotIn("code_hash", json.dumps(challenge))
+
+        status, paired, headers = self.request_with_headers(
+            "POST", "/v1/devices/pair", {
+                "code": challenge["code"], "name": "secret-check-worker",
+            },
+        )
+        self.assertEqual(status, 201)
+        self.assertEqual(headers.get(b"cache-control"), b"no-store")
+        device_token = paired["device_token"]
+        self.assertNotIn("token_hash", json.dumps(paired))
+
+        status, listing, headers = self.request_with_headers(
+            "GET", "/v1/devices", token=self.owner_one.token,
+        )
+        serialized = json.dumps(listing)
+        self.assertEqual(status, 200)
+        self.assertEqual(headers.get(b"cache-control"), b"no-store")
+        self.assertNotIn(device_token, serialized)
+        self.assertNotIn("token_hash", serialized)
+        self.assertNotIn("code_hash", serialized)
 
     def test_owner_authentication_and_one_time_device_pairing(self):
         status, body = self.request("POST", "/v1/devices/pairing-challenges", {})

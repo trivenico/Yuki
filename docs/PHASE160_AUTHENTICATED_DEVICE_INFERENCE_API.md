@@ -44,3 +44,41 @@ Pair a worker by creating a challenge from the authenticated owner session, then
 ## Remaining production work
 
 This phase exposes the authenticated job transport; it does not by itself provide a hardened public deployment or complete remote-worker operations. Before internet-facing production, add deployment-specific request rate limits, trusted-host/origin controls, structured security telemetry, backup/restore verification, and operational monitoring. The worker process still needs supervised lifecycle management, bounded concurrency, health reporting, and end-to-end tests against a real local/remote model runtime. HTTPS is mandatory for non-loopback access.
+
+
+## Device credential storage and deployment requirements
+
+The device bearer token is a long-lived secret returned only by the successful
+pairing response. A device client must store it in the platform credential
+vault, not in a YAML/JSON config file, command-line argument, environment
+variable persisted to disk, crash report, or application log:
+
+- **Windows:** Windows Credential Manager (Generic Credential).
+- **macOS:** Keychain Services, scoped to the Yuki device client.
+- **Linux:** Secret Service API through an OS keyring (for example, GNOME
+  Keyring or KWallet). If no secure secret service is available, keep the
+  device unpaired and require an explicit operator-managed secret store; do not
+  silently fall back to plaintext.
+- **Headless Linux:** use a deployment-managed secret manager or a protected
+  systemd credential, with restrictive service-account access and rotation;
+  do not put the token in unit files or command-line arguments.
+
+The API emits `Cache-Control: no-store` for JSON responses, including the
+one-time pairing credential. Clients must also disable response-body logging
+for the pairing endpoint and clear the in-memory token after a failed secure
+store write. The API stores only hashes of pairing codes and device tokens;
+owner inventory responses intentionally omit both.
+
+Pairing-attempt rate limits use the ASGI server's `scope["client"]` peer
+address. A reverse proxy must be explicitly trusted and configured to validate
+its upstream chain before it populates that address. The API does not trust
+caller-supplied `X-Forwarded-For`. If a deployment cannot establish a trusted
+client address, all clients behind one proxy may share a limiter bucket. This
+is safe against spoofing but can cause legitimate pairing attempts to be
+throttled together. Edge/WAF rate limits and security monitoring remain
+required.
+
+Public deployments must use HTTPS. The local development flow is intended for
+loopback only. Do not expose the non-strict local device API directly to the
+internet; strict production startup currently disables this device/inference
+composition until a centrally authorized device runtime is supplied.
