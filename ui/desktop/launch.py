@@ -1368,13 +1368,13 @@ MIGRATION COMPLETE — verified manifest written to destination."
                 record = self.controller.inspect_installed_skill(install_id)
                 self.installed_skill_details.setPlainText(
                     "Repository: " + record.repository
-                    + "\\nCommit: " + record.commit
-                    + "\\nSkill path: " + record.skill_path
-                    + "\\nTrust state: installed_untrusted"
-                    + "\\nInstalled at: " + record.installed_at
-                    + "\\nResources: " + str(record.resource_count)
-                    + "\\nTotal bytes: " + str(record.total_bytes)
-                    + "\\nTree SHA-256: " + record.tree_digest
+                    + "\nCommit: " + record.commit
+                    + "\nSkill path: " + record.skill_path
+                    + "\nTrust state: installed_untrusted"
+                    + "\nInstalled at: " + record.installed_at
+                    + "\nResources: " + str(record.resource_count)
+                    + "\nTotal bytes: " + str(record.total_bytes)
+                    + "\nTree SHA-256: " + record.tree_digest
                 )
                 self.skill_status.setText("Skill provenance and resource integrity verified.")
             except Exception as exc:
@@ -2134,6 +2134,9 @@ Version: {version}",
             self.learning_status.setText("Sign in to manage learning consent.")
             self.transcript.clear()
             self.specialist_list.clear()
+            self.installed_skill_list.clear()
+            self.installed_skill_details.clear()
+            self.skill_status.setText("Sign in to inspect installed desktop skills.")
             self.task_list.clear()
             self.task_progress_view.clear()
             self.backup_path.clear()
