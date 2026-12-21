@@ -7,6 +7,7 @@ from pathlib import Path
 
 from core.authorization import Principal
 from core.cloud_consent_approval import SQLiteOwnerApprovalReferenceStore
+from core.cloud_consent_store import CloudConsentGrantService, SQLiteCloudConsentStore
 
 
 class SQLiteOwnerApprovalReferenceStoreTests(unittest.TestCase):
@@ -124,6 +125,35 @@ class SQLiteOwnerApprovalReferenceStoreTests(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=8) as pool:
             outcomes = list(pool.map(attempt, range(16)))
         self.assertEqual(sum(outcomes), 1)
+
+
+    def test_grant_service_consumes_durable_owner_approval_reference(self):
+        reference = self.issue()
+        grant_store = SQLiteCloudConsentStore(
+            Path(self.temp.name) / "cloud-grants.sqlite3",
+        )
+        events = []
+        grants = CloudConsentGrantService(
+            grant_store,
+            verify_owner_approval=self.store.consume,
+            audit=lambda event: events.append(event),
+        )
+        grant = grants.issue(
+            principal=self.owner,
+            approval_reference=reference,
+            **self.binding,
+        )
+        self.assertTrue(grant)
+        self.assertEqual(
+            [event["event"] for event in events],
+            ["cloud_consent_grant_issue_requested", "cloud_consent_grant_issued"],
+        )
+        with self.assertRaisesRegex(PermissionError, "explicit_owner_approval_required"):
+            grants.issue(
+                principal=self.owner,
+                approval_reference=reference,
+                **self.binding,
+            )
 
 
 if __name__ == "__main__":
