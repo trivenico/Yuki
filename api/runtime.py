@@ -25,16 +25,24 @@ from core.oauth_connection_registry import SQLiteOAuthConnectionRegistry
 from core.oauth_provider_registry import PreparedOAuthProviderRegistry
 from core.mcp_runtime import MCPRuntimeService
 from evaluation.service import EvaluationService
+from core.resource_lifecycle import ResourceLifecycle
 
 
 class ConversationRuntime:
     """Own the authenticated API and shared conversation application lifecycle."""
 
-    def __init__(self, app: Any, application: ConversationApplicationRuntime):
+    def __init__(
+        self,
+        app: Any,
+        application: ConversationApplicationRuntime,
+        *,
+        lifecycle: ResourceLifecycle | None = None,
+    ):
         self.app = app
         self.web = YukiWebApplication(app)
         self.application = application
         self.store = application.store
+        self._lifecycle = lifecycle or ResourceLifecycle((application,), stop_on_error=True)
         self._closed = False
 
     async def __call__(self, scope, receive, send):
@@ -56,8 +64,8 @@ class ConversationRuntime:
         """Close backend resources once during graceful application shutdown."""
         if self._closed:
             return
-        self.application.close()
-        self._closed = True
+        self._lifecycle.close()
+        self._closed = self._lifecycle.closed
 
 
 def build_conversation_runtime(
@@ -80,12 +88,21 @@ def build_conversation_runtime(
     prepared_oauth_provider_registry: PreparedOAuthProviderRegistry | None = None,
     mcp_runtime: MCPRuntimeService | None = None,
     evaluation_service: EvaluationService | None = None,
+    owned_resources: tuple[Any, ...] = (),
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
 
     Provider/auth construction belongs to the caller. API owner identity is
     always derived by the authenticated API from its session, never from config.
     """
+    if isinstance(owned_resources, (str, bytes)):
+        raise TypeError("owned_resources must be an iterable of closeable resources")
+    try:
+        owned_resources = tuple(owned_resources)
+    except TypeError as exc:
+        raise TypeError("owned_resources must be an iterable of closeable resources") from exc
+    if any(resource is None for resource in owned_resources):
+        raise TypeError("owned_resources cannot contain None")
     if not isinstance(auth_service, BuiltInAuthService):
         raise TypeError("auth_service must be a BuiltInAuthService.")
     if not isinstance(agent_loop, AgentExecutionLoop):
@@ -136,6 +153,7 @@ def build_conversation_runtime(
     application = build_conversation_application_runtime(
         config, agent_loop=agent_loop, agent_loop_for_owner=agent_loop_for_owner,
     )
+    lifecycle = ResourceLifecycle((*owned_resources, application), stop_on_error=True)
     try:
         app = YukiConversationAPI(
             auth_service, application.conversations, tools_for_user=tools_for_user,
@@ -164,7 +182,12 @@ def build_conversation_runtime(
             app = AuthenticatedMCPManagementAPI(
                 app, auth_service, oauth_connections, mcp_runtime,
             )
-        return ConversationRuntime(app, application)
+        return ConversationRuntime(app, application, lifecycle=lifecycle)
     except Exception:
-        application.close()
+        try:
+            lifecycle.close()
+        except Exception as cleanup_error:
+            raise RuntimeError(
+                "API runtime startup failed and owned resources could not be closed safely."
+            ) from cleanup_error
         raise
