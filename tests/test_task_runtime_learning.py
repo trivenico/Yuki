@@ -24,7 +24,7 @@ class TaskRuntimeLearningIntegrationTests(unittest.TestCase):
             self.workflow_store,
             authorize=lambda actor, action, task: (
                 ((actor == "worker" and action in {"task:create", "task:complete", "task:fail"})
-                or (actor == "task-owner" and action == "task:learning:reconcile"))
+                or (actor in {"task-owner", "other-owner"} and action == "task:learning:reconcile"))
             ),
             learning_service=self.learning,
             # The worker identity is deliberately different from the owner.
