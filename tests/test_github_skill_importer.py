@@ -99,9 +99,9 @@ class PinnedGitHubSkillImporterTests(unittest.TestCase):
     def test_rejects_blob_digest_mismatch(self):
         values = response_map()
         blob_url = f"https://api.github.com/repos/{OWNER}/{REPOSITORY}/git/blobs/{BLOB}"
-        values[blob_url]["content"] = base64.b64encode(RAW + b"tampered").decode("ascii")
-        values[blob_url]["size"] = len(RAW) + len(b"tampered")
-        with self.assertRaisesRegex(ValueError, "size_mismatch|digest_mismatch"):
+        tampered = RAW[:-1] + (b"X" if RAW[-1:] != b"X" else b"Y")
+        values[blob_url]["content"] = base64.b64encode(tampered).decode("ascii")
+        with self.assertRaisesRegex(ValueError, "digest_mismatch"):
             fetch_pinned_skill(OWNER, REPOSITORY, COMMIT, PATH,
                                fetch_json=self.fetcher(values))
 
