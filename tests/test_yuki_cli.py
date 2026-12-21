@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from yuki_cli import build_parser, run_cli
@@ -377,19 +378,21 @@ class YukiCliTests(unittest.TestCase):
         from core.local_owner_identity import load_or_create_local_owner_id
         with tempfile.TemporaryDirectory() as root:
             source = Path(root) / "SKILL.md"
-            source.write_text("---\\nname: safe-guidance\\ndescription: Guidance only\\n---\\nUntrusted text.\\n", encoding="utf-8")
+            source.write_text("---\nname: safe-guidance\ndescription: Guidance only\n---\nUntrusted text.\n", encoding="utf-8")
             output = []
-            code = run_cli(["skills", "external", "stage", str(source),
-                "--id", "example.safe-guidance", "--repository", "example/skills",
-                "--source-path", "skills/safe/SKILL.md", "--commit", "a" * 40],
-                config_loader=lambda: {"workspace": root}, output_fn=output.append)
+            with patch.dict("os.environ", {"YUKI_HOME": root}):
+                code = run_cli(["skills", "external", "stage", str(source),
+                    "--id", "example.safe-guidance", "--repository", "example/skills",
+                    "--source-path", "skills/safe/SKILL.md", "--commit", "a" * 40],
+                    config_loader=lambda: {"workspace": root}, output_fn=output.append)
             self.assertEqual(code, 0)
             payload = json.loads(output[0])
             self.assertEqual(payload["trust_state"], "quarantined")
             self.assertFalse(payload["execution_enabled"])
             owner = load_or_create_local_owner_id(root)
-            catalog = ExternalSkillCatalog(Path(root) / "external_skill_catalog", owner_id=owner)
-            self.assertEqual(catalog.get("example.safe-guidance")["trust_state"], "quarantined")
+            with patch.dict("os.environ", {"YUKI_HOME": root}):
+                catalog = ExternalSkillCatalog(owner_id=owner)
+                self.assertEqual(catalog.get("example.safe-guidance")["trust_state"], "quarantined")
 
 if __name__ == "__main__":
     unittest.main()

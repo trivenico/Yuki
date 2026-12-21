@@ -36,7 +36,7 @@ to system/developer instructions or used to bypass normal tool authorization.
 
 ## Storage and concurrency
 
-Records are stored as per-skill JSON documents under the owner namespace.
+Records are stored as per-skill JSON documents under `data_root()/external_skill_catalog/<owner-namespace>/`. `data_root()` honors `YUKI_HOME`; installed builds otherwise use the platform user data directory. The CLI and desktop use the same catalog root but distinct owner identity namespaces.
 Writes use fsync followed by atomic replacement. A per-owner lock file uses
 OS-level advisory locking (POSIX `flock` or Windows byte-range locking) to
 serialize read-modify-write operations across processes; an in-process lock

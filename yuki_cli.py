@@ -66,15 +66,16 @@ def _run_external_skill_command(args, *, config_loader, input_fn, output_fn) -> 
     """Owner-scoped metadata lifecycle; external code is never imported or executed."""
     from core.external_skill_catalog import ExternalSkillCatalog
     from core.local_owner_identity import load_or_create_local_owner_id
+    from core.portable_paths import data_root, workspace_path
     try:
         config = config_loader()
         workspace_value = config.get("workspace") if isinstance(config, dict) else None
         if not isinstance(workspace_value, (str, Path)) or not str(workspace_value).strip():
             raise ValueError("configured_workspace_required")
-        workspace = Path(workspace_value).expanduser()
+        workspace = workspace_path(str(workspace_value))
         workspace.mkdir(parents=True, exist_ok=True)
         owner = load_or_create_local_owner_id(workspace)
-        catalog = ExternalSkillCatalog(workspace / "external_skill_catalog", owner_id=owner)
+        catalog = ExternalSkillCatalog(data_root() / "external_skill_catalog", owner_id=owner)
         if args.external_command == "stage":
             record = catalog.stage(args.source_file, skill_id=args.skill_id,
                 repository=args.repository, source_path=args.source_path,
