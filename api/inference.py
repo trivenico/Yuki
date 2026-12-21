@@ -6,6 +6,7 @@ import json
 import re
 from typing import Any
 
+from core.device_agent import DeviceAgentService, heartbeat_to_dict
 from core.device_pairing import DevicePairingError, DevicePairingService
 from core.inference_jobs import InferenceJobService
 
@@ -22,7 +23,7 @@ class AuthenticatedInferenceAPI:
     """
 
     def __init__(self, app, auth_service, pairing: DevicePairingService,
-                 jobs: InferenceJobService):
+                 jobs: InferenceJobService, device_agent: DeviceAgentService | None = None):
         if not isinstance(pairing, DevicePairingService):
             raise TypeError("pairing must be a DevicePairingService")
         if not isinstance(jobs, InferenceJobService):
@@ -31,6 +32,11 @@ class AuthenticatedInferenceAPI:
         self.auth = auth_service
         self.pairing = pairing
         self.jobs = jobs
+        if device_agent is not None and not isinstance(device_agent, DeviceAgentService):
+            raise TypeError("device_agent must be a DeviceAgentService")
+        if device_agent is not None and device_agent.pairing is not pairing:
+            raise ValueError("device_agent must use the configured device_pairing service")
+        self.device_agent = device_agent
 
     def __getattr__(self, name):
         """Preserve the wrapped conversation API's existing runtime surface."""
@@ -111,9 +117,33 @@ class AuthenticatedInferenceAPI:
                     return await self._respond(send, 200, {"job": job.public_dict()})
                 return await self._respond(send, 404, {"error": "not_found"})
 
+            if path == "/v1/devices/heartbeat" and method == "POST":
+                if self.device_agent is None:
+                    return await self._respond(send, 404, {"error": "not_found"})
+                token = self._bearer(scope)
+                if token is None:
+                    return await self._respond(send, 401, {"error": "device_authentication_required"})
+                payload = await self._body(receive)
+                if set(payload) != {"sequence", "status", "capabilities"}:
+                    return await self._respond(send, 400, {"error": "invalid_request"})
+                heartbeat = await asyncio.to_thread(
+                    self.device_agent.heartbeat, token,
+                    sequence=payload["sequence"], status=payload["status"],
+                    capabilities=payload["capabilities"],
+                )
+                return await self._respond(send, 200, {"heartbeat": heartbeat_to_dict(heartbeat)})
+
             user = await self._user(scope)
             if user is None:
                 return await self._respond(send, 401, {"error": "authentication_required"})
+
+            if path == "/v1/devices/registry" and method == "GET":
+                if self.device_agent is None:
+                    return await self._respond(send, 404, {"error": "not_found"})
+                records = await asyncio.to_thread(self.device_agent.list_devices, user.user_id)
+                return await self._respond(send, 200, {
+                    "devices": [heartbeat_to_dict(item) for item in records],
+                })
 
             if path == "/v1/devices/pairing-challenges" and method == "POST":
                 payload = await self._body(receive)
