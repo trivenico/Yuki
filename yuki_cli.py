@@ -522,7 +522,7 @@ def run_cli(
                 output_fn("Yuki owner setup cancelled: passwords did not match.")
                 return 2
             auth_service.bootstrap_admin(username, password)
-            output_fn("Yuki owner account created. Launch Yuki Desktop to sign in.")
+            output_fn("Yuki owner account created. Sign in with this account in Yuki Desktop or the local web interface.")
             return 0
         except Exception as exc:
             output_fn(f"Yuki owner setup failed ({type(exc).__name__}).")
