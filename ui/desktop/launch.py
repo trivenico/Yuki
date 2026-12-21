@@ -647,6 +647,7 @@ def run() -> int:
             self.external_skill_status = QLabel("Skill catalog is available after signing in.")
             self.external_skill_status.setWordWrap(True)
             skills_layout.addWidget(self.external_skill_status)
+            self._update_external_skill_actions()
             tabs.addTab(skills_page, "Skills")
 
             plans_page = QWidget()
@@ -2001,7 +2002,11 @@ Version: {version}",
                 (
                     self.memory_toggle, self.transcript, self.message, self.send_button,
                     self.voice_checkbox, self.voice_button, self.voice_stop_button,
-                    self.voice_status,
+                    self.voice_status, self.external_skill_list,
+                    self.external_skill_refresh, self.external_skill_inspect,
+                    self.external_skill_review, self.external_skill_enable,
+                    self.external_skill_disable, self.external_skill_revoke,
+                    self.external_skill_remove,
                 ),
                 self.logout_button,
                 self.chat_status,
