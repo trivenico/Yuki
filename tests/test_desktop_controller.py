@@ -490,7 +490,7 @@ class ControllerTests(unittest.TestCase):
         controller = DesktopCompanionController(
             self.app, self.identity, self.sessions, workspace_path=workspace,
         )
-        expected_root = workspace / "external_skills" / "installed"
+        expected_root = workspace / "external_skills" / "desktop-installed"
         record = SimpleNamespace(install_id="a" * 64, repository="owner/repo")
         with patch("core.installed_skill_registry.list_installed_skills", return_value=(record,)) as listing:
             self.assertEqual(controller.list_installed_skills(), (record,))
@@ -517,7 +517,7 @@ class ControllerTests(unittest.TestCase):
                 controller.remove_installed_skill("a" * 64, confirmed=True), record,
             )
         uninstall.assert_called_once_with(
-            workspace / "external_skills" / "installed",
+            workspace / "external_skills" / "desktop-installed",
             owner_id=self.identity.actor_id, install_id="a" * 64, confirmed=True,
         )
 
