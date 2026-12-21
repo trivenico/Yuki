@@ -119,12 +119,12 @@ def main():
     ai = YukiAgent(create_provider(config))
     task_agent = ApprovedTaskAgent(ai.provider, agent, max_steps=config["max_agent_steps"])
     local_workers = build_local_worker_runtime(workspace, ai.provider)
-    brain_runtime = BrainRuntime(planner, local_workers)
     memory_path = workspace / "yuki_memory.json"
     memory = MemoryStore(memory_path)
     searchable_memory = VectorMemory(memory_path)
     indexer = KnowledgeIndexer(searchable_memory)
     planner = Planner(max_steps=config["max_agent_steps"])
+    brain_runtime = BrainRuntime(planner, local_workers)
     recovery_audit = RecoveryAuditLog(workspace / "recovery_audit.sqlite3")
     recovery = SelfHealingEngine(
         approve=lambda proposal: _confirm(
