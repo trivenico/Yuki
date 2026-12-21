@@ -49,6 +49,26 @@ class SkillPackTests(unittest.TestCase):
         self.assertTrue(remove_skill_pack("taste_helper", self.root / "installed"))
         self.assertFalse(remove_skill_pack("taste_helper", self.root / "installed"))
 
+    def test_install_does_not_replace_destination_created_during_publication(self):
+        from unittest.mock import patch
+        import core.skill_packs as skill_packs
+        source = self.root / "pack.json"
+        source.write_text(json.dumps(self.manifest()), encoding="utf-8")
+        installed = self.root / "installed"
+        installed.mkdir()
+        target = installed / "taste_helper.json"
+        real_link = skill_packs.os.link
+
+        def create_collision_then_link(src, dst, *args, **kwargs):
+            target.write_text("owned by concurrent installer", encoding="utf-8")
+            return real_link(src, dst, *args, **kwargs)
+
+        with patch("core.skill_packs.os.link", side_effect=create_collision_then_link):
+            with self.assertRaises(FileExistsError):
+                install_skill_pack(source, installed)
+        self.assertEqual(target.read_text(encoding="utf-8"), "owned by concurrent installer")
+        self.assertEqual(list(installed.glob(".skill-pack-*.tmp")), [])
+
     def test_parser_accepts_exact_bounded_bytes_and_preserves_upstream_metadata(self):
         raw = (
             b"---\nname: metadata_helper\ndescription: Metadata\n"
