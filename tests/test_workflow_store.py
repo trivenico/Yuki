@@ -156,6 +156,25 @@ class WorkflowRunStoreTests(unittest.TestCase):
             [],
         )
 
+    def test_event_terminal_transition_requires_worker_lease_owner(self):
+        run = self.create(key="event-terminal-owner-required")
+        claimed = self.store.claim_next(worker_id="worker-a")
+        self.assertEqual(claimed.run_id, run.run_id)
+
+        with self.assertRaises(WorkflowTransitionError):
+            self.store.transition_with_event(
+                claimed.run_id, expected_version=claimed.version,
+                to_state="succeeded", event_kind="task.completed",
+                actor_id="worker-a", event_payload={"state_version": claimed.version + 1},
+                result={"ok": True},
+            )
+
+        unchanged = self.store.get(claimed.run_id)
+        self.assertEqual(unchanged.state, "running")
+        self.assertEqual(unchanged.version, claimed.version)
+        self.assertEqual(unchanged.lease_owner, "worker-a")
+        self.assertEqual(self.store.list_task_events(claimed.run_id), [])
+
     def test_protected_workflow_cannot_be_claimed_without_approval(self):
         run = self.create(key="approval-required")
         self.assertIsNone(self.store.claim_next(worker_id="worker-a"))
