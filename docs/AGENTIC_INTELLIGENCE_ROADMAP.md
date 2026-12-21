@@ -9,6 +9,12 @@ Yuki is intended to become a dependable, privacy-preserving personal AI assistan
 
 A large model is not, by itself, a complete assistant. Yuki's intelligence should emerge from a coordinated system of model inference, trusted context, retrieval, planning, tools, feedback, and evaluation.
 
+## 2. Read-only capability status
+
+Run `python main.py intelligence status` to inspect sanitized local provider metadata, runtime information, and repository-level intelligence foundations. The command does not initialize a provider, perform network requests, or execute tools. Component presence is not end-to-end production acceptance.
+
+Run `python main.py intelligence benchmarks` to inspect the unscored capability dimensions and evidence requirements. Neither command assigns an AGI/ASI score or expands autonomy.
+
 ## 2. Learning without silently retraining model weights
 
 Everyday conversations must not silently become training data or cause uncontrolled model-weight changes.
