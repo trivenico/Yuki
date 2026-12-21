@@ -258,6 +258,9 @@ def _run_integrated_terminal():
             if not isinstance(provider, HybridProvider):
                 print("Yuki > Cloud task routing requires provider: hybrid.")
                 continue
+            if not provider.cloud_routing_enabled:
+                print("Yuki > Cloud routing is disabled until authenticated, task-bound owner consent is enforced at provider dispatch; no data was sent.")
+                continue
             if not task or not prompt:
                 print("Yuki > Provide both a task name and prompt.")
                 continue
