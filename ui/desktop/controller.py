@@ -208,6 +208,10 @@ class DesktopCompanionController:
             memory_actor_id=self.identity.actor_id if import_memory_key else None,
         )
 
+    def invalidate_memory(self) -> None:
+        """Revoke this authenticated session's memory facade without closing its runtime."""
+        self.application.memory.invalidate()
+
     def logout(self) -> bool:
         """Invalidate account memory immediately, then revoke and clean up the session."""
         errors: list[Exception] = []
@@ -217,7 +221,7 @@ class DesktopCompanionController:
         # credential cleanup. A retained facade must not remain usable during
         # the logout window.
         try:
-            self.application.memory.invalidate()
+            self.invalidate_memory()
         except Exception as exc:
             errors.append(exc)
 
