@@ -8,6 +8,8 @@ from __future__ import annotations
 import sys
 from typing import Any
 
+from core.portable_paths import workspace_path as resolve_workspace_path
+
 
 def _close_expired_controller(controller: Any) -> Exception | None:
     """Best-effort revoke and close a controller before returning to login.
@@ -1272,7 +1274,7 @@ MIGRATION COMPLETE — verified manifest written to destination."
                 raise DesktopStartupError("The authenticated desktop session changed.")
             specialist_controller = DesktopCompanionController(
                 context.application, context.identity, self.sessions,
-                workspace_path=__import__("core.portable_paths", fromlist=["workspace_path"]).workspace_path(config["workspace"]),
+                workspace_path=resolve_workspace_path(config["workspace"]),
                 worker_supervisor=self.worker_supervisor,
             )
             # Durable chat uses the canonical owner-scoped conversation runtime.
