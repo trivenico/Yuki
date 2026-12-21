@@ -110,7 +110,7 @@ class TaskRuntimeLearningIntegrationTests(unittest.TestCase):
         self.assertEqual(result["skipped"], 1)  # task.created is not a learning signal
         self.assertEqual(self.learning.summary("task-owner")["total"], 1)
 
-        repeated = self.runtime.reconcile_learning_events(actor_id="worker", limit=10)
+        repeated = self.runtime.reconcile_learning_events(actor_id="task-owner", limit=10)
         self.assertEqual(repeated["scanned"], 0)
         self.assertEqual(self.learning.summary("task-owner")["total"], 1)
 
@@ -125,10 +125,10 @@ class TaskRuntimeLearningIntegrationTests(unittest.TestCase):
                 expected_version=claimed.version, worker_id="worker-a", result={},
             )
             with self.assertRaisesRegex(RuntimeError, "learning_event_recording_failed"):
-                self.runtime.reconcile_learning_events(actor_id="worker", limit=10)
+                self.runtime.reconcile_learning_events(actor_id="task-owner", limit=10)
         self.assertEqual(self.workflow_store.get_learning_reconciliation_cursor("task-owner"), 0)
 
-        result = self.runtime.reconcile_learning_events(actor_id="worker", limit=10)
+        result = self.runtime.reconcile_learning_events(actor_id="task-owner", limit=10)
         self.assertEqual(result["recorded"], 1)
         self.assertEqual(self.learning.summary("task-owner")["total"], 1)
 
@@ -173,8 +173,8 @@ class TaskRuntimeLearningIntegrationTests(unittest.TestCase):
         )
         self.runtime.authorize = lambda actor, action, resource: False
         with self.assertRaisesRegex(PermissionError, "not authorized"):
-            self.runtime.reconcile_learning_events(actor_id="worker")
-        self.assertEqual(self.workflow_store.get_learning_reconciliation_cursor("worker"), 0)
+            self.runtime.reconcile_learning_events(actor_id="task-owner")
+        self.assertEqual(self.workflow_store.get_learning_reconciliation_cursor("task-owner"), 0)
 
     def test_learning_service_requires_trusted_owner_resolver_pair(self):
         with self.assertRaisesRegex(TypeError, "supplied together"):
