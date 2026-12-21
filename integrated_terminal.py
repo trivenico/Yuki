@@ -126,20 +126,37 @@ def _close_owned_provider(provider, output_fn=print):
             # A broken output stream must not mask the original shutdown path.
             pass
 
+def _build_terminal_brain_components(config, workspace, agent):
+    """Compose terminal AI/Brain dependencies and roll back provider ownership on failure."""
+    provider = create_provider(config)
+    try:
+        ai = YukiAgent(provider)
+        task_agent = ApprovedTaskAgent(
+            ai.provider, agent, max_steps=config["max_agent_steps"]
+        )
+        local_workers = build_local_worker_runtime(workspace, ai.provider)
+        planner = Planner(max_steps=config["max_agent_steps"])
+        brain_runtime = BrainRuntime(planner, local_workers)
+        return ai, task_agent, local_workers, planner, brain_runtime
+    except BaseException:
+        # Provider creation transfers ownership immediately. A later startup
+        # failure must not leave sockets, subprocesses or model handles alive.
+        _close_owned_provider(provider)
+        raise
+
+
 def main():
     config = load_config()
     workspace = Path(config["workspace"])
     workspace.mkdir(parents=True, exist_ok=True)
     agent = build_agent(config)
-    ai = YukiAgent(create_provider(config))
-    task_agent = ApprovedTaskAgent(ai.provider, agent, max_steps=config["max_agent_steps"])
-    local_workers = build_local_worker_runtime(workspace, ai.provider)
+    ai, task_agent, local_workers, planner, brain_runtime = (
+        _build_terminal_brain_components(config, workspace, agent)
+    )
     memory_path = workspace / "yuki_memory.json"
     memory = MemoryStore(memory_path)
     searchable_memory = VectorMemory(memory_path)
     indexer = KnowledgeIndexer(searchable_memory)
-    planner = Planner(max_steps=config["max_agent_steps"])
-    brain_runtime = BrainRuntime(planner, local_workers)
     recovery_audit = RecoveryAuditLog(workspace / "recovery_audit.sqlite3")
     recovery = SelfHealingEngine(
         approve=lambda proposal: _confirm(
