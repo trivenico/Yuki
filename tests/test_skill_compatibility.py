@@ -1,0 +1,91 @@
+import unittest
+from importlib.metadata import PackageNotFoundError
+
+from core.skill_compatibility import build_skill_compatibility_report
+
+
+class SkillCompatibilityReportTests(unittest.TestCase):
+    def test_missing_declaration_is_not_misreported_as_compatible(self):
+        report = build_skill_compatibility_report({})
+        self.assertEqual(report["overall"], "not_declared")
+        self.assertFalse(report["execution_performed"])
+        self.assertFalse(report["dependency_installation_performed"])
+
+    def test_assesses_python_platform_package_and_command_without_running_them(self):
+        versions = {"requests": "2.31.0"}
+        report = build_skill_compatibility_report(
+            {"runtime_requirements": {
+                "python": ">=3.10,<3.13",
+                "platforms": ["linux", "windows"],
+                "packages": {"requests": ">=2.20,<3"},
+                "commands": ["git"],
+            }},
+            python_version=(3, 12, 1),
+            system="Linux",
+            package_version=lambda name: versions[name],
+            command_exists=lambda name: name == "git",
+        )
+        self.assertEqual(report["overall"], "compatible")
+        self.assertEqual({item["status"] for item in report["checks"]}, {"compatible"})
+        self.assertFalse(report["execution_performed"])
+        self.assertFalse(report["dependency_installation_performed"])
+
+    def test_reports_missing_package_and_platform_as_incompatible(self):
+        def missing(_name):
+            raise PackageNotFoundError
+
+        report = build_skill_compatibility_report(
+            {"runtime_requirements": {
+                "platforms": ["windows"],
+                "packages": {"missing-package": ">=1.0"},
+            }},
+            system="Linux",
+            package_version=missing,
+        )
+        self.assertEqual(report["overall"], "incompatible")
+        self.assertEqual(
+            [item["status"] for item in report["checks"]],
+            ["incompatible", "incompatible"],
+        )
+
+    def test_unsupported_pep440_syntax_is_unknown_not_guessed(self):
+        report = build_skill_compatibility_report(
+            {"runtime_requirements": {"python": "~=3.10"}},
+            python_version=(3, 11, 0),
+        )
+        self.assertEqual(report["overall"], "unknown")
+        self.assertEqual(report["checks"][0]["status"], "unknown")
+
+    def test_malformed_requirement_sections_fail_closed_to_unknown(self):
+        report = build_skill_compatibility_report(
+            {"runtime_requirements": {"platforms": ["plan9"]}},
+            system="Linux",
+        )
+        self.assertEqual(report["overall"], "unknown")
+        self.assertEqual(report["checks"][0]["status"], "unknown")
+
+    def test_incompatible_requirement_takes_precedence_over_unknown(self):
+        report = build_skill_compatibility_report(
+            {"runtime_requirements": {
+                "python": ">=99.0",
+                "packages": {"requests": "~=2.0"},
+            }},
+            python_version=(3, 12, 0),
+            package_version=lambda _name: "2.31.0",
+        )
+        self.assertEqual(report["overall"], "incompatible")
+        self.assertEqual(report["checks"][0]["status"], "incompatible")
+        self.assertEqual(report["checks"][1]["status"], "unknown")
+
+    def test_invalid_package_name_is_not_queried(self):
+        def should_not_run(_name):
+            self.fail("invalid package name must not be queried")
+        report = build_skill_compatibility_report(
+            {"runtime_requirements": {"packages": {"../bad": ">=1.0"}}},
+            package_version=should_not_run,
+        )
+        self.assertEqual(report["overall"], "unknown")
+
+
+if __name__ == "__main__":
+    unittest.main()
