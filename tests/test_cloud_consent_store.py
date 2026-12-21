@@ -354,6 +354,45 @@ class SQLiteCloudConsentStoreTests(unittest.TestCase):
 
 
 
+    def test_owner_approval_verifier_receives_exact_authenticated_request_binding(self):
+        verified_requests = []
+        audit_events = []
+        principal = Principal("owner-1", "human")
+
+        def verify_owner_approval(**kwargs):
+            verified_requests.append(kwargs)
+            return True
+
+        service = CloudConsentGrantService(
+            self.store,
+            verify_owner_approval=verify_owner_approval,
+            audit=lambda event: audit_events.append(event),
+        )
+        token = service.issue(
+            principal=principal,
+            task_id=self.binding["task_id"],
+            classification=self.binding["classification"],
+            prompt_digest=self.binding["prompt_digest"],
+            destination_digest=self.binding["destination_digest"],
+            approval_reference="approval-ref-exact-binding",
+            ttl_seconds=90,
+        )
+
+        self.assertTrue(token)
+        self.assertEqual(verified_requests, [{
+            "principal": principal,
+            "approval_reference": "approval-ref-exact-binding",
+            "task_id": self.binding["task_id"],
+            "classification": self.binding["classification"],
+            "prompt_digest": self.binding["prompt_digest"],
+            "destination_digest": self.binding["destination_digest"],
+        }])
+        self.assertEqual(
+            [event["event"] for event in audit_events],
+            ["cloud_consent_grant_issue_requested", "cloud_consent_grant_issued"],
+        )
+
+
 class PostgresCloudConsentStoreContractTests(unittest.TestCase):
     def test_health_check_executes_minimal_round_trip(self):
         from core.cloud_consent_store import PostgresCloudConsentStore
@@ -517,43 +556,6 @@ class PostgresCloudConsentStoreContractTests(unittest.TestCase):
             )
 
 
-    def test_owner_approval_verifier_receives_exact_authenticated_request_binding(self):
-        verified_requests = []
-        audit_events = []
-        principal = Principal("owner-1", "human")
-
-        def verify_owner_approval(**kwargs):
-            verified_requests.append(kwargs)
-            return True
-
-        service = CloudConsentGrantService(
-            self.store,
-            verify_owner_approval=verify_owner_approval,
-            audit=lambda event: audit_events.append(event),
-        )
-        token = service.issue(
-            principal=principal,
-            task_id=self.binding["task_id"],
-            classification=self.binding["classification"],
-            prompt_digest=self.binding["prompt_digest"],
-            destination_digest=self.binding["destination_digest"],
-            approval_reference="approval-ref-exact-binding",
-            ttl_seconds=90,
-        )
-
-        self.assertTrue(token)
-        self.assertEqual(verified_requests, [{
-            "principal": principal,
-            "approval_reference": "approval-ref-exact-binding",
-            "task_id": self.binding["task_id"],
-            "classification": self.binding["classification"],
-            "prompt_digest": self.binding["prompt_digest"],
-            "destination_digest": self.binding["destination_digest"],
-        }])
-        self.assertEqual(
-            [event["event"] for event in audit_events],
-            ["cloud_consent_grant_issue_requested", "cloud_consent_grant_issued"],
-        )
 
 if __name__ == "__main__":
     unittest.main()
