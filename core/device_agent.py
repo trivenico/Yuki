@@ -17,7 +17,7 @@ from core.device_pairing import DevicePairingService
 from core.sqlite_file_security import prepare_private_sqlite_path
 
 
-_NAME = re.compile(r"^[^\\x00-\\x1f\\x7f]{1,80}$")
+_NAME = re.compile(r"^[^\x00-\x1f\x7f]{1,80}$")
 _STATUSES = frozenset({"idle", "busy", "degraded"})
 _MAX_VALUE = 2**60
 
