@@ -117,6 +117,7 @@ class ExternalSkillCatalog:
         if os.name == "posix":
             flags |= getattr(os, "O_NOFOLLOW", 0)
         descriptor = os.open(lock_path, flags, 0o600)
+        locked = False
         try:
             info = os.fstat(descriptor)
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
@@ -125,6 +126,7 @@ class ExternalSkillCatalog:
                 os.fchmod(descriptor, 0o600)
                 import fcntl
                 fcntl.flock(descriptor, fcntl.LOCK_EX)
+                locked = True
             else:
                 import msvcrt
                 if info.st_size == 0:
@@ -132,14 +134,15 @@ class ExternalSkillCatalog:
                     os.fsync(descriptor)
                 os.lseek(descriptor, 0, os.SEEK_SET)
                 msvcrt.locking(descriptor, msvcrt.LK_LOCK, 1)
+                locked = True
             with _LOCK:
                 yield
         finally:
             try:
-                if os.name == "posix":
+                if locked and os.name == "posix":
                     import fcntl
                     fcntl.flock(descriptor, fcntl.LOCK_UN)
-                else:
+                elif locked:
                     import msvcrt
                     os.lseek(descriptor, 0, os.SEEK_SET)
                     msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
