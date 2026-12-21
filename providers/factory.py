@@ -34,7 +34,10 @@ def _ollama_endpoint_is_loopback(value: str) -> bool:
         return False  # A non-loopback DNS host is an explicitly remote endpoint.
 
 
-def create_provider(config=None, *, environ=None, resource_profile_builder=build_resource_profile):
+def create_provider(
+    config=None, *, environ=None, resource_profile_builder=build_resource_profile,
+    cloud_authorization_gateway=None, cloud_principal=None, cloud_policy_revision=None,
+):
     """Build the configured real provider without implicit fallback.
 
     OpenAI is the default. Hybrid routing keeps general tasks local and only
@@ -51,6 +54,13 @@ def create_provider(config=None, *, environ=None, resource_profile_builder=build
     if isinstance(env.get("YUKI_PROVIDER_TIMEOUT_SECONDS", cfg.get("provider_timeout_seconds", 45)), bool) or not 1 <= timeout <= 120:
         raise ValueError("Provider Timeout must be between 1 and 120 seconds.")
     selected = str(cfg.get("provider", "openai")).strip().lower()
+    cloud_auth = (cloud_authorization_gateway, cloud_principal, cloud_policy_revision)
+    if any(value is not None for value in cloud_auth) and not all(
+        value is not None for value in cloud_auth
+    ):
+        raise TypeError("cloud authorization requires gateway, principal and policy revision together.")
+    if any(value is not None for value in cloud_auth) and selected != "hybrid":
+        raise ValueError("cloud authorization dependencies are only valid for the hybrid provider.")
     ollama_base_url = str(cfg.get("ollama_base_url", "http://127.0.0.1:11434"))
     needs_local_model_budget = selected in {"unsloth", "llama_cpp", "hybrid"} or (
         selected == "ollama" and _ollama_endpoint_is_loopback(ollama_base_url)
@@ -126,4 +136,10 @@ def create_provider(config=None, *, environ=None, resource_profile_builder=build
         )
     raw_tasks = str(env.get("YUKI_CLOUD_TASKS", "")).strip()
     cloud_tasks = [item.strip() for item in raw_tasks.split(",") if item.strip()]
-    return HybridProvider(local, cloud, cloud_tasks=cloud_tasks, owns_providers=True)
+    return HybridProvider(
+        local, cloud, cloud_tasks=cloud_tasks,
+        cloud_authorization_gateway=cloud_authorization_gateway,
+        cloud_principal=cloud_principal,
+        cloud_policy_revision=cloud_policy_revision,
+        owns_providers=True,
+    )
