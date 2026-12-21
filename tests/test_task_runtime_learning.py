@@ -23,7 +23,8 @@ class TaskRuntimeLearningIntegrationTests(unittest.TestCase):
         self.runtime = TaskRuntime(
             self.workflow_store,
             authorize=lambda actor, action, task: (
-                actor == "worker" and action in {"task:create", "task:complete", "task:fail", "task:learning:reconcile"}
+                ((actor == "worker" and action in {"task:create", "task:complete", "task:fail"})
+                or (actor == "task-owner" and action == "task:learning:reconcile"))
             ),
             learning_service=self.learning,
             # The worker identity is deliberately different from the owner.
@@ -104,7 +105,7 @@ class TaskRuntimeLearningIntegrationTests(unittest.TestCase):
         self.assertEqual(completed.state, "succeeded")
         self.assertEqual(self.learning.summary("task-owner")["total"], 0)
 
-        result = self.runtime.reconcile_learning_events(actor_id="worker", limit=10)
+        result = self.runtime.reconcile_learning_events(actor_id="task-owner", limit=10)
         self.assertEqual(result["recorded"], 1)
         self.assertEqual(result["skipped"], 1)  # task.created is not a learning signal
         self.assertEqual(self.learning.summary("task-owner")["total"], 1)
@@ -125,7 +126,7 @@ class TaskRuntimeLearningIntegrationTests(unittest.TestCase):
             )
             with self.assertRaisesRegex(RuntimeError, "learning_event_recording_failed"):
                 self.runtime.reconcile_learning_events(actor_id="worker", limit=10)
-        self.assertEqual(self.workflow_store.get_learning_reconciliation_cursor("worker"), 0)
+        self.assertEqual(self.workflow_store.get_learning_reconciliation_cursor("task-owner"), 0)
 
         result = self.runtime.reconcile_learning_events(actor_id="worker", limit=10)
         self.assertEqual(result["recorded"], 1)
