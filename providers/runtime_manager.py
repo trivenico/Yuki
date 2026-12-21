@@ -82,6 +82,7 @@ class ProviderRuntimeManager:
 
     def create_selected_adapter(self):
         """Create a lazy adapter that follows explicit provider switches."""
+        with self._lock:
             if self._closing or self._closed:
                 raise RuntimeError("provider_runtime_closed")
             return _SelectedProviderAdapter(self)
