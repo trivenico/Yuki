@@ -292,6 +292,15 @@ class WorkflowRunStore:
             raise ValueError("worker_id must be non-empty bounded text.")
         if type(lease_seconds) is not int or not 1 <= lease_seconds <= 3600:
             raise ValueError("lease_seconds must be an integer from 1 to 3600.")
+        if to_state in {"succeeded", "failed"} and expected_lease_owner is None:
+            raise WorkflowTransitionError("terminal worker outcomes require the current lease owner.")
+        if expected_lease_owner is not None and (
+            not isinstance(expected_lease_owner, str)
+            or not expected_lease_owner.strip()
+            or len(expected_lease_owner) > 200
+            or "\\x00" in expected_lease_owner
+        ):
+            raise ValueError("expected_lease_owner must be non-empty bounded text.")
         now_dt = datetime.now(timezone.utc)
         now = now_dt.isoformat()
         lease_expires = (now_dt + timedelta(seconds=lease_seconds)).isoformat()
@@ -434,6 +443,7 @@ class WorkflowRunStore:
         error_code: str | None = None,
         lease_owner: str | None = None,
         lease_seconds: int = 60,
+        expected_lease_owner: str | None = None,
     ) -> WorkflowRun:
         if to_state not in _STATES:
             raise ValueError("Unknown workflow state.")
@@ -457,12 +467,18 @@ class WorkflowRunStore:
         now = now_dt.isoformat()
         lease_expires = (now_dt + timedelta(seconds=lease_seconds)).isoformat() if to_state == "running" else None
         with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)).fetchone()
             if row is None:
                 raise KeyError("workflow run not found.")
             current = self._row(row)
             if current.version != expected_version:
                 raise WorkflowConflict("workflow run version changed; reload before updating.")
+            if to_state in {"succeeded", "failed"}:
+                if row["state"] != "running" or row["lease_owner"] != expected_lease_owner.strip():
+                    raise WorkflowTransitionError("only the current worker may commit a terminal outcome.")
+                if not row["lease_expires_at"] or row["lease_expires_at"] < now:
+                    raise WorkflowConflict("expired workflow lease cannot commit a terminal outcome.")
             if to_state == "running" and self._requires_approval(current.definition):
                 if not (
                     row["approved_by"] and row["approved_at"]
@@ -484,6 +500,7 @@ class WorkflowRunStore:
             ))
             if updated.rowcount != 1:
                 raise WorkflowConflict("workflow run changed concurrently.")
+            db.commit()
             return self._row(db.execute(
                 "SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)
             ).fetchone())
