@@ -112,6 +112,8 @@ def fetch_pinned_skill(
     if type(size) is not int or size < 1 or size > MAX_PACK_BYTES:
         raise ValueError("github_skill_blob_size_invalid")
     blob = fetch(f"{root}/git/blobs/{blob_sha}")
+    if not isinstance(blob, dict):
+        raise ValueError("github_skill_blob_response_invalid")
     if blob.get("sha") != blob_sha or blob.get("encoding") != "base64" or blob.get("size") != size:
         raise ValueError("github_skill_blob_metadata_mismatch")
     encoded = blob.get("content")
