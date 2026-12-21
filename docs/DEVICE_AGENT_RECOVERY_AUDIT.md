@@ -104,3 +104,20 @@ Commits: `93065b9`, `0839da1`, `c391dd0`, `9a20c66`, `0c52c76`, `54a919a`, `0d9b
 The runtime API accepts the registry as an explicit dependency; the default launcher has not yet been verified to construct and inject it. The device heartbeat client, capacity outbox, reservation ledger, scheduler-to-reservation authorization, and worker dispatch remain separate integration tasks. Heartbeat metadata is not proof that a device is safe to execute arbitrary workloads.
 
 At exact head `04cacba5b2467235cc4b6366aec9ad41374ccd39`, GitHub Actions returned 17 push-triggered workflow runs: all 17 queued/pending/in progress, with no completed result in the snapshot. No test pass or full quality-gate pass is claimed. The feature remains opt-in until the canonical launcher, focused API tests, cross-platform checks and security review complete.
+
+
+## Current-main heartbeat client and CLI increment — 21 December 2026
+
+A compatible subset of the historical device-client branch is now integrated on current `main`:
+
+- `core/device_agent_client.py` reports bounded host metadata, including effective CPU millicores and memory constrained by Linux cgroup v1/v2 limits. Cgroup membership is resolved against mountinfo and symlink/path escapes are rejected.
+- The client uses HTTPS for remote endpoints (plain HTTP is limited to loopback), a separate paired-device bearer token, bounded response/payload sizes, and a persistent monotonic sequence file.
+- Sequence advancement now uses an OS-level file lock (POSIX `flock` or Windows `msvcrt` locking), restrictive file permissions where supported, flush and fsync. This prevents concurrent client processes from reusing a sequence number.
+- The API acknowledgement contract is `{"heartbeat":{"sequence":N,...}}`; the recovered historical client expected a different response shape. The current-main client has been adapted to validate the actual API response before accepting an acknowledgement.
+- The registry now accepts bounded `cpu_millicores` values reported by the client, with a ceiling of 4,096,000.
+- `yuki_cli.py` adds `device-agent`; because `main.py` delegates CLI arguments to `yuki_cli.run_cli`, the canonical entrypoint exposes it as `python main.py device-agent --endpoint https://...`. The device token is read only from `YUKI_DEVICE_TOKEN`; endpoint and sequence-file environment variables are also supported. The command does not initialize a model provider and does not execute remote tasks.
+- Added `tests/test_device_agent_client.py`, `tests/test_effective_container_resources.py`, and CLI tests for parser wiring and missing-credential behavior. API tests assert stale heartbeat sequences return HTTP 409.
+
+The client has not yet been run on Windows/macOS/Linux in this work session. OS-level locking and cgroup behavior still require platform CI and real container validation. This is a heartbeat/metadata client only; it is not a remote execution agent.
+
+The old reservation branch is not ported yet. Its current implementation uses a separate SQLite file without `prepare_private_sqlite_path`, and it has cross-database device-revocation/capacity races that require a designed transaction/outbox boundary. No reservation or distributed inference capability is claimed.
