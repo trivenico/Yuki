@@ -522,3 +522,36 @@ on a historical integration branch is already available to users on `main`.
 - `main` remains canonical. No PR was created, no PR merged, and no branch
   history rewritten during this audit. Keep capability recovery traceable through
   direct, focused commits to `main` and update this backlog as evidence changes.
+
+
+## Selective recovery on canonical main — 2026-12-21
+
+Recovered the isolated pairwise preference ledger from the reviewed PR #1595
+patch onto `main`, without merging its divergent runtime stack:
+
+- `learning/__init__.py` defines the learning package boundary and explicitly
+  documents that authenticated owner scoping and consent enforcement belong to
+  the composing application runtime.
+- `learning/preference_store.py` stores only bounded task-family and strategy
+  identifiers, criteria, timestamps, a separate training-eligibility boolean,
+  and optional idempotency event IDs. It caps records and file size, validates
+  persisted schemas/types/timestamps, supports schema-v1 read migration,
+  deduplicates source events, exposes aggregate-only outcomes, and supports
+  ledger erasure.
+- `tests/test_preference_store.py` carries the focused store regression suite;
+  symlink creation is skipped only when the host OS does not permit creating
+  the fixture.
+
+This is a storage primitive only. It is **not yet owner-isolated by itself**,
+does not derive consent from an authenticated principal, is not wired into
+conversation/task outcomes, and does not train or modify models. Do not expose
+it directly as an API or share one file between owners. The next integration
+must compose it beneath an owner-keyed service and durable consent lifecycle,
+then add revocation/erasure race tests and Windows/Linux exact-head CI.
+
+Files were pushed directly to `main` in commits:
+`1b5160e9f23f07245f25d42625beeff7f1bca6bf`,
+`726fb67ffcadddec5e1263fd781f602f36a11185`,
+`181587f13056a71b65de322767d6bd9c5e62d286`.
+No local test suite was executed in this environment; the new commit's
+push-workflow query returned no workflow runs at the time of this check.
