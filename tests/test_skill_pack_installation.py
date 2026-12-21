@@ -9,6 +9,7 @@ from core.skill_packs import (
     install_skill_pack,
     load_installed_skill_packs,
     read_skill_pack,
+    read_skill_pack_bytes,
     remove_skill_pack,
     validate_skill_pack,
 )
@@ -47,6 +48,56 @@ class SkillPackTests(unittest.TestCase):
         self.assertIn("untrusted task instructions", result.message)
         self.assertTrue(remove_skill_pack("taste_helper", self.root / "installed"))
         self.assertFalse(remove_skill_pack("taste_helper", self.root / "installed"))
+
+    def test_parser_accepts_exact_bounded_bytes_and_preserves_upstream_metadata(self):
+        raw = (
+            b"---\nname: metadata_helper\ndescription: Metadata\n"
+            b"metadata:\n  category: Research\n  tags: [search, analysis]\n"
+            b"---\nUse trusted sources.\n"
+        )
+        manifest = read_skill_pack_bytes(raw, ".md")
+        self.assertEqual(manifest["source_format"], "agentskills-md")
+        self.assertEqual(manifest["upstream_metadata"]["category"], "Research")
+        self.assertEqual(manifest["upstream_metadata"]["tags"], ["search", "analysis"])
+
+    def test_parser_rejects_oversized_already_read_bytes(self):
+        with self.assertRaisesRegex(ValueError, "64 KiB"):
+            read_skill_pack_bytes(b"x" * (64 * 1024 + 1), ".json")
+
+    def test_rejects_hard_linked_source(self):
+        import os
+        source = self.root / "pack.json"
+        source.write_text(json.dumps(self.manifest()), encoding="utf-8")
+        alias = self.root / "alias.json"
+        try:
+            os.link(source, alias)
+        except (OSError, NotImplementedError):
+            self.skipTest("Hard links are unavailable.")
+        with self.assertRaisesRegex(ValueError, "private regular"):
+            read_skill_pack(alias)
+
+    def test_rejects_path_replacement_after_descriptor_open(self):
+        from unittest.mock import patch
+        import core.skill_packs as skill_packs
+        source = self.root / "pack.json"
+        source.write_text(json.dumps(self.manifest()), encoding="utf-8")
+        replacement = self.root / "replacement.json"
+        replacement.write_text(json.dumps(self.manifest(name="other_helper")), encoding="utf-8")
+        real_read = skill_packs.os.read
+        replaced = False
+
+        def replace_then_read(fd, size):
+            nonlocal replaced
+            if not replaced:
+                source.unlink()
+                replacement.rename(source)
+                replaced = True
+            return real_read(fd, size)
+
+        with patch("core.skill_packs.os.read", side_effect=replace_then_read):
+            with self.assertRaisesRegex(ValueError, "changed while reading"):
+                read_skill_pack(source)
+        self.assertTrue(replaced)
 
     def test_rejects_unknown_fields_and_duplicate_json_keys(self):
         with self.assertRaises(ValueError):
