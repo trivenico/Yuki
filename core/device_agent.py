@@ -53,7 +53,7 @@ class DeviceAgentService:
 
     def __init__(
         self,
-        database_path: str,
+        database_path: str | Path,
         pairing: DevicePairingService,
         *,
         online_window_seconds: int = 90,
@@ -223,9 +223,14 @@ class DeviceAgentService:
         with self._connect() as db:
             rows = db.execute(
                 """
-                SELECT device_id,status,sequence,reported_at,last_seen_at,capabilities_json
-                FROM device_agent_state WHERE owner_id=?
-                ORDER BY last_seen_at DESC,device_id LIMIT 100
+                SELECT state.device_id,state.status,state.sequence,state.reported_at,
+                       state.last_seen_at,state.capabilities_json
+                FROM device_agent_state AS state
+                JOIN paired_devices AS device
+                  ON device.device_id=state.device_id
+                 AND device.owner_id=state.owner_id
+                WHERE state.owner_id=? AND device.revoked_at IS NULL
+                ORDER BY state.last_seen_at DESC,state.device_id LIMIT 100
                 """,
                 (owner_id,),
             ).fetchall()
