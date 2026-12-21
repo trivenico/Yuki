@@ -683,3 +683,27 @@ wire the memory store into API, desktop or CLI launchers, and does not
 implement consent UI, erasure propagation, cross-device synchronization or
 automatic ingestion. CI was queued when checked; no local tests were run and
 no test pass is claimed.
+
+
+### Memory context provenance integrity — selective recovery, 2026-12-21
+
+Recovered only `core/memory_context.py` from
+`brain/memory-context-provenance-integrity` (64 commits ahead, 70 behind at
+the time of comparison). The source branch was not merged because it also
+changes API/launcher/runtime composition and many unrelated subsystems.
+
+The current-main test suite already asserted source identity, owner-approved
+provenance, bounded confidence, timestamp validation, correction lineage,
+duplicate suppression, and possible-conflict annotations. The previous
+implementation stripped these fields, so the tests and runtime contract were
+inconsistent. The recovered module validates and preserves the supported
+metadata, omits superseded correction text, rejects malformed metadata, and
+marks possible conflicts without selecting a winner or treating memory as
+instructions.
+
+Commit: `62ad3be21e2f2e91f475bef39cc179764f047fc5`.
+
+No local test execution was available. The push workflow query returned no
+runs at the time checked, so CI is unverified. This remains a context
+normalization component, not proof that the underlying memory store is
+authenticated, encrypted, owner-isolated or fully erasable.
