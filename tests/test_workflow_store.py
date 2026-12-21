@@ -199,9 +199,19 @@ class WorkflowRunStoreTests(unittest.TestCase):
         self.assertEqual(running.state, "running")
         self.assertEqual(running.version, 2)
         self.assertEqual(running.attempts, 1)
+        with self.assertRaises(WorkflowTransitionError):
+            self.store.transition(
+                running.run_id, expected_version=running.version, to_state="succeeded",
+                result={"steps_completed": 1},
+            )
+        with self.assertRaises(WorkflowTransitionError):
+            self.store.transition(
+                running.run_id, expected_version=running.version, to_state="succeeded",
+                result={"steps_completed": 1}, expected_lease_owner="worker-b",
+            )
         succeeded = self.store.transition(
             running.run_id, expected_version=running.version, to_state="succeeded",
-            result={"steps_completed": 1},
+            result={"steps_completed": 1}, expected_lease_owner="worker-a",
         )
         self.assertEqual(succeeded.state, "succeeded")
         self.assertEqual(succeeded.result, {"steps_completed": 1})
