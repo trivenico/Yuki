@@ -65,6 +65,7 @@ class Skills:
         return {"operation": name}
 
     def stage(self, *args, **kwargs): return self._call("stage", *args, **kwargs)
+    def stage_pinned(self, *args, **kwargs): return self._call("stage_pinned", *args, **kwargs)
     def list(self, *args, **kwargs): return self._call("list", *args, **kwargs)
     def get(self, *args, **kwargs): return self._call("get", *args, **kwargs)
     def review(self, *args, **kwargs): return self._call("review", *args, **kwargs)
@@ -203,6 +204,27 @@ class SharedDesktopControllerBridgeTests(unittest.TestCase):
         bridge.remove_external_skill("example.skill", confirm=True)
         self.assertEqual([item[0] for item in skills.calls],
             ["list", "get", "stage", "review", "enable", "disable", "revoke", "update", "remove"])
+        self.assertEqual(chat.calls, [])
+        self.assertEqual(specialists.calls, [])
+
+    def test_pinned_github_skill_import_is_exposed_through_bridge(self):
+        chat = Chat()
+        specialists = Specialists()
+        add_methods(specialists)
+        skills = Skills()
+        bridge = SharedDesktopControllerBridge(chat, specialists, skills)
+
+        result = bridge.add_pinned_external_skill(
+            repository="example/skills",
+            source_path="research/SKILL.md",
+            commit="a" * 40,
+            skill_id="example.research",
+        )
+
+        self.assertEqual(result, {"operation": "stage_pinned"})
+        self.assertEqual(len(skills.calls), 1)
+        self.assertEqual(skills.calls[0][0], "stage_pinned")
+        self.assertEqual(skills.calls[0][2]["commit"], "a" * 40)
         self.assertEqual(chat.calls, [])
         self.assertEqual(specialists.calls, [])
 
