@@ -43,6 +43,15 @@ class OwnerLearningService:
     def consent_for_owner(self, owner_id: str) -> tuple[bool, bool]:
         return self.consent_store.get(self._owner_id(owner_id))
 
+    def consent_state_for_owner(self, owner_id: str) -> dict[str, Any]:
+        """Return the current flags and generation for race-safe task attribution."""
+        local, training, epoch = self.consent_store.get_state(self._owner_id(owner_id))
+        return {
+            "local_learning": local,
+            "model_training": training,
+            "consent_epoch": epoch,
+        }
+
     def get_consent(self, owner: Any) -> dict[str, bool]:
         local, training = self.consent_for_owner(self._owner_id(owner))
         return {"local_learning": local, "model_training": training}
@@ -101,11 +110,21 @@ class OwnerLearningService:
     def preference_store_for_owner(self, owner_id: str) -> PreferenceStore:
         return PreferenceStore(self._owner_namespace(owner_id) / "preferences.json")
 
-    def record_task_outcome(self, owner_id: str, outcome: str, *, source_event_id: str | None = None) -> bool:
+    def record_task_outcome(
+        self, owner_id: str, outcome: str, *, source_event_id: str | None = None,
+        expected_consent_epoch: int | None = None,
+    ) -> bool:
         owner_id = self._owner_id(owner_id)
+        if expected_consent_epoch is not None and (
+            type(expected_consent_epoch) is not int or expected_consent_epoch < 0
+        ):
+            raise ValueError("learning_consent_epoch_invalid")
         with file_lock(self._owner_namespace(owner_id) / ".lifecycle"):
-            local, training = self.consent_for_owner(owner_id)
-            if not local:
+            local, training, current_epoch = self.consent_store.get_state(owner_id)
+            if not local or (
+                expected_consent_epoch is not None
+                and current_epoch != expected_consent_epoch
+            ):
                 return False
             return self.experience_store_for_owner(owner_id).record(
                 task_type="workflow", outcome=outcome,
