@@ -12,8 +12,8 @@ import shutil
 import sys
 from typing import Any, Callable, Mapping
 
-_VERSION_RE = re.compile(r"^\\d+(?:\\.\\d+){0,5}$")
-_REQUIREMENT_RE = re.compile(r"^(>=|<=|==|!=|>|<)(\\d+(?:\\.\\d+){0,5})$")
+_VERSION_RE = re.compile(r"^\d+(?:\.\d+){0,5}$")
+_REQUIREMENT_RE = re.compile(r"^(>=|<=|==|!=|>|<)(\d+(?:\.\d+){0,5})$")
 _PACKAGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 _COMMAND_RE = re.compile(r"^[A-Za-z0-9_.+-]{1,128}$")
 _PLATFORMS = {"linux", "windows", "macos"}
