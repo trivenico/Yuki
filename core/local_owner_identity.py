@@ -27,7 +27,10 @@ def _read_owner_id(path: Path) -> str:
             raise RuntimeError("Local Yuki owner identity permissions are too broad; restrict the file to its owner.")
         with os.fdopen(fd, "r", encoding="ascii") as stream:
             fd = -1
-            value = stream.read(256).strip()
+            value = stream.read(257)
+            if len(value) > 256:
+                raise RuntimeError("Local Yuki owner identity file is oversized.")
+            value = value.strip()
     finally:
         if fd >= 0:
             os.close(fd)
