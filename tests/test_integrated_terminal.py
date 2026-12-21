@@ -40,5 +40,37 @@ class TerminalProviderLifecycleTests(unittest.TestCase):
         _close_owned_provider(Provider(), broken_output)
 
 
+    def test_startup_failure_closes_provider_after_provider_creation(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from integrated_terminal import _build_terminal_brain_components
+
+        class Provider:
+            def __init__(self):
+                self.close_calls = 0
+
+            def close(self):
+                self.close_calls += 1
+
+        provider = Provider()
+        config = {"max_agent_steps": 4}
+        with (
+            patch("integrated_terminal.create_provider", return_value=provider),
+            patch(
+                "integrated_terminal.YukiAgent",
+                return_value=SimpleNamespace(provider=provider),
+            ),
+            patch("integrated_terminal.ApprovedTaskAgent", return_value=object()),
+            patch(
+                "integrated_terminal.build_local_worker_runtime",
+                side_effect=RuntimeError("worker startup failed"),
+            ),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "worker startup failed"):
+                _build_terminal_brain_components(config, object(), object())
+
+        self.assertEqual(provider.close_calls, 1)
+
+
 if __name__ == "__main__":
     unittest.main()
