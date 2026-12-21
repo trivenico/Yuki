@@ -34,6 +34,38 @@ SQLITE_SUFFIXES = {".sqlite", ".sqlite3", ".db"}
 class BackupError(RuntimeError):
     """Raised when a backup cannot be safely created or restored."""
 
+def _unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """Reject duplicate keys instead of silently accepting the last value."""
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON object key")
+        result[key] = value
+    return result
+
+
+def _reject_json_constant(value: str) -> None:
+    """Reject non-standard NaN and Infinity tokens in backup metadata."""
+    raise ValueError(f"non-finite JSON constant: {value}")
+
+
+def _load_backup_manifest(raw: bytes) -> dict:
+    """Parse bounded backup metadata as strict UTF-8 JSON."""
+    if not isinstance(raw, bytes) or len(raw) > 2 * 1024 * 1024:
+        raise BackupError("Backup manifest exceeds its size limit.")
+    try:
+        value = json.loads(
+            raw.decode("utf-8"),
+            object_pairs_hook=_unique_json_object,
+            parse_constant=_reject_json_constant,
+        )
+    except (UnicodeError, json.JSONDecodeError, RecursionError, ValueError) as exc:
+        raise BackupError("Backup manifest is not valid strict JSON.") from exc
+    if not isinstance(value, dict):
+        raise BackupError("Backup manifest must be a JSON object.")
+    return value
+
+
 
 def _publish_directory_noreplace(source: Path, destination: Path) -> None:
     """Atomically publish a staged directory only when the destination is absent.
@@ -599,7 +631,7 @@ def restore_encrypted_backup(
                         if not member.isfile():
                             raise BackupError("Backup manifest is not a regular file.")
                         stream = archive.extractfile(member)
-                        manifest = json.loads(stream.read(2 * 1024 * 1024).decode("utf-8"))
+                        manifest = _load_backup_manifest(stream.read(2 * 1024 * 1024 + 1))
                         continue
                     if _portable_archive_key(name) == (".yuki", "memory_key_export.json"):
                         if member.name != ".yuki/memory_key_export.json":
