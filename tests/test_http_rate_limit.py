@@ -109,6 +109,9 @@ class SensitiveEndpointRateLimitMiddlewareTests(unittest.TestCase):
         from core.http_rate_limit import _RULES
 
         paths = {
+            "/v1/cloud-consent/approvals": "cloud-consent",
+            "/v1/cloud-consent/grants": "cloud-consent",
+            "/v1/cloud-consent/grants/revoke": "cloud-consent",
             "/v1/sandbox/goals": "sandbox-submission",
             "/v1/sandbox/approvals": "sandbox-submission",
             "/v1/sandbox/goals/123e4567-e89b-12d3-a456-426614174000/tasks": "sandbox-submission",
