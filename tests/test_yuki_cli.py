@@ -27,6 +27,23 @@ class FakeReport:
 
 
 class YukiCliTests(unittest.TestCase):
+    def test_web_command_uses_authenticated_launcher(self):
+        output = []
+        with patch("scripts.run_web.main", return_value=None) as launcher:
+            code = run_cli(["web"], output_fn=output.append)
+        self.assertEqual(code, 0)
+        launcher.assert_called_once_with()
+        self.assertEqual(output, [])
+
+    def test_web_command_reports_optional_server_setup_failure(self):
+        output = []
+        with patch("scripts.run_web.main", side_effect=SystemExit(
+            "Install the optional web server."
+        )):
+            code = run_cli(["web"], output_fn=output.append)
+        self.assertEqual(code, 2)
+        self.assertEqual(output, ["Install the optional web server."])
+
     def test_chat_uses_persistent_runtime_and_closes_it(self):
         class Conversations:
             def __init__(self):
