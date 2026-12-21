@@ -638,3 +638,22 @@ Closed PRs #1605, #1607, #1609 and #1571 were closed unmerged; their closure
 does not mean their code is present in `main`. Recover only unique, verified
 changes after checking current-main equivalents. No branch was merged or
 deleted during this audit.
+
+
+### Task-runtime learning hook follow-up — 2026-12-21
+
+Rather than porting the stale `learning/task-outcome-integration-v1` branch
+hook (which attributes learning to the completing actor and accepts a shared
+ledger), `automation.task_runtime.TaskRuntime` now offers an optional
+post-commit integration requiring both a learning service and a trusted
+`learning_owner_resolver(WorkflowRun)`. The resolver must derive the owner
+from immutable authenticated task metadata, not from the worker actor or
+request body. The hook records only a bounded success/failure signal with a
+stable task/version source-event ID, catches learning failures after commit,
+and is disabled unless both dependencies are supplied.
+
+New regression coverage is in `tests/test_task_runtime_learning.py`. This
+does not finish production integration: the canonical host/API still needs to
+supply and test a resolver based on persisted task ownership, and the desktop,
+CLI and hosted runtime are not yet composed. Workflow runs for the latest
+commit are pending/in progress; no test pass is claimed.
