@@ -544,5 +544,71 @@ class YukiCliTests(unittest.TestCase):
         self.assertEqual(args.limit, 25)
 
 
+    def test_brain_plan_uses_composed_runtime_without_running_workers(self):
+        from types import SimpleNamespace
+        runtime = SimpleNamespace(
+            brain=SimpleNamespace(create_plan=lambda goal: SimpleNamespace(
+                plan_id="plan-1", status="planned", subtasks=("a", "b"))),
+            close=lambda: setattr(runtime, "closed", True),
+            closed=False,
+        )
+        output = []
+        with patch(
+            "core.local_brain_application_runtime.build_local_brain_application_runtime",
+            return_value=runtime,
+        ):
+            code = run_cli(["brain", "plan", "research the topic"],
+                           config_loader=lambda: {"workspace": "."},
+                           output_fn=output.append)
+        self.assertEqual(code, 0)
+        report = json.loads(output[0])
+        self.assertEqual(report["plan_id"], "plan-1")
+        self.assertFalse(report["execution_started"])
+        self.assertTrue(report["approval_required_before_execution"])
+        self.assertTrue(runtime.closed)
+
+    def test_brain_tasks_list_is_bounded_and_uses_operator_identity(self):
+        from types import SimpleNamespace
+        calls = []
+        runtime = SimpleNamespace(
+            workers=SimpleNamespace(
+                operator_actor_id="local-operator",
+                runtime=SimpleNamespace(list_task_summaries=lambda **kwargs: (
+                    calls.append(kwargs) or [{"task_id": "task-1", "state": "pending"}]
+                )),
+            ),
+            close=lambda: None,
+        )
+        output = []
+        with patch(
+            "core.local_brain_application_runtime.build_local_brain_application_runtime",
+            return_value=runtime,
+        ):
+            code = run_cli(["brain", "tasks", "list", "--limit", "7"],
+                           config_loader=lambda: {"workspace": "."},
+                           output_fn=output.append)
+        self.assertEqual(code, 0)
+        self.assertEqual(calls, [{"actor_id": "local-operator", "limit": 7}])
+        self.assertEqual(json.loads(output[0])["count"], 1)
+
+    def test_brain_task_list_rejects_out_of_range_limit_before_runtime_start(self):
+        with patch(
+            "core.local_brain_application_runtime.build_local_brain_application_runtime"
+        ) as build_runtime:
+            code = run_cli(["brain", "tasks", "list", "--limit", "101"],
+                           config_loader=lambda: {"workspace": "."},
+                           output_fn=lambda _message: None)
+        self.assertEqual(code, 4)
+        build_runtime.assert_not_called()
+
+    def test_brain_parser_exposes_plan_status_and_task_list(self):
+        parser = build_parser()
+        self.assertEqual(parser.parse_args(["brain", "plan", "do research"]).brain_command, "plan")
+        self.assertEqual(parser.parse_args(["brain", "status", "plan-1"]).brain_command, "status")
+        parsed = parser.parse_args(["brain", "tasks", "list", "--limit", "12"])
+        self.assertEqual(parsed.brain_task_command, "list")
+        self.assertEqual(parsed.limit, 12)
+
+
 if __name__ == "__main__":
     unittest.main()
