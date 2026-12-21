@@ -84,6 +84,13 @@ class ExperienceStoreTests(unittest.TestCase):
         with self.assertRaises(ExperienceStoreError):
             self.store.summary()
 
+    @unittest.skipUnless(__import__("os").name == "posix", "POSIX permission semantics")
+    def test_opened_store_descriptor_is_restricted_to_owner(self):
+        self.store.path.write_text('{"schema_version":2,"records":[]}', encoding="utf-8")
+        self.store.path.chmod(0o644)
+        self.assertEqual(self.store.summary()["total"], 0)
+        self.assertEqual(self.store.path.stat().st_mode & 0o777, 0o600)
+
     def test_store_rejects_duplicate_persisted_source_event_ids(self):
         self.store.record(
             task_type="coding", outcome="success", strategy_id="plan_then_test",
