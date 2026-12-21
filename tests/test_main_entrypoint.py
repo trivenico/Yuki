@@ -30,6 +30,17 @@ class MainEntrypointTests(unittest.TestCase):
             self.assertEqual(main.main(["desktop"]), 0)
         run_desktop.assert_called_once_with()
 
+    def test_desktop_rejects_extra_arguments(self):
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            self.assertEqual(main.main(["desktop", "--unsafe"]), 2)
+        self.assertIn("does not accept additional arguments", stderr.getvalue())
+
+    def test_no_arguments_start_the_integrated_terminal(self):
+        with patch("integrated_terminal.main") as run_terminal:
+            self.assertEqual(main.main([]), 0)
+        run_terminal.assert_called_once_with()
+
     def test_other_commands_remain_cli_dispatched(self):
         with patch("yuki_cli.run_cli", return_value=0) as run_cli:
             self.assertEqual(main.main(["doctor"]), 0)
