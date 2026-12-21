@@ -294,7 +294,7 @@ class OwnerLearningService:
             self._delete_all_unlocked(owner_id)
 
     def delete_owner(self, owner: Any) -> None:
-        """Erase one owner's learning signals and consent; not account-wide deletion."""
+        """Erase one owner's learning signals and revoke consent with a minimal epoch tombstone."""
         owner_id = self._owner_id(owner)
         with file_lock(self._owner_namespace(owner_id) / ".lifecycle"):
             # Disable collection before attempting erasure. If either ledger
