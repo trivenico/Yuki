@@ -436,7 +436,7 @@ def run_cli(
 
     if args.command == "device-agent":
         import os
-        from core.device_agent_client import DeviceAgentClient, main as device_agent_main
+        from core.device_agent_client import DeviceAgentClient
         endpoint = args.endpoint or os.environ.get("YUKI_DEVICE_ENDPOINT")
         token = os.environ.get("YUKI_DEVICE_TOKEN")
         sequence_file = args.sequence_file or os.environ.get("YUKI_DEVICE_SEQUENCE_FILE")
