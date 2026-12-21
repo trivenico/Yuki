@@ -34,6 +34,35 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
                 | {item.agent_id for item in specialist_catalog()},
             )
             self.assertTrue((Path(directory) / "yuki_tasks.sqlite3").exists())
+            self.assertIs(built.runtime.learning_service, built.learning_service)
+            self.assertEqual(
+                built.learning_service.get_consent(LOCAL_OPERATOR_ACTOR),
+                {"local_learning": False, "model_training": False},
+            )
+            self.assertTrue(built.runtime._allowed(
+                LOCAL_OPERATOR_ACTOR, "task:learning:reconcile", "",
+            ))
+
+
+    def test_local_learning_requires_explicit_owner_consent(self):
+        with tempfile.TemporaryDirectory() as directory:
+            built = build_local_worker_runtime(directory, FakeProvider())
+            self.assertFalse(built.learning_service.get_consent(LOCAL_OPERATOR_ACTOR)["local_learning"])
+            enabled = built.learning_service.set_consent(
+                LOCAL_OPERATOR_ACTOR,
+                local_learning=True,
+                model_training=False,
+                confirm=True,
+            )
+            self.assertEqual(enabled, {"local_learning": True, "model_training": False})
+            self.assertEqual(
+                built.learning_service.get_consent(LOCAL_OPERATOR_ACTOR),
+                {"local_learning": True, "model_training": False},
+            )
+            self.assertEqual(
+                built.runtime.learning_owner_resolver(None),
+                LOCAL_OPERATOR_ACTOR,
+            )
 
     def test_local_runtime_accepts_per_specialist_provider_preferences(self):
         class RoutedManager:
