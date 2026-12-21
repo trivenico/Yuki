@@ -5,11 +5,15 @@ CLI or querying its help therefore does not require the optional ASGI server.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 from pathlib import Path
 
 from api.runtime import build_conversation_runtime
-from core.cloud_consent_store import CloudConsentGrantService
+from core.cloud_consent_store import CloudConsentGrantService, SQLiteCloudConsentStore
+from core.cloud_consent_approval import SQLiteOwnerApprovalReferenceStore
+from core.authorization import AuthorizationDecision, AuthorizationRequest, Principal
 from core.auth import BuiltInAuthService
 from core.auth import BuiltInAuthService as TrustedBuiltInAuthService
 from core.agent_execution_loop import AgentExecutionLoop
@@ -38,6 +42,31 @@ from core.skill_improvement_proposals import SkillImprovementProposalStore
 from core.skill_artifact_store import ImmutableSkillArtifactStore
 from core.skill_proposal_evidence import SkillProposalEvidenceVerifier
 from core.skill_proposal_promotion_gate import SkillProposalPromotionGate
+
+
+def _cloud_consent_audit_writer(audit_writer):
+    """Adapt cloud-consent lifecycle events to the durable authorization chain."""
+    if not callable(audit_writer):
+        raise TypeError("durable_cloud_consent_audit_writer_required")
+
+    def write(event):
+        if not isinstance(event, dict) or not isinstance(event.get("event"), str):
+            raise TypeError("cloud_consent_audit_event_invalid")
+        encoded = json.dumps(event, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+        fingerprint = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+        request = AuthorizationRequest(
+            principal=Principal("yuki-cloud-consent-audit", "service"),
+            action="cloud_consent:" + event["event"],
+            resource="cloud-consent-event:sha256:" + fingerprint,
+            risk="high",
+        )
+        decision = AuthorizationDecision(
+            True, "cloud-consent-audit-" + fingerprint[:24],
+            "host-audit", "durable_event_recorded",
+        )
+        return audit_writer(request, decision)
+
+    return write
 
 
 def _strict_security_required() -> bool:
@@ -99,6 +128,11 @@ def create_app(*, production_security: ProductionSecurityContext | None = None,
         "authentication": workspace / "auth.sqlite3",
         "skill_proposals": workspace / "skill-proposals.sqlite3",
     }
+    if strict_mode:
+        sqlite_stores.update({
+            "cloud_consent": workspace / "cloud-consent.sqlite3",
+            "cloud_approvals": workspace / "cloud-approvals.sqlite3",
+        })
     if not strict_mode:
         sqlite_stores.update({
             "inference": workspace / "inference.sqlite3",
@@ -225,6 +259,23 @@ def create_app(*, production_security: ProductionSecurityContext | None = None,
                 provider_manager=provider_runtime.manager,
                 learning_service=learning_service,
             )
+        approval_store = None
+        if strict_mode:
+            if cloud_consent_grant_service is not None:
+                raise ValueError("strict_cloud_consent_service_is_launcher_owned")
+            approval_store = SQLiteOwnerApprovalReferenceStore(
+                workspace / "cloud-approvals.sqlite3",
+            )
+            consent_store = SQLiteCloudConsentStore(
+                workspace / "cloud-consent.sqlite3",
+            )
+            cloud_consent_grant_service = CloudConsentGrantService(
+                consent_store,
+                verify_owner_approval=approval_store.consume,
+                audit=_cloud_consent_audit_writer(
+                    production_security.authorization_gateway.audit_writer,
+                ),
+            )
         # Ownership of provider_runtime transfers to build_conversation_runtime
         # at this call. That builder marks exceptions after its rollback attempt;
         # pre-validation failures remain the launcher's responsibility.
@@ -260,6 +311,7 @@ def create_app(*, production_security: ProductionSecurityContext | None = None,
             oauth_erasure_service=oauth_erasure_service,
             semantic_embedder_for_owner=semantic_embedder_for_owner,
             cloud_consent_grant_service=cloud_consent_grant_service,
+            cloud_consent_approval_store=approval_store,
         )
         # The runtime now owns the provider resources. If optional host
         # supervision cannot be composed, close the complete runtime once.
