@@ -59,7 +59,7 @@ class ExperienceStore:
         else:
             flags |= getattr(os, "O_BINARY", 0)
             if self.path.is_symlink():
-                raise ExperienceStoreError("_store_path_path_unsafe")
+                raise ExperienceStoreError("experience store must be a regular single-link file")
         try:
             descriptor = os.open(self.path, flags)
         except FileNotFoundError:
@@ -69,10 +69,10 @@ class ExperienceStore:
         try:
             info = os.fstat(descriptor)
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-                raise ExperienceStoreError("_store_path_path_unsafe")
+                raise ExperienceStoreError("experience store must be a regular single-link file")
             if os.name == "posix":
                 if info.st_uid != os.getuid():
-                    raise ExperienceStoreError("_store_path_path_unsafe")
+                    raise ExperienceStoreError("experience store must be a regular single-link file")
                 os.fchmod(descriptor, 0o600)
             chunks: list[bytes] = []
             total = 0
