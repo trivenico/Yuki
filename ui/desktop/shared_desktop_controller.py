@@ -30,6 +30,7 @@ class SharedDesktopControllerBridge:
         "migrate_data",
         "create_backup",
         "restore_backup",
+        "preview_remote_skill",
         "list_installed_skills",
         "inspect_installed_skill",
         "remove_installed_skill",
@@ -187,6 +188,11 @@ class SharedDesktopControllerBridge:
 
     def restore_backup(self, backup: Path, destination: Path, passphrase: str) -> Any:
         return self._specialist_call("restore_backup", backup, destination, passphrase)
+
+    def preview_remote_skill(self, repository: str, commit: str, skill_path: str) -> Any:
+        return self._specialist_call(
+            "preview_remote_skill", repository, commit, skill_path,
+        )
 
     def list_installed_skills(self) -> Any:
         return self._specialist_call("list_installed_skills")

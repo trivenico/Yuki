@@ -1,8 +1,9 @@
 """Durable, single-use local approval for exact Agent Skill installations.
 
-This store is intended for the interactive local CLI only. Hosted applications
-must use an authenticated owner-approval service of their own; a local owner ID
-is not a network authentication credential.
+This store is intended for interactive local CLI and native desktop sessions,
+where a live local account session gates the owner confirmation. Hosted
+applications must use an authenticated owner-approval service of their own; a
+local owner ID is not a network authentication credential.
 """
 from __future__ import annotations
 

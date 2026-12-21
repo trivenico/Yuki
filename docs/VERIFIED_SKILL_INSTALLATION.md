@@ -18,3 +18,8 @@ The host must inject verify_owner_approval. The callback is invoked with the own
 ## Trust boundary
 
 Imported files remain installed_untrusted and execution_enabled=false. This installer does not activate, import, execute, or register the content with runtime skill discovery. The next integration step is a durable approval service and a separate reviewed activation policy; do not treat filesystem installation as runtime authorization.
+
+
+## Native desktop integration
+
+The native desktop controller uses this same local approval store only after validating its live authenticated desktop session. It first acquires and verifies a selected skill at an immutable commit, returns a metadata preview plus the verified in-memory tree, and keeps approval as a separate explicit owner action. The UI must display repository, commit, selected path, resource list and size before asking for confirmation. It must not treat a preview as consent. Hosted runtimes must not reuse this local store or a desktop actor ID as network identity.

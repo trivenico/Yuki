@@ -174,6 +174,18 @@ class DesktopCompanionController:
             install_id=install_id,
         )
 
+    def preview_remote_skill(self, repository: str, commit: str, skill_path: str):
+        """Fetch a metadata preview and verify all blobs at an immutable Git commit.
+
+        Network acquisition runs at the caller's worker boundary. This method
+        never writes files or grants install approval; callers must present the
+        returned preview to the owner before invoking the separate approval and
+        installation methods.
+        """
+        self._require_live_session()
+        from core.github_skill_source import GitHubSkillSource
+        return GitHubSkillSource().acquire(repository, commit, skill_path)
+
     def approve_installed_skill_update(self, verified_tree, *, confirmed: bool = False) -> str:
         """Issue a durable one-shot approval for this exact verified skill tree."""
         actor_id = self._require_live_session()

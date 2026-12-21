@@ -523,6 +523,29 @@ class ControllerTests(unittest.TestCase):
             owner_id=self.identity.actor_id, install_id="a" * 64, confirmed=True,
         )
 
+    def test_remote_skill_preview_requires_live_session_and_only_returns_verified_tree(self):
+        workspace = Path(self.temp.name) / "workspace"
+        controller = DesktopCompanionController(
+            self.app, self.identity, self.sessions, workspace_path=workspace,
+        )
+        preview = object()
+        verified = object()
+        with patch("core.github_skill_source.GitHubSkillSource.acquire", return_value=(preview, verified)) as acquire:
+            result = controller.preview_remote_skill(
+                "example/skills", "a" * 40, "skills/research",
+            )
+        self.assertEqual(result, (preview, verified))
+        acquire.assert_called_once_with(
+            "example/skills", "a" * 40, "skills/research",
+        )
+        self.auth.revoke_session(self.identity.session_id)
+        with patch("core.github_skill_source.GitHubSkillSource.acquire") as acquire:
+            with self.assertRaises(PermissionError):
+                controller.preview_remote_skill(
+                    "example/skills", "a" * 40, "skills/research",
+                )
+            acquire.assert_not_called()
+
     def test_installed_skill_update_requires_confirmation_and_durable_store(self):
         workspace = Path(self.temp.name) / "workspace"
         controller = DesktopCompanionController(
