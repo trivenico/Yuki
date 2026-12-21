@@ -146,6 +146,13 @@ class WorkflowRunStore:
                 "CREATE INDEX IF NOT EXISTS idx_task_events_task_sequence "
                 "ON task_events(task_id, sequence)"
             )
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS learning_reconciliation_cursors (
+                    owner_digest TEXT PRIMARY KEY,
+                    last_event_id INTEGER NOT NULL CHECK(last_event_id >= 0),
+                    updated_at TEXT NOT NULL
+                )
+            """)
 
     @contextmanager
     def _connect(self):
@@ -769,3 +776,75 @@ class WorkflowRunStore:
             return [TaskEvent(row["event_id"], row["task_id"], row["sequence"], row["kind"],
                               row["actor_id"], json.loads(row["payload_json"]), row["created_at"])
                     for row in rows]
+
+
+    @staticmethod
+    def _learning_owner_digest(owner_id: str) -> str:
+        if (not isinstance(owner_id, str) or not owner_id.strip()
+                or len(owner_id) > 256 or any(ord(ch) < 32 or ord(ch) == 127 for ch in owner_id)):
+            raise ValueError("learning_owner_invalid")
+        return hashlib.sha256(owner_id.strip().encode("utf-8")).hexdigest()
+
+    def get_learning_reconciliation_cursor(self, owner_id: str) -> int:
+        """Read an owner-keyed cursor without persisting the raw owner identifier."""
+        digest = self._learning_owner_digest(owner_id)
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT last_event_id FROM learning_reconciliation_cursors WHERE owner_digest=?",
+                (digest,),
+            ).fetchone()
+            return int(row["last_event_id"]) if row else 0
+
+    def advance_learning_reconciliation_cursor(
+        self, owner_id: str, *, expected_event_id: int, next_event_id: int,
+    ) -> int:
+        """CAS an owner cursor only after the corresponding event page is handled."""
+        digest = self._learning_owner_digest(owner_id)
+        if (type(expected_event_id) is not int or expected_event_id < 0
+                or type(next_event_id) is not int or next_event_id < expected_event_id):
+            raise ValueError("learning_cursor_invalid")
+        now = _now()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT last_event_id FROM learning_reconciliation_cursors WHERE owner_digest=?",
+                (digest,),
+            ).fetchone()
+            current = int(row["last_event_id"]) if row else 0
+            if current != expected_event_id:
+                raise WorkflowConflict("learning reconciliation cursor changed concurrently.")
+            if row is None:
+                db.execute(
+                    "INSERT INTO learning_reconciliation_cursors(owner_digest,last_event_id,updated_at) "
+                    "VALUES(?,?,?)",
+                    (digest, next_event_id, now),
+                )
+            else:
+                updated = db.execute(
+                    "UPDATE learning_reconciliation_cursors SET last_event_id=?,updated_at=? "
+                    "WHERE owner_digest=? AND last_event_id=?",
+                    (next_event_id, now, digest, expected_event_id),
+                )
+                if updated.rowcount != 1:
+                    raise WorkflowConflict("learning reconciliation cursor changed concurrently.")
+            return next_event_id
+
+    def list_task_events_after_event_id(self, *, after_event_id: int, limit: int = 100):
+        """Read a bounded, globally ordered event page for trusted maintenance only."""
+        from automation.task_runtime import TaskEvent
+        if type(after_event_id) is not int or after_event_id < 0:
+            raise ValueError("after_event_id must be a non-negative integer.")
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("limit must be an integer from 1 to 100.")
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT * FROM task_events WHERE event_id>? ORDER BY event_id LIMIT ?",
+                (after_event_id, limit),
+            ).fetchall()
+            return [
+                TaskEvent(
+                    row["event_id"], row["task_id"], row["sequence"], row["kind"],
+                    row["actor_id"], json.loads(row["payload_json"]), row["created_at"],
+                )
+                for row in rows
+            ]
