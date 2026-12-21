@@ -311,7 +311,21 @@ class YukiConversationAPI:
             finally:
                 with self._active_lock:
                     self._active_generations.pop(active_key, None)
-                loop.call_soon_threadsafe(events.put_nowait, sentinel)
+                def enqueue_terminal():
+                    # A slow or disconnected consumer may leave the bounded
+                    # queue full. Reserve room for the terminal marker so the
+                    # ASGI coroutine can always finish its worker join.
+                    while events.full():
+                        try:
+                            events.get_nowait()
+                        except asyncio.QueueEmpty:
+                            break
+                    events.put_nowait(sentinel)
+                try:
+                    loop.call_soon_threadsafe(enqueue_terminal)
+                except RuntimeError:
+                    # The loop is already shutting down; there is no consumer.
+                    pass
 
         await send({
             "type": "http.response.start",
@@ -325,11 +339,19 @@ class YukiConversationAPI:
         })
         worker = asyncio.create_task(asyncio.to_thread(run))
         async def watch_disconnect():
-            while True:
-                incoming = await receive()
-                if incoming.get("type") == "http.disconnect":
-                    cancellation.set()
-                    return
+            try:
+                while True:
+                    incoming = await receive()
+                    if incoming.get("type") == "http.disconnect":
+                        cancellation.set()
+                        return
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                # A broken receive channel is not evidence that the client is
+                # still connected. Signal cancellation before propagating.
+                cancellation.set()
+                raise
         disconnect_watcher = asyncio.create_task(watch_disconnect())
         try:
             while True:
@@ -341,16 +363,23 @@ class YukiConversationAPI:
                 await send({"type": "http.response.body", "body": frame.encode("utf-8"), "more_body": True})
             await worker
             await send({"type": "http.response.body", "body": b"", "more_body": False})
+        except asyncio.CancelledError:
+            cancellation.set()
+            # Keep the request scope alive until synchronous generation exits;
+            # cancelling asyncio.to_thread alone cannot stop its worker thread.
+            await worker
+            raise
         except Exception:
             cancellation.set()
-            # A disconnected client must not turn the worker into an unobserved task.
+            # A failed send/disconnected client must not orphan the worker.
             await worker
             raise
         finally:
             disconnect_watcher.cancel()
             try:
                 await disconnect_watcher
-            except asyncio.CancelledError:
+            except (asyncio.CancelledError, Exception):
+                # Receive failures already signal cancellation.
                 pass
 
     async def _principal(self, scope):
