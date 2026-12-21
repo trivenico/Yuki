@@ -68,6 +68,30 @@ class AuthenticatedDesktopSkillCatalog:
         self._require_live()
         return self._metadata(record)
 
+    def stage_pinned(self, *, skill_id: str, repository: str, source_path: str,
+                     commit: str, license_id: str = "UNKNOWN") -> dict[str, Any]:
+        """Fetch a verified immutable GitHub skill into quarantine for this owner."""
+        actor = self._require_live()
+        if not isinstance(repository, str) or repository.count("/") != 1:
+            raise ValueError("github_repository_must_be_OWNER_REPO")
+        owner, repo = repository.split("/", 1)
+        provenance, raw = fetch_pinned_skill(owner, repo, commit, source_path)
+        # The network operation may outlive the login session. Revalidate the
+        # same authenticated identity immediately before any catalog mutation.
+        if self._require_live() != actor:
+            raise PermissionError("desktop_session_owner_changed")
+        with TemporaryDirectory(prefix="yuki-pinned-skill-") as temporary:
+            verified_path = Path(temporary) / "SKILL.md"
+            verified_path.write_bytes(raw)
+            record = self._catalog.stage(
+                str(verified_path), skill_id=skill_id,
+                repository=provenance["repository"],
+                source_path=provenance["path"], commit=provenance["commit"],
+                license_id=license_id, actor=actor,
+            )
+        self._require_live()
+        return self._metadata(record)
+
     def list(self, *, trust_state: str | None = None) -> list[dict[str, Any]]:
         self._require_live()
         records = self._catalog.list(trust_state=trust_state)
