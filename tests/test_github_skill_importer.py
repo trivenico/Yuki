@@ -49,6 +49,26 @@ class PinnedGitHubSkillImporterTests(unittest.TestCase):
         self.assertEqual(args.commit, COMMIT)
         self.assertEqual(args.skill_id, "owner.research")
 
+    def test_cli_accepts_pinned_github_skill_updates_without_a_local_file(self):
+        args = build_parser().parse_args([
+            "skills", "external", "update", "--id", "owner.research",
+            "--repository", "example/skills", "--source-path", PATH, "--commit", COMMIT,
+        ])
+        self.assertEqual(args.external_command, "update")
+        self.assertIsNone(args.source_file)
+        self.assertEqual(args.repository, "example/skills")
+        self.assertEqual(args.source_path, PATH)
+        self.assertEqual(args.commit, COMMIT)
+
+    def test_cli_preserves_local_file_skill_update_form(self):
+        args = build_parser().parse_args([
+            "skills", "external", "update", "SKILL.md", "--id", "owner.research",
+            "--repository", "example/skills", "--source-path", PATH,
+            "--commit", COMMIT, "--license", "MIT",
+        ])
+        self.assertEqual(args.source_file, "SKILL.md")
+        self.assertEqual(args.license_id, "MIT")
+
     def fetcher(self, values):
         def fetch(url):
             if url not in values:
