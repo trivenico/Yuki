@@ -2,8 +2,9 @@
 
 Keep this module safe to import in minimal installations. CLI and terminal
 implementation modules are loaded only when their surface is selected.
-The native desktop is available through the explicit `desktop` command. The
-authenticated API still requires its deployment-owned security launcher.
+The authenticated local web/API is available through the explicit `web` command;
+the native desktop is available through the explicit `desktop` command. Both
+surfaces load their own security-aware runtime only when selected.
 """
 from __future__ import annotations
 
