@@ -74,6 +74,8 @@ class SharedDesktopCompositionTests(unittest.TestCase):
             def list(self, *args, **kwargs): return []
             def get(self, *args, **kwargs): return {}
             def review(self, *args, **kwargs): return {}
+            def update(self, *args, **kwargs): return {}
+            def remove(self, *args, **kwargs): return {}
             def enable(self, *args, **kwargs): return {}
             def disable(self, *args, **kwargs): return {}
             def revoke(self, *args, **kwargs): return {}
@@ -99,7 +101,7 @@ class SharedDesktopCompositionTests(unittest.TestCase):
 
         bridge = build_shared_desktop_controller(
             {"workspace": "/tmp/yuki"},
-            provider=object(), identity=object(), sessions=object(), skill_catalog_factory=lambda **kwargs: None,
+            provider=object(), identity=object(), sessions=object(), skill_catalog_factory=lambda **kwargs: None, skill_catalog_factory=lambda **kwargs: None,
             specialist_controller=specialists, memory=object(),
         )
 

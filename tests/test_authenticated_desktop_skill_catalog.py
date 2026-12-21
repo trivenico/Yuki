@@ -34,6 +34,12 @@ class FakeCatalog:
         self.calls.append(("review", skill_id, kwargs))
         return {"skill_id": skill_id, "review": {"reviewer": kwargs["reviewer"]}}
 
+    def update(self, source_file, **kwargs):
+        self.calls.append(("update", source_file, kwargs))
+        return {"skill_id": kwargs["skill_id"], "trust_state": "quarantined", "instructions": "updated untrusted"}
+    def remove(self, skill_id, **kwargs):
+        self.calls.append(("remove", skill_id, kwargs))
+        return {"skill_id": skill_id, "trust_state": "removed", "instructions": ""}
     def enable(self, skill_id, **kwargs):
         self.calls.append(("enable", skill_id, kwargs))
         return {"skill_id": skill_id, "trust_state": "enabled"}
@@ -89,6 +95,20 @@ class AuthenticatedDesktopSkillCatalogTests(unittest.TestCase):
         for call in self.created[0].calls:
             if call[0] in {"enable", "disable", "revoke"}:
                 self.assertEqual(call[2]["actor"], self.identity.actor_id)
+
+
+    def test_update_and_remove_use_the_authenticated_actor_and_hide_instructions(self):
+        updated = self.facade.update(
+            "/tmp/SKILL.md", skill_id="example.skill", repository="example/skills",
+            source_path="skills/SKILL.md", commit="b" * 40, confirm=True,
+        )
+        removed = self.facade.remove("example.skill", confirm=True)
+        self.assertNotIn("instructions", updated)
+        self.assertNotIn("instructions", removed)
+        update_call = next(call for call in self.created[0].calls if call[0] == "update")
+        remove_call = next(call for call in self.created[0].calls if call[0] == "remove")
+        self.assertEqual(update_call[2]["confirm"], True)
+        self.assertEqual(remove_call[2]["actor"], self.identity.actor_id)
 
     def test_expired_or_replaced_session_blocks_every_operation(self):
         self.sessions.identity = SimpleNamespace(actor_id="different-owner", session_id="session-2")

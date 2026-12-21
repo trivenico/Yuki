@@ -24,7 +24,7 @@ from core.skill_packs import read_skill_pack_bytes
 _ID_RE = re.compile(r"^[a-z][a-z0-9_.-]{1,95}$")
 _COMMIT_RE = re.compile(r"^[0-9a-f]{40,64}$")
 _PATH_RE = re.compile(r"^[A-Za-z0-9_.@/-]{1,240}$")
-_ALLOWED_STATES = {"quarantined", "reviewed", "enabled", "disabled", "revoked"}
+_ALLOWED_STATES = {"quarantined", "reviewed", "enabled", "disabled", "revoked", "removed"}
 _LOCK = RLock()
 
 
@@ -160,7 +160,7 @@ class ExternalSkillCatalog:
             raise ValueError("invalid_catalog_path")
         return path
 
-    def stage(
+    def _stage(
         self,
         source_file: str | Path,
         *,
@@ -168,7 +168,9 @@ class ExternalSkillCatalog:
         repository: str,
         source_path: str,
         commit: str,
-        license_id: str = "UNKNOWN",
+        license_id: str,
+        actor: str,
+        replace_existing: bool,
     ) -> dict[str, Any]:
         """Parse metadata/content and place it in quarantine; never run scripts."""
         path = Path(source_file).expanduser()
@@ -206,6 +208,8 @@ class ExternalSkillCatalog:
             raise ValueError("source_commit_must_be_immutable_git_sha")
         if not isinstance(license_id, str) or not 1 <= len(license_id) <= 80:
             raise ValueError("invalid_license_identifier")
+        if not isinstance(actor, str) or not actor.strip() or len(actor) > 160:
+            raise ValueError("actor_identity_required")
         manifest = read_skill_pack_bytes(raw, path.suffix)
         digest = hashlib.sha256(raw).hexdigest()
         now = _now()
@@ -229,17 +233,79 @@ class ExternalSkillCatalog:
             "created_at": now,
             "updated_at": now,
             "review": None,
-            "audit": [{"action": "staged", "actor": "system", "at": now}],
+            "audit": [{"action": "staged", "actor": actor.strip(), "at": now}],
         }
         target = self._path(skill_id)
         with self._transaction_lock():
             if target.exists():
                 existing = self.get(skill_id)
-                if existing.get("source", {}).get("content_sha256") == digest:
+                same_content = existing.get("source", {}).get("content_sha256") == digest
+                if same_content and existing.get("trust_state") != "removed":
                     return existing
-                raise FileExistsError("external_skill_id_already_exists")
+                if replace_existing is not True:
+                    raise FileExistsError("external_skill_id_already_exists")
+                previous = existing.get("previous_versions", [])
+                if not isinstance(previous, list) or len(previous) >= 100:
+                    raise RuntimeError("external_skill_version_history_limit_reached")
+                previous = list(previous)
+                previous.append({
+                    "content_sha256": existing.get("source", {}).get("content_sha256"),
+                    "commit": existing.get("source", {}).get("commit"),
+                    "trust_state": existing.get("trust_state"),
+                    "updated_at": existing.get("updated_at"),
+                })
+                record["previous_versions"] = previous
+                prior_audit = existing.get("audit", [])
+                if not isinstance(prior_audit, list) or len(prior_audit) > 998:
+                    raise ValueError("external_skill_audit_history_invalid_or_full")
+                record["audit"] = list(prior_audit) + [
+                    {"action": "updated", "actor": actor.strip(), "at": now,
+                     "previous_sha256": existing.get("source", {}).get("content_sha256")},
+                    {"action": "staged", "actor": actor.strip(), "at": now},
+                ]
             _atomic_json(target, record)
         return record
+
+    def stage(
+        self, source_file: str | Path, *, skill_id: str, repository: str,
+        source_path: str, commit: str, license_id: str = "UNKNOWN",
+        actor: str = "system",
+    ) -> dict[str, Any]:
+        return self._stage(
+            source_file, skill_id=skill_id, repository=repository,
+            source_path=source_path, commit=commit, license_id=license_id,
+            actor=actor, replace_existing=False,
+        )
+
+    def update(
+        self, source_file: str | Path, *, skill_id: str, repository: str,
+        source_path: str, commit: str, license_id: str = "UNKNOWN",
+        confirm: bool = False, actor: str = "system",
+    ) -> dict[str, Any]:
+        """Replace a catalog version, reset trust to quarantine, and retain digest history."""
+        if confirm is not True:
+            raise PermissionError("explicit_skill_update_confirmation_required")
+        return self._stage(
+            source_file, skill_id=skill_id, repository=repository,
+            source_path=source_path, commit=commit, license_id=license_id,
+            actor=actor, replace_existing=True,
+        )
+
+    def remove(self, skill_id: str, *, actor: str, confirm: bool = False) -> dict[str, Any]:
+        """Tombstone a catalog record and erase imported instructions while retaining provenance."""
+        if confirm is not True:
+            raise PermissionError("explicit_skill_remove_confirmation_required")
+        if not isinstance(actor, str) or not actor.strip() or len(actor) > 160:
+            raise ValueError("actor_identity_required")
+        with self._transaction_lock():
+            record = self.get(skill_id)
+            if record.get("trust_state") == "removed":
+                return record
+            record["instructions"] = ""
+            record["trust_state"] = "removed"
+            self._audit(record, "removed", actor.strip())
+            _atomic_json(self._path(skill_id), record)
+            return record
 
     def list(self, *, trust_state: str | None = None) -> list[dict[str, Any]]:
         if trust_state is not None and trust_state not in _ALLOWED_STATES:

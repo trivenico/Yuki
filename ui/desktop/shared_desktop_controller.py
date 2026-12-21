@@ -41,7 +41,7 @@ class SharedDesktopControllerBridge:
         if not callable(getattr(specialist_controller, "logout", None)):
             raise TypeError("specialist controller must provide logout().")
         if skill_catalog is not None:
-            for name in ("stage", "list", "get", "review", "enable", "disable", "revoke"):
+            for name in ("stage", "list", "get", "review", "update", "remove", "enable", "disable", "revoke"):
                 if not callable(getattr(skill_catalog, name, None)):
                     raise TypeError(f"skill catalog is missing {name}().")
         self._chat = chat
@@ -201,7 +201,7 @@ class SharedDesktopControllerBridge:
     def _skill_call(self, name: str, *args: Any, **kwargs: Any) -> Any:
         if self._skills is None:
             raise RuntimeError("Authenticated desktop skill management is not configured.")
-        if name not in {"stage", "list", "get", "review", "enable", "disable", "revoke"}:
+        if name not in {"stage", "list", "get", "review", "update", "remove", "enable", "disable", "revoke"}:
             raise AttributeError(name)
         with self._logout_condition:
             if self._closed:
@@ -231,6 +231,12 @@ class SharedDesktopControllerBridge:
 
     def review_external_skill(self, skill_id: str, **review: Any) -> Any:
         return self._skill_call("review", skill_id, **review)
+
+    def update_external_skill(self, source_file: str, **metadata: Any) -> Any:
+        return self._skill_call("update", source_file, **metadata)
+
+    def remove_external_skill(self, skill_id: str, *, confirm: bool) -> Any:
+        return self._skill_call("remove", skill_id, confirm=confirm)
 
     def enable_external_skill(self, skill_id: str, *, confirm: bool) -> Any:
         return self._skill_call("enable", skill_id, confirm=confirm)

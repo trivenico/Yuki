@@ -29,7 +29,9 @@ boundary.
   and a bounded rationale.
 - Enable changes catalog metadata only. It does not load, register, or execute
   the imported skill.
-- Disable and revoke are explicit, audited state transitions.
+- Update replaces the current source only after explicit confirmation, preserves the prior digest and state in bounded version history, and resets the new version to quarantine so it must be reviewed again.
+- Remove is a tombstone: it erases imported instruction text while retaining source digest, provenance and audit history.
+- Disable, revoke and remove are explicit, audited state transitions.
 
 All imported instructions remain untrusted data. They must never be promoted
 to system/developer instructions or used to bypass normal tool authorization.
@@ -54,7 +56,9 @@ metadata-only and execution-disabled.
 ## Desktop integration
 
 The shared desktop controller composes `AuthenticatedDesktopSkillCatalog`
-from the trusted `AuthenticatedDesktopIdentity` and the session manager.
+from the trusted `AuthenticatedDesktopIdentity` and the session manager. The
+facade exposes list, inspect, stage, update, review, enable, disable, revoke
+and remove operations.
 The facade derives its owner namespace from `identity.actor_id`; it accepts no
 owner ID from presentation code. Every list, read, stage, review, enable,
 disable and revoke operation revalidates the live session before and after the

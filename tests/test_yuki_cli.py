@@ -394,5 +394,15 @@ class YukiCliTests(unittest.TestCase):
                 catalog = ExternalSkillCatalog(owner_id=owner)
                 self.assertEqual(catalog.get("example.safe-guidance")["trust_state"], "quarantined")
 
+
+    def test_external_skill_cli_exposes_complete_metadata_lifecycle(self):
+        from yuki_cli import build_parser
+        parser = build_parser()
+        commands = parser._subparsers._group_actions[0].choices["skills"]
+        external = commands._subparsers._group_actions[0].choices["external"]
+        names = set(external._subparsers._group_actions[0].choices)
+        self.assertTrue({"stage", "list", "show", "inspect", "update",
+                         "remove", "review", "enable", "disable", "revoke"} <= names)
+
 if __name__ == "__main__":
     unittest.main()

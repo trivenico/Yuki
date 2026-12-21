@@ -66,6 +66,8 @@ class Skills:
     def list(self, *args, **kwargs): return self._call("list", *args, **kwargs)
     def get(self, *args, **kwargs): return self._call("get", *args, **kwargs)
     def review(self, *args, **kwargs): return self._call("review", *args, **kwargs)
+    def update(self, *args, **kwargs): return self._call("update", *args, **kwargs)
+    def remove(self, *args, **kwargs): return self._call("remove", *args, **kwargs)
     def enable(self, *args, **kwargs): return self._call("enable", *args, **kwargs)
     def disable(self, *args, **kwargs): return self._call("disable", *args, **kwargs)
     def revoke(self, *args, **kwargs): return self._call("revoke", *args, **kwargs)
@@ -189,8 +191,10 @@ class SharedDesktopControllerBridgeTests(unittest.TestCase):
         bridge.enable_external_skill("example.skill", confirm=True)
         bridge.disable_external_skill("example.skill", confirm=True)
         bridge.revoke_external_skill("example.skill", confirm=True)
+        bridge.update_external_skill("/tmp/SKILL.md", skill_id="example.skill", confirm=True)
+        bridge.remove_external_skill("example.skill", confirm=True)
         self.assertEqual([item[0] for item in skills.calls],
-            ["list", "get", "stage", "review", "enable", "disable", "revoke"])
+            ["list", "get", "stage", "review", "enable", "disable", "revoke", "update", "remove"])
         self.assertEqual(chat.calls, [])
         self.assertEqual(specialists.calls, [])
 

@@ -20,7 +20,7 @@ class ExternalSkillCatalogTests(unittest.TestCase):
             "---\nUse reliable sources and cite evidence.\n",
             encoding="utf-8",
         )
-        self.catalog = ExternalSkillCatalog(self.catalog.directory, owner_id="local-test-owner")
+        self.catalog = ExternalSkillCatalog(self.root / "catalog", owner_id="local-test-owner")
 
     def stage(self):
         return self.catalog.stage(
@@ -94,6 +94,47 @@ class ExternalSkillCatalogTests(unittest.TestCase):
         self.assertEqual(disabled["trust_state"], "disabled")
         revoked = self.catalog.revoke("google.test-research", actor="owner", confirm=True)
         self.assertEqual(revoked["trust_state"], "revoked")
+
+
+    def test_update_preserves_digest_history_and_resets_trust_to_quarantine(self):
+        original = self.stage()
+        self.catalog.review(
+            "google.test-research", reviewer="owner", security_reviewed=True,
+            license_reviewed=True, note="Reviewed v1", confirm=True,
+        )
+        self.catalog.enable("google.test-research", actor="owner", confirm=True)
+        self.source.write_text(
+            "---\\nname: test-research\\ndescription: Updated guidance\\n---\\nUpdated instructions.\\n",
+            encoding="utf-8",
+        )
+        with self.assertRaises(PermissionError):
+            self.catalog.update(
+                self.source, skill_id="google.test-research", repository="google/skills",
+                source_path="skills/research/test-research/SKILL.md",
+                commit="b" * 40, license_id="Apache-2.0", confirm=False, actor="owner",
+            )
+        updated = self.catalog.update(
+            self.source, skill_id="google.test-research", repository="google/skills",
+            source_path="skills/research/test-research/SKILL.md",
+            commit="b" * 40, license_id="Apache-2.0", confirm=True, actor="owner",
+        )
+        self.assertEqual(updated["trust_state"], "quarantined")
+        self.assertIsNone(updated["review"])
+        self.assertNotEqual(updated["source"]["content_sha256"], original["source"]["content_sha256"])
+        self.assertEqual(updated["previous_versions"][0]["content_sha256"], original["source"]["content_sha256"])
+        self.assertIn("updated", [event["action"] for event in updated["audit"]])
+        updated_event = next(event for event in updated["audit"] if event["action"] == "updated")
+        self.assertEqual(updated_event["actor"], "owner")
+
+    def test_remove_tombstones_record_and_erases_imported_instructions(self):
+        self.stage()
+        with self.assertRaises(PermissionError):
+            self.catalog.remove("google.test-research", actor="owner", confirm=False)
+        removed = self.catalog.remove("google.test-research", actor="owner", confirm=True)
+        self.assertEqual(removed["trust_state"], "removed")
+        self.assertEqual(removed["instructions"], "")
+        self.assertEqual(self.catalog.list(trust_state="removed")[0]["trust_state"], "removed")
+        self.assertEqual(self.catalog.get("google.test-research")["instructions"], "")
 
     def test_unpinned_or_unsafe_source_metadata_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "immutable_git_sha"):

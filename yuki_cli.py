@@ -48,6 +48,17 @@ def build_parser() -> argparse.ArgumentParser:
     listing.add_argument("--state", choices=("quarantined", "reviewed", "enabled", "disabled", "revoked"))
     show = external_commands.add_parser("show")
     show.add_argument("skill_id")
+    inspect = external_commands.add_parser("inspect")
+    inspect.add_argument("skill_id")
+    update = external_commands.add_parser("update", help="Replace a source version and return it to quarantine")
+    update.add_argument("source_file")
+    update.add_argument("--id", required=True, dest="skill_id")
+    update.add_argument("--repository", required=True)
+    update.add_argument("--source-path", required=True)
+    update.add_argument("--commit", required=True)
+    update.add_argument("--license", default="UNKNOWN", dest="license_id")
+    remove = external_commands.add_parser("remove", help="Remove imported instructions while retaining a provenance tombstone")
+    remove.add_argument("skill_id")
     for command in ("review", "enable", "disable", "revoke"):
         subcommand = external_commands.add_parser(command)
         subcommand.add_argument("skill_id")
@@ -79,17 +90,31 @@ def _run_external_skill_command(args, *, config_loader, input_fn, output_fn) -> 
         if args.external_command == "stage":
             record = catalog.stage(args.source_file, skill_id=args.skill_id,
                 repository=args.repository, source_path=args.source_path,
-                commit=args.commit, license_id=args.license_id)
+                commit=args.commit, license_id=args.license_id, actor=owner)
             _write_json({"skill_id": record["skill_id"], "trust_state": record["trust_state"],
                 "content_sha256": record["source"]["content_sha256"], "execution_enabled": False}, output_fn)
             return 0
         if args.external_command == "list":
             _write_json({"execution_enabled": False, "records": catalog.list(trust_state=args.state)}, output_fn)
             return 0
-        if args.external_command == "show":
+        if args.external_command in {"show", "inspect"}:
             _write_json(catalog.get(args.skill_id), output_fn)
             return 0
-        if args.external_command == "review":
+        if args.external_command == "update":
+            confirm = input_fn(f"Replace the current source for {args.skill_id} and reset review to quarantine? [y/N] ")
+            if not isinstance(confirm, str) or confirm.strip().lower() not in {"y", "yes"}:
+                return 2
+            record = catalog.update(
+                args.source_file, skill_id=args.skill_id, repository=args.repository,
+                source_path=args.source_path, commit=args.commit,
+                license_id=args.license_id, confirm=True, actor=owner,
+            )
+        elif args.external_command == "remove":
+            confirm = input_fn(f"Remove imported instructions for {args.skill_id}? Provenance will be retained. [y/N] ")
+            if not isinstance(confirm, str) or confirm.strip().lower() not in {"y", "yes"}:
+                return 2
+            record = catalog.remove(args.skill_id, actor=owner, confirm=True)
+        elif args.external_command == "review":
             security = input_fn("Security review completed for this exact source? [y/N] ")
             license_ok = input_fn("License and usage rights verified? [y/N] ")
             note = input_fn("Review note (required, max 2000 characters): ")

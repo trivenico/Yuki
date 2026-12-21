@@ -56,10 +56,11 @@ class AuthenticatedDesktopSkillCatalog:
 
     def stage(self, source_file: str, *, skill_id: str, repository: str,
               source_path: str, commit: str, license_id: str = "UNKNOWN") -> dict[str, Any]:
-        self._require_live()
+        actor = self._require_live()
         record = self._catalog.stage(
             source_file, skill_id=skill_id, repository=repository,
             source_path=source_path, commit=commit, license_id=license_id,
+            actor=actor,
         )
         self._require_live()
         return self._metadata(record)
@@ -95,6 +96,24 @@ class AuthenticatedDesktopSkillCatalog:
     def disable(self, skill_id: str, *, confirm: bool) -> dict[str, Any]:
         actor = self._require_live()
         record = self._catalog.disable(skill_id, actor=actor, confirm=confirm)
+        self._require_live()
+        return self._metadata(record)
+
+    def update(self, source_file: str, *, skill_id: str, repository: str,
+               source_path: str, commit: str, license_id: str = "UNKNOWN",
+               confirm: bool = False) -> dict[str, Any]:
+        actor = self._require_live()
+        record = self._catalog.update(
+            source_file, skill_id=skill_id, repository=repository,
+            source_path=source_path, commit=commit, license_id=license_id,
+            confirm=confirm, actor=actor,
+        )
+        self._require_live()
+        return self._metadata(record)
+
+    def remove(self, skill_id: str, *, confirm: bool) -> dict[str, Any]:
+        actor = self._require_live()
+        record = self._catalog.remove(skill_id, actor=actor, confirm=confirm)
         self._require_live()
         return self._metadata(record)
 
