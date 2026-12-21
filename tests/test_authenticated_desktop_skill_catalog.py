@@ -134,6 +134,39 @@ class AuthenticatedDesktopSkillCatalogTests(unittest.TestCase):
         self.assertFalse(Path(update_call[1]).exists())
         self.assertEqual(remove_call[2]["actor"], self.identity.actor_id)
 
+    def test_unverified_pinned_fetch_never_mutates_catalog(self):
+        with patch(
+            "ui.desktop.authenticated_skill_catalog.fetch_pinned_skill",
+            side_effect=ValueError("github_skill_blob_digest_mismatch"),
+        ):
+            with self.assertRaises(ValueError):
+                self.facade.update(
+                    skill_id="example.skill", repository="example/skills",
+                    source_path="skills/SKILL.md", commit="b" * 40, confirm=True,
+                )
+        self.assertEqual(self.created[0].calls, [])
+
+    def test_update_revalidates_session_after_remote_fetch(self):
+        verified = {
+            "repository": "example/skills", "path": "skills/SKILL.md",
+            "commit": "b" * 40, "blob_sha": "c" * 40,
+        }
+        def expire_session(*args):
+            self.sessions.identity = SimpleNamespace(
+                actor_id="different-owner", session_id="session-2",
+            )
+            return verified, b"# Verified skill"
+        with patch(
+            "ui.desktop.authenticated_skill_catalog.fetch_pinned_skill",
+            side_effect=expire_session,
+        ):
+            with self.assertRaises(PermissionError):
+                self.facade.update(
+                    skill_id="example.skill", repository="example/skills",
+                    source_path="skills/SKILL.md", commit="b" * 40, confirm=True,
+                )
+        self.assertEqual(self.created[0].calls, [])
+
     def test_expired_or_replaced_session_blocks_every_operation(self):
         self.sessions.identity = SimpleNamespace(actor_id="different-owner", session_id="session-2")
         with self.assertRaises(PermissionError):
