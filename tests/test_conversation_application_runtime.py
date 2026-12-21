@@ -103,6 +103,29 @@ class ConversationApplicationRuntimeTests(unittest.TestCase):
         self.assertEqual(store.close_calls, 1)
         self.assertIsInstance(raised.exception.__cause__, ResourceShutdownError)
 
+    def test_base_exception_during_composition_still_closes_store(self):
+        class BrokenStore:
+            def __init__(self):
+                self.close_calls = 0
+
+            def close(self):
+                self.close_calls += 1
+                raise OSError("store cleanup failed")
+
+        store = BrokenStore()
+        with patch(
+            "core.conversation_application_runtime.ConversationService",
+            side_effect=KeyboardInterrupt("startup interrupted"),
+        ):
+            with self.assertRaisesRegex(KeyboardInterrupt, "startup interrupted") as raised:
+                build_conversation_application_runtime(
+                    {}, agent_loop=_agent_loop(), owner_id="local-owner",
+                    store_factory=lambda config: store,
+                )
+
+        self.assertEqual(store.close_calls, 1)
+        self.assertIsInstance(raised.exception.__cause__, ResourceShutdownError)
+
     def test_failed_store_shutdown_remains_retryable(self):
         class FailingStore:
             def __init__(self):
