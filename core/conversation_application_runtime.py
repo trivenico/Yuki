@@ -72,7 +72,7 @@ def build_conversation_application_runtime(
         return ConversationApplicationRuntime(
             conversations=conversations, store=store, owner_id=owner_id,
         )
-    except Exception as startup_error:
+    except BaseException as startup_error:
         try:
             ResourceLifecycle((store,)).close()
         except Exception as cleanup_error:
