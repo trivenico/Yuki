@@ -69,6 +69,46 @@ class SkillPackTests(unittest.TestCase):
         self.assertEqual(target.read_text(encoding="utf-8"), "owned by concurrent installer")
         self.assertEqual(list(installed.glob(".skill-pack-*.tmp")), [])
 
+    def test_nested_upstream_metadata_is_preserved_within_bounds(self):
+        manifest = self.manifest(
+            upstream_metadata={
+                "hermes": {
+                    "tags": ["research", "analysis"],
+                    "rank": 2,
+                    "enabled": True,
+                    "score": 0.75,
+                }
+            }
+        )
+        parsed = validate_skill_pack(manifest)
+        self.assertEqual(parsed["upstream_metadata"]["hermes"]["tags"], ["research", "analysis"])
+        self.assertIs(parsed["upstream_metadata"]["hermes"]["enabled"], True)
+
+    def test_nested_upstream_metadata_rejects_excessive_depth_and_node_count(self):
+        deep = "leaf"
+        for index in range(6):
+            deep = {f"level{index}": deep}
+        with self.assertRaisesRegex(ValueError, "structural budget"):
+            validate_skill_pack(self.manifest(upstream_metadata=deep))
+
+        wide = {"items": [f"value-{index}" for index in range(20)]}
+        wide["extra"] = ["one", "two", "three"]
+        with self.assertRaisesRegex(ValueError, "structural budget"):
+            validate_skill_pack(self.manifest(upstream_metadata=wide))
+
+    def test_nested_upstream_metadata_rejects_unsafe_values(self):
+        cases = [
+            {"bad key": "value"},
+            {"nested": {"number": float("nan")}},
+            {"nested": {"text": "x" * 501}},
+            {"nested": {"integer": 1 << 80}},
+            {"nested": {"unsupported": object()}},
+        ]
+        for metadata in cases:
+            with self.subTest(metadata=type(metadata).__name__):
+                with self.assertRaises(ValueError):
+                    validate_skill_pack(self.manifest(upstream_metadata=metadata))
+
     def test_parser_accepts_exact_bounded_bytes_and_preserves_upstream_metadata(self):
         raw = (
             b"---\nname: metadata_helper\ndescription: Metadata\n"
