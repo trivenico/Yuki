@@ -217,6 +217,31 @@ class WorkflowRunStoreTests(unittest.TestCase):
         self.assertEqual(succeeded.result, {"steps_completed": 1})
         self.assertIsNone(succeeded.lease_owner)
 
+    def test_direct_terminal_transition_rejects_expired_lease(self):
+        queued = self.create(key="direct-expired-terminal")
+        approved = self.store.approve(
+            queued.run_id, actor_id="reviewer-1", session_id="session-1",
+            expected_version=queued.version,
+        )
+        running = self.store.transition(
+            approved.run_id, expected_version=approved.version,
+            to_state="running", lease_owner="worker-a", lease_seconds=30,
+        )
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE workflow_runs SET lease_expires_at=? WHERE run_id=?",
+                ((datetime.now(timezone.utc) - timedelta(seconds=2)).isoformat(), running.run_id),
+            )
+        with self.assertRaises(WorkflowConflict):
+            self.store.transition(
+                running.run_id, expected_version=running.version,
+                to_state="succeeded", expected_lease_owner="worker-a",
+            )
+        unchanged = self.store.get(running.run_id)
+        self.assertEqual(unchanged.state, "running")
+        self.assertEqual(unchanged.version, running.version)
+        self.assertEqual(unchanged.lease_owner, "worker-a")
+
     def test_stale_version_and_illegal_transition_fail(self):
         run = self.create()
         with self.assertRaises(WorkflowConflict):
@@ -276,7 +301,7 @@ class WorkflowRunStoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.store.transition(
                 run.run_id, expected_version=running.version, to_state="succeeded",
-                result={"huge": "x" * 20_000},
+                result={"huge": "x" * 20_000}, expected_lease_owner="w",
             )
 
     def test_list_state_and_limits(self):
