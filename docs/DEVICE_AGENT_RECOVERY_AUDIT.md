@@ -86,3 +86,21 @@ The first isolated code increment has now been added directly to `main`:
 - The module is not yet composed into the authenticated device API or `main.py` CLI. That wiring depends on first integrating and hardening the heartbeat registry, private SQLite storage, and reservation lifecycle.
 
 The new source and test files were pushed to `main` in commits `464484f` and `a1fbc58`. GitHub Actions was triggered for the test commit; the initial workflow response showed jobs queued/pending, so no test pass is claimed.
+
+
+## Current-main heartbeat registry increment — 21 December 2026
+
+The following changes have since been ported directly to `main` as a narrow adaptation of the historical device-agent work:
+
+- `core/device_agent.py` now stores authenticated heartbeat metadata in the same private SQLite database as device pairing. It uses `prepare_private_sqlite_path`, rejects a separate database path, and authenticates the bearer token inside the same `BEGIN IMMEDIATE` transaction that advances the monotonic heartbeat sequence. This serializes heartbeat updates against credential revocation.
+- Capability input is allowlisted and bounded: fixed OS/architecture strings, integer CPU/memory/storage quantities, at most eight GPU records, and a 12 KB serialized metadata ceiling. Commands, executable payloads and arbitrary fields are rejected.
+- Active registry listing joins the paired-device table and excludes revoked credentials. Heartbeat sequence replay and out-of-order updates are rejected.
+- `api/inference.py` exposes opt-in `POST /v1/devices/heartbeat` using the separate device bearer credential and `GET /v1/devices/registry` using the authenticated owner session. Invalid device credentials return 401; owner identity is never accepted from request JSON.
+- `api/runtime.py` accepts an optional `DeviceAgentService` and verifies it references the exact configured pairing service before composing the authenticated API.
+- Added `tests/test_device_agent.py` and extended `tests/test_inference_api.py` for private storage, same-database composition, replay rejection, revocation, owner isolation, bearer/session separation and route behavior.
+
+Commits: `93065b9`, `0839da1`, `c391dd0`, `9a20c66`, `0c52c76`, `54a919a`, `0d9b6d8`, `b30a5da`, `64fcd2a`, `f597b8b`, `04cacba`.
+
+The runtime API accepts the registry as an explicit dependency; the default launcher has not yet been verified to construct and inject it. The device heartbeat client, capacity outbox, reservation ledger, scheduler-to-reservation authorization, and worker dispatch remain separate integration tasks. Heartbeat metadata is not proof that a device is safe to execute arbitrary workloads.
+
+At exact head `04cacba5b2467235cc4b6366aec9ad41374ccd39`, GitHub Actions returned 17 push-triggered workflow runs: all 17 queued/pending/in progress, with no completed result in the snapshot. No test pass or full quality-gate pass is claimed. The feature remains opt-in until the canonical launcher, focused API tests, cross-platform checks and security review complete.
