@@ -100,6 +100,37 @@ class LocalOwnerIdentityTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "file is oversized"):
                 load_or_create_local_owner_id(directory)
 
+
+    def test_rejects_hard_linked_owner_identity(self):
+        if os.name != "posix":
+            self.skipTest("POSIX hard-link semantics only")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            identity = root / "local-owner-id"
+            identity.write_text("local-" + "d" * 32 + "\\n", encoding="ascii")
+            identity.chmod(0o600)
+            os.link(identity, root / "identity-alias")
+            with self.assertRaisesRegex(RuntimeError, "must not have hard links"):
+                load_or_create_local_owner_id(root)
+
+    def test_rejects_group_writable_owner_identity_directory(self):
+        if os.name != "posix":
+            self.skipTest("POSIX directory permission semantics only")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            root.chmod(0o770)
+            with self.assertRaisesRegex(RuntimeError, "must not be group/world writable"):
+                load_or_create_local_owner_id(root)
+
+    def test_rejects_owner_identity_owned_by_another_user(self):
+        if os.name != "posix":
+            self.skipTest("POSIX ownership semantics only")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch("core.local_owner_identity.os.getuid", return_value=root.stat().st_uid + 1):
+                with self.assertRaisesRegex(RuntimeError, "parent must be owned"):
+                    load_or_create_local_owner_id(root)
+
     def test_existing_identity_is_stable(self):
         with tempfile.TemporaryDirectory() as directory:
             first = load_or_create_local_owner_id(directory)
