@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from ui.desktop.memory import create_desktop_memory
+from companion.secure_memory import EncryptedMemoryStore
 from core.profile_identity import load_or_create_profile_id, account_memory_keyring_account, account_memory_filename
 
 
@@ -182,12 +183,26 @@ class DesktopMemoryTests(unittest.TestCase):
             alice.enable()
             bob.enable()
             alice_entry = alice.remember("alice-only private note")
+            profile_id = load_or_create_profile_id(root)
+            alice_path = root / account_memory_filename(profile_id, "alice")
+            alice_ciphertext = alice_path.read_bytes()
             bob_entry = bob.remember("bob-only private note")
             self.assertEqual([x["text"] for x in alice.list_memories()], ["alice-only private note"])
             self.assertEqual([x["text"] for x in bob.list_memories()], ["bob-only private note"])
             self.assertFalse(bob.forget(alice_entry["id"]))
             self.assertEqual([x["text"] for x in alice.list_memories()], ["alice-only private note"])
             self.assertEqual([x["text"] for x in bob.list_memories()], ["bob-only private note"])
+            self.assertEqual(alice_path.read_bytes(), alice_ciphertext)
+
+            # Even if Bob points his own key at Alice's ciphertext path, the
+            # authenticated encryption tag must reject the foreign account key.
+            bob_keyring_account = account_memory_keyring_account(profile_id, "bob")
+            foreign_store = EncryptedMemoryStore(
+                alice_path, keyring_module=keyring,
+                keyring_account=bob_keyring_account,
+            )
+            with self.assertRaises(RuntimeError):
+                foreign_store.list()
 
     def test_missing_account_key_does_not_fall_back_to_legacy_default_key(self):
         with tempfile.TemporaryDirectory() as directory:
