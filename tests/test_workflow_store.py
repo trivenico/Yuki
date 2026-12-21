@@ -257,6 +257,10 @@ class WorkflowRunStoreTests(unittest.TestCase):
             self.store.advance_learning_reconciliation_cursor(
                 "owner-a", expected_event_id=0, next_event_id=event.event_id,
             )
+        with self.assertRaisesRegex(ValueError, "cannot_skip_unobserved_events"):
+            self.store.advance_learning_reconciliation_cursor(
+                "owner-b", expected_event_id=0, next_event_id=event.event_id + 100,
+            )
         with self.store._connect() as db:
             stored = db.execute(
                 "SELECT owner_digest FROM learning_reconciliation_cursors"
