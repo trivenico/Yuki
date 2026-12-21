@@ -52,7 +52,7 @@ class LearningConsentStore:
         else:
             flags |= getattr(os, "O_BINARY", 0)
             if self.path.is_symlink():
-                raise LearningConsentError("_path_path_unsafe")
+                raise LearningConsentError("learning_consent_path_unsafe")
         try:
             descriptor = os.open(self.path, flags)
         except FileNotFoundError:
@@ -62,10 +62,10 @@ class LearningConsentStore:
         try:
             info = os.fstat(descriptor)
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-                raise LearningConsentError("_path_path_unsafe")
+                raise LearningConsentError("learning_consent_path_unsafe")
             if os.name == "posix":
                 if info.st_uid != os.getuid():
-                    raise LearningConsentError("_path_path_unsafe")
+                    raise LearningConsentError("learning_consent_path_unsafe")
                 os.fchmod(descriptor, 0o600)
             chunks: list[bytes] = []
             total = 0
