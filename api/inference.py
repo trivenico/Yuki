@@ -126,11 +126,14 @@ class AuthenticatedInferenceAPI:
                 payload = await self._body(receive)
                 if set(payload) != {"sequence", "status", "capabilities"}:
                     return await self._respond(send, 400, {"error": "invalid_request"})
-                heartbeat = await asyncio.to_thread(
-                    self.device_agent.heartbeat, token,
-                    sequence=payload["sequence"], status=payload["status"],
-                    capabilities=payload["capabilities"],
-                )
+                try:
+                    heartbeat = await asyncio.to_thread(
+                        self.device_agent.heartbeat, token,
+                        sequence=payload["sequence"], status=payload["status"],
+                        capabilities=payload["capabilities"],
+                    )
+                except PermissionError:
+                    return await self._respond(send, 401, {"error": "invalid_device_credential"})
                 return await self._respond(send, 200, {"heartbeat": heartbeat_to_dict(heartbeat)})
 
             user = await self._user(scope)
