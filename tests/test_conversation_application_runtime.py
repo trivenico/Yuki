@@ -4,6 +4,7 @@ from pathlib import Path
 
 from core.agent_execution_loop import AgentExecutionLoop
 from core.conversation_application_runtime import build_conversation_application_runtime
+from core.resource_lifecycle import ResourceShutdownError
 from core.conversation_store import ConversationStore
 from core.guarded_tool_runtime import GuardedToolRuntime
 from core.structured_tool_protocol import StructuredToolProtocol
@@ -74,6 +75,30 @@ class ConversationApplicationRuntimeTests(unittest.TestCase):
                 {}, agent_loop=object(), store_factory=lambda config: opened.append(True),
             )
         self.assertEqual(opened, [])
+
+    def test_failed_store_shutdown_remains_retryable(self):
+        class FailingStore:
+            def __init__(self):
+                self.close_calls = 0
+
+            def close(self):
+                self.close_calls += 1
+                if self.close_calls == 1:
+                    raise OSError("temporary store shutdown failure")
+
+        store = FailingStore()
+        runtime = build_conversation_application_runtime(
+            {}, agent_loop=_agent_loop(), owner_id="local-owner",
+            store_factory=lambda config: store,
+        )
+        with self.assertRaises(ResourceShutdownError):
+            runtime.close()
+        self.assertFalse(runtime.closed)
+
+        runtime.close()
+        self.assertTrue(runtime.closed)
+        runtime.close()
+        self.assertEqual(store.close_calls, 2)
 
 
 if __name__ == "__main__":
