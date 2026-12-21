@@ -265,13 +265,21 @@ class EncryptedMemoryStore(MemoryStore):
         return validated
 
     def _load(self) -> list[dict]:
+        # Only a path absent before opening is an empty store. If it disappears
+        # after this snapshot, that is an integrity failure, not an empty store
+        # that a later write could silently replace.
         try:
-            # Do not follow a swapped symlink or read a multiply-linked file.
-            # The no-follow open plus fstat check binds validation to the file
-            # descriptor actually read, rather than a prior path lookup.
             info = self.path.lstat()
-            if not stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode) or info.st_nlink != 1:
-                raise RuntimeError("Encrypted memory file must be a single-link regular file.")
+        except FileNotFoundError:
+            return []
+        except OSError as exc:
+            raise RuntimeError("Encrypted memory file is unreadable; no data was overwritten.") from exc
+        if not stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode) or info.st_nlink != 1:
+            raise RuntimeError("Encrypted memory file must be a single-link regular file.")
+        try:
+            # O_NOFOLLOW is not available on every platform. Compare the opened
+            # descriptor to the lstat snapshot as a second line of defence
+            # against symlink/reparse-point replacement races.
             flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
             descriptor = os.open(self.path, flags)
             try:
@@ -282,7 +290,9 @@ class EncryptedMemoryStore(MemoryStore):
                     or opened.st_dev != info.st_dev
                     or opened.st_ino != info.st_ino
                 ):
-                    raise RuntimeError("Encrypted memory file changed during open or is not a single-link regular file.")
+                    raise RuntimeError(
+                        "Encrypted memory file changed during open or is not a single-link regular file."
+                    )
                 if opened.st_size > EncryptedMemoryStore.MAX_FILE_BYTES:
                     raise RuntimeError("Encrypted memory file exceeds the 10 MB safety limit.")
                 chunks = []
@@ -299,8 +309,8 @@ class EncryptedMemoryStore(MemoryStore):
             finally:
                 os.close(descriptor)
             envelope = json.loads(raw.decode("utf-8"))
-        except FileNotFoundError:
-            return []
+        except RuntimeError:
+            raise
         except (OSError, UnicodeError, json.JSONDecodeError) as exc:
             raise RuntimeError("Encrypted memory file is unreadable; no data was overwritten.") from exc
         if (
