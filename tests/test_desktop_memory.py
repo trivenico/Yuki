@@ -145,7 +145,21 @@ class DesktopMemoryTests(unittest.TestCase):
         entered_store = threading.Event()
         release_store = threading.Event()
         invalidated = threading.Event()
+        invalidation_contended = threading.Event()
         read_errors = []
+
+        class ObservedRLock:
+            def __init__(self):
+                self._lock = threading.RLock()
+
+            def __enter__(self):
+                if not self._lock.acquire(blocking=False):
+                    invalidation_contended.set()
+                    self._lock.acquire()
+                return self
+
+            def __exit__(self, exc_type, exc, traceback):
+                self._lock.release()
 
         class BlockingMemoryStore(MemoryStore):
             def list(self, limit=50):
@@ -156,6 +170,7 @@ class DesktopMemoryTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             memory = CompanionMemory(BlockingMemoryStore(Path(directory) / "memory.json"))
+            memory._lock = ObservedRLock()
             memory.enable_context()
 
             def read_context():
@@ -172,7 +187,11 @@ class DesktopMemoryTests(unittest.TestCase):
             revoker.start()
             # Invalidation shares the facade lock with reads: it cannot report
             # completion while an earlier read still owns the memory boundary.
-            self.assertFalse(invalidated.wait(timeout=0.05))
+            self.assertTrue(
+                invalidation_contended.wait(timeout=1),
+                "invalidation did not contend on the active memory operation",
+            )
+            self.assertFalse(invalidated.is_set())
             release_store.set()
             reader.join(timeout=2)
             revoker.join(timeout=2)
