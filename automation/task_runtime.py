@@ -352,6 +352,76 @@ class TaskRuntime:
         return self._record(failed)
 
 
+    def reconcile_learning_events(self, *, actor_id: str, limit: int = 100) -> dict[str, int]:
+        """Replay committed terminal events into consented owner learning.
+
+        This is a host-maintenance capability, not a user-facing task action.
+        The authenticated actor must hold task:learning:reconcile, and the
+        configured resolver must map persisted task metadata to its true owner.
+        Events are idempotent in the learning ledger; a per-owner SQLite cursor
+        advances only after the whole page succeeds.
+        """
+        actor = self._actor(actor_id)
+        if self.learning_service is None or self.learning_owner_resolver is None:
+            raise RuntimeError("learning_reconciliation_not_configured")
+        if not self._allowed(actor, "task:learning:reconcile", ""):
+            raise PermissionError("learning reconciliation is not authorized.")
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("limit must be an integer from 1 to 100.")
+
+        cursor = self.store.get_learning_reconciliation_cursor(actor)
+        events = self.store.list_task_events_after_event_id(
+            after_event_id=cursor, limit=limit,
+        )
+        recorded = skipped = 0
+        last_event_id = cursor
+        for event in events:
+            last_event_id = event.event_id
+            run = self.store.get(event.task_id)
+            if run is None:
+                skipped += 1
+                continue
+            try:
+                resolved_owner = self._actor(self.learning_owner_resolver(run))
+            except Exception:
+                raise RuntimeError("learning_owner_resolution_failed") from None
+            if resolved_owner != actor:
+                continue
+            if event.kind not in {"task.completed", "task.failed"}:
+                skipped += 1
+                continue
+            state_version = event.payload.get("state_version")
+            if type(state_version) is not int or state_version < 1:
+                skipped += 1
+                continue
+            outcome = "success" if event.kind == "task.completed" else "failure"
+            source_event_id = f"task:{run.run_id}:{outcome}:{state_version}"
+            try:
+                accepted = self.learning_service.record_task_outcome(
+                    actor, outcome, source_event_id=source_event_id,
+                )
+            except Exception:
+                # Leave the cursor untouched; a retry safely replays this page.
+                raise RuntimeError("learning_event_recording_failed") from None
+            if accepted is True:
+                recorded += 1
+            else:
+                # Consent may have been revoked. The immutable task event stays
+                # intact, but this event must not be promoted into learning.
+                skipped += 1
+
+        if events:
+            self.store.advance_learning_reconciliation_cursor(
+                actor, expected_event_id=cursor, next_event_id=last_event_id,
+            )
+        return {
+            "scanned": len(events),
+            "recorded": recorded,
+            "skipped": skipped,
+            "last_event_id": last_event_id,
+        }
+
+
 
     def retry_failed(self, *, actor_id: str, task_id: str, expected_version: int) -> TaskRecord:
         """Explicitly enqueue a fresh task from failed/interrupted work; never replay in place.
