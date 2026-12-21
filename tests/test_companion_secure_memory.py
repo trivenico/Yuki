@@ -4,7 +4,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from companion.secure_memory import EncryptedMemoryStore
 
@@ -159,6 +159,24 @@ class EncryptedMemoryTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 self.store.list()
         self.assertTrue(replaced)
+
+    def test_ciphertext_disappearing_after_lstat_fails_closed(self):
+        self.store.add("do not silently recreate missing memory")
+        original_open = os.open
+        removed = False
+
+        def remove_before_open(path, flags, *args, **kwargs):
+            nonlocal removed
+            if Path(path) == self.path and not removed:
+                removed = True
+                self.path.unlink()
+            return original_open(path, flags, *args, **kwargs)
+
+        with patch("companion.secure_memory.os.open", side_effect=remove_before_open):
+            with self.assertRaisesRegex(RuntimeError, "unreadable"):
+                self.store.list()
+        self.assertTrue(removed)
+        self.assertFalse(self.path.exists())
 
     def test_invalid_keyring_backend_fails_closed(self):
         keyring = FakeKeyring()
