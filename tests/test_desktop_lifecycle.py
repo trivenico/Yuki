@@ -95,6 +95,56 @@ class DesktopServiceLifecycleTests(unittest.TestCase):
             session, session, False, worker, worker,
         ))
 
+    def test_speech_session_revocation_retains_backend_until_worker_drain(self):
+        from ui.desktop.launch import _revoke_speech_session_for_ui
+
+        class Session:
+            def __init__(self):
+                self.disabled = False
+                self.closed = False
+            def disable(self):
+                self.disabled = True
+            def close(self):
+                self.closed = True
+
+        class Status:
+            def setText(self, value):
+                self.value = value
+
+        session = Session()
+        retired = []
+        _revoke_speech_session_for_ui(
+            session, playback_active=True, retired_sessions=retired,
+            status_label=Status(),
+        )
+        self.assertTrue(session.disabled)
+        self.assertFalse(session.closed)
+        self.assertEqual(retired, [session])
+
+    def test_retired_speech_backend_close_failure_is_retryable(self):
+        from ui.desktop.launch import _retry_retired_speech_sessions
+
+        class Session:
+            def __init__(self):
+                self.attempts = 0
+            def close(self):
+                self.attempts += 1
+                if self.attempts == 1:
+                    raise OSError("temporary close failure")
+
+        class Status:
+            def setText(self, value):
+                self.value = value
+
+        session = Session()
+        status = Status()
+        remaining = _retry_retired_speech_sessions([session], status)
+        self.assertEqual(remaining, [session])
+        self.assertEqual(session.attempts, 1)
+        remaining = _retry_retired_speech_sessions(remaining, status)
+        self.assertEqual(remaining, [])
+        self.assertEqual(session.attempts, 2)
+
     def test_closes_in_reverse_order_and_deduplicates_shared_resources(self):
         events = []
         first = Resource("first", events)
