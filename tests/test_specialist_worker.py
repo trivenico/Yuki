@@ -193,16 +193,17 @@ class SpecialistWorkerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             handlers["research"]("x" * 2_001)
 
-    def test_hybrid_specialists_use_only_explicit_cloud_task_allowlist(self):
+    def test_hybrid_specialists_fail_closed_for_cloud_and_keep_local_roles(self):
         from providers.hybrid import HybridProvider
         local = FakeProvider(output="local result")
         cloud = FakeProvider(output="cloud result")
         hybrid = HybridProvider(local, cloud, cloud_tasks=("research",))
         handlers = build_provider_specialist_handlers(hybrid)
 
-        self.assertEqual(handlers["research"]("Research this"), "cloud result")
+        with self.assertRaisesRegex(RuntimeError, "task-bound owner consent"):
+            handlers["research"]("Research this")
+        self.assertEqual(cloud.prompts, [])
         self.assertEqual(handlers["coding"]("Review this"), "local result")
-        self.assertEqual(len(cloud.prompts), 1)
         self.assertEqual(len(local.prompts), 1)
 
     def test_provider_unavailable_fails_closed(self):
