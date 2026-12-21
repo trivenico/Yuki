@@ -51,6 +51,7 @@ class DeviceAgentServiceTests(unittest.TestCase):
         self.assertTrue(self.agent.revoke_device("owner-a", self.credential.device.device_id))
         with self.assertRaises(PermissionError):
             self.heartbeat(sequence=2)
+        self.assertEqual(self.agent.list_devices("owner-a"), [])
 
     def test_invalid_device_token_is_rejected(self):
         with self.assertRaises(PermissionError):
