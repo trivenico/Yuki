@@ -56,6 +56,10 @@ def build_parser() -> argparse.ArgumentParser:
     show.add_argument("skill_id")
     inspect = external_commands.add_parser("inspect")
     inspect.add_argument("skill_id")
+    compatibility = external_commands.add_parser(
+        "compatibility", help="Assess declared runtime requirements without executing or installing anything"
+    )
+    compatibility.add_argument("skill_id")
     update = external_commands.add_parser("update", help="Replace a source version and return it to quarantine")
     update.add_argument("source_file")
     update.add_argument("--id", required=True, dest="skill_id")
@@ -142,6 +146,16 @@ def _run_external_skill_command(args, *, config_loader, input_fn, output_fn) -> 
             return 0
         if args.external_command in {"show", "inspect"}:
             _write_json(catalog.get(args.skill_id), output_fn)
+            return 0
+        if args.external_command == "compatibility":
+            from core.skill_compatibility import build_skill_compatibility_report
+            record = catalog.get(args.skill_id)
+            report = build_skill_compatibility_report(record.get("upstream_metadata", {}))
+            report["skill_id"] = record["skill_id"]
+            report["content_sha256"] = record["source"]["content_sha256"]
+            report["trust_state"] = record["trust_state"]
+            report["execution_enabled"] = False
+            _write_json(report, output_fn)
             return 0
         if args.external_command == "update":
             confirm = input_fn(f"Replace the current source for {args.skill_id} and reset review to quarantine? [y/N] ")
