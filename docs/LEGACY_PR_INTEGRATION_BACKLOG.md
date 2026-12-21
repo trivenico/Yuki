@@ -932,3 +932,13 @@ A narrow subset of PR #1500 was implemented directly on current main without mer
 - PR #1528 planner initialization depends on `integrated_terminal.py`, which is absent from current main. Its proposed change cannot be applied safely to a nonexistent/stale terminal entrypoint; defer until canonical launcher/runtime ownership is reconciled.
 - PR #1529 provider-specific specialist health attribution depends on `automation/provider_health.py` and a selected-provider adapter API that current main does not contain. The branch also supplies a provider ID placeholder (`selected-provider`) in its worker composition, so transplanting only its observer would misattribute health. Defer until the provider health store and manager adapter are designed and tested together.
 - Neither PR was merged or transplanted wholesale.
+
+
+### Skill-pack removal hardening and PR reconciliation — 2026-12-21
+
+- Fixed `remove_skill_pack()` to inspect the named directory entry with `lstat()` and reject symlink, non-regular, and hard-linked targets. The previous implementation resolved the final path before unlinking; a symlink to another file inside the install root could therefore cause deletion of the target rather than the requested link.
+- Added regression tests for symlink and hard-link removal attacks, with a safe skip if the host cannot create symlinks.
+- Commits: 858119989df514585b8c66a6552989599cb4c9e7, a8bfbd144bd7fa8332ae9a220c87bfb1ef30b577, 1b287785508a32313ef183b50f58b899689820a3.
+- PR #1514's chmod-existing-parent approach was rejected; main retains fail-closed rejection of permissive/foreign-owned parents without changing them. PR #1517 task-store hardening and PR #1601 CI matrix are already represented on main; neither stale branch is merged.
+- PR #1521's exact-bytes parsing is already on main. Its external catalog/quarantine CLI remains deferred until CLI and desktop account namespaces have an explicit per-owner registry and migration plan.
+- Comments added to PRs #1514, #1517, #1521 and #1601; all remain open/draft/unmerged.
