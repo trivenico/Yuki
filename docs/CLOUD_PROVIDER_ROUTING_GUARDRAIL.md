@@ -1,10 +1,11 @@
 # Cloud provider routing guardrail
 
-**Status:** cloud inference is deliberately disabled in the canonical local provider factory/runtime until trusted execution-scope consent is integrated.
+**Status:** legacy hybrid task-allow-list cloud routing is disabled until trusted execution-scope consent is integrated. This guardrail does not disable a provider that an operator explicitly selects as the primary provider in configuration.
 
 ## Current behavior
 
 - The hybrid provider defaults to local inference.
+- A separately configured primary cloud provider (for example, `provider: openai`) is a distinct explicit provider-selection path and is not disabled by this hybrid-router guardrail; its data-handling policy must be disclosed and configured by the operator.
 - A task name in `YUKI_CLOUD_TASKS` is routing configuration, not authorization.
 - `HybridProvider.cloud_routing_enabled` is false.
 - Calling `generate_for` for an allow-listed cloud task fails closed before checking or invoking the cloud provider.
