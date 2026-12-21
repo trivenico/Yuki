@@ -9,6 +9,39 @@ import sys
 from typing import Any
 
 
+def _is_current_session_callback(
+    captured_controller: Any,
+    current_controller: Any,
+    captured_generation: int,
+    current_generation: int,
+    *,
+    logout_started: bool,
+    shutdown_started: bool,
+) -> bool:
+    """Accept worker results only for the still-active authenticated UI generation."""
+    return (
+        captured_controller is current_controller
+        and captured_generation == current_generation
+        and not logout_started
+        and not shutdown_started
+    )
+
+
+def _is_current_voice_worker_callback(
+    captured_session: Any,
+    current_session: Any,
+    enabled: bool,
+    captured_worker: Any,
+    current_worker: Any,
+) -> bool:
+    """Accept voice results only from the current enabled session and worker."""
+    return (
+        captured_session is current_session
+        and enabled is True
+        and captured_worker is current_worker
+    )
+
+
 def _close_expired_controller(
     controller: Any, *, sessions: Any = None, expected_identity: Any = None,
 ) -> Exception | None:
@@ -344,26 +377,35 @@ def run() -> int:
     from ui.desktop.controller import DesktopCompanionController
 
     class WorkerSignals(QObject):
-        finished = Signal(str, object)
+        finished = Signal(str, object, object, int)
         phase = Signal(str)
 
     class ChatWorker(QRunnable):
-        def __init__(self, controller: DesktopCompanionController, message: str):
+        def __init__(
+            self, controller: DesktopCompanionController, message: str,
+            session_generation: int,
+        ):
             super().__init__()
             self.controller = controller
             self.message = message
+            self.session_generation = session_generation
             self.signals = WorkerSignals()
 
         @Slot()
         def run(self):
             try:
-                self.signals.finished.emit(self.controller.respond(self.message), None)
+                self.signals.finished.emit(
+                    self.controller.respond(self.message), None,
+                    self.controller, self.session_generation,
+                )
             except Exception as exc:
-                self.signals.finished.emit("", exc)
+                self.signals.finished.emit(
+                    "", exc, self.controller, self.session_generation,
+                )
 
     class VoiceWorkerSignals(QObject):
-        finished = Signal(str, object, object)
-        phase = Signal(str)
+        finished = Signal(str, object, object, object)
+        phase = Signal(str, object, object)
 
     class VoiceWorker(QRunnable):
         def __init__(self, session):
@@ -376,11 +418,13 @@ def run() -> int:
             try:
                 transcript = self.session.capture_and_transcribe(
                     seconds=5,
-                    on_capture_complete=lambda: self.signals.phase.emit("transcribing"),
+                    on_capture_complete=lambda: self.signals.phase.emit(
+                        "transcribing", self.session, self,
+                    ),
                 )
-                self.signals.finished.emit(transcript, None, self.session)
+                self.signals.finished.emit(transcript, None, self.session, self)
             except Exception as exc:
-                self.signals.finished.emit("", exc, self.session)
+                self.signals.finished.emit("", exc, self.session, self)
 
 
     class SpeechWorkerSignals(QObject):
@@ -499,9 +543,11 @@ def run() -> int:
             self.lifecycle = None
             self.controller = None
             self.voice_session = None
+            self.voice_worker = None
             self.speech_session = None
             self.speech_worker = None
             self.busy = False
+            self._session_generation = 0
             self._logout_started = False
             self._logout_worker = None
             self._shutdown_started = False
@@ -1948,10 +1994,19 @@ Version: {version}",
             worker = VoiceWorker(self.voice_session)
             worker.signals.phase.connect(self._voice_phase_changed)
             worker.signals.finished.connect(self._voice_finished)
+            self.voice_worker = worker
             self.pool.start(worker)
 
-        @Slot(str)
-        def _voice_phase_changed(self, phase: str):
+        @Slot(str, object, object)
+        def _voice_phase_changed(
+            self, phase: str, captured_session: Any, captured_worker: Any,
+        ):
+            if (
+                captured_worker is not self.voice_worker
+                or captured_session is not self.voice_session
+                or not captured_session.enabled
+            ):
+                return
             if phase == "transcribing":
                 self.voice_stop_button.setEnabled(False)
                 self.voice_status.setText(
@@ -1966,21 +2021,35 @@ Version: {version}",
             self.voice_stop_button.setEnabled(False)
             self.voice_status.setText("Stopping microphone capture…")
 
-        @Slot(str, object, object)
-        def _voice_finished(self, transcript: str, error: Any, captured_session: Any):
+        @Slot(str, object, object, object)
+        def _voice_finished(
+            self, transcript: str, error: Any, captured_session: Any,
+            completed_worker: Any,
+        ):
+            current_worker = self.voice_worker
+            owns_busy_state = completed_worker is current_worker
+            if owns_busy_state:
+                self.voice_worker = None
+            # A stale worker may release only the busy state it owns. It must
+            # never alter controls after logout/shutdown or touch a newer worker.
+            if not _is_current_voice_worker_callback(
+                captured_session, self.voice_session,
+                captured_session.enabled, completed_worker, current_worker,
+            ):
+                if owns_busy_state and not self._logout_started and not self._shutdown_started:
+                    self.busy = False
+                    if self.controller is not None:
+                        self.send_button.setEnabled(True)
+                        self.message.setEnabled(True)
+                        self.voice_button.setEnabled(
+                            self.voice_session is not None and self.voice_session.enabled
+                        )
+                return
             self.busy = False
             self.send_button.setEnabled(True)
             self.message.setEnabled(True)
             self.voice_stop_button.setEnabled(False)
-            self.voice_button.setEnabled(
-                self.voice_session is not None and self.voice_session.enabled
-            )
-            # Disabling/replacing a voice session revokes permission and also
-            # invalidates any result whose worker completion was already queued.
-            if captured_session is not self.voice_session or not captured_session.enabled:
-                self.voice_status.setText("Microphone off. The revoked session's transcript was discarded.")
-                self.chat_status.setText("Ready")
-                return
+            self.voice_button.setEnabled(self.voice_session.enabled)
             if error is not None:
                 detail = str(error).strip()[:180] or type(error).__name__
                 self.voice_status.setText("Voice capture stopped or failed: " + detail)
@@ -2010,12 +2079,24 @@ Version: {version}",
             self.plan_propose_button.setEnabled(False)
             self.transcript.appendPlainText("You: " + prompt)
             self.chat_status.setText("Yuki is thinking…")
-            worker = ChatWorker(self.controller, prompt)
+            worker = ChatWorker(
+                self.controller, prompt, self._session_generation,
+            )
             worker.signals.finished.connect(self._chat_finished)
             self.pool.start(worker)
 
-        @Slot(str, object)
-        def _chat_finished(self, reply: str, error: Any):
+        @Slot(str, object, object, int)
+        def _chat_finished(
+            self, reply: str, error: Any, captured_controller: Any,
+            captured_generation: int,
+        ):
+            if not _is_current_session_callback(
+                captured_controller, self.controller,
+                captured_generation, self._session_generation,
+                logout_started=self._logout_started,
+                shutdown_started=self._shutdown_started,
+            ):
+                return
             self.busy = False
             self.send_button.setEnabled(True)
             self.message.setEnabled(True)
@@ -2034,6 +2115,8 @@ Version: {version}",
                 self._start_spoken_reply(reply)
 
         def _clear_authenticated_session_ui(self):
+            self._session_generation += 1
+            self.busy = False
             if self.voice_session is not None:
                 _close_voice_session(self.voice_session, self.voice_status)
             self.voice_session = None
@@ -2167,6 +2250,7 @@ Version: {version}",
             if self._logout_started or self._shutdown_started:
                 return
             self._logout_started = True
+            self._session_generation += 1
             if self.voice_session is not None:
                 _close_voice_session(self.voice_session, self.voice_status)
             if self.speech_session is not None:
@@ -2233,6 +2317,7 @@ Version: {version}",
             if self._shutdown_started:
                 return
             self._shutdown_started = True
+            self._session_generation += 1
             if self.lifecycle is None and self._startup_cleanup_failures:
                 remaining = _close_startup_resources(
                     self._startup_cleanup_failures,
