@@ -66,7 +66,10 @@ class ImmutableSkillArtifactStoreTests(unittest.TestCase):
         with patch.object(self.store, "_fsync_directory", wraps=self.store._fsync_directory) as sync:
             result = self.store.stage(b"durability-check")
         self.assertEqual(sync.call_count, 2)  # shard creation and artifact entry
-        self.assertEqual(sync.call_args_list[-1].args[0], self.root / result["artifact_id"][:2])
+        self.assertEqual(
+            sync.call_args_list[-1].args[0].resolve(),
+            (self.root / result["artifact_id"][:2]).resolve(),
+        )
 
     def test_concurrent_duplicate_staging_is_idempotent(self):
         data = b"same concurrent artifact"
