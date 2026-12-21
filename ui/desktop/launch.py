@@ -178,6 +178,7 @@ def _build_services():
     from companion.conversation import ConversationSession
     from ui.desktop.memory import create_desktop_memory
     from ui.desktop.storage import prepare_private_desktop_root
+    from core.skill_install_approval import LocalSkillInstallApprovalStore
     from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator
     from automation.specialist_catalog import build_specialist_agents
     from automation.task_runtime import TaskRuntime
@@ -1311,6 +1312,9 @@ MIGRATION COMPLETE — verified manifest written to destination."
                 context.application, context.identity, self.sessions,
                 workspace_path=resolve_workspace_path(config["workspace"]),
                 worker_supervisor=self.worker_supervisor,
+                skill_install_approval_store=LocalSkillInstallApprovalStore(
+                    desktop_data_root() / "skill-install-approvals.sqlite3"
+                ),
             )
             # Durable chat uses the canonical owner-scoped conversation runtime.
             # The existing specialist controller remains the authority for task

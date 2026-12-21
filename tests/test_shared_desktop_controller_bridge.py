@@ -81,16 +81,23 @@ class SharedDesktopControllerBridgeTests(unittest.TestCase):
         )
         self.assertEqual(chat.calls, [])
 
-    def test_installed_skill_update_is_delegated_through_authenticated_bridge(self):
+    def test_installed_skill_approval_and_update_are_delegated_through_authenticated_bridge(self):
         bridge, chat, specialists = self.make()
         tree = object()
         self.assertEqual(
-            bridge.update_installed_skill(tree, confirmed=True),
+            bridge.approve_installed_skill_update(tree, confirmed=True),
+            "approve_installed_skill_update",
+        )
+        self.assertEqual(
+            bridge.update_installed_skill(tree, approval_token="opaque", confirmed=True),
             "update_installed_skill",
         )
         self.assertEqual(
             specialists.calls,
-            [("update_installed_skill", (tree,), {"confirmed": True})],
+            [
+                ("approve_installed_skill_update", (tree,), {"confirmed": True}),
+                ("update_installed_skill", (tree,), {"approval_token": "opaque", "confirmed": True}),
+            ],
         )
         self.assertEqual(chat.calls, [])
 

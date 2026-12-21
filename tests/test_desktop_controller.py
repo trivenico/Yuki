@@ -16,6 +16,7 @@ from core.auth import BuiltInAuthService
 from ui.desktop.auth import DesktopSessionManager
 from ui.desktop.bootstrap import AuthenticatedDesktopIdentity
 from ui.desktop.controller import DesktopCompanionController
+from core.skill_install_approval import LocalSkillInstallApprovalStore
 
 
 class FakeKeyring:
@@ -522,64 +523,58 @@ class ControllerTests(unittest.TestCase):
             owner_id=self.identity.actor_id, install_id="a" * 64, confirmed=True,
         )
 
-    def test_installed_skill_update_requires_host_approval_verifier(self):
+    def test_installed_skill_update_requires_confirmation_and_durable_store(self):
         workspace = Path(self.temp.name) / "workspace"
         controller = DesktopCompanionController(
             self.app, self.identity, self.sessions, workspace_path=workspace,
         )
         with patch("core.verified_skill_installer.install_verified_skill") as install:
             with self.assertRaisesRegex(PermissionError, "trusted_desktop_skill_approval_unavailable"):
-                controller.update_installed_skill(object(), confirmed=True)
-            install.assert_not_called()
+                controller.approve_installed_skill_update(object(), confirmed=True)
             with self.assertRaisesRegex(PermissionError, "explicit_desktop_skill_update_confirmation_required"):
-                controller.update_installed_skill(object())
+                controller.approve_installed_skill_update(object())
+            with self.assertRaisesRegex(PermissionError, "trusted_desktop_skill_approval_unavailable"):
+                controller.update_installed_skill(object(), approval_token="token", confirmed=True)
             install.assert_not_called()
 
-    def test_installed_skill_update_uses_live_owner_root_and_host_verifier(self):
+    def test_installed_skill_update_consumes_owner_tree_bound_durable_approval(self):
         workspace = Path(self.temp.name) / "workspace"
-        verifier = lambda **binding: True
+        approval_store = LocalSkillInstallApprovalStore(
+            Path(self.temp.name) / "desktop-skill-approvals.sqlite3"
+        )
         controller = DesktopCompanionController(
             self.app, self.identity, self.sessions,
             workspace_path=workspace,
-            skill_install_approval_verifier=verifier,
+            skill_install_approval_store=approval_store,
         )
-        tree = object()
-        expected_root = (
-            workspace / "external_skills" / "desktop-installed"
-            / hashlib.sha256(
-                b"yuki-desktop-installed-skills:v1\0"
-                + self.identity.actor_id.encode("utf-8")
-            ).hexdigest()
+        from tests.test_verified_skill_installer import make_verified_tree
+        tree = make_verified_tree()
+        token = controller.approve_installed_skill_update(tree, confirmed=True)
+        from core.verified_skill_installer import install_verified_skill
+        result = install_verified_skill(
+            tree, owner_id=self.identity.actor_id, confirm=True,
+            verify_owner_approval=lambda **binding: approval_store.consume(token=token, **binding),
+            directory=controller._installed_skill_root(),
         )
-        installed = object()
-        with patch(
-            "core.verified_skill_installer.install_verified_skill",
-            return_value=installed,
-        ) as install:
-            self.assertIs(
-                controller.update_installed_skill(tree, confirmed=True),
-                installed,
-            )
-        install.assert_called_once_with(
-            tree,
-            owner_id=self.identity.actor_id,
-            confirm=True,
-            verify_owner_approval=verifier,
-            directory=expected_root,
-        )
+        self.assertTrue((result.directory / "SKILL.md").is_file())
+        self.assertFalse(approval_store.consume(
+            token=token, owner_id=self.identity.actor_id, operation="install",
+            repository=tree.repository, commit=tree.commit,
+            skill_path=tree.skill_path, tree_digest=result.tree_digest,
+        ))
 
     def test_installed_skill_update_rejects_expired_desktop_session(self):
         workspace = Path(self.temp.name) / "workspace"
+        approval_store = LocalSkillInstallApprovalStore(
+            Path(self.temp.name) / "desktop-skill-approvals.sqlite3"
+        )
         controller = DesktopCompanionController(
             self.app, self.identity, self.sessions,
-            workspace_path=workspace,
-            skill_install_approval_verifier=lambda **binding: True,
+            workspace_path=workspace, skill_install_approval_store=approval_store,
         )
         self.auth.revoke_session(self.identity.session_id)
-        with patch("core.verified_skill_installer.install_verified_skill") as install:
-            with self.assertRaises(PermissionError):
-                controller.update_installed_skill(object(), confirmed=True)
-            install.assert_not_called()
+        with self.assertRaises(PermissionError):
+            controller.approve_installed_skill_update(object(), confirmed=True)
 
     def test_installed_skill_management_fails_after_session_expiry(self):
         workspace = Path(self.temp.name) / "workspace"
