@@ -1,9 +1,9 @@
 """Lightweight canonical launcher for the Yuki CLI and guarded terminal.
 
 Keep this module safe to import in minimal installations. CLI and terminal
-implementation modules are loaded only when their surface is selected. The
-authenticated API and native desktop still use their dedicated launch paths;
-they are not yet dispatched by this module.
+implementation modules are loaded only when their surface is selected.
+The native desktop is available through the explicit `desktop` command. The
+authenticated API still requires its deployment-owned security launcher.
 """
 from __future__ import annotations
 
