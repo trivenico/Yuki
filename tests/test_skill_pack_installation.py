@@ -49,6 +49,31 @@ class SkillPackTests(unittest.TestCase):
         self.assertTrue(remove_skill_pack("taste_helper", self.root / "installed"))
         self.assertFalse(remove_skill_pack("taste_helper", self.root / "installed"))
 
+    def test_remove_rejects_symlink_without_deleting_its_target(self):
+        installed = self.root / "installed"
+        installed.mkdir()
+        protected = installed / "protected.json"
+        protected.write_text("preserve", encoding="utf-8")
+        alias = installed / "taste_helper.json"
+        alias.symlink_to(protected)
+        with self.assertRaisesRegex(ValueError, "non-symlink"):
+            remove_skill_pack("taste_helper", installed)
+        self.assertEqual(protected.read_text(encoding="utf-8"), "preserve")
+        self.assertTrue(alias.is_symlink())
+
+    @unittest.skipUnless(hasattr(__import__("os"), "link"), "hard links unavailable")
+    def test_remove_rejects_hard_link_without_deleting_other_name(self):
+        installed = self.root / "installed"
+        installed.mkdir()
+        protected = installed / "protected.json"
+        protected.write_text("preserve", encoding="utf-8")
+        alias = installed / "taste_helper.json"
+        __import__("os").link(protected, alias)
+        with self.assertRaisesRegex(ValueError, "hard links"):
+            remove_skill_pack("taste_helper", installed)
+        self.assertEqual(protected.read_text(encoding="utf-8"), "preserve")
+        self.assertTrue(alias.exists())
+
     def test_install_does_not_replace_destination_created_during_publication(self):
         from unittest.mock import patch
         import core.skill_packs as skill_packs
