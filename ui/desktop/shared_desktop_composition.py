@@ -49,16 +49,26 @@ def build_shared_desktop_controller(
         chat = SharedDesktopChatController(conversation_session)
         skill_catalog = skill_catalog_factory(identity=identity, sessions=sessions)
         return SharedDesktopControllerBridge(chat, specialist_controller, skill_catalog)
-    except Exception:
-        # A failed chat composition must not leave the already-authenticated
-        # legacy controller or its memory-consent state alive.
+    except BaseException as startup_error:
+        # A failed composition must revoke both session surfaces. Preserve the
+        # original startup exception, but retain failed cleanup handles so the
+        # caller can report and retry teardown rather than silently losing them.
+        cleanup_failures: list[tuple[Any, BaseException]] = []
         if conversation_session is not None:
             try:
                 conversation_session.close()
-            except Exception:
-                pass
+            except BaseException as cleanup_error:
+                cleanup_failures.append((conversation_session, cleanup_error))
         try:
             specialist_controller.logout()
-        except Exception:
-            pass
+        except BaseException as cleanup_error:
+            cleanup_failures.append((specialist_controller, cleanup_error))
+        if cleanup_failures:
+            startup_error.yuki_cleanup_failures = tuple(cleanup_failures)
+            if hasattr(startup_error, "add_note"):
+                startup_error.add_note(
+                    "Desktop composition cleanup failed for "
+                    + str(len(cleanup_failures)) + " resource(s); handles are retained "
+                    "in yuki_cleanup_failures for retry."
+                )
         raise
