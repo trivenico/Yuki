@@ -104,7 +104,7 @@ class ExternalSkillCatalogTests(unittest.TestCase):
         )
         self.catalog.enable("google.test-research", actor="owner", confirm=True)
         self.source.write_text(
-            "---\\nname: test-research\\ndescription: Updated guidance\\n---\\nUpdated instructions.\\n",
+            "---\nname: test-research\ndescription: Updated guidance\n---\nUpdated instructions.\n",
             encoding="utf-8",
         )
         with self.assertRaises(PermissionError):
