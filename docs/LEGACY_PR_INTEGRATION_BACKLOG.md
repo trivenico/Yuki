@@ -707,3 +707,45 @@ No local test execution was available. The push workflow query returned no
 runs at the time checked, so CI is unverified. This remains a context
 normalization component, not proof that the underlying memory store is
 authenticated, encrypted, owner-isolated or fully erasable.
+
+
+## Mainline reconciliation checkpoint — 2026-12-21
+
+Canonical main at the start of this checkpoint: `ee06ea56066344d729bfb6a2e2e3a4cb97496e17` (`test(memory): cover missing and replaced ciphertext races`). This checkpoint records an audit, not a production-readiness declaration.
+
+### Exact-head CI snapshot
+
+The push-triggered workflow query for the above commit returned 17 runs: 15 completed successfully, 2 still in progress (`Native desktop packages` and `Yuki quality gates`), and no completed failures or cancellations at observation time. The two in-progress workflows are release-blocking evidence; do not treat the 15 passing subsets as a full green release matrix.
+
+### Branch reconciliation decisions
+
+All comparisons below are against `main` at the checkpoint SHA. These branches are divergent and are not safe for wholesale merge:
+
+| Branch | Ahead | Behind | Changed files | Decision |
+|---|---:|---:|---:|---|
+| `feature/owner-managed-external-skill-lifecycle-cli` | 312 | 81 | 103 | Recover only reviewed lifecycle/registry units and tests; preserve owner identity and provenance contracts. |
+| `integration/conversation-erasure-knowledge-dec19` | 2,756 | 81 | 300 (compare API cap) | Do not merge; extract narrow owner-erasure, knowledge and consent components only after dependency and authorization review. |
+| `brain/consent-gated-memory-conversation-integration` | 5 | 81 | 4 | Candidate for focused conversation composition recovery after verifying consent and owner-facade contracts. |
+| `phase/100-skill-dependency-compatibility` | 634 | 987 | 144 | Do not merge; inspect individual compatibility checks and tests. |
+| `phase/101-isolated-skill-environments` | 642 | 987 | 147 | Do not merge; inspect sandbox contract and host evidence independently. |
+| `design/windows-handle-relative-workspace-reader` | 2 | 155 | 1 | Inspect as a narrow Windows filesystem-security research candidate; not yet a validated encrypted-memory implementation. |
+| `design/source-scoped-knowledge-core-contract` | 7 | 155 | 2 | Inspect contract/tests before any selective port. |
+| `feat/agent-capability-orchestrator` | 3 | 827 | 3 | Do not merge; validate overlap with current specialist runtime first. |
+| `security/account-scoped-desktop-memory` | 129 | 188 | 18 | Already selectively recovered on main; retain PR #1073 for traceability, do not merge its stale branch. |
+
+No branch was merged, deleted, force-updated, or rebased as part of this checkpoint.
+
+### Capability and security priorities
+
+1. **Desktop memory:** main now has account-bound namespaces, explicit backup/restore consent, descriptor identity checks, and regressions for hard links, replacement races, and disappearance after the initial metadata snapshot. Windows-native reparse-point and ACL enforcement is still not established; do not describe the current POSIX-oriented checks as complete Windows protection.
+2. **Agent Skills (#368 / PR #1521):** CLI lifecycle work exists on a long-lived branch, but the remaining acceptance criteria include a shared per-user CLI/desktop registry, provenance-aware list/inspect/update/remove in both surfaces, complete runtime/dependency detection, and Windows/Linux tests. CLI local-owner IDs and desktop authenticated actor IDs are distinct; a flat shared directory would create identity collisions. Design a per-owner registry layout and explicit migration before unifying storage.
+3. **Cloud consent (#1610/#1611):** keep remote dispatch fail-closed. A task label or construction-time principal is not a per-invocation authorization envelope. The execution path must carry authenticated human principal, immutable persisted task ID, exact prompt digest, classification, and provider destination through streaming/retries/provider switching, with negative tests for owner/task/prompt/destination mismatch, replay, cancellation and audit failure.
+4. **Owner erasure (#1599):** continue reconciling owner-operation fencing and durable erasure with the actual runtime/storage composition. A local memory adapter or a verifier seam alone is not complete account-wide erasure.
+5. **Production release:** Windows/Linux packaging, clean-install smoke tests, backup/restore drills, security review, and complete exact-head quality gates remain release blockers.
+
+### Engineering guardrails
+
+- Keep `main` canonical; use temporary branches only for isolated review and reconcile validated work into main without blind merges.
+- Do not create new PRs for this recovery effort. Keep existing PRs open/draft until their unique work is either selectively recovered and documented or explicitly superseded.
+- Do not close issues based solely on code presence or partial CI.
+- Keep AGI/ASI as research objectives measured through reproducible improvements in reasoning, memory retrieval, planning, tool reliability, learning under explicit consent, and resource efficiency. Conversation-driven evolution should update owner-controlled memory/retrieval and feedback records, not silently retrain foundation-model weights.
