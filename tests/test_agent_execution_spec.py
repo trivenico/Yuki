@@ -86,3 +86,12 @@ def test_execution_graph_rejects_missing_dependencies_and_cycles():
             AgentExecutionSpec("a", "worker", "A.", dependencies=("b",)),
             AgentExecutionSpec("b", "worker", "B.", dependencies=("a",)),
         ))
+
+def test_from_dict_rejects_oversized_arrays_before_spec_construction():
+    with pytest.raises(ValueError, match="bounded array"):
+        AgentExecutionSpec.from_dict({
+            "spec_id": "safe",
+            "role": "researcher",
+            "instructions": "Read only.",
+            "capabilities": ["files.read"] * 33,
+        })
