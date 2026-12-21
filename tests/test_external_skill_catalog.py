@@ -229,6 +229,28 @@ class ExternalSkillCatalogTests(unittest.TestCase):
                 commit="a" * 40, license_id="Apache-2.0",
             )
 
+
+    def test_catalog_rejects_symlinked_owner_namespace(self):
+        import hashlib
+        import os
+        if not hasattr(os, "symlink"):
+            self.skipTest("symlinks are unavailable")
+        base = self.root / "catalog-root"
+        base.mkdir()
+        owner = "symlink-owner"
+        digest = hashlib.sha256(
+            b"YUKI_EXTERNAL_SKILL_CATALOG_OWNER_V1:" + owner.encode("utf-8")
+        ).hexdigest()
+        target = self.root / "outside"
+        target.mkdir()
+        namespace = base / digest
+        try:
+            namespace.symlink_to(target, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("directory symlink creation is not permitted")
+        with self.assertRaisesRegex(ValueError, "directory_unsafe"):
+            ExternalSkillCatalog(base, owner_id=owner)
+
     def test_catalog_directory_is_private_on_posix(self):
         import os
         if os.name != "posix":

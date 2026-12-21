@@ -80,6 +80,13 @@ def _atomic_json(path: Path, value: dict[str, Any]) -> None:
             os.fsync(handle.fileno())
         # Per-record writes are serialized in-process and atomically published.
         os.replace(temporary, path)
+        if os.name == "posix":
+            directory_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_CLOEXEC", 0)
+            directory_fd = os.open(path.parent, directory_flags)
+            try:
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
     finally:
         try:
             os.unlink(temporary)
@@ -99,12 +106,19 @@ class ExternalSkillCatalog:
         if requested_directory.is_symlink():
             raise ValueError("external_skill_catalog_directory_unsafe")
         base_directory = requested_directory.resolve()
+        base_directory.mkdir(parents=True, exist_ok=True)
+        if base_directory.is_symlink() or not base_directory.is_dir():
+            raise ValueError("external_skill_catalog_directory_unsafe")
+        if os.name == "posix":
+            base_directory.chmod(0o700)
         owner_digest = hashlib.sha256(
             b"YUKI_EXTERNAL_SKILL_CATALOG_OWNER_V1:" + owner_id.encode("utf-8")
         ).hexdigest()
         self.directory = base_directory / owner_digest
+        if self.directory.is_symlink():
+            raise ValueError("external_skill_catalog_directory_unsafe")
         self.directory.mkdir(parents=True, exist_ok=True)
-        if not self.directory.is_dir():
+        if self.directory.is_symlink() or not self.directory.is_dir():
             raise ValueError("external_skill_catalog_directory_unsafe")
         if os.name == "posix":
             self.directory.chmod(0o700)
