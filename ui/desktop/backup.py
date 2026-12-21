@@ -359,7 +359,21 @@ def create_encrypted_backup(
             raise BackupError("An additional backup file is unavailable.") from exc
         if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
             raise BackupError("Additional backup source must be a private regular file.")
-        archive_items.append((safe_relative.as_posix(), item))
+        # Normalize symlinked parent aliases (for example macOS /var -> /private/var)
+        # while retaining a no-follow check on the final file component.
+        try:
+            canonical_item = item.parent.resolve(strict=True) / item.name
+            canonical_info = canonical_item.lstat()
+        except OSError as exc:
+            raise BackupError("An additional backup file is unavailable.") from exc
+        if (
+            stat.S_ISLNK(canonical_info.st_mode)
+            or not stat.S_ISREG(canonical_info.st_mode)
+            or canonical_info.st_nlink != 1
+            or (canonical_info.st_dev, canonical_info.st_ino) != (info.st_dev, info.st_ino)
+        ):
+            raise BackupError("Additional backup source changed or became unsafe.")
+        archive_items.append((safe_relative.as_posix(), canonical_item))
     salt = os.urandom(SALT_BYTES)
     nonce = os.urandom(NONCE_BYTES)
     key = _derive(passphrase, salt, Scrypt)
