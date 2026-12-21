@@ -36,7 +36,7 @@ class ProviderReadinessTests(unittest.TestCase):
             environ={},
             executable_finder=lambda name: "/usr/bin/gemini" if name == "gemini" else None,
         )
-        self.assertEqual(result["status"], "configured")
+        self.assertEqual(result["status"], "authentication_unverified")
         self.assertIn("authentication", result["detail"])
 
     def test_unsupported_provider_fails_closed(self):
