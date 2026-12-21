@@ -89,7 +89,9 @@ def create_app(*, production_security: ProductionSecurityContext | None = None,
                cloud_consent_grant_service: CloudConsentGrantService | None = None):
     """Build the ASGI application; public/production mode requires trusted host security.
 
-    Strict mode currently exposes owner-scoped chat and provider selection only.
+    Strict mode exposes owner-scoped chat, provider selection and explicitly
+    authorized cloud-consent management. Cloud inference remains fail-closed
+    until the provider dispatch boundary consumes grants under shared policy.
     Specialist workers, MCP and sandbox execution remain disabled until their
     resource-owning boundaries are composed with the same security context.
     """
