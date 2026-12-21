@@ -898,3 +898,10 @@ Selective recoveries from PRs #1526 and #1515 were applied directly to canonical
 - Commit: b0e9c35647c9c769bdb46e6ca81342724311b0f2.
 
 PRs #1515 and #1526 remain open/draft and unmerged. Their comments record the selective recoveries. No new PR or branch deletion was performed. CI for the latest code commits has not yet completed, and no local test run is claimed. The redirect defense applies to the default opener; tests that inject a custom opener are a test seam and must not be used to bypass production policy.
+
+
+### Operational awareness / execution-spec review and latest CI — 2026-12-21
+
+PR #1513 was inspected but not transplanted. The declarative AgentExecutionSpec has bounded outer fields, but nested input_contract recursion has no explicit depth/node budget before recursive freezing and serialization. The OperationalAwarenessService calls a worker registry's general list_workers() method; its worker-health authorization callback does not itself prove actor-scoped worker visibility. The PR adds no tests or runtime composition changes. Recovery is deferred until recursive budgets, owner-scoped worker summaries, and cross-owner negative tests are present. A review comment records these blockers.
+
+After the readiness and SQLite regression commits, the latest canonical main head is 3d1712014e32ecd274a0eadcdf5aba40ee022af0. Its exact-head push workflow query reports 17 workflows: 3 in progress, 13 queued, and 1 pending; no completed conclusions were returned at observation time. Combined commit status is empty. Earlier runs on intermediate heads were cancelled by subsequent pushes, so they are not evidence of passing tests. No local test execution is claimed.
