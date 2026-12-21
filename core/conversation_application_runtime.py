@@ -5,12 +5,13 @@ construction, owner scoping and shutdown semantics do not diverge.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from core.agent_execution_loop import AgentExecutionLoop
 from core.conversation_service import ConversationService
 from core.conversation_store_factory import create_conversation_store
+from core.resource_lifecycle import ResourceLifecycle
 
 
 @dataclass
@@ -20,21 +21,19 @@ class ConversationApplicationRuntime:
     conversations: ConversationService
     store: Any
     owner_id: str | None = None
-    _closed: bool = False
+    _lifecycle: ResourceLifecycle = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        self._lifecycle = ResourceLifecycle((self.store,))
 
     @property
     def closed(self) -> bool:
         """Expose lifecycle state without allowing callers to mutate it."""
-        return self._closed
+        return self._lifecycle.closed
 
     def close(self) -> None:
-        """Close persistence exactly once; safe for repeated shutdown paths."""
-        if self._closed:
-            return
-        close = getattr(self.store, "close", None)
-        if callable(close):
-            close()
-        self._closed = True
+        """Close persistence exactly once, retaining failed cleanup for retry."""
+        self._lifecycle.close()
 
 
 def build_conversation_application_runtime(
