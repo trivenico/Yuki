@@ -258,9 +258,11 @@ def install_skill_pack(source: str | Path, directory: str | Path | None = None) 
             handle.write("\n")
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(temporary, target) if not target.exists() else (_ for _ in ()).throw(
-            FileExistsError(f"Skill pack '{pack['name']}' is already installed.")
-        )
+        # A preflight exists() check followed by os.replace() is racy:
+        # another process could create the destination between those calls and
+        # have its file overwritten. A same-directory hard link publishes the
+        # complete fsynced inode atomically and fails if the name already exists.
+        os.link(temporary, target)
     finally:
         try:
             os.unlink(temporary)
