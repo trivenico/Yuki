@@ -20,7 +20,7 @@ class ExternalSkillCatalogTests(unittest.TestCase):
             "---\nUse reliable sources and cite evidence.\n",
             encoding="utf-8",
         )
-        self.catalog = ExternalSkillCatalog(self.root / "catalog", owner_id="local-test-owner")
+        self.catalog = ExternalSkillCatalog(self.catalog.directory, owner_id="local-test-owner")
 
     def stage(self):
         return self.catalog.stage(
@@ -111,7 +111,7 @@ class ExternalSkillCatalogTests(unittest.TestCase):
 
     def test_duplicate_json_keys_in_catalog_are_rejected(self):
         self.stage()
-        path = next((self.root / "catalog").glob("*.json"))
+        path = next((self.catalog.directory).glob("*.json"))
         path.write_text('{"schema_version":1,"schema_version":1}', encoding="utf-8")
         self.assertEqual(self.catalog.list(), [])
         with self.assertRaisesRegex(ValueError, "invalid"):
@@ -124,8 +124,8 @@ class ExternalSkillCatalogTests(unittest.TestCase):
         if not hasattr(os, "symlink"):
             self.skipTest("symlinks are unavailable")
         self.stage()
-        record = next((self.root / "catalog").glob("*.json"))
-        target = self.root / "catalog" / "other.json"
+        record = next((self.catalog.directory).glob("*.json"))
+        target = self.catalog.directory / "other.json"
         target.write_text(record.read_text(encoding="utf-8"), encoding="utf-8")
         record.unlink()
         try:
@@ -138,7 +138,7 @@ class ExternalSkillCatalogTests(unittest.TestCase):
 
     def test_catalog_rejects_record_identity_tampering(self):
         self.stage()
-        record = next((self.root / "catalog").glob("*.json"))
+        record = next((self.catalog.directory).glob("*.json"))
         payload = json.loads(record.read_text(encoding="utf-8"))
         payload["skill_id"] = "google.other-skill"
         record.write_text(json.dumps(payload), encoding="utf-8")
@@ -151,7 +151,7 @@ class ExternalSkillCatalogTests(unittest.TestCase):
         if not hasattr(os, "link"):
             self.skipTest("hard links are unavailable")
         self.stage()
-        record = next((self.root / "catalog").glob("*.json"))
+        record = next((self.catalog.directory).glob("*.json"))
         alias = self.root / "record-alias.json"
         try:
             os.link(record, alias)
@@ -181,7 +181,7 @@ class ExternalSkillCatalogTests(unittest.TestCase):
         import os
         if os.name != "posix":
             self.skipTest("POSIX permissions only")
-        self.assertEqual((self.root / "catalog").stat().st_mode & 0o777, 0o700)
+        self.assertEqual((self.catalog.directory).stat().st_mode & 0o777, 0o700)
 
 
 if __name__ == "__main__":
