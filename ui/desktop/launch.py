@@ -699,6 +699,10 @@ def run() -> int:
             self.skill_preview_view.setPlaceholderText("A verified, read-only resource preview will appear here.")
             skills_layout.addWidget(self.skill_preview_view)
             self.skill_preview_state = None
+            for field in (
+                self.skill_repository_input, self.skill_commit_input, self.skill_path_input,
+            ):
+                field.textChanged.connect(self._clear_remote_skill_preview)
             self.installed_skill_list = QListWidget()
             skills_layout.addWidget(self.installed_skill_list, 1)
             self.installed_skill_details = QPlainTextEdit()
