@@ -138,6 +138,8 @@ class ProviderRuntimeManagerTests(unittest.TestCase):
                 manager.current_provider()
             with self.assertRaisesRegex(RuntimeError, "provider_runtime_closed"):
                 manager.select("ollama")
+            with self.assertRaisesRegex(RuntimeError, "provider_runtime_closed"):
+                manager.create_selected_adapter()
 
     def test_failed_provider_close_can_be_retried_without_reclosing_successes(self):
         class Provider:
