@@ -104,14 +104,17 @@ class AuthenticatedCloudConsentAPI:
                     "cloud:class:public:provider-sha256:" + payload["destination_digest"]
                     + ":prompt-sha256:" + payload["prompt_digest"]
                 )
-                self.security.authorization_gateway.require(AuthorizationRequest(
-                    principal=principal,
-                    action="provider:cloud_consent:approve",
-                    resource=resource,
-                    risk="high",
-                    task_id=payload["task_id"],
-                    expected_policy_revision=self.security.policy_revision,
-                ))
+                await asyncio.to_thread(
+                    self.security.authorization_gateway.require,
+                    AuthorizationRequest(
+                        principal=principal,
+                        action="provider:cloud_consent:approve",
+                        resource=resource,
+                        risk="high",
+                        task_id=payload["task_id"],
+                        expected_policy_revision=self.security.policy_revision,
+                    ),
+                )
                 reference = await asyncio.to_thread(
                     self.approvals.issue,
                     principal=principal,
