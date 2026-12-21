@@ -14,6 +14,7 @@ from core.portable_paths import desktop_data_root
 from core.auth import BuiltInAuthService
 from ui.desktop.storage import prepare_private_desktop_root
 from core.readiness import build_readiness_report
+from core.provider_readiness import build_provider_readiness
 from providers.factory import create_provider
 from core.provider_setup import run_provider_setup
 
@@ -154,6 +155,7 @@ def run_cli(
     config_loader: Callable = load_config,
     provider_factory: Callable = create_provider,
     readiness_builder: Callable = build_readiness_report,
+    provider_readiness_builder: Callable = build_provider_readiness,
     conversation_runtime_factory: Callable = build_local_conversation_runtime,
     input_fn: Callable[[str], str] = input,
     output_fn: Callable[[str], object] = print,
@@ -184,8 +186,21 @@ def run_cli(
 
     if args.command == "doctor":
         report = readiness_builder().to_dict()
+        try:
+            # This is configuration-only diagnostics: do not initialize a
+            # provider, contact a network endpoint, or print credential values.
+            report["provider"] = provider_readiness_builder(config_loader())
+        except Exception as exc:
+            report["provider"] = {
+                "provider": "unknown",
+                "status": "configuration_error",
+                "verified": False,
+                "detail": f"Configuration could not be loaded ({type(exc).__name__}).",
+            }
         _write_json(report, output_fn)
-        return 0
+        return 2 if report["provider"]["status"] in {
+            "configuration_error", "invalid_configuration"
+        } else 0
 
     if args.command == "chat":
         runtime = None
