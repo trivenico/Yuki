@@ -79,6 +79,14 @@ def build_parser() -> argparse.ArgumentParser:
     catalog_commands = catalog.add_subparsers(dest="catalog_command", required=True)
     catalog_commands.add_parser("list", help="List all bounded specialist profiles")
 
+    learning = sub.add_parser("learning", help="Manage owner-controlled local learning")
+    learning_commands = learning.add_subparsers(dest="learning_command", required=True)
+    consent = learning_commands.add_parser("consent", help="Inspect or change local learning consent")
+    consent_commands = consent.add_subparsers(dest="consent_command", required=True)
+    consent_commands.add_parser("status", help="Show current owner learning consent")
+    consent_commands.add_parser("enable", help="Enable local task-feedback learning after confirmation")
+    consent_commands.add_parser("disable", help="Revoke local learning consent and erase its local ledger")
+
     auth = sub.add_parser("auth", help="Manage the local Yuki owner account")
     auth_commands = auth.add_subparsers(dest="auth_command", required=True)
     auth_commands.add_parser("bootstrap-admin", help="Create the first local administrator account")
@@ -194,6 +202,58 @@ def _run_external_skill_command(args, *, config_loader, input_fn, output_fn) -> 
         output_fn(f"Yuki external skill operation failed ({type(exc).__name__}).")
         return 4
 
+
+
+def _run_learning_consent_command(args, *, config_loader, input_fn, output_fn) -> int:
+    """Manage the single-user local learning ledger; model training stays disabled."""
+    try:
+        from automation.local_worker_runtime import LOCAL_OPERATOR_ACTOR
+        from learning.service import OwnerLearningService
+
+        config = config_loader()
+        workspace_value = config.get("workspace") if isinstance(config, dict) else None
+        if not isinstance(workspace_value, (str, Path)) or not str(workspace_value).strip():
+            raise ValueError("configured_workspace_required")
+        workspace = Path(workspace_value).expanduser()
+        workspace.mkdir(parents=True, exist_ok=True)
+        service = OwnerLearningService(workspace / "learning")
+        if args.consent_command == "status":
+            consent = service.get_consent(LOCAL_OPERATOR_ACTOR)
+            _write_json({
+                "owner_scope": "local_operator",
+                "consent": consent,
+                "model_weight_updates": False,
+                "conversation_content_stored": False,
+            }, output_fn)
+            return 0
+
+        enabling = args.consent_command == "enable"
+        prompt = (
+            "Enable local learning from task outcomes and explicit feedback? "
+            "This stores minimized owner-scoped signals locally; it does not train model weights. [y/N] "
+            if enabling else
+            "Revoke local learning consent and erase the local learning ledger? [y/N] "
+        )
+        confirmation = input_fn(prompt)
+        if not isinstance(confirmation, str) or confirmation.strip().lower() not in {"y", "yes"}:
+            output_fn("Yuki: Learning consent was not changed.")
+            return 2
+        result = service.set_consent(
+            LOCAL_OPERATOR_ACTOR,
+            local_learning=enabling,
+            model_training=False,
+            confirm=True,
+        )
+        _write_json({
+            "owner_scope": "local_operator",
+            "consent": result,
+            "model_weight_updates": False,
+            "conversation_content_stored": False,
+        }, output_fn)
+        return 0
+    except Exception as exc:
+        output_fn(f"Yuki learning consent operation failed ({type(exc).__name__}).")
+        return 4
 
 def _safe_ask(provider, prompt: str) -> tuple[str, int]:
     """Return a sanitized response and non-zero status for provider failures."""
@@ -385,6 +445,10 @@ def run_cli(
 
     if args.command == "skills" and args.skill_command == "external":
         return _run_external_skill_command(args, config_loader=config_loader,
+            input_fn=input_fn, output_fn=output_fn)
+
+    if args.command == "learning" and args.learning_command == "consent":
+        return _run_learning_consent_command(args, config_loader=config_loader,
             input_fn=input_fn, output_fn=output_fn)
 
     if args.command == "chat":
