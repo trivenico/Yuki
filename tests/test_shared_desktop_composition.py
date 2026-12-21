@@ -99,7 +99,7 @@ class SharedDesktopCompositionTests(unittest.TestCase):
 
         bridge = build_shared_desktop_controller(
             {"workspace": "/tmp/yuki"},
-            provider=object(), identity=object(), sessions=object(), skill_catalog_factory=lambda **kwargs: None, skill_catalog_factory=lambda **kwargs: None,
+            provider=object(), identity=object(), sessions=object(), skill_catalog_factory=lambda **kwargs: None,
             specialist_controller=specialists, memory=object(),
         )
 
