@@ -65,6 +65,20 @@ class MemoryStore:
         with self._lock, file_lock(self.path):
             return [dict(item) for item in self._load()[-limit:]]
 
+    def semantic_candidates(self, *, limit: int = MAX_ENTRIES) -> list[dict]:
+        """Return a bounded snapshot for local semantic search after consent gating."""
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= self.MAX_ENTRIES:
+            raise ValueError("limit must be between 1 and MAX_ENTRIES.")
+        with self._lock, file_lock(self.path):
+            entries = [dict(item) for item in self._load()]
+        return [
+            {key: item[key] for key in (
+                "id", "category", "provenance", "created_at", "updated_at",
+                "confidence", "correction_history", "text",
+            ) if key in item}
+            for item in entries[-limit:]
+        ]
+
     def context_entries(self, *, query: str, limit: int = 10) -> list[dict]:
         """Return bounded lexical matches; callers must gate this with consent."""
         if not isinstance(query, str) or len(query) > 20_000:

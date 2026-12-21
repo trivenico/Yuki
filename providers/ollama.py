@@ -5,6 +5,7 @@ import json
 import urllib.error
 import urllib.request
 import re
+import time
 from urllib.parse import urlsplit
 
 
@@ -44,7 +45,7 @@ class OllamaProvider:
         """Perform the bounded read-only server/model probe used by worker readiness."""
         return self.is_available()
 
-    def is_available(self):
+    def is_available(self, *, deadline_monotonic=None):
         """Return true only when the local server responds and the model is installed."""
         request = urllib.request.Request(
             self.base_url + "/api/tags",
@@ -54,11 +55,38 @@ class OllamaProvider:
         class RejectRedirects(urllib.request.HTTPRedirectHandler):
             def redirect_request(self, req, fp, code, msg, headers, newurl):
                 return None
+        def remaining_timeout():
+            if deadline_monotonic is None:
+                return min(float(self.timeout), 5.0)
+            remaining = deadline_monotonic - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("inference_execution_deadline_exceeded")
+            return min(float(self.timeout), 5.0, remaining)
+
         try:
             opener = urllib.request.build_opener(RejectRedirects())
-            with opener.open(request, timeout=min(self.timeout, 5)) as response:
-                raw = response.read(500_001)
-        except (urllib.error.URLError, TimeoutError, OSError):
+            with opener.open(request, timeout=remaining_timeout()) as response:
+                chunks = []
+                total = 0
+                while True:
+                    timeout = remaining_timeout()
+                    sock = getattr(getattr(getattr(response, "fp", None), "raw", None), "_sock", None)
+                    if deadline_monotonic is not None:
+                        if not callable(getattr(sock, "settimeout", None)):
+                            raise TimeoutError("inference_deadline_transport_unsupported")
+                        sock.settimeout(timeout)
+                    chunk = response.read(min(65_536, 500_001 - total))
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > 500_000:
+                        return False
+                    chunks.append(chunk)
+                    remaining_timeout()
+                raw = b"".join(chunks)
+        except TimeoutError:
+            raise
+        except (urllib.error.URLError, OSError):
             return False
         if len(raw) > 500_000:
             return False
@@ -78,7 +106,7 @@ class OllamaProvider:
         return False
 
 
-    def generate_chat(self, *, messages, tools, tool_choice="auto"):
+    def generate_chat(self, *, messages, tools, tool_choice="auto", deadline_monotonic=None):
         """Generate a role-preserving chat response with normalized tool proposals."""
         if not isinstance(messages, (list, tuple)) or not 1 <= len(messages) <= 128:
             raise ValueError("messages must contain 1 to 128 entries.")
@@ -130,11 +158,38 @@ class OllamaProvider:
         class RejectRedirects(urllib.request.HTTPRedirectHandler):
             def redirect_request(self, req, fp, code, msg, headers, newurl):
                 return None
+        def remaining_timeout():
+            if deadline_monotonic is None:
+                return self.timeout
+            remaining = deadline_monotonic - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("inference_execution_deadline_exceeded")
+            return min(float(self.timeout), remaining)
+
         try:
             opener = urllib.request.build_opener(RejectRedirects())
-            with opener.open(request, timeout=self.timeout) as response:
-                raw = response.read(2_000_001)
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            with opener.open(request, timeout=remaining_timeout()) as response:
+                chunks = []
+                total = 0
+                while True:
+                    timeout = remaining_timeout()
+                    sock = getattr(getattr(getattr(response, "fp", None), "raw", None), "_sock", None)
+                    if deadline_monotonic is not None:
+                        if not callable(getattr(sock, "settimeout", None)):
+                            raise TimeoutError("inference_deadline_transport_unsupported")
+                        sock.settimeout(timeout)
+                    chunk = response.read(min(65_536, 2_000_001 - total))
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > 2_000_000:
+                        raise RuntimeError("Ollama response exceeded the 2 MB limit.")
+                    chunks.append(chunk)
+                    remaining_timeout()
+                raw = b"".join(chunks)
+        except TimeoutError:
+            raise
+        except (urllib.error.URLError, OSError) as exc:
             raise RuntimeError("Local Ollama chat request failed; redirects are not followed.") from exc
         if len(raw) > 2_000_000:
             raise RuntimeError("Ollama response exceeded the 2 MB limit.")
@@ -175,8 +230,8 @@ class OllamaProvider:
         return {"text": content, "tool_calls": envelope, "finish_reason": "tool_calls" if calls else "stop"}
 
 
-    def generate_chat_stream(self, *, messages, tools, tool_choice="auto"):
-        """Yield normalized text deltas from Ollama's newline-delimited JSON stream."""
+    def generate_chat_stream(self, *, messages, tools, tool_choice="auto", deadline_monotonic=None):
+        """Yield normalized text deltas, enforcing an optional absolute deadline."""
         if not isinstance(messages, (list, tuple)) or not 1 <= len(messages) <= 128:
             raise ValueError("messages must contain 1 to 128 entries.")
         normalized_messages = []
@@ -232,11 +287,28 @@ class OllamaProvider:
         normalized_calls = []
         total_bytes = 0
         done = False
+
+        def remaining_timeout():
+            if deadline_monotonic is None:
+                return float(self.timeout)
+            remaining = deadline_monotonic - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("inference_execution_deadline_exceeded")
+            return min(float(self.timeout), remaining)
+
         try:
             opener = urllib.request.build_opener(RejectRedirects())
-            with opener.open(request, timeout=self.timeout) as response:
+            with opener.open(request, timeout=remaining_timeout()) as response:
+                sock = getattr(getattr(getattr(response, "fp", None), "raw", None), "_sock", None)
+                if deadline_monotonic is not None and not callable(getattr(sock, "settimeout", None)):
+                    raise TimeoutError("inference_deadline_transport_unsupported")
                 while True:
+                    timeout = remaining_timeout()
+                    if deadline_monotonic is not None:
+                        sock.settimeout(timeout)
                     line = response.readline(65_537)
+                    if deadline_monotonic is not None:
+                        remaining_timeout()
                     if not line:
                         break
                     total_bytes += len(line)
@@ -281,7 +353,9 @@ class OllamaProvider:
                         done = True
                         finish_reason = chunk.get("done_reason", "stop")
                         break
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        except TimeoutError:
+            raise
+        except (urllib.error.URLError, OSError) as exc:
             raise RuntimeError("Local Ollama streaming request failed; redirects are not followed.") from exc
         if not done:
             raise RuntimeError("Ollama stream ended before its final done event.")

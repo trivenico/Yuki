@@ -23,10 +23,13 @@ class AuthenticatedDesktopConversation:
             raise TypeError("sessions must provide current_identity().")
         if sessions.current_identity() != identity:
             raise PermissionError("The desktop session is no longer authenticated.")
+        if memory is not None and not callable(getattr(memory, "invalidate", None)):
+            raise TypeError("memory must support irreversible session invalidation.")
         self._identity = identity
         self._sessions = sessions
         self._memory = memory
         self._invalidated = False
+        self._memory_invalidated = memory is None
         self._lifecycle = Condition(RLock())
         self._active_sends = 0
         self._conversation = DesktopConversationAdapter(
@@ -139,21 +142,26 @@ class AuthenticatedDesktopConversation:
         operation()
 
     def invalidate(self) -> None:
-        """Discard local session state and revoke memory context during logout."""
+        """Discard local session state and irreversibly invalidate its memory facade."""
         # Close the authorization gate first, then wait for active sends to
         # observe cancellation and finish before the owning session closes the
         # SQLite runtime. This prevents teardown racing an in-flight DB commit.
         with self._lifecycle:
-            if self._invalidated:
-                return
-            self._invalidated = True
-            while self._active_sends:
-                self._lifecycle.wait()
+            if not self._invalidated:
+                self._invalidated = True
+                while self._active_sends:
+                    self._lifecycle.wait()
+            memory_needs_invalidation = not self._memory_invalidated
         errors = []
-        try:
-            self.disable_memory_context()
-        except Exception as exc:
-            errors.append(exc)
+        if memory_needs_invalidation:
+            try:
+                self._memory.invalidate()
+                with self._lifecycle:
+                    self._memory_invalidated = True
+            except Exception as exc:
+                # Preserve a retryable state: DesktopConversationSession retries
+                # invalidate() when any cleanup step failed.
+                errors.append(exc)
         try:
             self._conversation.clear_selection()
         except Exception as exc:

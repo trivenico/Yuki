@@ -5,13 +5,16 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from core.oauth_connection_registry import SQLiteOAuthConnectionRegistry
+from core.conversation_store import ConversationStore
 
 
 class OAuthConnectionRegistryTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.path = str(Path(self.temp.name) / "oauth-connections.sqlite3")
+        self.fence = ConversationStore(str(Path(self.temp.name) / "conversations.sqlite3"))
         self.registry = SQLiteOAuthConnectionRegistry(self.path, clock=lambda: 1234)
+        self.registry.bind_owner_work_fence_store(self.fence)
 
     def tearDown(self):
         self.temp.cleanup()

@@ -84,6 +84,38 @@ class SpecialistWorkerTests(unittest.TestCase):
         # durable compare-and-swap version.
         self.assertGreaterEqual(result.version, before + 3)
 
+    def test_lease_renewal_failure_discards_late_handler_output(self):
+        task_id = self.create_task()
+        renewal_attempted = Event()
+        handler_started = Event()
+
+        def fail_renewal(**_kwargs):
+            renewal_attempted.set()
+            raise RuntimeError("simulated lease ownership loss")
+
+        def slow_handler(argument):
+            handler_started.set()
+            if not renewal_attempted.wait(timeout=3):
+                raise TimeoutError("heartbeat did not attempt renewal")
+            return "must never be published: " + argument
+
+        # Simulate a lease coordinator rejecting renewal while inference is
+        # still in flight. The worker may finish its non-interruptible handler,
+        # but it must not publish that output as a successful task result.
+        self.runtime.renew_lease = fail_renewal
+        worker = self.worker(
+            {"code-review": slow_handler},
+            lease_seconds=5, heartbeat_interval_seconds=0.05,
+        )
+        result = worker.run_once()
+
+        self.assertTrue(handler_started.is_set())
+        self.assertTrue(renewal_attempted.is_set())
+        self.assertEqual(result.task_id, task_id)
+        self.assertEqual(result.state, "failed")
+        self.assertNotIn("output", result.result or {})
+        self.assertEqual(self.store.list_task_events(task_id)[-1].kind, "task.failed")
+
     def test_worker_records_learning_for_verified_task_owner_not_service_actor(self):
         from learning.service import OwnerLearningService
 
@@ -317,17 +349,47 @@ class SpecialistWorkerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             handlers["research"]("x" * 2_001)
 
-    def test_hybrid_specialists_use_only_explicit_cloud_task_allowlist(self):
+    def test_hybrid_compatibility_specialists_remain_local_without_trusted_consent(self):
         from providers.hybrid import HybridProvider
         local = FakeProvider(output="local result")
         cloud = FakeProvider(output="cloud result")
         hybrid = HybridProvider(local, cloud, cloud_tasks=("research",))
         handlers = build_provider_specialist_handlers(hybrid)
 
-        self.assertEqual(handlers["research"]("Research this"), "cloud result")
+        # A task allowlist alone is not user consent or a trusted authorization
+        # decision. The compatibility handler must never export prompts.
+        self.assertEqual(handlers["research"]("Research this"), "local result")
         self.assertEqual(handlers["coding"]("Review this"), "local result")
-        self.assertEqual(len(cloud.prompts), 1)
-        self.assertEqual(len(local.prompts), 1)
+        self.assertEqual(len(cloud.prompts), 0)
+        self.assertEqual(len(local.prompts), 2)
+
+    def test_hybrid_classified_cloud_route_requires_trusted_gateway(self):
+        from providers.hybrid import HybridProvider
+        local = FakeProvider(output="local result")
+        cloud = FakeProvider(output="cloud result")
+        hybrid = HybridProvider(local, cloud, cloud_tasks=("research",))
+
+        with self.assertRaisesRegex(PermissionError, "trusted_cloud_authorization_unavailable"):
+            hybrid.generate_classified(
+                "research", "Research this", data_classification="public",
+                cloud_consent=True, cloud_consent_id="owner-approved-reference",
+            )
+        self.assertEqual(len(cloud.prompts), 0)
+
+    def test_specialist_compatibility_handlers_remain_local_without_request_bound_cloud_consent(self):
+        from providers.hybrid import HybridProvider
+        local = FakeProvider(output="local result")
+        cloud = FakeProvider(output="cloud result")
+        hybrid = HybridProvider(local, cloud, cloud_tasks=("research",))
+        handlers = build_provider_specialist_handlers(hybrid)
+
+        # Specialist compatibility handlers use generate_for(), which is
+        # deliberately local-only. A task allowlist is not user consent and
+        # cannot substitute for the request-bound authorization gateway.
+        self.assertEqual(handlers["research"]("Research this"), "local result")
+        self.assertEqual(handlers["coding"]("Review this"), "local result")
+        self.assertEqual(len(cloud.prompts), 0)
+        self.assertEqual(len(local.prompts), 2)
 
     def test_provider_unavailable_fails_closed(self):
         handlers = build_provider_specialist_handlers(FakeProvider(available=False))
@@ -436,6 +498,59 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(len(results), 2)
         self.assertTrue(all(result.state == "succeeded" for result in results))
         self.assertEqual(peak_active, 2)
+
+    def test_parallel_worker_pool_preserves_workload_credentials(self):
+        from core.workload_identity import WorkloadCredentialClaims
+        from itertools import count
+
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="parallel-authenticated-plan",
+            subtasks=[
+                SubtaskSpec("first", "First protected review", ("coding",), requires_approval=False),
+                SubtaskSpec("second", "Second protected review", ("coding",), requires_approval=False),
+            ],
+        )
+        plan = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        issued = []
+        serial = count()
+
+        def credential_provider(action, task_id, worker_id):
+            token = f"{action}|{task_id}|{worker_id}|{next(serial)}"
+            issued.append((action, task_id, worker_id))
+            return token
+
+        class Verifier:
+            def verify(self, token, *, expected_audience, expected_task_id,
+                       expected_lease_generation, now):
+                action, task_id, worker_id, token_id = token.split("|")
+                if task_id != expected_task_id:
+                    raise PermissionError("task mismatch")
+                return WorkloadCredentialClaims(
+                    issuer="test-issuer", subject=worker_id, tenant_id="test-tenant",
+                    agent_id="specialist-worker", audience=expected_audience,
+                    issued_at=now, not_before=now, expires_at=now + 60,
+                    token_id=token_id, task_id=task_id,
+                    lease_generation=expected_lease_generation,
+                    scopes=frozenset({action}),
+                )
+
+        secured_runtime = TaskRuntime(
+            self.store, authorize=self.runtime.authorize,
+            workload_credential_verifier=Verifier(), workload_audience="yuki-tests",
+        )
+        worker = SpecialistTaskWorker(
+            secured_runtime, worker_id="worker-authenticated",
+            service_actor_id="worker-service",
+            handlers={"code-review": lambda text: "reviewed: " + text},
+            lease_seconds=10, heartbeat_interval_seconds=1,
+            workload_credential_provider=credential_provider,
+        )
+        results = worker.run_concurrently(max_workers=2, max_tasks=2)
+        self.assertEqual(len(results), 2)
+        self.assertTrue(all(result.state == "succeeded" for result in results))
+        self.assertTrue(any(action == "task:complete" for action, _, _ in issued))
+        self.assertTrue(all(worker_id.startswith("worker-authenticated.pool-")
+                            for _, _, worker_id in issued))
 
     def test_parallel_worker_pool_respects_task_budget_and_argument_bounds(self):
         plan = self.coordinator.submit(

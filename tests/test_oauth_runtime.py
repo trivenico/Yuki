@@ -5,6 +5,7 @@ from pathlib import Path
 
 from core.oauth_os_key_provider import OSKeyringOAuthKeyProvider, OAuthOSKeyStoreError
 from core.oauth_runtime import build_oauth_credential_vault
+from core.conversation_store import ConversationStore
 
 
 class MemoryCredentialBackend:
@@ -22,6 +23,7 @@ class OAuthRuntimeTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.path = str(Path(self.temp.name) / "oauth.sqlite3")
+        self.fence = ConversationStore(str(Path(self.temp.name) / "conversations.sqlite3"))
         self.backend = MemoryCredentialBackend()
         self.provider = OSKeyringOAuthKeyProvider(service_name="runtime-test", backend=self.backend)
 
@@ -35,6 +37,7 @@ class OAuthRuntimeTests(unittest.TestCase):
     def test_vault_encrypts_and_recovers_credentials_across_runtime_restart(self):
         self.provider.initialize()
         vault = build_oauth_credential_vault(self.path, key_provider=self.provider)
+        vault.bind_owner_work_fence_store(self.fence)
         vault.store(
             owner_id="owner-1", provider_id="provider-1", account_id="account-1",
             access_token="access-token-123", refresh_token="refresh-token-456",
@@ -44,6 +47,7 @@ class OAuthRuntimeTests(unittest.TestCase):
             service_name="runtime-test", backend=self.backend
         )
         restarted = build_oauth_credential_vault(self.path, key_provider=restarted_provider)
+        restarted.bind_owner_work_fence_store(self.fence)
         credential = restarted.get(
             owner_id="owner-1", provider_id="provider-1", account_id="account-1"
         )

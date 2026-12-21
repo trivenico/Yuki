@@ -341,6 +341,54 @@ class BuiltInAuthService:
             )
             return result.rowcount == 1
 
+    def disable_and_revoke_sessions_for_erasure(self, owner_id, request_id):
+        """Atomically disable one account and revoke every persisted session."""
+        if (not isinstance(owner_id, str) or not owner_id.strip()
+                or len(owner_id) > 200 or "\\x00" in owner_id):
+            raise ValueError("erasure_owner_id_invalid")
+        if (not isinstance(request_id, str) or not request_id.strip()
+                or len(request_id) > 100
+                or any(ord(ch) < 32 or ord(ch) == 127 for ch in request_id)):
+            raise ValueError("erasure_request_id_invalid")
+        owner, request = owner_id.strip(), request_id.strip()
+        now = _timestamp(_utcnow())
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            user = db.execute(
+                "SELECT user_id FROM auth_users WHERE user_id=?", (owner,)
+            ).fetchone()
+            if user is None:
+                return {
+                    "owner_found": False, "disabled": False, "verified": False,
+                    "remaining_unrevoked_sessions": 0, "evidence_ref": None,
+                }
+            db.execute("UPDATE auth_users SET disabled=1 WHERE user_id=?", (owner,))
+            db.execute(
+                "UPDATE auth_sessions SET revoked_at=? "
+                "WHERE user_id=? AND revoked_at IS NULL", (now, owner),
+            )
+            verified_user = db.execute(
+                "SELECT disabled FROM auth_users WHERE user_id=?", (owner,)
+            ).fetchone()
+            remaining = db.execute(
+                "SELECT COUNT(*) FROM auth_sessions "
+                "WHERE user_id=? AND revoked_at IS NULL", (owner,)
+            ).fetchone()[0]
+            verified = (
+                verified_user is not None and verified_user["disabled"] == 1
+                and type(remaining) is int and remaining == 0
+            )
+            if not verified:
+                raise RuntimeError("auth_erasure_state_verification_failed")
+            digest = hashlib.sha256(
+                ("yuki-auth-erasure-v1\\0" + owner + "\\0" + request).encode("utf-8")
+            ).hexdigest()
+            return {
+                "owner_found": True, "disabled": True, "verified": True,
+                "remaining_unrevoked_sessions": remaining,
+                "evidence_ref": "auth-session-revocation:" + digest,
+            }
+
     def disable_user(self, user_id):
         if not isinstance(user_id, str) or not user_id:
             return False

@@ -15,13 +15,16 @@ import threading
 from typing import Any, Callable
 
 from core.auth import AuthenticationError, BuiltInAuthService
+from api.request_body import RequestBodyTooLarge, read_json_object
 from core.conversation_service import ConversationService
 from core.tool_execution_context import ToolExecutionContext
 from core.conversation_store import (
+    AccountErasureInProgress,
     ConversationConflict,
     ConversationNotFound,
     ConversationError,
 )
+from learning.experience_store import ExperienceStoreError
 
 _MAX_BODY_BYTES = 24_000
 _CONVERSATION_ID = re.compile(r"^[A-Za-z0-9-]{16,64}$")
@@ -80,7 +83,10 @@ class YukiConversationAPI:
         self.memory_service = memory_service
         if learning_service is not None and not all(
             callable(getattr(learning_service, name, None))
-            for name in ("get_consent", "set_consent", "record_user_feedback", "summary", "insights", "delete_all")
+            for name in (
+                "get_consent", "set_consent", "record_user_feedback",
+                "summary", "insights", "delete_all",
+            )
         ):
             raise TypeError("learning_service must expose consent, summary and deletion operations.")
         self.learning_service = learning_service
@@ -244,20 +250,50 @@ class YukiConversationAPI:
                 if self.learning_service is None:
                     return await self._respond(send, 503, {"error": "learning_unavailable"})
                 payload = await self._body(receive)
-                if (set(payload) != {"task_type", "outcome", "rating"}
+                allowed = {"task_type", "outcome", "rating", "source_event_id"}
+                event_id = payload.get("source_event_id")
+                event_id_valid = (
+                    "source_event_id" not in payload
+                    or (
+                        isinstance(event_id, str) and bool(event_id.strip())
+                        and len(event_id) <= 256
+                        and all(33 <= ord(char) <= 126 for char in event_id)
+                    )
+                )
+                if (not {"task_type", "outcome", "rating"}.issubset(payload)
+                        or set(payload) - allowed or not event_id_valid
                         or not isinstance(payload.get("task_type"), str)
-                        or not isinstance(payload.get("outcome"), str)
                         or type(payload.get("rating")) is not int
                         or not 1 <= payload["rating"] <= 5):
                     return await self._respond(send, 400, {"error": "invalid_structured_feedback"})
+                expected_outcome = (
+                    "success" if payload["rating"] >= 4
+                    else "partial" if payload["rating"] == 3
+                    else "failure"
+                )
+                if payload.get("outcome") != expected_outcome:
+                    return await self._respond(send, 400, {
+                        "error": "feedback_outcome_rating_mismatch"
+                    })
                 try:
                     recorded = await asyncio.to_thread(
                         self.learning_service.record_user_feedback, user,
                         task_type=payload["task_type"],
-                        outcome=payload["outcome"], rating=payload["rating"],
+                        outcome=expected_outcome, rating=payload["rating"],
+                        source_event_id=event_id,
                     )
+                except ExperienceStoreError as exc:
+                    if "source_event_id_conflicts_with_existing_signal" in str(exc):
+                        return await self._respond(send, 409, {
+                            "error": "feedback_event_conflict"
+                        })
+                    return await self._respond(send, 400, {
+                        "error": "invalid_structured_feedback"
+                    })
                 except Exception:
-                    return await self._respond(send, 400, {"error": "invalid_structured_feedback"})
+                    return await self._respond(send, 503, {
+                        "error": "learning_unavailable"
+                    })
                 if not recorded:
                     return await self._respond(send, 409, {"error": "learning_consent_required"})
                 return await self._respond(send, 201, {"recorded": True})
@@ -270,6 +306,108 @@ class YukiConversationAPI:
                 except Exception:
                     return await self._respond(send, 503, {"error": "learning_unavailable"})
                 return await self._respond(send, 200, summary)
+
+            if path == "/v1/learning/preferences" and method == "GET":
+                if (self.learning_service is None
+                        or not callable(getattr(self.learning_service, "preference_summary", None))):
+                    return await self._respond(send, 503, {"error": "learning_unavailable"})
+                try:
+                    summary = await asyncio.to_thread(
+                        self.learning_service.preference_summary, user
+                    )
+                except Exception:
+                    return await self._respond(send, 503, {"error": "learning_unavailable"})
+                return await self._respond(send, 200, summary)
+
+            if method == "GET" and path.startswith("/v1/learning/strategy-recommendations/"):
+                if (self.learning_service is None
+                        or not callable(getattr(self.learning_service, "strategy_recommendation", None))):
+                    return await self._respond(send, 503, {"error": "learning_unavailable"})
+                match = re.fullmatch(
+                    r"/v1/learning/strategy-recommendations/([a-z][a-z0-9_]{0,39})", path,
+                )
+                if match is None:
+                    return await self._respond(send, 400, {"error": "invalid_task_type"})
+                try:
+                    recommendation = await asyncio.to_thread(
+                        self.learning_service.strategy_recommendation,
+                        user, task_type=match.group(1),
+                    )
+                except ValueError:
+                    return await self._respond(send, 400, {"error": "invalid_task_type"})
+                except Exception:
+                    return await self._respond(send, 503, {"error": "learning_unavailable"})
+                return await self._respond(send, 200, {"recommendation": recommendation})
+
+            if method == "GET" and path.startswith("/v1/learning/recommendations/"):
+                if (self.learning_service is None
+                        or not callable(getattr(self.learning_service, "preference_recommendation", None))):
+                    return await self._respond(send, 503, {"error": "learning_unavailable"})
+                match = re.fullmatch(
+                    r"/v1/learning/recommendations/([a-z][a-z0-9_]{0,39})", path,
+                )
+                if match is None:
+                    return await self._respond(send, 400, {"error": "invalid_task_type"})
+                try:
+                    recommendation = await asyncio.to_thread(
+                        self.learning_service.preference_recommendation,
+                        user, task_type=match.group(1),
+                    )
+                except ValueError:
+                    return await self._respond(send, 400, {"error": "invalid_task_type"})
+                except Exception:
+                    return await self._respond(send, 503, {"error": "learning_unavailable"})
+                return await self._respond(send, 200, {"recommendation": recommendation})
+
+            if path == "/v1/learning/preferences" and method == "POST":
+                if (self.learning_service is None
+                        or not callable(getattr(self.learning_service, "record_preference", None))):
+                    return await self._respond(send, 503, {"error": "learning_unavailable"})
+                payload = await self._body(receive)
+                expected = {
+                    "task_type", "preferred_strategy", "rejected_strategy",
+                    "criterion", "confirm",
+                }
+                allowed = expected | {"source_event_id"}
+                event_id = payload.get("source_event_id")
+                event_id_valid = (
+                    "source_event_id" not in payload
+                    or (
+                        isinstance(event_id, str) and bool(event_id.strip())
+                        and len(event_id) <= 256
+                        and all(33 <= ord(char) <= 126 for char in event_id)
+                    )
+                )
+                if (not expected.issubset(payload) or set(payload) - allowed
+                        or payload.get("confirm") is not True or not event_id_valid
+                        or any(not isinstance(payload.get(key), str)
+                               for key in ("task_type", "preferred_strategy",
+                                           "rejected_strategy", "criterion"))
+                        or any(len(payload[key]) > 64 for key in (
+                            "task_type", "preferred_strategy",
+                            "rejected_strategy", "criterion",
+                        ))):
+                    return await self._respond(send, 400, {
+                        "error": "explicit_preference_feedback_required"
+                    })
+                try:
+                    recorded = await asyncio.to_thread(
+                        self.learning_service.record_preference, user,
+                        task_type=payload["task_type"],
+                        preferred_strategy=payload["preferred_strategy"],
+                        rejected_strategy=payload["rejected_strategy"],
+                        criterion=payload["criterion"],
+                        source_event_id=event_id,
+                    )
+                except ValueError:
+                    return await self._respond(send, 400, {"error": "invalid_preference_feedback"})
+                except Exception:
+                    return await self._respond(send, 503, {"error": "learning_unavailable"})
+                if not recorded:
+                    return await self._respond(send, 403, {
+                        "error": "local_learning_consent_required"
+                    })
+                return await self._respond(send, 201, {"recorded": True})
 
             if path == "/v1/learning/insights" and method == "GET":
                 if self.learning_service is None:
@@ -355,6 +493,30 @@ class YukiConversationAPI:
                     return await self._respond(send, 200, {"providers": safe})
                 except Exception:
                     return await self._respond(send, 500, {"error": "provider_catalog_unavailable"})
+
+            delete_match = re.fullmatch(r"/v1/conversations/([^/]+)", path)
+            if delete_match and method == "DELETE":
+                conversation_id = delete_match.group(1)
+                if not _CONVERSATION_ID.fullmatch(conversation_id):
+                    return await self._respond(send, 404, {"error": "not_found"})
+                with self._active_lock:
+                    active = any(
+                        key[0] == user.user_id and key[1] == conversation_id
+                        for key in self._active_generations
+                    )
+                if active:
+                    return await self._respond(send, 409, {"error": "generation_active"})
+                try:
+                    await asyncio.to_thread(
+                        self.conversations.store.delete_conversation,
+                        owner_id=user.user_id,
+                        conversation_id=conversation_id,
+                    )
+                except AccountErasureInProgress:
+                    return await self._respond(send, 409, {"error": "account_erasure_in_progress"})
+                except ConversationConflict:
+                    return await self._respond(send, 409, {"error": "generation_active"})
+                return await self._respond(send, 200, {"deleted": True})
 
             if method == "GET" and path == "/v1/conversations":
                 items = await asyncio.to_thread(
@@ -492,6 +654,8 @@ class YukiConversationAPI:
             return await self._respond(send, 404, {"error": "not_found"})
         except ConversationConflict:
             return await self._respond(send, 409, {"error": "conversation_conflict"})
+        except RequestBodyTooLarge:
+            return await self._respond(send, 413, {"error": "request_body_too_large"})
         except (ValueError, ConversationError):
             return await self._respond(send, 400, {"error": "invalid_request"})
         except Exception:
@@ -603,25 +767,7 @@ class YukiConversationAPI:
 
     @staticmethod
     async def _body(receive):
-        chunks = bytearray()
-        while True:
-            event = await receive()
-            if event["type"] == "http.disconnect":
-                raise ValueError("client disconnected")
-            if event["type"] != "http.request":
-                continue
-            chunks.extend(event.get("body", b""))
-            if len(chunks) > _MAX_BODY_BYTES:
-                raise ValueError("request body too large")
-            if not event.get("more_body", False):
-                break
-        try:
-            value = json.loads(chunks.decode("utf-8") or "{}")
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            raise ValueError("invalid JSON") from None
-        if not isinstance(value, dict):
-            raise ValueError("JSON body must be an object")
-        return value
+        return await read_json_object(receive, _MAX_BODY_BYTES)
 
     @staticmethod
     def _query(scope):

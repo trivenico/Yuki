@@ -1,11 +1,16 @@
 import os
+import asyncio
 import sys
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from api import launcher
 from automation.event_inbox import EventInboxStore
+from core.account_erasure_scheduler import AccountErasureScheduler
+from core.account_erasure_ledger import AccountErasureLedger
+from core.account_erasure_supervisor import AccountErasureSupervisor
 
 
 
@@ -19,6 +24,169 @@ def _hosted_specialists():
     )
 
 class ApiLauncherTests(unittest.TestCase):
+    def test_create_app_stops_before_database_initialization_for_empty_existing_store(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            damaged = workspace / "auth.sqlite3"
+            damaged.touch()
+            with patch.object(
+                launcher, "_strict_security_required", return_value=False
+            ), patch.object(
+                launcher, "load_config",
+                return_value={"workspace": directory, "storage_backend": "sqlite"},
+            ), patch.object(
+                launcher, "BuiltInAuthService"
+            ) as auth_service:
+                with self.assertRaisesRegex(RuntimeError, "authentication: An existing database is empty"):
+                    launcher.create_app()
+
+            auth_service.assert_not_called()
+            self.assertEqual(damaged.stat().st_size, 0)
+
+    def test_create_app_forwards_host_owned_oauth_erasure_service(self):
+        import tempfile
+
+        oauth_service = object()
+        semantic_embedder_factory = lambda owner_id: None
+        provider_runtime = SimpleNamespace(
+            agent_loop=object(), catalog=lambda: [], select=lambda _name: {},
+            adapter=SimpleNamespace(provider=object()),
+            manager=object(), close=Mock(),
+        )
+        captured = {}
+        with tempfile.TemporaryDirectory() as directory:
+            def capture_runtime(*args, **kwargs):
+                captured.update(kwargs)
+                return object()
+
+            with patch.object(
+                launcher, "_strict_security_required", return_value=False
+            ), patch.object(
+                launcher, "load_config",
+                return_value={"workspace": directory, "storage_backend": "sqlite"},
+            ), patch.object(
+                launcher, "BuiltInAuthService", return_value=object()
+            ), patch.object(
+                launcher, "build_provider_application_runtime", return_value=provider_runtime
+            ), patch.object(
+                launcher, "DevicePairingService", return_value=object()
+            ), patch.object(
+                launcher, "DeviceResourceReservationService", return_value=object()
+            ), patch.object(
+                launcher, "DeviceAgentService", return_value=object()
+            ), patch.object(
+                launcher, "build_inference_job_service", return_value=object()
+            ), patch.object(
+                launcher, "SQLiteIncomeOpportunityStore", return_value=object()
+            ), patch.object(
+                launcher, "build_hosted_specialist_runtime", return_value=_hosted_specialists()
+            ), patch.object(
+                launcher, "build_conversation_runtime", side_effect=capture_runtime
+            ):
+                launcher.create_app(
+                    oauth_erasure_service=oauth_service,
+                    semantic_embedder_for_owner=semantic_embedder_factory,
+                )
+
+        self.assertIs(captured["oauth_erasure_service"], oauth_service)
+        self.assertIs(captured["semantic_embedder_for_owner"], semantic_embedder_factory)
+
+    def test_create_app_passes_explicit_trusted_erasure_scheduler_to_runtime(self):
+        import tempfile
+
+        provider_runtime = SimpleNamespace(
+            agent_loop=object(), catalog=lambda: [], select=lambda _name: {},
+            adapter=SimpleNamespace(provider=object()),
+            manager=object(), close=Mock(),
+        )
+        captured = {}
+        with tempfile.TemporaryDirectory() as directory:
+            ledger = AccountErasureLedger(str(Path(directory) / "account-erasure.sqlite3"))
+            supervisor = Mock(spec=AccountErasureSupervisor)
+            supervisor.ledger = ledger
+            scheduler = AccountErasureScheduler(supervisor)
+
+            def capture_runtime(*args, **kwargs):
+                captured.update(kwargs)
+                return object()
+
+            with patch.object(
+                launcher, "_strict_security_required", return_value=False
+            ), patch.object(
+                launcher, "load_config",
+                return_value={"workspace": directory, "storage_backend": "sqlite"},
+            ), patch.object(
+                launcher, "BuiltInAuthService", return_value=object()
+            ), patch.object(
+                launcher, "build_provider_application_runtime", return_value=provider_runtime
+            ), patch.object(
+                launcher, "DevicePairingService", return_value=object()
+            ), patch.object(
+                launcher, "DeviceResourceReservationService", return_value=object()
+            ), patch.object(
+                launcher, "DeviceAgentService", return_value=object()
+            ), patch.object(
+                launcher, "build_inference_job_service", return_value=object()
+            ), patch.object(
+                launcher, "SQLiteIncomeOpportunityStore", return_value=object()
+            ), patch.object(
+                launcher, "build_hosted_specialist_runtime", return_value=_hosted_specialists()
+            ), patch.object(
+                launcher, "build_conversation_runtime", side_effect=capture_runtime
+            ):
+                launcher.create_app(
+                    account_erasure_scheduler=scheduler,
+                    account_erasure_ledger=ledger,
+                )
+
+            self.assertIs(captured["account_erasure_scheduler"], scheduler)
+            self.assertIs(captured["account_erasure_ledger"], ledger)
+            self.assertFalse(scheduler.running)
+            asyncio.run(scheduler.close())
+            supervisor.close.assert_called_once_with()
+
+    def test_create_app_rejects_untrusted_erasure_scheduler_before_startup(self):
+        with patch.object(launcher, "load_config") as load_config:
+            with self.assertRaisesRegex(
+                TypeError, "account_erasure_scheduler_must_be_trusted_scheduler"
+            ):
+                launcher.create_app(account_erasure_scheduler=object())
+        load_config.assert_not_called()
+
+
+    def test_create_app_rejects_erasure_scheduler_without_ledger_before_startup(self):
+        supervisor = Mock(spec=AccountErasureSupervisor)
+        scheduler = AccountErasureScheduler(supervisor)
+        with patch.object(launcher, "load_config") as load_config:
+            with self.assertRaisesRegex(
+                ValueError, "account_erasure_scheduler_requires_explicit_shared_ledger"
+            ):
+                launcher.create_app(account_erasure_scheduler=scheduler)
+        load_config.assert_not_called()
+        asyncio.run(scheduler.close())
+
+    def test_create_app_rejects_erasure_scheduler_with_foreign_ledger_before_startup(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as directory:
+            runtime_ledger = AccountErasureLedger(str(Path(directory) / "runtime.sqlite3"))
+            foreign_ledger = AccountErasureLedger(str(Path(directory) / "foreign.sqlite3"))
+            supervisor = Mock(spec=AccountErasureSupervisor)
+            supervisor.ledger = foreign_ledger
+            scheduler = AccountErasureScheduler(supervisor)
+            with patch.object(launcher, "load_config") as load_config:
+                with self.assertRaisesRegex(
+                    ValueError, "account_erasure_scheduler_must_share_runtime_ledger"
+                ):
+                    launcher.create_app(
+                        account_erasure_scheduler=scheduler,
+                        account_erasure_ledger=runtime_ledger,
+                    )
+            load_config.assert_not_called()
+            asyncio.run(scheduler.close())
+
     def test_create_app_creates_missing_workspace_components_as_private(self):
         import tempfile
         from pathlib import Path
@@ -68,6 +236,10 @@ class ApiLauncherTests(unittest.TestCase):
             launcher, "build_provider_application_runtime", return_value=provider_runtime
         ), patch.object(
             launcher, "DevicePairingService", return_value=object()
+        ), patch.object(
+            launcher, "DeviceResourceReservationService", return_value=object()
+        ), patch.object(
+            launcher, "DeviceAgentService", return_value=object()
         ), patch.object(launcher, "build_inference_job_service", return_value=object()), patch.object(
             launcher, "SQLiteIncomeOpportunityStore", return_value=object()
         ), patch.object(
@@ -132,6 +304,10 @@ class ApiLauncherTests(unittest.TestCase):
         ), patch.object(
             launcher, "DevicePairingService", return_value=object()
         ), patch.object(
+            launcher, "DeviceResourceReservationService", return_value=object()
+        ), patch.object(
+            launcher, "DeviceAgentService", return_value=object()
+        ), patch.object(
             launcher, "build_inference_job_service", return_value=object()
         ), patch.object(
             launcher, "SQLiteIncomeOpportunityStore", return_value=object()
@@ -166,6 +342,10 @@ class ApiLauncherTests(unittest.TestCase):
             launcher, "build_provider_application_runtime", return_value=provider_runtime
         ), patch.object(
             launcher, "DevicePairingService", return_value=object()
+        ), patch.object(
+            launcher, "DeviceResourceReservationService", return_value=object()
+        ), patch.object(
+            launcher, "DeviceAgentService", return_value=object()
         ), patch.object(
             launcher, "build_inference_job_service", return_value=object()
         ), patch.object(
@@ -258,6 +438,67 @@ class ApiLauncherTests(unittest.TestCase):
             self.assertIsNone(captured["agent_activation_registry"].resolve(agent_id="research"))
             self.assertEqual(captured["agent_health_store"].snapshot(), ())
             self.assertEqual(captured["specialist_tool_audit_store"].get_status()["entries"], 0)
+
+    def test_create_app_composes_shared_device_services_and_recovery_schedulers(self):
+        import tempfile
+
+        provider_runtime = SimpleNamespace(
+            agent_loop=object(), catalog=lambda: [], select=lambda _name: {},
+            adapter=SimpleNamespace(provider=object()), manager=object(), close=Mock(),
+        )
+        pairing = object()
+        reservations = object()
+        agent = object()
+        jobs = object()
+        runtime = SimpleNamespace(
+            configure_device_revocation_supervision=Mock(),
+            configure_device_capacity_recovery=Mock(),
+            configure_inference_reservation_recovery=Mock(),
+        )
+        captured = {}
+
+        def capture_runtime(*args, **kwargs):
+            captured.update(kwargs)
+            return runtime
+
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            launcher, "_strict_security_required", return_value=False
+        ), patch.object(
+            launcher, "load_config",
+            return_value={"workspace": directory, "storage_backend": "sqlite"},
+        ), patch.object(
+            launcher, "BuiltInAuthService", return_value=object()
+        ), patch.object(
+            launcher, "build_provider_application_runtime", return_value=provider_runtime
+        ), patch.object(
+            launcher, "DevicePairingService", return_value=pairing
+        ), patch.object(
+            launcher, "DeviceResourceReservationService", return_value=reservations
+        ) as build_reservations, patch.object(
+            launcher, "DeviceAgentService", return_value=agent
+        ) as build_agent, patch.object(
+            launcher, "build_inference_job_service", return_value=jobs
+        ) as build_jobs, patch.object(
+            launcher, "SQLiteIncomeOpportunityStore", return_value=object()
+        ), patch.object(
+            launcher, "build_hosted_specialist_runtime", return_value=_hosted_specialists()
+        ), patch.object(
+            launcher, "build_conversation_runtime", side_effect=capture_runtime
+        ):
+            launcher.create_app()
+
+        self.assertIs(captured["device_reservations"], reservations)
+        self.assertIs(captured["device_agent"], agent)
+        self.assertIs(captured["inference_jobs"], jobs)
+        build_reservations.assert_called_once()
+        self.assertEqual(build_reservations.call_args.kwargs["pairing_service"], pairing)
+        build_agent.assert_called_once()
+        self.assertIs(build_agent.call_args.kwargs["reservation_service"], reservations)
+        build_jobs.assert_called_once()
+        self.assertIs(build_jobs.call_args.kwargs["reservation_service"], reservations)
+        runtime.configure_device_revocation_supervision.assert_called_once_with()
+        runtime.configure_device_capacity_recovery.assert_called_once_with()
+        runtime.configure_inference_reservation_recovery.assert_called_once_with()
 
     def test_default_bind_is_loopback_and_uses_configured_port(self):
         app = object()
@@ -407,6 +648,19 @@ class ApiLauncherTests(unittest.TestCase):
                 )
 
             self.assertTrue(captured["knowledge_search_enabled"])
+            from core.cloud_consent_approval import SQLiteOwnerApprovalReferenceStore
+            from core.cloud_consent_store import CloudConsentGrantService
+            approval_store = captured["cloud_consent_approval_store"]
+            grant_service = captured["cloud_consent_grant_service"]
+            self.assertIsInstance(approval_store, SQLiteOwnerApprovalReferenceStore)
+            self.assertIsInstance(grant_service, CloudConsentGrantService)
+            self.assertIs(grant_service._verify.__self__, approval_store)
+            self.assertTrue((Path(directory) / "cloud-approvals.sqlite3").is_file())
+            self.assertTrue((Path(directory) / "cloud-consent.sqlite3").is_file())
+            self.assertTrue(grant_service._audit({
+                "event": "cloud_consent_launcher_composition_test",
+            }))
+            self.assertTrue(audit.verify_chain())
             loop = captured["agent_loop_for_owner"]("alice")
             self.assertEqual(owners, ["alice"])
             self.assertEqual(
@@ -419,6 +673,111 @@ class ApiLauncherTests(unittest.TestCase):
             self.assertIs(loop.guarded_tool_runtime.authorization_gateway, gateway)
             self.assertEqual(loop.guarded_tool_runtime.principal, Principal("alice", "human"))
 
+
+    def test_create_app_configures_opt_in_erasure_worker(self):
+        import tempfile
+
+        provider_runtime = SimpleNamespace(
+            agent_loop=object(), catalog=lambda: [], select=lambda _name: {},
+            adapter=SimpleNamespace(provider=object()),
+            manager=object(), close=Mock(),
+        )
+        runtime = SimpleNamespace(
+            configure_account_erasure_supervision=Mock(),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(
+                launcher, "_strict_security_required", return_value=False
+            ), patch.object(
+                launcher, "load_config",
+                return_value={"workspace": directory, "storage_backend": "sqlite"},
+            ), patch.object(
+                launcher, "BuiltInAuthService", return_value=object()
+            ), patch.object(
+                launcher, "build_provider_application_runtime", return_value=provider_runtime
+            ), patch.object(
+                launcher, "DevicePairingService", return_value=object()
+            ), patch.object(
+                launcher, "DeviceResourceReservationService", return_value=object()
+            ), patch.object(
+                launcher, "DeviceAgentService", return_value=object()
+            ), patch.object(
+                launcher, "build_inference_job_service", return_value=object()
+            ), patch.object(
+                launcher, "SQLiteIncomeOpportunityStore", return_value=object()
+            ), patch.object(
+                launcher, "build_hosted_specialist_runtime", return_value=_hosted_specialists()
+            ), patch.object(
+                launcher, "build_conversation_runtime", return_value=runtime
+            ):
+                result = launcher.create_app(
+                    account_erasure_worker_id="host-yuki-erasure",
+                    account_erasure_interval_seconds=12,
+                )
+
+        self.assertIs(result, runtime)
+        runtime.configure_account_erasure_supervision.assert_called_once_with(
+            worker_id="host-yuki-erasure",
+            interval_seconds=12,
+        )
+
+    def test_create_app_rejects_uncomposed_production_erasure_worker(self):
+        with patch.object(
+            launcher, "_strict_security_required", return_value=True
+        ), patch.object(launcher, "load_config") as load_config:
+            with self.assertRaisesRegex(
+                ValueError,
+                "production_erasure_supervision_requires_host_composed_adapters",
+            ):
+                launcher.create_app(account_erasure_worker_id="host-yuki-erasure")
+        load_config.assert_not_called()
+
+    def test_create_app_builds_owner_scoped_skill_proposal_service(self):
+        import tempfile
+        from core.authorized_skill_proposals import AuthorizedSkillProposalService
+        from core.auth import BuiltInAuthService
+
+        provider_runtime = SimpleNamespace(
+            agent_loop=object(), catalog=lambda: [], select=lambda _name: {},
+            adapter=SimpleNamespace(provider=object()),
+            manager=object(), close=Mock(),
+        )
+        captured = {}
+        with tempfile.TemporaryDirectory() as directory:
+            def capture_runtime(*args, **kwargs):
+                captured.update(kwargs)
+                return object()
+
+            with patch.object(
+                launcher, "_strict_security_required", return_value=False
+            ), patch.object(
+                launcher, "load_config",
+                return_value={"workspace": directory, "storage_backend": "sqlite"},
+            ), patch.object(
+                launcher, "build_provider_application_runtime", return_value=provider_runtime
+            ), patch.object(
+                launcher, "DevicePairingService", return_value=object()
+            ), patch.object(
+                launcher, "DeviceResourceReservationService", return_value=object()
+            ), patch.object(
+                launcher, "DeviceAgentService", return_value=object()
+            ), patch.object(
+                launcher, "build_inference_job_service", return_value=object()
+            ), patch.object(
+                launcher, "SQLiteIncomeOpportunityStore", return_value=object()
+            ), patch.object(
+                launcher, "build_hosted_specialist_runtime", return_value=_hosted_specialists()
+            ), patch.object(
+                launcher, "build_conversation_runtime", side_effect=capture_runtime
+            ):
+                launcher.create_app()
+
+            service = captured["skill_proposal_service"]
+            self.assertIsInstance(service, AuthorizedSkillProposalService)
+            self.assertIsInstance(service.auth, BuiltInAuthService)
+            self.assertTrue((Path(directory) / "skill-proposals.sqlite3").is_file())
+            self.assertTrue((Path(directory) / "skill-artifacts").is_dir())
+            self.assertTrue((Path(directory) / "skill-evidence").is_dir())
 
 if __name__ == "__main__":
     unittest.main()

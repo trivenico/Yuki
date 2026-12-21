@@ -23,3 +23,5 @@ jobs:
           python-version: "3.11"
       - name: Test durable workflow store
         run: python -m unittest discover -s tests -p "test_workflow_store.py" -v
+      - name: Test durable task engine
+        run: python -m unittest discover -s tests -p "test_durable_task_engine.py" -v

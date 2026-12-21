@@ -6,6 +6,8 @@ import unittest
 from pathlib import Path
 
 from core.conversation_store import ConversationStore
+from companion.memory import MemoryStore
+from companion.memory_consent import CompanionMemory
 from ui.desktop.shared_conversation_session import build_authenticated_desktop_conversation
 
 
@@ -223,6 +225,51 @@ class AuthenticatedDesktopCompositionTests(unittest.TestCase):
         self.assertIsInstance(send_errors[0], PermissionError)
         self.assertEqual(self.provider.close_count, 0)
 
+    def test_session_close_retries_transient_memory_invalidation_failure(self):
+        class FlakyMemory:
+            def __init__(self):
+                self.attempts = 0
+                self.invalidated = False
+
+            def context_entries(self, *, query, limit):
+                return []
+
+            def invalidate(self):
+                self.attempts += 1
+                if self.attempts == 1:
+                    raise OSError("temporary keyring teardown failure")
+                self.invalidated = True
+
+        memory = FlakyMemory()
+        session = self.build(memory=memory)
+        with self.assertRaisesRegex(RuntimeError, "shutdown"):
+            session.close()
+        self.assertTrue(session.runtime.closed)
+        self.assertFalse(memory.invalidated)
+
+        session.close()
+
+        self.assertEqual(memory.attempts, 2)
+        self.assertTrue(memory.invalidated)
+
+    def test_session_close_irreversibly_invalidates_memory_and_write_consent(self):
+        memory = CompanionMemory(
+            MemoryStore(Path(self.tempdir.name) / "account-memory.json")
+        )
+        memory.enable()
+        memory.remember("session-owned preference")
+        memory.enable_context()
+        session = self.build(memory=memory)
+
+        session.close()
+
+        self.assertFalse(memory.enabled)
+        self.assertFalse(memory.context_enabled)
+        with self.assertRaisesRegex(RuntimeError, "invalidated"):
+            memory.remember("late write after logout")
+        with self.assertRaisesRegex(RuntimeError, "invalidated"):
+            memory.context_entries(query="session-owned preference")
+
     def test_memory_context_is_bound_to_verified_desktop_session(self):
         class Memory:
             context_enabled = True
@@ -230,6 +277,9 @@ class AuthenticatedDesktopCompositionTests(unittest.TestCase):
                 return [{"category": "preference", "text": "Use concise answers"}]
 
             def disable_context(self):
+                self.context_enabled = False
+
+            def invalidate(self):
                 self.context_enabled = False
 
         memory = Memory()

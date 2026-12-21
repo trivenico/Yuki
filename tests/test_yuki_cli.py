@@ -1,4 +1,5 @@
 import json
+import os
 import unittest
 from contextlib import closing
 import sys
@@ -61,6 +62,22 @@ class YukiCliTests(unittest.TestCase):
         self.assertEqual(code, 0)
         audit.assert_called_once()
         self.assertEqual(json.loads(output[0]), report)
+
+    def test_external_skill_inventory_resolves_relative_workspace_through_portable_root(self):
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Path(directory) / "workspace"
+            output = []
+            with patch("yuki_cli.workspace_path", return_value=workspace) as resolve, patch(
+                "core.installed_skill_registry.list_installed_skills", return_value=(),
+            ):
+                code = run_cli(
+                    ["skills", "external", "installed-list"],
+                    config_loader=lambda: {"workspace": "./yuki_workspace"},
+                    output_fn=output.append,
+                )
+            self.assertEqual(code, 0)
+            resolve.assert_called_once_with("./yuki_workspace")
+            self.assertEqual(json.loads(output[0])["count"], 0)
 
     def test_skills_audit_command_is_exposed_in_cli_parser(self):
         parser = build_parser()
@@ -1335,6 +1352,264 @@ class YukiCliTests(unittest.TestCase):
             catalog = ExternalSkillCatalog(Path(workspace) / "external_skill_catalog")
             self.assertEqual(catalog.get("example.test-external")["trust_state"], "quarantined")
 
+    def test_external_skill_cli_reports_unsupported_resources_without_installing(self):
+        from core.github_skill_source import GitHubSkillAcquisitionError
+        from core.skill_resource_preview import SkillResource, SkillTreePreview
+
+        with tempfile.TemporaryDirectory() as workspace:
+            preview = SkillTreePreview(
+                repository="example/skills", commit="a" * 40,
+                skill_path="skills/research",
+                resources=(
+                    SkillResource("SKILL.md", "b" * 40, 64, "md"),
+                ),
+                unsupported=("run.sh (executable file)",),
+                total_bytes=64, tree_complete=True,
+            )
+
+            class FakeSource:
+                def acquire(self, repository, commit, skill_path):
+                    self.request = (repository, commit, skill_path)
+                    raise GitHubSkillAcquisitionError(
+                        "github_skill_unsupported_resources", preview=preview,
+                    )
+
+            output = []
+            with patch(
+                "core.github_skill_source.GitHubSkillSource",
+                return_value=FakeSource(),
+            ):
+                code = run_cli(
+                    [
+                        "skills", "external", "install",
+                        "--repository", "example/skills",
+                        "--commit", "a" * 40,
+                        "--skill-path", "skills/research",
+                    ],
+                    config_loader=lambda: {"workspace": workspace},
+                    input_fn=lambda _prompt: self.fail(
+                        "unsupported skill must not request installation approval"
+                    ),
+                    output_fn=output.append,
+                )
+
+            self.assertEqual(code, 2)
+            payload = json.loads(output[0])
+            self.assertEqual(payload["compatibility_status"], "incomplete")
+            self.assertEqual(payload["unsupported"], ["run.sh (executable file)"])
+            self.assertFalse(payload["installable"])
+            self.assertEqual(payload["trust_state"], "not_installed")
+            self.assertFalse(
+                (Path(workspace) / "external_skills" / "installed").exists()
+            )
+
+    def test_external_skill_cli_installs_exact_pinned_tree_after_local_approval(self):
+        import hashlib
+        from core.skill_resource_preview import SkillResource, SkillTreePreview
+        from core.skill_resource_verification import verify_skill_tree_blobs
+        from core.skill_install_approval import LocalSkillInstallApprovalStore
+        from core.local_owner_identity import load_or_create_local_owner_id
+
+        with tempfile.TemporaryDirectory() as workspace:
+            manifest = (
+                b"---\nname: test-research\ndescription: Research guidance\n"
+                b"license: Apache-2.0\n---\nUse reliable sources.\n"
+            )
+            extra = b"Keep structured notes.\n"
+            def blob_sha(content):
+                return hashlib.sha1(b"blob " + str(len(content)).encode() + b"\0" + content).hexdigest()
+            preview = SkillTreePreview(
+                repository="example/skills", commit="a" * 40,
+                skill_path="skills/research",
+                resources=(
+                    SkillResource("SKILL.md", blob_sha(manifest), len(manifest), "md"),
+                    SkillResource("notes.md", blob_sha(extra), len(extra), "md"),
+                ), unsupported=(), total_bytes=len(manifest) + len(extra),
+                tree_complete=True,
+            )
+            verified = verify_skill_tree_blobs(preview, {
+                "SKILL.md": manifest, "notes.md": extra,
+            })
+            class FakeSource:
+                def acquire(self, repository, commit, skill_path):
+                    self.request = (repository, commit, skill_path)
+                    return preview, verified
+            output = []
+            answers = iter(["yes"])
+            with patch("core.github_skill_source.GitHubSkillSource", return_value=FakeSource()) as source:
+                with patch.dict(os.environ, {"GITHUB_TOKEN": "test-token"}):
+                    code = run_cli(
+                        [
+                            "skills", "external", "install",
+                            "--repository", "example/skills",
+                            "--commit", "a" * 40,
+                            "--skill-path", "skills/research",
+                        ],
+                        config_loader=lambda: {"workspace": workspace},
+                        input_fn=lambda _prompt: next(answers),
+                        output_fn=output.append,
+                    )
+            self.assertEqual(code, 0)
+            source.assert_called_once()
+            self.assertEqual(source.return_value.request, ("example/skills", "a" * 40, "skills/research"))
+            self.assertNotIn("test-token", "\n".join(output))
+            payload = json.loads(output[-1])
+            self.assertEqual(payload["trust_state"], "installed_untrusted")
+            self.assertFalse(payload["execution_enabled"])
+            self.assertTrue((Path(payload["directory"]) / "SKILL.md").is_file())
+            approvals = LocalSkillInstallApprovalStore(Path(workspace) / "skill-install-approvals.sqlite3")
+            owner = load_or_create_local_owner_id(workspace)
+            self.assertEqual(
+                [event["action"] for event in approvals.audit_events(owner_id=owner)],
+                ["issued", "consumed"],
+            )
+
+    def test_external_skill_update_retains_previous_verified_version(self):
+        import hashlib
+        from core.skill_resource_preview import SkillResource, SkillTreePreview
+        from core.skill_resource_verification import verify_skill_tree_blobs
+        from core.local_owner_identity import load_or_create_local_owner_id
+        from core.installed_skill_registry import list_installed_skills
+
+        def make_tree(commit, body):
+            manifest = (
+                b"---\nname: versioned-skill\ndescription: Versioned guidance\n---\n"
+                + body
+            )
+            blob_sha = hashlib.sha1(
+                b"blob " + str(len(manifest)).encode() + b"\0" + manifest
+            ).hexdigest()
+            preview = SkillTreePreview(
+                repository="example/skills", commit=commit,
+                skill_path="skills/versioned",
+                resources=(SkillResource("SKILL.md", blob_sha, len(manifest), "md"),),
+                unsupported=(), total_bytes=len(manifest), tree_complete=True,
+            )
+            return preview, verify_skill_tree_blobs(preview, {"SKILL.md": manifest})
+
+        first_preview, first_tree = make_tree("a" * 40, b"Version one.\n")
+        second_preview, second_tree = make_tree("b" * 40, b"Version two.\n")
+
+        with tempfile.TemporaryDirectory() as workspace:
+            class FakeSource:
+                def acquire(self, repository, commit, skill_path):
+                    self.request = (repository, commit, skill_path)
+                    if commit == first_preview.commit:
+                        return first_preview, first_tree
+                    if commit == second_preview.commit:
+                        return second_preview, second_tree
+                    raise AssertionError("unexpected commit requested")
+
+            source = FakeSource()
+            with patch("core.github_skill_source.GitHubSkillSource", return_value=source):
+                code = run_cli(
+                    ["skills", "external", "install", "--repository", "example/skills",
+                     "--commit", "a" * 40, "--skill-path", "skills/versioned"],
+                    config_loader=lambda: {"workspace": workspace},
+                    input_fn=lambda _prompt: "yes", output_fn=lambda _value: None,
+                )
+                self.assertEqual(code, 0)
+
+                output = []
+                code = run_cli(
+                    ["skills", "external", "update", "--repository", "example/skills",
+                     "--commit", "b" * 40, "--skill-path", "skills/versioned"],
+                    config_loader=lambda: {"workspace": workspace},
+                    input_fn=lambda _prompt: "yes", output_fn=output.append,
+                )
+
+            self.assertEqual(code, 0)
+            update_notice = json.loads(output[-2])
+            self.assertEqual(update_notice["update_mode"], "versioned")
+            self.assertEqual(len(update_notice["previous_versions_retained"]), 1)
+            self.assertIn("automatic activation rollback is not implemented", update_notice["rollback_note"])
+            owner = load_or_create_local_owner_id(workspace)
+            root = Path(workspace) / "external_skills" / "installed"
+            records = list_installed_skills(root, owner_id=owner)
+            self.assertEqual({item.commit for item in records}, {"a" * 40, "b" * 40})
+            self.assertEqual(len(records), 2)
+            payload = json.loads(output[-1])
+            self.assertEqual(payload["operation"], "update")
+            self.assertEqual(len(payload["previous_versions_retained"]), 1)
+            self.assertFalse(payload["execution_enabled"])
+            self.assertEqual(source.request, ("example/skills", "b" * 40, "skills/versioned"))
+
+    def test_external_skill_update_requires_an_existing_matching_install(self):
+        with tempfile.TemporaryDirectory() as workspace:
+            with patch("core.github_skill_source.GitHubSkillSource") as source:
+                output = []
+                code = run_cli(
+                    ["skills", "external", "update", "--repository", "example/skills",
+                     "--commit", "b" * 40, "--skill-path", "skills/missing"],
+                    config_loader=lambda: {"workspace": workspace},
+                    input_fn=lambda _prompt: "yes", output_fn=output.append,
+                )
+            self.assertEqual(code, 2)
+            source.assert_not_called()
+            self.assertIn("No verified installed version", output[-1])
+            self.assertFalse((Path(workspace) / "external_skills" / "installed").exists())
+
+    def test_external_skill_cli_lists_and_uninstalls_owner_owned_versions(self):
+        import hashlib
+        from core.skill_resource_preview import SkillResource, SkillTreePreview
+        from core.skill_resource_verification import verify_skill_tree_blobs
+        from core.skill_install_approval import LocalSkillInstallApprovalStore
+        from core.local_owner_identity import load_or_create_local_owner_id
+
+        with tempfile.TemporaryDirectory() as workspace:
+            manifest = b"---\nname: cli-skill\ndescription: CLI skill\n---\nSafe data only.\n"
+            def blob_sha(content):
+                return hashlib.sha1(b"blob " + str(len(content)).encode() + b"\0" + content).hexdigest()
+            preview = SkillTreePreview(
+                repository="example/skills", commit="a" * 40,
+                skill_path="skills/cli",
+                resources=(SkillResource("SKILL.md", blob_sha(manifest), len(manifest), "md"),),
+                unsupported=(), total_bytes=len(manifest), tree_complete=True,
+            )
+            verified = verify_skill_tree_blobs(preview, {"SKILL.md": manifest})
+            class FakeSource:
+                def acquire(self, *_args):
+                    return preview, verified
+            with patch("core.github_skill_source.GitHubSkillSource", return_value=FakeSource()):
+                code = run_cli(
+                    ["skills", "external", "install", "--repository", "example/skills",
+                     "--commit", "a" * 40, "--skill-path", "skills/cli"],
+                    config_loader=lambda: {"workspace": workspace},
+                    input_fn=lambda _prompt: "yes", output_fn=lambda _value: None,
+                )
+            self.assertEqual(code, 0)
+            owner = load_or_create_local_owner_id(workspace)
+            install_root = Path(workspace) / "external_skills" / "installed"
+            from core.installed_skill_registry import list_installed_skills
+            installed = list_installed_skills(install_root, owner_id=owner)[0]
+
+            output = []
+            code = run_cli(
+                ["skills", "external", "installed-list"],
+                config_loader=lambda: {"workspace": workspace}, output_fn=output.append,
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual(json.loads(output[-1])["count"], 1)
+
+            output.clear()
+            code = run_cli(
+                ["skills", "external", "installed-show", installed.install_id],
+                config_loader=lambda: {"workspace": workspace}, output_fn=output.append,
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual(json.loads(output[-1])["install_id"], installed.install_id)
+            self.assertFalse(json.loads(output[-1])["execution_enabled"])
+
+            output.clear()
+            code = run_cli(
+                ["skills", "external", "uninstall", installed.install_id],
+                config_loader=lambda: {"workspace": workspace},
+                input_fn=lambda _prompt: "yes", output_fn=output.append,
+            )
+            self.assertEqual(code, 0)
+            self.assertTrue(json.loads(output[-1])["removed"])
+            self.assertEqual(list_installed_skills(install_root, owner_id=owner), ())
+
     def test_external_skill_cli_lifecycle_commands_are_exposed(self):
         parser = build_parser()
         choices = parser._subparsers._group_actions[0].choices
@@ -1342,8 +1617,21 @@ class YukiCliTests(unittest.TestCase):
         external = skills["external"]._subparsers._group_actions[0].choices
         self.assertEqual(
             set(external),
-            {"stage", "list", "show", "review", "enable", "disable", "revoke"},
+            {"install", "update", "installed-list", "list-installed", "installed-show", "inspect", "uninstall", "remove", "stage", "list", "show", "review", "enable", "disable", "revoke"},
         )
+        parsed = parser.parse_args(["skills", "external", "update", "--repository", "example/skills", "--commit", "b" * 40, "--skill-path", "skills/research"])
+        self.assertEqual(parsed.external_command, "update")
+        self.assertEqual(parsed.commit, "b" * 40)
+        parsed = parser.parse_args(["skills", "external", "installed-show", "a" * 64])
+        self.assertEqual(parsed.install_id, "a" * 64)
+        parsed = parser.parse_args(["skills", "external", "uninstall", "a" * 64])
+        self.assertEqual(parsed.install_id, "a" * 64)
+        parsed = parser.parse_args(["skills", "external", "list-installed"])
+        self.assertEqual(parsed.external_command, "list-installed")
+        parsed = parser.parse_args(["skills", "external", "inspect", "a" * 64])
+        self.assertEqual(parsed.install_id, "a" * 64)
+        parsed = parser.parse_args(["skills", "external", "remove", "a" * 64])
+        self.assertEqual(parsed.install_id, "a" * 64)
         for command in ("enable", "disable", "revoke"):
             parsed = parser.parse_args(["skills", "external", command, "example.skill"])
             self.assertEqual(parsed.skill_id, "example.skill")

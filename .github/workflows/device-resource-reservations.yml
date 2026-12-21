@@ -1,0 +1,44 @@
+name: Device resource reservation regressions
+
+on:
+  pull_request:
+    paths:
+      - "core/device_resource_reservations.py"
+      - "core/sqlite_file_security.py"
+      - "tests/test_device_resource_reservations.py"
+      - ".github/workflows/device-resource-reservations.yml"
+  push:
+    paths:
+      - "core/device_resource_reservations.py"
+      - "core/sqlite_file_security.py"
+      - "tests/test_device_resource_reservations.py"
+      - ".github/workflows/device-resource-reservations.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: device-resource-reservations-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  reservation-regressions:
+    name: Reservation tests / ${{ matrix.os }} / Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ["3.10", "3.11", "3.12"]
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Compile reservation service and tests
+        run: python -m compileall -q core/device_resource_reservations.py core/sqlite_file_security.py tests/test_device_resource_reservations.py
+      - name: Run reservation lifecycle and security regressions
+        run: python -m unittest discover -s tests -p "test_device_resource_reservations.py" -v

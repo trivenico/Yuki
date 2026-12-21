@@ -1,13 +1,16 @@
 """Bounded local Ollama worker for authenticated, lease-fenced inference jobs.
 
 The worker is deliberately pull-based: callers invoke run_once from an
-application-managed process. It creates no threads, subprocesses or listeners.
+application-managed process. It uses at most one bounded heartbeat thread for
+the active claim and creates no subprocesses or listeners.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 import hashlib
 import json
+import threading
+import time
 from typing import Callable, Mapping, TYPE_CHECKING
 
 from core.authorization import AuthorizationRequest, Principal
@@ -37,6 +40,9 @@ class LocalInferenceWorker:
         authorization_gateway: AuthorizationGateway,
         principal_for_device: Callable[[object], Principal],
         policy_revision: str | None = None,
+        execution_timeout: float | None = None,
+        monotonic_clock: Callable[[], float] = time.monotonic,
+        heartbeat_interval: float | None = None,
     ):
         if not callable(getattr(jobs, "claim_next", None)) or not callable(
             getattr(jobs, "complete_job", None)
@@ -44,6 +50,8 @@ class LocalInferenceWorker:
             raise TypeError("jobs_must_provide_claim_and_completion")
         if type(getattr(jobs, "lease_seconds", None)) is not int:
             raise TypeError("jobs_must_expose_integer_lease_seconds")
+        if not callable(getattr(jobs, "renew_job_lease", None)):
+            raise TypeError("jobs_must_provide_authenticated_lease_renewal")
         pairing = getattr(jobs, "pairing", None)
         if not callable(getattr(pairing, "authenticate_device", None)):
             raise TypeError("jobs_must_expose_trusted_device_pairing_service")
@@ -77,7 +85,28 @@ class LocalInferenceWorker:
         self.max_output_bytes = max_output_bytes
         self.authorization_gateway = authorization_gateway
         self.principal_for_device = principal_for_device
+        if execution_timeout is None:
+            execution_timeout = min(90.0, float(jobs.lease_seconds - 5))
+        if (isinstance(execution_timeout, bool)
+                or not isinstance(execution_timeout, (int, float))
+                or not 1 <= execution_timeout <= jobs.lease_seconds - 5):
+            raise ValueError("execution_timeout_must_fit_inside_job_lease")
+        if not callable(monotonic_clock):
+            raise TypeError("monotonic_clock_must_be_callable")
         self.policy_revision = policy_revision
+        self.execution_timeout = float(execution_timeout)
+        self.monotonic_clock = monotonic_clock
+        if heartbeat_interval is None:
+            heartbeat_interval = min(10.0, jobs.lease_seconds / 3.0)
+        if (isinstance(heartbeat_interval, bool)
+                or not isinstance(heartbeat_interval, (int, float))
+                or heartbeat_interval <= 0
+                or heartbeat_interval >= jobs.lease_seconds / 2.0):
+            raise ValueError("heartbeat_interval_must_be_positive_and_below_half_lease")
+        self.heartbeat_interval = float(heartbeat_interval)
+        self._shutdown_event = threading.Event()
+        self._run_lock = threading.Lock()
+        self._state_lock = threading.Lock()
 
     def _principal(self):
         device = self.jobs.pairing.authenticate_device(self.device_token)
@@ -105,6 +134,8 @@ class LocalInferenceWorker:
         ))
 
     def _complete(self, job, *, result_text=None, error_code=None):
+        if self._shutdown_event.is_set():
+            raise _InferenceLeaseLost("inference_worker_shutdown")
         lease_token = getattr(job, "lease_token", None)
         if not isinstance(lease_token, str) or not 40 <= len(lease_token) <= 64:
             raise PermissionError("missing_current_job_lease")
@@ -124,15 +155,95 @@ class LocalInferenceWorker:
             resource="inference-result:sha256:" + completion_digest,
             task_id=job.job_id,
         )
-        return self.jobs.complete_job(
-            self.device_token,
-            job.job_id,
-            lease_token=lease_token,
-            result_text=result_text,
-            error_code=error_code,
+        # Serialize the final publication boundary with shutdown. If shutdown
+        # wins this lock, no result/error write may follow it; if completion
+        # wins, the terminal write linearizes before shutdown.
+        with self._state_lock:
+            if self._shutdown_event.is_set():
+                raise _InferenceLeaseLost("inference_worker_shutdown")
+            return self.jobs.complete_job(
+                self.device_token,
+                job.job_id,
+                lease_token=lease_token,
+                result_text=result_text,
+                error_code=error_code,
+            )
+
+    def shutdown(self) -> None:
+        """Stop future work and signal active inference to discard its output."""
+        with self._state_lock:
+            self._shutdown_event.set()
+
+    def _generate_with_heartbeat(self, job, provider, deadline):
+        """Renew the exact claim during synchronous provider operations."""
+        stop = threading.Event()
+        lost = threading.Event()
+
+        def renew():
+            while not stop.wait(self.heartbeat_interval):
+                if self._shutdown_event.is_set():
+                    lost.set()
+                    return
+                try:
+                    renewed = self.jobs.renew_job_lease(
+                        self.device_token, job.job_id, lease_token=job.lease_token,
+                    )
+                except Exception:
+                    renewed = False
+                if renewed is not True:
+                    lost.set()
+                    return
+
+        if self._shutdown_event.is_set():
+            raise _InferenceLeaseLost("inference_worker_shutdown")
+        heartbeat = threading.Thread(
+            target=renew, name="yuki-inference-lease-heartbeat", daemon=True,
         )
+        heartbeat.start()
+        response = None
+        operation_error = None
+        try:
+            available = provider.is_available(deadline_monotonic=deadline)
+            if self.monotonic_clock() >= deadline:
+                raise TimeoutError("inference_deadline_exceeded")
+            if lost.is_set() or self._shutdown_event.is_set():
+                raise _InferenceLeaseLost("inference_lease_lost")
+            if available:
+                response = provider.generate_chat(
+                    messages=[{"role": "user", "content": job.input_text}],
+                    tools=[],
+                    tool_choice="none",
+                    deadline_monotonic=deadline,
+                )
+        except Exception as exc:
+            operation_error = exc
+        finally:
+            stop.set()
+            heartbeat.join(timeout=max(6.0, self.heartbeat_interval * 2.0))
+        if heartbeat.is_alive():
+            # A heartbeat that outlives its bounded join is an unsafe worker
+            # state. Poison this instance so it cannot claim more jobs while
+            # an orphaned renewal call may still be in flight.
+            self._shutdown_event.set()
+        if heartbeat.is_alive() or lost.is_set() or self._shutdown_event.is_set():
+            raise _InferenceLeaseLost("inference_lease_lost")
+        if operation_error is not None:
+            raise operation_error
+        return response
 
     def run_once(self) -> WorkerRun:
+        # Prevent concurrent callers from creating overlapping provider calls
+        # or multiple heartbeat threads on one worker instance.
+        if not self._run_lock.acquire(blocking=False):
+            return WorkerRun(False, None, "busy")
+        try:
+            return self._run_once()
+        finally:
+            self._run_lock.release()
+
+    def _run_once(self) -> WorkerRun:
+        if self._shutdown_event.is_set():
+            return WorkerRun(False, None, "shutdown")
         # Authenticate and authorize the paired device before it can consume work.
         principal = self._principal()
         self.authorization_gateway.require(AuthorizationRequest(
@@ -145,11 +256,17 @@ class LocalInferenceWorker:
         job = self.jobs.claim_next(self.device_token)
         if job is None:
             return WorkerRun(False, None, "idle")
+        # Shutdown may race with the claim transaction. Never begin provider
+        # work after shutdown has already linearized; leave the fenced claim
+        # running so normal lease expiry retires it without automatic replay.
+        if self._shutdown_event.is_set():
+            return WorkerRun(True, job.job_id, "failed", "inference_worker_shutdown")
+        deadline = self.monotonic_clock() + self.execution_timeout
         provider = self.providers.get(job.model_id)
-        if provider is None:
-            self._complete(job, error_code="model_not_allowlisted")
-            return WorkerRun(True, job.job_id, "failed", "model_not_allowlisted")
         try:
+            if provider is None:
+                self._complete(job, error_code="model_not_allowlisted")
+                return WorkerRun(True, job.job_id, "failed", "model_not_allowlisted")
             intent = json.dumps({
                 "job_id": job.job_id,
                 "model_id": job.model_id,
@@ -165,14 +282,16 @@ class LocalInferenceWorker:
             except PermissionError:
                 self._complete(job, error_code="inference_not_authorized")
                 return WorkerRun(True, job.job_id, "failed", "inference_not_authorized")
-            if not provider.is_available():
+            if self.monotonic_clock() >= deadline:
+                self._complete(job, error_code="inference_deadline_exceeded")
+                return WorkerRun(True, job.job_id, "failed", "inference_deadline_exceeded")
+            response = self._generate_with_heartbeat(job, provider, deadline)
+            if response is None:
                 self._complete(job, error_code="model_unavailable")
                 return WorkerRun(True, job.job_id, "failed", "model_unavailable")
-            response = provider.generate_chat(
-                messages=[{"role": "user", "content": job.input_text}],
-                tools=[],
-                tool_choice="none",
-            )
+            if self.monotonic_clock() >= deadline:
+                self._complete(job, error_code="inference_deadline_exceeded")
+                return WorkerRun(True, job.job_id, "failed", "inference_deadline_exceeded")
             if not isinstance(response, dict) or not isinstance(response.get("text"), str):
                 raise ValueError("invalid_provider_response")
             output = response["text"]
@@ -181,6 +300,14 @@ class LocalInferenceWorker:
                 return WorkerRun(True, job.job_id, "failed", "output_too_large")
             self._complete(job, result_text=output)
             return WorkerRun(True, job.job_id, "succeeded")
+        except _InferenceLeaseLost:
+            return WorkerRun(True, job.job_id, "failed", "inference_lease_lost")
+        except TimeoutError:
+            try:
+                self._complete(job, error_code="inference_deadline_exceeded")
+            except (LookupError, ValueError, PermissionError):
+                pass
+            return WorkerRun(True, job.job_id, "failed", "inference_deadline_exceeded")
         except PermissionError:
             # Credential revocation is terminal for this worker process.
             raise
@@ -192,3 +319,7 @@ class LocalInferenceWorker:
                 # A reclaimed, cancelled, expired or revoked claim is no longer ours.
                 pass
             return WorkerRun(True, job.job_id, "failed", "inference_failed")
+
+
+class _InferenceLeaseLost(RuntimeError):
+    """The inference worker lost its claim or was shut down during execution."""

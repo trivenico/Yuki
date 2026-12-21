@@ -1,13 +1,17 @@
 import os
+import asyncio
 import tempfile
 import sys
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, Mock
 import json
 import subprocess
 from pathlib import Path
 
-from api.runtime import build_conversation_runtime
+from api.runtime import ConversationRuntime, build_conversation_runtime
+from core.conversation_application_runtime import ConversationApplicationRuntime
+from companion.memory import MemoryConsentStore
+from api.account_erasure import AuthenticatedAccountErasureAPI
 from api.sandbox_execution import AuthenticatedSandboxExecutionAPI
 from automation.sandbox_execution_runtime import build_sandbox_execution_runtime
 from api.agents import AuthenticatedAgentRegistryAPI
@@ -26,15 +30,25 @@ from api.oauth_authorization import AuthenticatedOAuthAuthorizationAPI
 from api.oauth_connections import AuthenticatedOAuthConnectionAPI
 from core.agent_execution_loop import AgentExecutionLoop
 from core.auth import BuiltInAuthService
+from core.device_pairing import DevicePairingService
+from core.device_resource_reservations import DeviceResourceReservationService
+from core.device_agent import DeviceAgentService
+from core.inference_jobs import InferenceJobService
+from core.inference_reservation_scheduler import InferenceReservationRecoveryScheduler
 from core.owner_memory_service import OwnerMemoryService
 from learning.service import OwnerLearningService
 from core.conversation_store import ConversationStore
+from core.account_erasure_scheduler import AccountErasureScheduler
+from core.account_erasure_ledger import AccountErasureLedger
+from core.account_erasure_supervisor import AccountErasureSupervisor
 from core.guarded_tool_runtime import GuardedToolRuntime
 from core.oauth_connection_registry import SQLiteOAuthConnectionRegistry
 from core.oauth_provider_registry import OAuthProviderPresentation, PreparedOAuthProviderRegistry
 from core.mcp_oauth_provider_bootstrap import PreparedOAuthProvider
 from types import SimpleNamespace
 from core.structured_tool_protocol import StructuredToolProtocol
+from automation.learning_reconciliation import LearningReconciliationWorker
+from automation.learning_reconciliation_supervisor import LearningReconciliationSupervisor
 
 
 class _NoApprovals:
@@ -50,6 +64,168 @@ def _loop():
 
 
 class ConversationRuntimeTests(unittest.TestCase):
+    def test_runtime_rejects_reservation_scheduler_bound_to_different_jobs_service(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(
+                str(root / "auth.sqlite"), password_iterations=100_000,
+            )
+            pairing = DevicePairingService(root / "pairing.sqlite")
+            reservations = DeviceResourceReservationService(
+                root / "reservations.sqlite", pairing_service=pairing,
+            )
+            # The production contract requires jobs and pairing to share a
+            # database. Two service instances over that same database still
+            # let this test prove the runtime rejects a scheduler bound to a
+            # different service object.
+            runtime_jobs = InferenceJobService(
+                pairing.database_path, pairing,
+                reservation_service=reservations,
+            )
+            scheduler_jobs = InferenceJobService(
+                pairing.database_path, pairing,
+                reservation_service=reservations,
+            )
+            scheduler = InferenceReservationRecoveryScheduler(scheduler_jobs)
+            application = ConversationApplicationRuntime(
+                conversations=Mock(),
+                store=ConversationStore(root / "conversations.sqlite"),
+            )
+
+            with self.assertRaisesRegex(
+                ValueError, "inference_reservation_scheduler_service_mismatch",
+            ):
+                ConversationRuntime(
+                    lambda scope, receive, send: None,
+                    application,
+                    rate_limit_database_path=auth.database_path,
+                    rate_limit_bucket_hasher=auth.rate_limit_bucket_hash,
+                    device_pairing_service=pairing,
+                    device_reservation_service=reservations,
+                    inference_jobs=runtime_jobs,
+                    inference_reservation_scheduler=scheduler,
+                )
+
+    def test_asgi_lifespan_starts_and_drains_inference_reservation_recovery(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(
+                str(root / "auth.sqlite"), password_iterations=100_000,
+            )
+            pairing = DevicePairingService(root / "inference.sqlite")
+            reservations = DeviceResourceReservationService(
+                root / "reservations.sqlite", pairing_service=pairing,
+            )
+            cipher = SimpleNamespace(
+                encrypt=lambda value, associated_data=None: ("test-key", b"x" * 32),
+                decrypt=lambda key_id, value, associated_data=None: b"",
+            )
+            jobs = InferenceJobService(
+                pairing.database_path, pairing, cipher=cipher,
+                reservation_service=reservations,
+            )
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                device_pairing=pairing, device_reservations=reservations,
+                inference_jobs=jobs,
+            )
+            scheduler = runtime.configure_inference_reservation_recovery(
+                interval_seconds=3600, batch_size=10,
+            )
+            messages = asyncio.Queue()
+            messages.put_nowait({"type": "lifespan.startup"})
+            sent = []
+
+            async def send(message):
+                sent.append(message)
+                if message["type"] == "lifespan.startup.complete":
+                    deadline = asyncio.get_running_loop().time() + 2
+                    while scheduler.cycles_started < 1 and asyncio.get_running_loop().time() < deadline:
+                        await asyncio.sleep(0.01)
+                    messages.put_nowait({"type": "lifespan.shutdown"})
+
+            asyncio.run(runtime({"type": "lifespan"}, messages.get, send))
+            self.assertGreaterEqual(scheduler.cycles_started, 1)
+            self.assertEqual(scheduler.cycles_failed, 0)
+            self.assertEqual(
+                scheduler.last_report,
+                {
+                    "reservation_intents_reconciled": 0,
+                    "reservation_operations_reconciled": 0,
+                },
+            )
+            self.assertFalse(scheduler.running)
+            self.assertTrue(scheduler._closed)
+            self.assertEqual(
+                [message["type"] for message in sent],
+                ["lifespan.startup.complete", "lifespan.shutdown.complete"],
+            )
+            self.assertTrue(runtime._closed)
+
+    def test_asgi_lifespan_starts_and_drains_learning_reconciliation_supervisor(self):
+        class Runtime:
+            def reconcile_learning_events(self, *, actor_id, limit):
+                return {"scanned": 0, "recorded": 0, "skipped": 0, "last_event_id": 0}
+
+        worker = LearningReconciliationWorker(
+            Runtime(), owner_authorizer=lambda _owner: True,
+        )
+        supervisor = LearningReconciliationSupervisor(
+            worker, owner_source=lambda: (), interval_seconds=60,
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                learning_reconciliation_supervisor=supervisor,
+            )
+            messages = asyncio.Queue()
+            messages.put_nowait({"type": "lifespan.startup"})
+            sent = []
+
+            async def send(message):
+                sent.append(message)
+                if message["type"] == "lifespan.startup.complete":
+                    deadline = asyncio.get_running_loop().time() + 2
+                    while supervisor.health()["runs"] < 1 and asyncio.get_running_loop().time() < deadline:
+                        await asyncio.sleep(0.01)
+                    messages.put_nowait({"type": "lifespan.shutdown"})
+
+            asyncio.run(runtime({"type": "lifespan"}, messages.get, send))
+            self.assertGreaterEqual(supervisor.health()["runs"], 1)
+            self.assertEqual(supervisor.health()["state"], "closed")
+            self.assertTrue(worker.closed)
+            self.assertEqual(
+                [message["type"] for message in sent],
+                ["lifespan.startup.complete", "lifespan.shutdown.complete"],
+            )
+
+    def test_learning_reconciliation_supervisor_requires_async_shutdown(self):
+        class Runtime:
+            def reconcile_learning_events(self, *, actor_id, limit):
+                return {"scanned": 0, "recorded": 0, "skipped": 0, "last_event_id": 0}
+
+        supervisor = LearningReconciliationSupervisor(
+            LearningReconciliationWorker(Runtime(), owner_authorizer=lambda _owner: True),
+            owner_source=lambda: (), interval_seconds=60,
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                learning_reconciliation_supervisor=supervisor,
+            )
+            with self.assertRaisesRegex(
+                RuntimeError, "async_runtime_shutdown_required_for_background_services"
+            ):
+                runtime.close()
+            asyncio.run(runtime.aclose())
+            self.assertEqual(supervisor.health()["state"], "closed")
+
+
     def test_startup_rollback_preserves_api_owned_resources_for_retry(self):
         from unittest.mock import patch
 
@@ -81,6 +257,124 @@ class ConversationRuntimeTests(unittest.TestCase):
             self.assertIsNotNone(lifecycle)
             lifecycle.close()
             self.assertEqual(resource.calls, 2)
+
+    def test_runtime_requires_async_shutdown_for_injected_erasure_scheduler(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            ledger = AccountErasureLedger(str(Path(directory) / "account-erasure.sqlite3"))
+            supervisor = Mock(spec=AccountErasureSupervisor)
+            supervisor.ledger = ledger
+            scheduler = AccountErasureScheduler(supervisor)
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                account_erasure_scheduler=scheduler,
+                account_erasure_ledger=ledger,
+            )
+            with self.assertRaisesRegex(
+                RuntimeError, "async_runtime_shutdown_required_for_background_services"
+            ):
+                runtime.close()
+            asyncio.run(runtime.aclose())
+            supervisor.close.assert_called_once_with()
+            self.assertTrue(runtime._closed)
+
+    def test_asgi_lifespan_starts_and_drains_injected_erasure_scheduler(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            ledger = AccountErasureLedger(str(Path(directory) / "account-erasure.sqlite3"))
+            supervisor = Mock(spec=AccountErasureSupervisor)
+            supervisor.ledger = ledger
+            scheduler = AccountErasureScheduler(supervisor, interval_seconds=3600)
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                account_erasure_scheduler=scheduler,
+                account_erasure_ledger=ledger,
+            )
+            self.assertIs(runtime.app.ledger, ledger)
+            messages = asyncio.Queue()
+            messages.put_nowait({"type": "lifespan.startup"})
+            sent = []
+
+            async def send(message):
+                sent.append(message)
+                if message["type"] == "lifespan.startup.complete":
+                    # Give the newly-started scheduler a chance to begin its first
+                    # bounded cycle before simulating the host shutdown event.
+                    await asyncio.sleep(0.02)
+                    messages.put_nowait({"type": "lifespan.shutdown"})
+
+            asyncio.run(runtime({"type": "lifespan"}, messages.get, send))
+            self.assertTrue(supervisor.run_service_cycle.called)
+            supervisor.close.assert_called_once_with()
+            self.assertEqual(
+                [message["type"] for message in sent],
+                ["lifespan.startup.complete", "lifespan.shutdown.complete"],
+            )
+            self.assertTrue(runtime._closed)
+
+
+    def test_runtime_lifespan_supervises_device_revocation_and_drains_on_shutdown(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            pairing = DevicePairingService(root / "pairing.sqlite")
+            reservations = DeviceResourceReservationService(root / "reservations.sqlite")
+            challenge = pairing.create_pairing_challenge("runtime-owner")
+            device = pairing.pair_device(challenge.code, "worker").device
+            reservations.publish_capacity(
+                "runtime-owner", device.device_id,
+                memory_bytes=4096, cpu_millicores=2000,
+            )
+            lease = reservations.reserve(
+                "runtime-owner", device.device_id, "task-1",
+                memory_bytes=512, cpu_millicores=250,
+                idempotency_key="runtime-task-1",
+            )
+            self.assertTrue(pairing.revoke_device("runtime-owner", device.device_id))
+            application = ConversationApplicationRuntime(
+                conversations=Mock(),
+                store=ConversationStore(root / "conversations.sqlite"),
+            )
+            runtime = ConversationRuntime(
+                lambda scope, receive, send: None,
+                application,
+                rate_limit_database_path=auth.database_path,
+                rate_limit_bucket_hasher=auth.rate_limit_bucket_hash,
+                device_pairing_service=pairing,
+                device_reservation_service=reservations,
+            )
+            scheduler = runtime.configure_device_revocation_supervision(
+                interval_seconds=3600, batch_size=10,
+            )
+            self.assertIs(scheduler.reconciler.pairing, pairing)
+            messages = asyncio.Queue()
+            messages.put_nowait({"type": "lifespan.startup"})
+            sent = []
+
+            async def send(message):
+                sent.append(message)
+                if message["type"] == "lifespan.startup.complete":
+                    for _ in range(100):
+                        if not await asyncio.to_thread(pairing.pending_device_revocations):
+                            break
+                        await asyncio.sleep(0.01)
+                    messages.put_nowait({"type": "lifespan.shutdown"})
+
+            asyncio.run(runtime({"type": "lifespan"}, messages.get, send))
+            self.assertEqual(pairing.pending_device_revocations(), [])
+            self.assertEqual(
+                reservations.get_reservation_by_id(
+                    "runtime-owner", lease.reservation_id,
+                )["status"],
+                "released",
+            )
+            self.assertEqual(
+                [message["type"] for message in sent],
+                ["lifespan.startup.complete", "lifespan.shutdown.complete"],
+            )
+            self.assertTrue(runtime._closed)
 
     def test_runtime_uses_configured_store_and_closes_idempotently(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -127,7 +421,7 @@ class ConversationRuntimeTests(unittest.TestCase):
                 auth_service=auth, agent_loop=_loop(),
                 sandbox_execution_runtime=sandbox_runtime,
             )
-            self.assertIsInstance(runtime.app, AuthenticatedSandboxExecutionAPI)
+            self.assertIsInstance(runtime.app.app, AuthenticatedSandboxExecutionAPI)
             runtime.close()
             self.assertTrue(sandbox_runtime._closed)
 
@@ -152,6 +446,38 @@ class ConversationRuntimeTests(unittest.TestCase):
             )
             self.assertIs(runtime.app.conversations.memory_for_owner, factory)
             runtime.close()
+
+    def test_runtime_wires_owner_scoped_semantic_embedder_into_encrypted_memory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            class Consent:
+                def is_enabled(self, owner_id):
+                    return True
+                def set_enabled(self, owner_id, enabled):
+                    return None
+            consent = Consent()
+            provider_factory = lambda owner_id: None
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                memory_consent_store=consent,
+                semantic_embedder_for_owner=provider_factory,
+            )
+            self.assertIs(
+                runtime.owner_memory_service.semantic_embedder_for_owner,
+                provider_factory,
+            )
+            runtime.close()
+
+    def test_runtime_rejects_semantic_embedder_without_explicit_consent_store(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            with self.assertRaisesRegex(ValueError, "semantic_memory_requires_explicit_owner_consent_store"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(),
+                    semantic_embedder_for_owner=lambda owner_id: None,
+                )
 
     def test_runtime_wires_memory_consent_store_to_authenticated_api(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -244,9 +570,9 @@ class ConversationRuntimeTests(unittest.TestCase):
                 oauth_authorization_service_for_provider=authorization_resolver,
                 oauth_provider_catalog=catalog,
             )
-            self.assertIsInstance(runtime.app, AuthenticatedOAuthAuthorizationAPI)
-            self.assertIsInstance(runtime.app.app, AuthenticatedOAuthConnectionAPI)
-            self.assertIs(runtime.app._provider_catalog, catalog)
+            self.assertIsInstance(runtime.app.app, AuthenticatedOAuthAuthorizationAPI)
+            self.assertIsInstance(runtime.app.app.app, AuthenticatedOAuthConnectionAPI)
+            self.assertIs(runtime.app.app._provider_catalog, catalog)
             runtime.close()
 
     def test_runtime_wires_prepared_registry_resolver_and_safe_catalog(self):
@@ -273,8 +599,8 @@ class ConversationRuntimeTests(unittest.TestCase):
                 oauth_disconnect_service_for_provider=lambda provider: None,
                 prepared_oauth_provider_registry=providers,
             )
-            self.assertIs(runtime.app._service_for_provider("example"), service)
-            self.assertEqual(runtime.app._provider_catalog(), ({
+            self.assertIs(runtime.app.app._service_for_provider("example"), service)
+            self.assertEqual(runtime.app.app._provider_catalog(), ({
                 "provider_id": "example", "display_name": "Example",
                 "description": "Trusted integration", "available": True,
             },))
@@ -386,12 +712,13 @@ class ConversationRuntimeTests(unittest.TestCase):
             )
             with self.assertRaisesRegex(RuntimeError, "API shutdown resource"):
                 runtime.close()
-            self.assertEqual(events, ["second", "first"])
+            # The application borrows these resources; retain them until it closes.
+            self.assertEqual(events, ["second"])
             runtime.close()
-            self.assertEqual(events, ["second", "first", "second"])
+            self.assertEqual(events, ["second", "second", "first"])
             self.assertTrue(runtime._closed)
             runtime.close()
-            self.assertEqual(events, ["second", "first", "second"])
+            self.assertEqual(events, ["second", "second", "first"])
 
 
     def test_runtime_composes_authenticated_agent_manifest_api(self):
@@ -412,7 +739,7 @@ class ConversationRuntimeTests(unittest.TestCase):
                 auth_service=auth, agent_loop=_loop(),
                 agent_coordinator=coordinator, agent_manifest_store=catalog,
             )
-            self.assertIsInstance(runtime.app, AuthenticatedAgentRegistryAPI)
+            self.assertIsInstance(runtime.app.app, AuthenticatedAgentRegistryAPI)
             self.assertIs(runtime.app.agent_manifest_store, catalog)
             self.assertIs(runtime.app.coordinator, coordinator)
             runtime.close()
@@ -443,7 +770,7 @@ class ConversationRuntimeTests(unittest.TestCase):
                 agent_manifest_store=catalog,
                 agent_activation_registry=activations,
             )
-            self.assertIsInstance(runtime.app, AuthenticatedAgentRegistryAPI)
+            self.assertIsInstance(runtime.app.app, AuthenticatedAgentRegistryAPI)
             self.assertIs(runtime.app.agent_activation_registry, activations)
             self.assertIs(runtime.app.agent_manifest_store, catalog)
             runtime.close()
@@ -482,7 +809,7 @@ class ConversationRuntimeTests(unittest.TestCase):
                 auth_service=auth, agent_loop=_loop(),
                 event_inbox_store=event_store,
             )
-            self.assertIsInstance(runtime.app, AuthenticatedEventInboxAPI)
+            self.assertIsInstance(runtime.app.app, AuthenticatedEventInboxAPI)
             self.assertIs(runtime.app.store, event_store)
             runtime.close()
 
@@ -507,7 +834,7 @@ class ConversationRuntimeTests(unittest.TestCase):
                 auth_service=auth, agent_loop=_loop(),
                 specialist_tool_audit_store=audit,
             )
-            self.assertIsInstance(runtime.app, AuthenticatedSpecialistToolAuditAPI)
+            self.assertIsInstance(runtime.app.app, AuthenticatedSpecialistToolAuditAPI)
             self.assertIs(runtime.app.audit_store, audit)
             runtime.close()
 
@@ -554,9 +881,315 @@ class ConversationRuntimeTests(unittest.TestCase):
                 agent_health_store=health,
                 agent_deployment_supervisor=deployment,
             )
-            self.assertIsInstance(runtime.app, AuthenticatedAgentRegistryAPI)
+            self.assertIsInstance(runtime.app.app, AuthenticatedAgentRegistryAPI)
             self.assertIs(runtime.app.agent_deployment_supervisor, deployment)
             runtime.close()
 
+    def test_runtime_binds_memory_and_learning_to_same_owner_work_fence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            memory_consent = MemoryConsentStore(root / "memory-consent.json")
+            learning = OwnerLearningService(root / "learning")
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                memory_consent_store=memory_consent,
+                learning_service=learning,
+            )
+            api = runtime.app.app
+            self.assertIsInstance(api.memory_service, OwnerMemoryService)
+            self.assertIs(api.memory_service.work_fence_store, runtime.store)
+            self.assertIs(learning.work_fence_store, runtime.store)
+            runtime.close()
+
+    def test_runtime_rejects_learning_service_bound_to_different_owner_fence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            foreign_store = ConversationStore(str(root / "foreign.sqlite"))
+            learning = OwnerLearningService(
+                root / "learning", work_fence_store=foreign_store,
+            )
+            with self.assertRaisesRegex(ValueError, "share_conversation_owner_work_fence"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(),
+                    learning_service=learning,
+                )
+
+    def test_runtime_rejects_scheduler_bound_to_different_erasure_ledger(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            runtime_ledger = AccountErasureLedger(str(Path(directory) / "runtime-erasure.sqlite3"))
+            foreign_ledger = AccountErasureLedger(str(Path(directory) / "foreign-erasure.sqlite3"))
+            supervisor = Mock(spec=AccountErasureSupervisor)
+            supervisor.ledger = foreign_ledger
+            scheduler = AccountErasureScheduler(supervisor)
+            with self.assertRaisesRegex(ValueError, "must_share_runtime_ledger"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(),
+                    account_erasure_scheduler=scheduler,
+                    account_erasure_ledger=runtime_ledger,
+                )
+
+    def test_runtime_requires_explicit_ledger_for_injected_erasure_scheduler(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            supervisor = Mock(spec=AccountErasureSupervisor)
+            supervisor.ledger = AccountErasureLedger(str(Path(directory) / "supervisor.sqlite3"))
+            scheduler = AccountErasureScheduler(supervisor)
+            with self.assertRaisesRegex(ValueError, "requires_explicit_shared_ledger"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(), account_erasure_scheduler=scheduler,
+                )
+
+    def test_runtime_mounts_authenticated_account_erasure_intake(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+            )
+            self.assertIsInstance(runtime.app, AuthenticatedAccountErasureAPI)
+            self.assertEqual(
+                Path(runtime.app.ledger.database_path).resolve(),
+                (root / "account-erasure.sqlite3").resolve(),
+            )
+            # The public ASGI surface exposes request/status intake only; the
+            # trusted supervisor is not mounted as a user-selectable route.
+            self.assertFalse(hasattr(runtime.app, "supervisor"))
+            runtime.close()
+
+class ReservationRuntimeCompositionTests(unittest.TestCase):
+    def test_runtime_rejects_jobs_bound_to_different_reservation_service(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            pairing = DevicePairingService(str(root / "devices.sqlite"))
+            cipher = SimpleNamespace(
+                encrypt=lambda value, associated_data=None: ("key", b"x" * 32),
+                decrypt=lambda key_id, value, associated_data=None: b"",
+            )
+            configured = DeviceResourceReservationService(root / "configured-reservations.sqlite")
+            foreign = DeviceResourceReservationService(root / "foreign-reservations.sqlite")
+            jobs = InferenceJobService(
+                root / "devices.sqlite", pairing, cipher=cipher,
+                reservation_service=foreign,
+            )
+            with self.assertRaisesRegex(ValueError, "configured_device_reservations"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(),
+                    device_pairing=pairing, inference_jobs=jobs,
+                    device_reservations=configured,
+                )
+
+    def test_runtime_rejects_reservations_without_inference_jobs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            reservations = DeviceResourceReservationService(root / "reservations.sqlite")
+            with self.assertRaisesRegex(ValueError, "require_inference_jobs"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(),
+                    device_reservations=reservations,
+                )
+
+    def test_runtime_lifespan_recovers_device_capacity_outbox_and_drains_scheduler(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            pairing = DevicePairingService(root / "pairing.sqlite")
+            reservations = DeviceResourceReservationService(
+                root / "reservations.sqlite", pairing_service=pairing,
+            )
+            challenge = pairing.create_pairing_challenge("runtime-owner")
+            credential = pairing.pair_device(challenge.code, "worker")
+            agent = DeviceAgentService(
+                root / "agent.sqlite", pairing, reservation_service=reservations,
+            )
+            original_publish = reservations._publish_sequenced_capacity_unfenced
+
+            def unavailable(*args, **kwargs):
+                raise OSError("simulated_ledger_unavailable")
+
+            reservations._publish_sequenced_capacity_unfenced = unavailable
+            agent.heartbeat(
+                credential.token, sequence=5, status="idle",
+                capabilities={
+                    "cpu_millicores": 4000,
+                    "ram_total_bytes": 8192,
+                    "ram_available_bytes": 4096,
+                    "gpus": [{"memory_total_bytes": 2048, "memory_available_bytes": 1024}],
+                },
+            )
+            reservations._publish_sequenced_capacity_unfenced = original_publish
+            self.assertIsNone(reservations.capacity_sequence(
+                "runtime-owner", credential.device.device_id,
+            ))
+            application = ConversationApplicationRuntime(
+                conversations=Mock(),
+                store=ConversationStore(root / "conversations.sqlite"),
+            )
+            runtime = ConversationRuntime(
+                lambda scope, receive, send: None,
+                application,
+                rate_limit_database_path=auth.database_path,
+                rate_limit_bucket_hasher=auth.rate_limit_bucket_hash,
+                device_pairing_service=pairing,
+                device_reservation_service=reservations,
+                device_agent_service=agent,
+            )
+            scheduler = runtime.configure_device_capacity_recovery(interval_seconds=3600)
+            self.assertIs(scheduler.agent, agent)
+            messages = asyncio.Queue()
+            messages.put_nowait({"type": "lifespan.startup"})
+            sent = []
+
+            async def send(message):
+                sent.append(message)
+                if message["type"] == "lifespan.startup.complete":
+                    for _ in range(100):
+                        sequence = await asyncio.to_thread(
+                            reservations.capacity_sequence,
+                            "runtime-owner", credential.device.device_id,
+                        )
+                        if sequence == 5:
+                            break
+                        await asyncio.sleep(0.01)
+                    messages.put_nowait({"type": "lifespan.shutdown"})
+
+            asyncio.run(runtime({"type": "lifespan"}, messages.get, send))
+            self.assertEqual(
+                reservations.capacity_sequence("runtime-owner", credential.device.device_id),
+                5,
+            )
+            self.assertEqual(agent.reconcile_pending_capacity()["scanned"], 0)
+            self.assertFalse(scheduler.running)
+            self.assertEqual(
+                [message["type"] for message in sent],
+                ["lifespan.startup.complete", "lifespan.shutdown.complete"],
+            )
+
+
+    def test_runtime_composes_skill_proposal_api_only_with_shared_auth(self):
+        from api.skill_proposals import AuthenticatedSkillProposalAPI
+        from core.authorized_skill_proposals import AuthorizedSkillProposalService
+        from core.skill_improvement_proposals import SkillImprovementProposalStore
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            store = SkillImprovementProposalStore(root / "proposals.sqlite3")
+            service = AuthorizedSkillProposalService(auth, store)
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                skill_proposal_service=service,
+            )
+            self.assertIsInstance(runtime.app.app, AuthenticatedSkillProposalAPI)
+            self.assertIs(runtime.app.app.service, service)
+            runtime.close()
+
+    def test_runtime_rejects_skill_proposal_service_with_different_auth(self):
+        from core.authorized_skill_proposals import AuthorizedSkillProposalService
+        from core.skill_improvement_proposals import SkillImprovementProposalStore
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            other_auth = BuiltInAuthService(str(root / "other-auth.sqlite"), password_iterations=100_000)
+            service = AuthorizedSkillProposalService(
+                other_auth, SkillImprovementProposalStore(root / "proposals.sqlite3"),
+            )
+            with self.assertRaisesRegex(ValueError, "runtime_auth_service"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(),
+                    skill_proposal_service=service,
+                )
+
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_runtime_lifespan_recovers_device_capacity_outbox_and_drains_scheduler(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            pairing = DevicePairingService(root / "pairing.sqlite")
+            reservations = DeviceResourceReservationService(
+                root / "reservations.sqlite", pairing_service=pairing,
+            )
+            challenge = pairing.create_pairing_challenge("runtime-owner")
+            credential = pairing.pair_device(challenge.code, "worker")
+            agent = DeviceAgentService(
+                root / "agent.sqlite", pairing, reservation_service=reservations,
+            )
+            original_publish = reservations._publish_sequenced_capacity_unfenced
+
+            def unavailable(*args, **kwargs):
+                raise OSError("simulated_ledger_unavailable")
+
+            reservations._publish_sequenced_capacity_unfenced = unavailable
+            agent.heartbeat(
+                credential.token, sequence=5, status="idle",
+                capabilities={
+                    "cpu_millicores": 4000,
+                    "ram_total_bytes": 8192,
+                    "ram_available_bytes": 4096,
+                    "gpus": [{"memory_total_bytes": 2048, "memory_available_bytes": 1024}],
+                },
+            )
+            reservations._publish_sequenced_capacity_unfenced = original_publish
+            self.assertIsNone(reservations.capacity_sequence(
+                "runtime-owner", credential.device.device_id,
+            ))
+            application = ConversationApplicationRuntime(
+                conversations=Mock(),
+                store=ConversationStore(root / "conversations.sqlite"),
+            )
+            runtime = ConversationRuntime(
+                lambda scope, receive, send: None,
+                application,
+                rate_limit_database_path=auth.database_path,
+                rate_limit_bucket_hasher=auth.rate_limit_bucket_hash,
+                device_pairing_service=pairing,
+                device_reservation_service=reservations,
+                device_agent_service=agent,
+            )
+            scheduler = runtime.configure_device_capacity_recovery(interval_seconds=3600)
+            self.assertIs(scheduler.agent, agent)
+            messages = asyncio.Queue()
+            messages.put_nowait({"type": "lifespan.startup"})
+            sent = []
+
+            async def send(message):
+                sent.append(message)
+                if message["type"] == "lifespan.startup.complete":
+                    for _ in range(100):
+                        sequence = await asyncio.to_thread(
+                            reservations.capacity_sequence,
+                            "runtime-owner", credential.device.device_id,
+                        )
+                        if sequence == 5:
+                            break
+                        await asyncio.sleep(0.01)
+                    messages.put_nowait({"type": "lifespan.shutdown"})
+
+            asyncio.run(runtime({"type": "lifespan"}, messages.get, send))
+            self.assertEqual(
+                reservations.capacity_sequence("runtime-owner", credential.device.device_id),
+                5,
+            )
+            self.assertEqual(agent.reconcile_pending_capacity()["scanned"], 0)
+            self.assertFalse(scheduler.running)
+            self.assertEqual(
+                [message["type"] for message in sent],
+                ["lifespan.startup.complete", "lifespan.shutdown.complete"],
+            )

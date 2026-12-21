@@ -12,6 +12,9 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from core.json_file_store import strict_json_loads
+from core.sqlite_file_security import prepare_private_sqlite_path
+
 MAX_JSON_BYTES = 1_000_000
 TERMINAL = {"succeeded", "failed", "cancelled"}
 
@@ -38,46 +41,71 @@ class DurableTaskEngine:
                 self.db_path, timeout=10, isolation_level=None, uri=True
             )
         else:
-            Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
-        with closing(self._connect()) as c:
-            c.executescript("""
-            CREATE TABLE IF NOT EXISTS goals(
-              id TEXT PRIMARY KEY, state TEXT NOT NULL CHECK(state IN ('active','paused','cancelled','completed')),
-              created_at REAL NOT NULL, updated_at REAL NOT NULL);
-            CREATE TABLE IF NOT EXISTS goal_owners(
-              goal_id TEXT PRIMARY KEY REFERENCES goals(id) ON DELETE CASCADE,
-              owner_id TEXT NOT NULL, created_at REAL NOT NULL);
-            CREATE TABLE IF NOT EXISTS submission_receipts(
-              goal_id TEXT NOT NULL REFERENCES goals(id) ON DELETE CASCADE,
-              idempotency_key TEXT NOT NULL, actor_id TEXT NOT NULL,
-              approval_id TEXT NOT NULL, task_fingerprint TEXT NOT NULL,
-              task_id TEXT NOT NULL REFERENCES tasks(id), created_at REAL NOT NULL,
-              PRIMARY KEY(goal_id,idempotency_key));
-            CREATE TABLE IF NOT EXISTS worker_locks(
-              lock_name TEXT PRIMARY KEY, owner_id TEXT NOT NULL,
-              expires_at REAL NOT NULL, updated_at REAL NOT NULL);
-            CREATE TABLE IF NOT EXISTS tasks(
-              id TEXT PRIMARY KEY, goal_id TEXT NOT NULL REFERENCES goals(id),
-              task_type TEXT NOT NULL, payload_json TEXT NOT NULL, result_json TEXT,
-              state TEXT NOT NULL CHECK(state IN ('queued','running','succeeded','failed','cancelled')),
-              idempotency_key TEXT NOT NULL, submission_fingerprint TEXT, attempts INTEGER NOT NULL DEFAULT 0, max_attempts INTEGER NOT NULL,
-              available_at REAL NOT NULL, lease_owner TEXT, lease_until REAL, last_error TEXT,
-              created_at REAL NOT NULL, updated_at REAL NOT NULL, UNIQUE(goal_id,idempotency_key));
-            CREATE INDEX IF NOT EXISTS tasks_claim_idx ON tasks(state,available_at,created_at);
-            CREATE INDEX IF NOT EXISTS tasks_goal_idx ON tasks(goal_id,created_at);
-            CREATE TABLE IF NOT EXISTS dependencies(
-              task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
-              depends_on TEXT NOT NULL REFERENCES tasks(id), PRIMARY KEY(task_id,depends_on), CHECK(task_id<>depends_on));
-            CREATE TABLE IF NOT EXISTS run_events(
-              id INTEGER PRIMARY KEY AUTOINCREMENT, goal_id TEXT NOT NULL, task_id TEXT,
-              event_type TEXT NOT NULL, detail_json TEXT NOT NULL, created_at REAL NOT NULL);
-            CREATE INDEX IF NOT EXISTS events_goal_idx ON run_events(goal_id,id);
-            """)
-            # Existing databases need an additive migration. Old rows have no
-            # trustworthy fingerprint, so replaying them is rejected safely.
-            task_columns = {row["name"] for row in c.execute("PRAGMA table_info(tasks)")}
-            if "submission_fingerprint" not in task_columns:
-                c.execute("ALTER TABLE tasks ADD COLUMN submission_fingerprint TEXT")
+            # Task payloads and execution evidence may contain private user data.
+            # Secure the database inode and its SQLite sidecar directory before
+            # opening any SQLite connection; reject symlinks and hard links.
+            self.db_path = prepare_private_sqlite_path(self.db_path)
+        try:
+            with closing(self._connect()) as c:
+                c.executescript("""
+                CREATE TABLE IF NOT EXISTS goals(
+                  id TEXT PRIMARY KEY, state TEXT NOT NULL CHECK(state IN ('active','paused','cancelled','completed')),
+                  created_at REAL NOT NULL, updated_at REAL NOT NULL);
+                CREATE TABLE IF NOT EXISTS goal_owners(
+                  goal_id TEXT PRIMARY KEY REFERENCES goals(id) ON DELETE CASCADE,
+                  owner_id TEXT NOT NULL, created_at REAL NOT NULL);
+                CREATE TABLE IF NOT EXISTS submission_receipts(
+                  goal_id TEXT NOT NULL REFERENCES goals(id) ON DELETE CASCADE,
+                  idempotency_key TEXT NOT NULL, actor_id TEXT NOT NULL,
+                  approval_id TEXT NOT NULL, task_fingerprint TEXT NOT NULL,
+                  task_id TEXT NOT NULL REFERENCES tasks(id), created_at REAL NOT NULL,
+                  PRIMARY KEY(goal_id,idempotency_key));
+                CREATE TABLE IF NOT EXISTS worker_locks(
+                  lock_name TEXT PRIMARY KEY, owner_id TEXT NOT NULL,
+                  expires_at REAL NOT NULL, updated_at REAL NOT NULL);
+                CREATE TABLE IF NOT EXISTS tasks(
+                  id TEXT PRIMARY KEY, goal_id TEXT NOT NULL REFERENCES goals(id),
+                  task_type TEXT NOT NULL, payload_json TEXT NOT NULL, result_json TEXT,
+                  state TEXT NOT NULL CHECK(state IN ('queued','running','succeeded','failed','cancelled')),
+                  idempotency_key TEXT NOT NULL, submission_fingerprint TEXT, attempts INTEGER NOT NULL DEFAULT 0, max_attempts INTEGER NOT NULL,
+                  available_at REAL NOT NULL, lease_owner TEXT, lease_until REAL, last_error TEXT,
+                  created_at REAL NOT NULL, updated_at REAL NOT NULL, UNIQUE(goal_id,idempotency_key));
+                CREATE INDEX IF NOT EXISTS tasks_claim_idx ON tasks(state,available_at,created_at);
+                CREATE INDEX IF NOT EXISTS tasks_goal_idx ON tasks(goal_id,created_at);
+                CREATE TABLE IF NOT EXISTS dependencies(
+                  task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+                  depends_on TEXT NOT NULL REFERENCES tasks(id), PRIMARY KEY(task_id,depends_on), CHECK(task_id<>depends_on));
+                CREATE TABLE IF NOT EXISTS run_events(
+                  id INTEGER PRIMARY KEY AUTOINCREMENT, goal_id TEXT NOT NULL, task_id TEXT,
+                  event_type TEXT NOT NULL, detail_json TEXT NOT NULL, created_at REAL NOT NULL);
+                CREATE INDEX IF NOT EXISTS events_goal_idx ON run_events(goal_id,id);
+                """)
+                # Serialize additive schema migrations. Multiple processes may
+                # start against the same database during a restart/deploy; inspect
+                # the schema only after acquiring the SQLite write reservation.
+                c.execute("BEGIN IMMEDIATE")
+                try:
+                    task_columns = {
+                        row["name"] for row in c.execute("PRAGMA table_info(tasks)")
+                    }
+                    if "submission_fingerprint" not in task_columns:
+                        # Old rows have no trustworthy fingerprint, so replaying
+                        # them is rejected safely.
+                        c.execute(
+                            "ALTER TABLE tasks ADD COLUMN submission_fingerprint TEXT"
+                        )
+                    c.commit()
+                except Exception:
+                    c.rollback()
+                    raise
+    
+        except Exception:
+            # A failed in-memory initialization must not retain its anchor DB.
+            if self._anchor is not None:
+                self._anchor.close()
+                self._anchor = None
+            self._closed = True
+            raise
 
     def close(self):
         """Release engine-owned resources. Safe to call more than once."""
@@ -103,10 +131,14 @@ class DurableTaskEngine:
         c = sqlite3.connect(
             self.db_path, timeout=10, isolation_level=None, uri=self._memory_uri
         )
-        c.row_factory = sqlite3.Row
-        c.execute("PRAGMA foreign_keys=ON")
-        c.execute("PRAGMA busy_timeout=10000")
-        return c
+        try:
+            c.row_factory = sqlite3.Row
+            c.execute("PRAGMA foreign_keys=ON")
+            c.execute("PRAGMA busy_timeout=10000")
+            return c
+        except Exception:
+            c.close()
+            raise
 
     @staticmethod
     def _json(value):
@@ -116,12 +148,27 @@ class DurableTaskEngine:
         return raw
 
     @staticmethod
+    def _loads(raw):
+        try:
+            return strict_json_loads(raw)
+        except (ValueError, RecursionError):
+            # Persisted task and event JSON is part of the execution record.
+            # Reject ambiguous/corrupt records rather than silently accepting
+            # duplicate keys or non-finite values from a modified database.
+            raise TaskEngineError("task store contains invalid JSON") from None
+
+    @staticmethod
     def _decode(row):
         if row is None: return None
         d = dict(row)
         for k in ("payload_json", "result_json"):
             if d.get(k) is not None:
-                d[k.removesuffix("_json")] = json.loads(d.pop(k))
+                d[k.removesuffix("_json")] = DurableTaskEngine._loads(d.pop(k))
+            else:
+                d.pop(k, None)
+        # Keep the public task shape stable for terminal and non-terminal rows.
+        # A missing result is explicitly represented as null, not an absent key.
+        d.setdefault("result", None)
         return d
 
     def _event(self, c, goal, task, kind, detail):
@@ -573,4 +620,4 @@ class DurableTaskEngine:
     def list_events(self,goal_id,*,after_id=0,limit=100):
         if not 1<=limit<=500: raise ValueError("limit must be 1..500")
         with closing(self._connect()) as c: rows=c.execute("SELECT * FROM run_events WHERE goal_id=? AND id>? ORDER BY id LIMIT ?",(goal_id,after_id,limit)).fetchall()
-        return [{"id":r["id"],"goal_id":r["goal_id"],"task_id":r["task_id"],"event_type":r["event_type"],"detail":json.loads(r["detail_json"]),"created_at":r["created_at"]} for r in rows]
+        return [{"id":r["id"],"goal_id":r["goal_id"],"task_id":r["task_id"],"event_type":r["event_type"],"detail":self._loads(r["detail_json"]),"created_at":r["created_at"]} for r in rows]

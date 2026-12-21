@@ -9,6 +9,8 @@ from __future__ import annotations
 import os
 import sys
 from pathlib import Path
+import re
+import unicodedata
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
@@ -111,3 +113,44 @@ def workspace_path(configured_workspace: str) -> Path:
     if value.is_absolute():
         return value.resolve()
     return (data_root() / value).resolve()
+
+
+_WINDOWS_RESERVED_COMPONENT = re.compile(
+    r"^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)",
+    re.IGNORECASE,
+)
+_WINDOWS_FORBIDDEN = frozenset('<>:"\\|?*')
+
+
+def validate_portable_relative_path(
+    value: object,
+    *,
+    max_length: int = 1024,
+    max_depth: int = 16,
+) -> str:
+    """Validate a relative POSIX-style path safe to materialize on Windows and POSIX.
+
+    Rejects traversal, absolute paths, Windows drive/ADS syntax, reserved device
+    names, trailing dots/spaces, control characters and oversized components.
+    """
+    if not isinstance(value, str) or not value or len(value) > max_length:
+        raise ValueError("portable_path_invalid")
+    if value.startswith("/") or value.endswith("/") or "\\" in value:
+        raise ValueError("portable_path_not_canonical")
+    parts = value.split("/")
+    if len(parts) > max_depth or any(part in {"", ".", ".."} for part in parts):
+        raise ValueError("portable_path_traversal_or_depth")
+    for part in parts:
+        try:
+            encoded_length = len(part.encode("utf-8"))
+        except UnicodeError:
+            raise ValueError("portable_path_encoding_invalid") from None
+        if (
+            encoded_length > 255
+            or unicodedata.normalize("NFC", part) != part
+            or part[-1] in {" ", "."}
+            or any(ord(char) < 32 or ord(char) == 127 or char in _WINDOWS_FORBIDDEN for char in part)
+            or _WINDOWS_RESERVED_COMPONENT.match(part)
+        ):
+            raise ValueError("portable_path_component_unsafe")
+    return value

@@ -1,10 +1,52 @@
 import json
+import multiprocessing
 import tempfile
 import unittest
 from unittest.mock import patch
 from pathlib import Path
 
 from core.external_skill_catalog import ExternalSkillCatalog
+
+
+
+
+
+def _stage_same_skill_from_process(directory: str, source_name: str, instructions: str, result_queue) -> None:
+    """Race two independent catalog processes against one immutable skill ID."""
+    source = Path(directory) / source_name
+    source.write_text(
+        "---\nname: shared-skill\ndescription: Shared skill\nlicense: MIT\n---\n"
+        + instructions + "\n",
+        encoding="utf-8",
+    )
+    catalog = ExternalSkillCatalog(Path(directory) / "catalog")
+    try:
+        catalog.stage(
+            source, skill_id="example.shared-skill",
+            repository="example/skills", source_path="skills/shared/SKILL.md",
+            commit="a" * 40, license_id="MIT",
+        )
+    except FileExistsError:
+        result_queue.put("conflict")
+    else:
+        result_queue.put("staged")
+
+
+
+
+
+def _review_same_skill_from_process(directory: str, reviewer: str, result_queue) -> None:
+    catalog = ExternalSkillCatalog(Path(directory) / "catalog")
+    try:
+        catalog.review(
+            "example.shared-skill", reviewer=reviewer,
+            security_reviewed=True, license_reviewed=True,
+            note="Reviewed for the concurrency regression.", confirm=True,
+        )
+    except ValueError:
+        result_queue.put("stale_transition")
+    else:
+        result_queue.put("reviewed")
 
 
 class ExternalSkillCatalogTests(unittest.TestCase):
@@ -51,6 +93,98 @@ class ExternalSkillCatalogTests(unittest.TestCase):
         self.assertIsNone(record["review"])
         self.assertNotIn("instructions", self.catalog.list()[0])
 
+    def test_concurrent_processes_cannot_overwrite_skill_review_transition(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "skill.md"
+            source.write_text(
+                "---\nname: shared-skill\ndescription: Shared skill\n---\nInstructions.\n",
+                encoding="utf-8",
+            )
+            catalog = ExternalSkillCatalog(Path(directory) / "catalog")
+            catalog.stage(
+                source, skill_id="example.shared-skill",
+                repository="example/skills", source_path="skills/shared/SKILL.md",
+                commit="a" * 40, license_id="MIT",
+            )
+
+            context = multiprocessing.get_context("spawn")
+            results = context.Queue()
+            workers = [
+                context.Process(
+                    target=_review_same_skill_from_process,
+                    args=(directory, "reviewer-one", results),
+                ),
+                context.Process(
+                    target=_review_same_skill_from_process,
+                    args=(directory, "reviewer-two", results),
+                ),
+            ]
+            for worker in workers:
+                worker.start()
+            try:
+                outcomes = [results.get(timeout=30) for _ in workers]
+                for worker in workers:
+                    worker.join(timeout=30)
+                    if worker.is_alive():
+                        worker.terminate()
+                        worker.join(timeout=5)
+                        self.fail("catalog review process timed out")
+                    self.assertEqual(worker.exitcode, 0)
+            finally:
+                for worker in workers:
+                    if worker.is_alive():
+                        worker.terminate()
+                        worker.join(timeout=5)
+                results.close()
+                results.join_thread()
+
+            self.assertCountEqual(outcomes, ["reviewed", "stale_transition"])
+            record = catalog.get("example.shared-skill")
+            self.assertEqual(record["trust_state"], "reviewed")
+            self.assertEqual(len(record["audit"]), 2)
+            self.assertEqual(record["audit"][-1]["action"], "reviewed")
+            self.assertIn(record["review"]["reviewer"], {"reviewer-one", "reviewer-two"})
+
+    def test_concurrent_processes_cannot_replace_staged_skill_provenance(self):
+        with tempfile.TemporaryDirectory() as directory:
+            context = multiprocessing.get_context("spawn")
+            results = context.Queue()
+            workers = [
+                context.Process(
+                    target=_stage_same_skill_from_process,
+                    args=(directory, "first.md", "First reviewed instructions", results),
+                ),
+                context.Process(
+                    target=_stage_same_skill_from_process,
+                    args=(directory, "second.md", "Second reviewed instructions", results),
+                ),
+            ]
+            for worker in workers:
+                worker.start()
+            try:
+                outcomes = [results.get(timeout=30) for _ in workers]
+                for worker in workers:
+                    worker.join(timeout=30)
+                    if worker.is_alive():
+                        worker.terminate()
+                        worker.join(timeout=5)
+                        self.fail("catalog staging process timed out")
+                    self.assertEqual(worker.exitcode, 0)
+            finally:
+                for worker in workers:
+                    if worker.is_alive():
+                        worker.terminate()
+                        worker.join(timeout=5)
+                results.close()
+                results.join_thread()
+
+            self.assertCountEqual(outcomes, ["staged", "conflict"])
+            records = ExternalSkillCatalog(Path(directory) / "catalog").list()
+            self.assertEqual(len(records), 1)
+            self.assertEqual(records[0]["trust_state"], "quarantined")
+            self.assertEqual(len(records[0]["audit"]), 1)
+            self.assertEqual(records[0]["audit"][0]["action"], "staged")
+
     def test_stage_is_idempotent_for_same_digest_and_rejects_changed_content(self):
         first = self.stage()
         second = self.stage()
@@ -95,6 +229,18 @@ class ExternalSkillCatalogTests(unittest.TestCase):
         revoked = self.catalog.revoke("google.test-research", actor="owner", confirm=True)
         self.assertEqual(revoked["trust_state"], "revoked")
 
+    def test_source_commit_rejects_noncanonical_hash_lengths(self):
+        for commit in ("a" * 39, "a" * 41, "a" * 63, "a" * 65):
+            with self.subTest(length=len(commit)), self.assertRaisesRegex(
+                ValueError, "immutable_git_sha"
+            ):
+                self.catalog.stage(
+                    self.source, skill_id="google.test-research",
+                    repository="google/skills",
+                    source_path="skills/research/test-research/SKILL.md",
+                    commit=commit, license_id="Apache-2.0",
+                )
+
     def test_unpinned_or_unsafe_source_metadata_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "immutable_git_sha"):
             self.catalog.stage(
@@ -108,6 +254,26 @@ class ExternalSkillCatalogTests(unittest.TestCase):
                 repository="google/skills", source_path="../SKILL.md",
                 commit="a" * 40, license_id="Apache-2.0",
             )
+
+    def test_license_identifier_rejects_control_and_ambiguous_whitespace(self):
+        for invalid in ("Apache-2.0\nInjected", " MIT", "MIT ", "MIT\t"):
+            with self.subTest(license_id=repr(invalid)):
+                with self.assertRaisesRegex(ValueError, "invalid_license_identifier"):
+                    self.catalog.stage(
+                        self.source, skill_id="google.test-research",
+                        repository="google/skills",
+                        source_path="skills/research/test-research/SKILL.md",
+                        commit="a" * 40, license_id=invalid,
+                    )
+
+    def test_license_identifier_accepts_spdx_expression(self):
+        record = self.catalog.stage(
+            self.source, skill_id="google.test-research",
+            repository="google/skills",
+            source_path="skills/research/test-research/SKILL.md",
+            commit="a" * 40, license_id="MIT OR Apache-2.0",
+        )
+        self.assertEqual(record["source"]["license"], "MIT OR Apache-2.0")
 
     def test_duplicate_json_keys_in_catalog_are_rejected(self):
         self.stage()

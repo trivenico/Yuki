@@ -30,6 +30,12 @@ class SharedDesktopControllerBridge:
         "migrate_data",
         "create_backup",
         "restore_backup",
+        "preview_remote_skill",
+        "list_installed_skills",
+        "inspect_installed_skill",
+        "remove_installed_skill",
+        "approve_installed_skill_update",
+        "update_installed_skill",
     )
 
     def __init__(self, chat: Any, specialist_controller: Any) -> None:
@@ -182,6 +188,35 @@ class SharedDesktopControllerBridge:
 
     def restore_backup(self, backup: Path, destination: Path, passphrase: str) -> Any:
         return self._specialist_call("restore_backup", backup, destination, passphrase)
+
+    def preview_remote_skill(self, repository: str, commit: str, skill_path: str) -> Any:
+        return self._specialist_call(
+            "preview_remote_skill", repository, commit, skill_path,
+        )
+
+    def list_installed_skills(self) -> Any:
+        return self._specialist_call("list_installed_skills")
+
+    def inspect_installed_skill(self, install_id: str) -> Any:
+        return self._specialist_call("inspect_installed_skill", install_id)
+
+    def approve_installed_skill_update(self, verified_tree: Any, *, confirmed: bool = False) -> Any:
+        return self._specialist_call(
+            "approve_installed_skill_update", verified_tree, confirmed=confirmed,
+        )
+
+    def update_installed_skill(
+        self, verified_tree: Any, *, approval_token: str, confirmed: bool = False,
+    ) -> Any:
+        return self._specialist_call(
+            "update_installed_skill", verified_tree,
+            approval_token=approval_token, confirmed=confirmed,
+        )
+
+    def remove_installed_skill(self, install_id: str, *, confirmed: bool = False) -> Any:
+        return self._specialist_call(
+            "remove_installed_skill", install_id, confirmed=confirmed,
+        )
 
     def logout(self) -> bool:
         """Revoke the old authenticated controller, then close shared chat state."""

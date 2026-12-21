@@ -12,10 +12,15 @@ class MemoryAnchor:
         self.value = None
         self.fail_publish = False
         self.fail_latest = False
+        self.publish_calls = 0
+        self.ignore_publish = False
 
     def publish(self, checkpoint):
+        self.publish_calls += 1
         if self.fail_publish:
             raise OSError("anchor unavailable")
+        if self.ignore_publish:
+            return
         if self.value is not None and checkpoint.event_id < self.value.event_id:
             raise ValueError("checkpoint rollback")
         self.value = checkpoint
@@ -65,6 +70,21 @@ class AuthorizationAuditMaintenanceTests(unittest.TestCase):
         report = self.maintenance.run_once()
         self.assertFalse(report.published)
         self.assertTrue(report.verified)
+
+    def test_unchanged_chain_head_is_not_republished_for_timestamp_only_change(self):
+        self.anchor.publish(self.audit.checkpoint())
+        before = self.anchor.publish_calls
+        report = self.maintenance.run_once()
+        self.assertFalse(report.published)
+        self.assertEqual(self.anchor.publish_calls, before)
+        self.assertTrue(report.verified)
+
+    def test_rejects_anchor_backend_that_acknowledges_without_persisting(self):
+        self.anchor.publish(self.audit.checkpoint())
+        self.append_event("one")
+        self.anchor.ignore_publish = True
+        with self.assertRaisesRegex(RuntimeError, "checkpoint_verification_failed"):
+            self.maintenance.run_once()
 
     def test_refuses_local_chain_corruption(self):
         self.anchor.publish(self.audit.checkpoint())

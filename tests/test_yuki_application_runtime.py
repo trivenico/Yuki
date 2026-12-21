@@ -8,6 +8,7 @@ from unittest.mock import Mock, patch
 from companion.memory import MemoryConsentStore
 from core.owner_memory_service import OwnerMemoryService
 from core.agent_execution_loop import AgentExecutionLoop
+from core.resource_lifecycle import ResourceShutdownError
 from core.yuki_application_runtime import (
     YukiApplicationRuntime,
     build_yuki_application_runtime,
@@ -250,9 +251,14 @@ class YukiApplicationRuntimeTests(unittest.TestCase):
             self.assertIs(caught.exception, startup_error)
             lifecycle = getattr(startup_error, "yuki_cleanup_lifecycle", None)
             self.assertIsNotNone(lifecycle)
-            self.assertEqual(events, ["conversation", "brain"])
+            # A failed borrower close must retain the provider dependency.
+            self.assertEqual(events, ["conversation"])
+            with self.assertRaises(ResourceShutdownError):
+                lifecycle.close()
+            self.assertEqual(events, ["conversation", "conversation", "brain"])
+            # The provider dependency remains owned until its own close succeeds.
             lifecycle.close()
-            self.assertEqual(events, ["conversation", "brain", "conversation", "brain"])
+            self.assertEqual(events, ["conversation", "conversation", "brain", "brain"])
             self.assertEqual((conversation_calls["count"], brain_calls["count"]), (2, 2))
 
     def test_close_releases_conversation_store_before_brain_provider(self):
@@ -304,6 +310,30 @@ class YukiApplicationRuntimeTests(unittest.TestCase):
             ):
                 with self.assertRaisesRegex(RuntimeError, "yuki_application_runtime_closed"):
                     accessor()
+
+    def test_application_runtime_passes_trusted_cloud_authorization_to_brain(self):
+        gateway, principal, revision = object(), object(), "policy-v1"
+        brain = Mock()
+        brain.provider = Mock()
+        brain.workers = Mock()
+        conversation = Mock()
+        with tempfile.TemporaryDirectory() as directory, patch(
+            "core.yuki_application_runtime.build_local_brain_application_runtime",
+            return_value=brain,
+        ) as build_brain, patch(
+            "core.yuki_application_runtime.build_conversation_application_runtime",
+            return_value=conversation,
+        ):
+            build_yuki_application_runtime(
+                {"workspace": directory, "max_agent_steps": 4},
+                cloud_authorization_gateway=gateway,
+                cloud_principal=principal,
+                cloud_policy_revision=revision,
+            )
+        kwargs = build_brain.call_args.kwargs
+        self.assertIs(kwargs["cloud_authorization_gateway"], gateway)
+        self.assertIs(kwargs["cloud_principal"], principal)
+        self.assertEqual(kwargs["cloud_policy_revision"], revision)
 
     def test_invalid_turn_bound_fails_before_brain_startup(self):
         with tempfile.TemporaryDirectory() as directory, patch(

@@ -11,7 +11,7 @@ class FakeOllamaProvider(OllamaProvider):
  def __init__(self):
   super().__init__(model="test-model",timeout=45)
   self.available=True; self.response={"text":"local answer"}; self.error=None; self.calls=[]
- def is_available(self): return self.available
+ def is_available(self,**kwargs): return self.available
  def generate_chat(self,**kwargs):
   self.calls.append(kwargs)
   if self.error: raise self.error
@@ -49,7 +49,11 @@ class LocalWorkerTests(unittest.TestCase):
  def test_runs_allowlisted_model(self):
   job=self.submit(); result=self.worker.run_once()
   self.assertEqual(result.status,"succeeded"); self.assertEqual(self.jobs.get_job("owner",job.job_id).result_text,"local answer")
-  self.assertEqual(self.provider.calls,[{"messages":[{"role":"user","content":"hello"}],"tools":[],"tool_choice":"none"}])
+  self.assertEqual(len(self.provider.calls),1)
+  self.assertEqual(self.provider.calls[0]["messages"],[{"role":"user","content":"hello"}])
+  self.assertEqual(self.provider.calls[0]["tools"],[])
+  self.assertEqual(self.provider.calls[0]["tool_choice"],"none")
+  self.assertIsInstance(self.provider.calls[0]["deadline_monotonic"],float)
  def test_unlisted_model_fails_without_provider_call(self):
   job=self.submit("untrusted/model"); result=self.worker.run_once()
   self.assertEqual(result.error_code,"model_not_allowlisted"); self.assertEqual(self.provider.calls,[])
@@ -66,6 +70,224 @@ class LocalWorkerTests(unittest.TestCase):
   self.provider.response={"text":"too long"}
   self.assertEqual(worker.run_once().error_code,"output_too_large")
   self.assertEqual(self.jobs.get_job("owner",job.job_id).status,"failed")
+ def test_execution_deadline_must_fit_inside_job_lease(self):
+  with self.assertRaisesRegex(ValueError,"execution_timeout_must_fit_inside_job_lease"):
+   self.make_worker(execution_timeout=self.jobs.lease_seconds - 4)
+
+ def test_slow_model_availability_cannot_start_generation_after_deadline(self):
+  job=self.submit(); clock=[10.0]
+  def slow_availability(**kwargs):
+   self.assertGreater(kwargs["deadline_monotonic"],clock[0])
+   clock[0]=kwargs["deadline_monotonic"] + 0.01
+   return True
+  self.provider.is_available=slow_availability
+  worker=self.make_worker(monotonic_clock=lambda:clock[0],execution_timeout=2)
+  result=worker.run_once()
+  self.assertEqual(result.error_code,"inference_deadline_exceeded")
+  self.assertEqual(self.provider.calls,[])
+  persisted=self.jobs.get_job("owner",job.job_id)
+  self.assertEqual(persisted.status,"failed")
+  self.assertIsNone(persisted.result_text)
+  self.assertEqual(persisted.error_code,"inference_deadline_exceeded")
+
+ def test_late_provider_result_is_rejected_after_monotonic_deadline(self):
+  job=self.submit(); clock=[10.0]
+  original=self.provider.generate_chat
+  def slow_generate(**kwargs):
+   self.assertGreater(kwargs["deadline_monotonic"],clock[0])
+   clock[0]=kwargs["deadline_monotonic"] + 0.01
+   return original(**kwargs)
+  self.provider.generate_chat=slow_generate
+  worker=self.make_worker(monotonic_clock=lambda:clock[0],execution_timeout=2)
+  result=worker.run_once()
+  self.assertEqual(result.error_code,"inference_deadline_exceeded")
+  stored=self.jobs.get_job("owner",job.job_id)
+  self.assertEqual(stored.status,"failed")
+  self.assertIsNone(stored.result_text)
+  self.assertEqual(stored.error_code,"inference_deadline_exceeded")
+
+ def test_long_inference_renews_exact_claim_and_completes(self):
+  import time
+  renewals=[]
+  original_renew=self.jobs.renew_job_lease
+  def renew(device_token,job_id,*,lease_token):
+   renewals.append((job_id,lease_token))
+   return original_renew(device_token,job_id,lease_token=lease_token)
+  self.jobs.renew_job_lease=renew
+  original_generate=self.provider.generate_chat
+  def slow_generate(**kwargs):
+   time.sleep(0.12)
+   return original_generate(**kwargs)
+  self.provider.generate_chat=slow_generate
+  job=self.submit()
+  worker=self.make_worker(heartbeat_interval=0.02)
+  result=worker.run_once()
+  self.assertEqual(result.status,"succeeded")
+  self.assertGreaterEqual(len(renewals),1)
+  self.assertTrue(all(item[0]==job.job_id and item[1] for item in renewals))
+  self.assertEqual(self.jobs.get_job("owner",job.job_id).result_text,"local answer")
+
+ def test_long_reserved_inference_renews_resource_lease_with_job_claim(self):
+  import time
+  from core.device_resource_reservations import DeviceResourceReservationService
+  root=Path(self.tmp.name)
+  reservations=DeviceResourceReservationService(
+   root/"reservations.sqlite", lease_seconds=5,
+   pairing_service=self.jobs.pairing,
+  )
+  reservations.publish_capacity(
+   "owner", self.device.device.device_id,
+   memory_bytes=1024*1024, cpu_millicores=2000,
+  )
+  self.jobs=InferenceJobService(
+   self.jobs.database_path, self.jobs.pairing,
+   lease_seconds=30, reservation_service=reservations,
+  )
+  job=self.jobs.create_reserved_job(
+   "owner", model_id="local/model", device_id=self.device.device.device_id,
+   input_text="reserved inference", memory_bytes=1024, cpu_millicores=250,
+   idempotency_key="worker-reservation-heartbeat",
+  )
+  reservation=reservations.get_reservation_by_idempotency_key(
+   "owner", "worker-reservation-heartbeat",
+  )
+  self.assertIsNotNone(reservation)
+  before=reservation["expires_at"]
+  original_generate=self.provider.generate_chat
+  def slow_generate(**kwargs):
+   time.sleep(0.16)
+   return original_generate(**kwargs)
+  self.provider.generate_chat=slow_generate
+  # Keep the 30-second job lease above provider timeout plus the required
+  # 15-second safety margin while the shorter reservation lease is renewed.
+  self.provider.timeout=1
+  worker=self.make_worker(heartbeat_interval=0.02, execution_timeout=10)
+  result=worker.run_once()
+  self.assertEqual(result.status,"succeeded")
+  after=reservations.get_reservation_by_id(
+   "owner", reservation["reservation_id"],
+  )
+  self.assertGreater(after["expires_at"],before)
+  self.assertEqual(after["status"],"released")
+  self.assertEqual(self.jobs.get_job("owner",job.job_id).result_text,"local answer")
+
+ def test_renewal_failure_discards_late_provider_output(self):
+  import time
+  job=self.submit()
+  def slow_generate(**kwargs):
+   time.sleep(0.08)
+   return {"text":"must not publish"}
+  self.provider.generate_chat=slow_generate
+  self.jobs.renew_job_lease=lambda *args,**kwargs:False
+  worker=self.make_worker(heartbeat_interval=0.01)
+  result=worker.run_once()
+  self.assertEqual(result.error_code,"inference_lease_lost")
+  persisted=self.jobs.get_job("owner",job.job_id)
+  self.assertEqual(persisted.status,"running")
+  self.assertIsNone(persisted.result_text)
+
+ def test_shutdown_during_generation_discards_output(self):
+  import threading
+  entered=threading.Event(); release=threading.Event()
+  job=self.submit()
+  def blocked_generate(**kwargs):
+   entered.set(); release.wait(2)
+   return {"text":"must not publish"}
+  self.provider.generate_chat=blocked_generate
+  worker=self.make_worker(heartbeat_interval=0.01)
+  results=[]
+  runner=threading.Thread(target=lambda:results.append(worker.run_once()))
+  runner.start()
+  self.assertTrue(entered.wait(1))
+  worker.shutdown()
+  release.set()
+  runner.join(2)
+  self.assertFalse(runner.is_alive())
+  self.assertEqual(results[0].error_code,"inference_lease_lost")
+  self.assertIsNone(self.jobs.get_job("owner",job.job_id).result_text)
+
+ def test_renewal_exception_discards_late_provider_output(self):
+  import time
+  job=self.submit()
+  def slow_generate(**kwargs):
+   time.sleep(0.08)
+   return {"text":"must not publish"}
+  self.provider.generate_chat=slow_generate
+  def fail_renewal(*args,**kwargs):
+   raise RuntimeError("private database detail")
+  self.jobs.renew_job_lease=fail_renewal
+  worker=self.make_worker(heartbeat_interval=0.01)
+  result=worker.run_once()
+  self.assertEqual(result.error_code,"inference_lease_lost")
+  persisted=self.jobs.get_job("owner",job.job_id)
+  self.assertIsNone(persisted.result_text)
+
+ def test_concurrent_run_once_does_not_claim_second_job(self):
+  import threading
+  entered=threading.Event(); release=threading.Event()
+  first=self.submit(text="first")
+  second=self.submit(text="second")
+  def blocked_generate(**kwargs):
+   entered.set(); release.wait(2)
+   return {"text":"first answer"}
+  self.provider.generate_chat=blocked_generate
+  worker=self.make_worker(heartbeat_interval=0.01)
+  results=[]
+  runner=threading.Thread(target=lambda:results.append(worker.run_once()))
+  runner.start()
+  self.assertTrue(entered.wait(1))
+  concurrent=worker.run_once()
+  self.assertEqual(concurrent.status,"busy")
+  self.assertEqual(self.jobs.get_job("owner",second.job_id).status,"queued")
+  release.set(); runner.join(2)
+  self.assertFalse(runner.is_alive())
+  self.assertEqual(results[0].status,"succeeded")
+  self.assertEqual(self.jobs.get_job("owner",first.job_id).result_text,"first answer")
+
+ def test_shutdown_at_completion_authorization_prevents_publication(self):
+  job=self.submit()
+  worker=self.make_worker()
+  original=self.policy.authorize
+  def shutdown_before_publish(request):
+   if request.action=="inference:complete":
+    worker.shutdown()
+   return original(request)
+  self.policy.authorize=shutdown_before_publish
+  result=worker.run_once()
+  self.assertEqual(result.error_code,"inference_lease_lost")
+  persisted=self.jobs.get_job("owner",job.job_id)
+  self.assertEqual(persisted.status,"running")
+  self.assertIsNone(persisted.result_text)
+
+ def test_shutdown_racing_with_claim_never_starts_provider(self):
+  job=self.submit()
+  worker=self.make_worker()
+  original_claim=self.jobs.claim_next
+  def claim_then_shutdown(token):
+   claimed=original_claim(token)
+   worker.shutdown()
+   return claimed
+  self.jobs.claim_next=claim_then_shutdown
+  result=worker.run_once()
+  self.assertEqual(result.error_code,"inference_worker_shutdown")
+  self.assertEqual(self.provider.calls,[])
+  persisted=self.jobs.get_job("owner",job.job_id)
+  self.assertEqual(persisted.status,"running")
+  self.assertIsNone(persisted.result_text)
+
+ def test_shutdown_before_run_does_not_claim_queued_job(self):
+  job=self.submit()
+  worker=self.make_worker()
+  worker.shutdown()
+  result=worker.run_once()
+  self.assertEqual(result.status,"shutdown")
+  self.assertEqual(self.jobs.get_job("owner",job.job_id).status,"queued")
+  self.assertEqual(self.provider.calls,[])
+
+ def test_heartbeat_interval_is_bounded(self):
+  with self.assertRaisesRegex(ValueError,"heartbeat_interval_must_be_positive_and_below_half_lease"):
+   self.make_worker(heartbeat_interval=self.jobs.lease_seconds/2)
+
  def test_lease_must_outlast_provider_timeout(self):
   class SlowProvider(FakeOllamaProvider):
    def __init__(self): super().__init__(); self.timeout=120

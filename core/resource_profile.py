@@ -12,6 +12,8 @@ import sys
 from pathlib import Path
 from dataclasses import asdict, dataclass
 
+from core.linux_resource_limits import discover_linux_limits
+
 _GIB = 1024 ** 3
 
 
@@ -32,7 +34,14 @@ class ResourceProfile:
 
 def _detect_cgroup_memory_limit_bytes(paths=None) -> int | None:
     """Return a finite Linux cgroup memory limit when one is exposed."""
-    candidates = paths or (
+    if paths is None and sys.platform.startswith("linux"):
+        # Prefer the mount-aware cgroup resolver shared with device capacity
+        # discovery. Keep the legacy direct-path probes as a conservative
+        # compatibility fallback for restricted proc/mount namespaces.
+        discovered = discover_linux_limits().get("memory_limit_bytes")
+        if type(discovered) is int and 0 < discovered < (1 << 60):
+            return discovered
+    candidates = paths if paths is not None else (
         Path("/sys/fs/cgroup/memory.max"),
         Path("/sys/fs/cgroup/memory/memory.limit_in_bytes"),
     )

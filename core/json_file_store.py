@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import json
+import math
 import os
 from pathlib import Path
 import stat
@@ -16,6 +17,39 @@ from threading import RLock
 from typing import Any
 
 from core.portable_paths import ensure_private_directory
+
+
+def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Build a JSON object while rejecting ambiguous duplicate keys."""
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON object key")
+        result[key] = value
+    return result
+
+
+def _finite_json_float(value: str) -> float:
+    """Reject exponent overflow instead of admitting an infinite float."""
+    parsed = float(value)
+    if not math.isfinite(parsed):
+        raise ValueError("non-finite JSON numbers are not permitted")
+    return parsed
+
+
+def _reject_json_constant(_value: str) -> None:
+    """Reject non-standard NaN and Infinity tokens accepted by json.loads."""
+    raise ValueError("non-finite JSON numbers are not permitted")
+
+
+def strict_json_loads(value: str) -> Any:
+    """Parse standards-compliant JSON without duplicate keys or non-finite values."""
+    return json.loads(
+        value,
+        object_pairs_hook=_unique_json_object,
+        parse_float=_finite_json_float,
+        parse_constant=_reject_json_constant,
+    )
 
 _THREAD_LOCKS: dict[str, RLock] = {}
 _THREAD_LOCKS_GUARD = RLock()
@@ -70,19 +104,27 @@ def file_lock(path: str | Path):
                 locked = True
             yield
         finally:
-            if locked:
-                if os.name == "posix":
-                    import fcntl
-                    fcntl.flock(descriptor, fcntl.LOCK_UN)
-                else:
-                    import msvcrt
-                    os.lseek(descriptor, 0, os.SEEK_SET)
-                    msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
-            os.close(descriptor)
+            try:
+                if locked:
+                    if os.name == "posix":
+                        import fcntl
+                        fcntl.flock(descriptor, fcntl.LOCK_UN)
+                    else:
+                        import msvcrt
+                        os.lseek(descriptor, 0, os.SEEK_SET)
+                        msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
+            finally:
+                # A failed unlock must never leak the OS file descriptor.
+                os.close(descriptor)
 
 
 def atomic_write_json(path: str | Path, value: Any, *, indent: int = 2) -> None:
-    """Durably replace a JSON file without exposing a partial write."""
+    """Durably replace a JSON file without exposing a partial write.
+
+    If the parent-directory fsync fails after os.replace succeeds, the new
+    file may already be visible but its crash durability is uncertain. Callers
+    must reread the target before retrying non-idempotent work.
+    """
     target = Path(path).expanduser()
     ensure_private_directory(target.parent)
     descriptor, temporary_name = tempfile.mkstemp(
@@ -91,8 +133,10 @@ def atomic_write_json(path: str | Path, value: Any, *, indent: int = 2) -> None:
     try:
         if os.name == "posix":
             os.fchmod(descriptor, 0o600)
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            json.dump(value, handle, ensure_ascii=False, indent=indent)
+        handle = os.fdopen(descriptor, "w", encoding="utf-8")
+        descriptor = None  # Ownership transferred to the file object.
+        with handle:
+            json.dump(value, handle, ensure_ascii=False, indent=indent, allow_nan=False)
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(temporary_name, target)
@@ -103,6 +147,8 @@ def atomic_write_json(path: str | Path, value: Any, *, indent: int = 2) -> None:
             finally:
                 os.close(directory_fd)
     finally:
+        if descriptor is not None:
+            os.close(descriptor)
         try:
             os.unlink(temporary_name)
         except FileNotFoundError:

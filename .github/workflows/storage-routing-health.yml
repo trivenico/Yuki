@@ -1,0 +1,47 @@
+name: Storage routing and health regressions
+
+on:
+  pull_request:
+    paths:
+      - "core/storage_routing.py"
+      - "core/storage_health.py"
+      - "core/storage_health_supervisor.py"
+      - "core/storage_health_composition.py"
+      - "core/storage_composition.py"
+      - "tests/test_storage_routing.py"
+      - "tests/test_storage_health.py"
+      - "tests/test_storage_health_supervisor.py"
+      - "tests/test_storage_composition.py"
+      - "docs/STORAGE_ROUTER_INTEGRATION.md"
+      - "docs/STORAGE_HEALTH_LIFECYCLE.md"
+      - ".github/workflows/storage-routing-health.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: storage-routing-health-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  storage:
+    name: Storage contracts / ${{ matrix.os }} / Python ${{ matrix.python-version }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python-version: ["3.10", "3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[test]"
+      - name: Compile storage contracts
+        run: python -m compileall -q core/storage_routing.py core/storage_health.py core/storage_health_supervisor.py core/storage_health_composition.py core/storage_composition.py
+      - name: Run storage contract regressions
+        run: python -m pytest -q tests/test_storage_routing.py tests/test_storage_health.py tests/test_storage_health_supervisor.py tests/test_storage_composition.py

@@ -41,6 +41,39 @@ class SQLiteRecoveryReportTests(unittest.TestCase):
         self.assertEqual(result["status"], "corrupt_or_unreadable")
         self.assertEqual(path.read_bytes(), original)
 
+    def test_hard_linked_store_is_reported_unsafe_without_modifying_either_name(self):
+        source = self.root / "source.sqlite3"
+        alias = self.root / "alias.sqlite3"
+        source.write_bytes(b"preserve the original bytes")
+        try:
+            alias.hardlink_to(source)
+        except (OSError, NotImplementedError):
+            self.skipTest("hard links are unavailable on this filesystem")
+
+        result = inspect_sqlite_store("conversation", alias)
+        self.assertEqual(result["status"], "unsafe")
+        self.assertEqual(source.read_bytes(), b"preserve the original bytes")
+        self.assertEqual(alias.read_bytes(), b"preserve the original bytes")
+
+    def test_hard_linked_encrypted_memory_is_rejected_before_key_access(self):
+        from core.sqlite_recovery import inspect_encrypted_memory_store
+
+        source = self.root / "memory.enc.json"
+        alias = self.root / "memory-alias.enc.json"
+        source.write_bytes(b"ciphertext must remain untouched")
+        try:
+            alias.hardlink_to(source)
+        except (OSError, NotImplementedError):
+            self.skipTest("hard links are unavailable on this filesystem")
+
+        class KeyringMustNotBeRead:
+            def get_password(self, *_args, **_kwargs):
+                raise AssertionError("unsafe memory path must fail before key access")
+
+        result = inspect_encrypted_memory_store(alias, KeyringMustNotBeRead())
+        self.assertEqual(result["status"], "unsafe")
+        self.assertEqual(source.read_bytes(), b"ciphertext must remain untouched")
+
     def test_existing_empty_store_blocks_startup(self):
         path = self.root / "empty.sqlite3"
         path.touch()

@@ -72,7 +72,9 @@ class YukiApplicationRuntime:
         self.external_skill_catalog = external_skill_catalog
         # Constructed in this order; close conversation storage before releasing
         # the provider borrowed by its model adapter.
-        self._lifecycle = ResourceLifecycle((brain_runtime, conversation_runtime))
+        self._lifecycle = ResourceLifecycle(
+            (brain_runtime, conversation_runtime), stop_on_error=True,
+        )
 
     def _ensure_open(self) -> None:
         if self.closed:
@@ -120,6 +122,9 @@ def build_yuki_application_runtime(
     *,
     include_skills: bool = False,
     skill_approver: Callable[[Any], bool] | None = None,
+    cloud_authorization_gateway: Any | None = None,
+    cloud_principal: Any | None = None,
+    cloud_policy_revision: str | None = None,
 ) -> YukiApplicationRuntime:
     """Build the shared runtime; optional skills remain explicitly approval-gated."""
     from core.config import load_config
@@ -135,7 +140,12 @@ def build_yuki_application_runtime(
         raise ValueError("max_agent_steps must be an integer from 1 to 10.")
 
     workspace = ensure_private_directory(Path(workspace_value).expanduser())
-    brain_runtime = build_local_brain_application_runtime(resolved, workspace=workspace)
+    brain_runtime = build_local_brain_application_runtime(
+        resolved, workspace=workspace,
+        cloud_authorization_gateway=cloud_authorization_gateway,
+        cloud_principal=cloud_principal,
+        cloud_policy_revision=cloud_policy_revision,
+    )
     conversation_runtime = None
     try:
         owner_id = load_or_create_local_owner_id(workspace)
@@ -232,5 +242,5 @@ def build_yuki_application_runtime(
         resources = (brain_runtime,) + (
             (conversation_runtime,) if conversation_runtime is not None else ()
         )
-        rollback_resources(startup_error, resources)
+        rollback_resources(startup_error, resources, stop_on_error=True)
         raise

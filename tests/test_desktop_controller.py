@@ -1,3 +1,4 @@
+import hashlib
 import importlib.util
 import tempfile
 import unittest
@@ -15,6 +16,7 @@ from core.auth import BuiltInAuthService
 from ui.desktop.auth import DesktopSessionManager
 from ui.desktop.bootstrap import AuthenticatedDesktopIdentity
 from ui.desktop.controller import DesktopCompanionController
+from core.skill_install_approval import LocalSkillInstallApprovalStore
 
 
 class FakeKeyring:
@@ -77,6 +79,44 @@ class ControllerTests(unittest.TestCase):
                         "a sufficiently long passphrase",
                     )
                 restore.assert_not_called()
+
+    def test_restore_import_uses_live_authenticated_actor_identity(self):
+        profile = Path(self.temp.name) / "active-profile"
+        profile.mkdir()
+        destination = Path(self.temp.name) / "restored-profile"
+        backup = Path(self.temp.name) / "profile.yukibak"
+        keyring = self.sessions.keyring
+        with patch("ui.desktop.controller.desktop_data_root", return_value=profile):
+            with patch("ui.desktop.auth.load_os_keyring", return_value=keyring) as load_keyring:
+                with patch("ui.desktop.controller.restore_encrypted_backup", return_value={"file_count": 1}) as restore:
+                    result = self.controller.restore_backup(
+                        backup, destination, "a sufficiently long passphrase",
+                        import_memory_key=True,
+                    )
+        self.assertEqual(result["file_count"], 1)
+        load_keyring.assert_called_once_with()
+        kwargs = restore.call_args.kwargs
+        self.assertIs(kwargs["keyring_module"], keyring)
+        self.assertTrue(kwargs["import_memory_key"])
+        self.assertEqual(kwargs["memory_actor_id"], self.identity.actor_id)
+
+    def test_restore_without_opt_in_does_not_load_keyring_or_bind_memory_actor(self):
+        profile = Path(self.temp.name) / "active-profile"
+        profile.mkdir()
+        destination = Path(self.temp.name) / "restored-profile"
+        backup = Path(self.temp.name) / "profile.yukibak"
+        with patch("ui.desktop.controller.desktop_data_root", return_value=profile):
+            with patch("ui.desktop.auth.load_os_keyring") as load_keyring:
+                with patch("ui.desktop.controller.restore_encrypted_backup", return_value={"file_count": 1}) as restore:
+                    self.controller.restore_backup(
+                        backup, destination, "a sufficiently long passphrase",
+                        import_memory_key=False,
+                    )
+        load_keyring.assert_not_called()
+        kwargs = restore.call_args.kwargs
+        self.assertIsNone(kwargs["keyring_module"])
+        self.assertFalse(kwargs["import_memory_key"])
+        self.assertIsNone(kwargs["memory_actor_id"])
 
     def test_chat_uses_shared_application_service(self):
         self.assertEqual(self.controller.respond("hello"), "Yuki reply")
@@ -287,11 +327,12 @@ class ControllerTests(unittest.TestCase):
         restored = Path(self.temp.name) / "restored-profile"
         with patch("ui.desktop.controller.desktop_data_root", return_value=profile):
             created = self.controller.create_backup(backup, "a secure backup passphrase")
-            self.assertEqual(created["file_count"], 1)
+            # Profile identity is persisted alongside the user settings.
+            self.assertEqual(created["file_count"], 2)
             result = self.controller.restore_backup(
                 backup, restored, "a secure backup passphrase"
             )
-        self.assertEqual(result["file_count"], 1)
+        self.assertEqual(result["file_count"], 2)
         self.assertEqual((restored / ".yuki" / "settings.json").read_text(), '{"theme":"dark"}')
         self.assertTrue((profile / "settings.json").exists())
 
@@ -368,7 +409,7 @@ class ControllerTests(unittest.TestCase):
         ):
             with self.assertRaisesRegex(RuntimeError, "logout operation"):
                 self.controller.logout()
-        self.assertEqual(calls, ["conversation", "memory"])
+        self.assertEqual(calls, ["memory", "conversation"])
         self.assertFalse(self.memory.context_enabled)
 
     def test_logout_clears_session_conversation_and_memory_context(self):
@@ -380,6 +421,43 @@ class ControllerTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             self.controller.respond("after logout")
 
+
+
+    def test_backup_requires_explicit_account_memory_key_export(self):
+        from core.profile_identity import account_memory_filename, load_or_create_profile_id
+        from ui.desktop.backup import BackupError
+        profile = Path(self.temp.name) / "account-profile"
+        profile.mkdir()
+        profile_id = load_or_create_profile_id(profile)
+        (profile / account_memory_filename(profile_id, self.identity.actor_id)).write_text(
+            "encrypted-placeholder", encoding="utf-8",
+        )
+        with patch("ui.desktop.controller.desktop_data_root", return_value=profile):
+            with self.assertRaisesRegex(BackupError, "Explicitly enable encrypted memory-key export"):
+                self.controller.create_backup(
+                    Path(self.temp.name) / "account-profile.yukibak",
+                    "a secure backup passphrase", include_memory_key=False,
+                )
+
+    def test_legacy_shared_memory_is_never_exported(self):
+        from ui.desktop.backup import BackupError
+        profile = Path(self.temp.name) / "legacy-profile"
+        profile.mkdir()
+        (profile / "memory.enc.json").write_text("legacy ciphertext", encoding="utf-8")
+        with patch("ui.desktop.controller.desktop_data_root", return_value=profile):
+            with self.assertRaisesRegex(BackupError, "Legacy profile-wide memory is quarantined"):
+                self.controller.create_backup(
+                    Path(self.temp.name) / "legacy-profile.yukibak",
+                    "a secure backup passphrase",
+                )
+
+    def test_logout_invalidates_retained_memory_facade(self):
+        self.controller.set_memory_context(True)
+        self.assertTrue(self.controller.logout())
+        with self.assertRaisesRegex(RuntimeError, "invalidated"):
+            self.memory.list_memories()
+        with self.assertRaisesRegex(RuntimeError, "invalidated"):
+            self.memory.enable_context()
 
     def test_logout_cancels_tasks_approved_by_the_revoked_session(self):
         task = self.runtime.enqueue(
@@ -406,6 +484,142 @@ class ControllerTests(unittest.TestCase):
             "session_revoked",
         )
 
+
+
+    def test_installed_skill_inventory_and_inspection_use_authenticated_owner(self):
+        from types import SimpleNamespace
+        workspace = Path(self.temp.name) / "workspace"
+        controller = DesktopCompanionController(
+            self.app, self.identity, self.sessions, workspace_path=workspace,
+        )
+        expected_root = workspace / "external_skills" / "desktop-installed" / hashlib.sha256(b"yuki-desktop-installed-skills:v1\0" + self.identity.actor_id.encode("utf-8")).hexdigest()
+        record = SimpleNamespace(install_id="a" * 64, repository="owner/repo")
+        with patch("core.installed_skill_registry.list_installed_skills", return_value=(record,)) as listing:
+            self.assertEqual(controller.list_installed_skills(), (record,))
+        listing.assert_called_once_with(expected_root, owner_id=self.identity.actor_id)
+        with patch("core.installed_skill_registry.get_installed_skill", return_value=record) as inspect:
+            self.assertIs(controller.inspect_installed_skill("a" * 64), record)
+        inspect.assert_called_once_with(
+            expected_root, owner_id=self.identity.actor_id, install_id="a" * 64,
+        )
+
+    def test_installed_skill_removal_requires_confirmation_and_live_owner(self):
+        from types import SimpleNamespace
+        workspace = Path(self.temp.name) / "workspace"
+        controller = DesktopCompanionController(
+            self.app, self.identity, self.sessions, workspace_path=workspace,
+        )
+        with patch("core.installed_skill_registry.uninstall_skill") as uninstall:
+            with self.assertRaisesRegex(PermissionError, "confirmation_required"):
+                controller.remove_installed_skill("a" * 64)
+            uninstall.assert_not_called()
+            record = SimpleNamespace(install_id="a" * 64)
+            uninstall.return_value = record
+            self.assertIs(
+                controller.remove_installed_skill("a" * 64, confirmed=True), record,
+            )
+        uninstall.assert_called_once_with(
+            workspace / "external_skills" / "desktop-installed" / hashlib.sha256(b"yuki-desktop-installed-skills:v1\0" + self.identity.actor_id.encode("utf-8")).hexdigest(),
+            owner_id=self.identity.actor_id, install_id="a" * 64, confirmed=True,
+        )
+
+    def test_remote_skill_preview_requires_live_session_and_only_returns_verified_tree(self):
+        workspace = Path(self.temp.name) / "workspace"
+        controller = DesktopCompanionController(
+            self.app, self.identity, self.sessions, workspace_path=workspace,
+        )
+        preview = object()
+        verified = object()
+        with patch("core.github_skill_source.GitHubSkillSource.acquire", return_value=(preview, verified)) as acquire:
+            result = controller.preview_remote_skill(
+                "example/skills", "a" * 40, "skills/research",
+            )
+        self.assertEqual(result, (preview, verified))
+        acquire.assert_called_once_with(
+            "example/skills", "a" * 40, "skills/research",
+        )
+        self.auth.revoke_session(self.identity.session_id)
+        with patch("core.github_skill_source.GitHubSkillSource.acquire") as acquire:
+            with self.assertRaises(PermissionError):
+                controller.preview_remote_skill(
+                    "example/skills", "a" * 40, "skills/research",
+                )
+            acquire.assert_not_called()
+
+    def test_installed_skill_update_requires_confirmation_and_durable_store(self):
+        workspace = Path(self.temp.name) / "workspace"
+        controller = DesktopCompanionController(
+            self.app, self.identity, self.sessions, workspace_path=workspace,
+        )
+        with patch("core.verified_skill_installer.install_verified_skill") as install:
+            with self.assertRaisesRegex(PermissionError, "trusted_desktop_skill_approval_unavailable"):
+                controller.approve_installed_skill_update(object(), confirmed=True)
+            with self.assertRaisesRegex(PermissionError, "explicit_desktop_skill_update_confirmation_required"):
+                controller.approve_installed_skill_update(object())
+            with self.assertRaisesRegex(PermissionError, "trusted_desktop_skill_approval_unavailable"):
+                controller.update_installed_skill(object(), approval_token="token", confirmed=True)
+            install.assert_not_called()
+
+    def test_installed_skill_update_consumes_owner_tree_bound_durable_approval(self):
+        workspace = Path(self.temp.name) / "workspace"
+        approval_store = LocalSkillInstallApprovalStore(
+            Path(self.temp.name) / "desktop-skill-approvals.sqlite3"
+        )
+        controller = DesktopCompanionController(
+            self.app, self.identity, self.sessions,
+            workspace_path=workspace,
+            skill_install_approval_store=approval_store,
+        )
+        import hashlib
+        from core.skill_resource_preview import SkillResource, SkillTreePreview
+        from core.skill_resource_verification import verify_skill_tree_blobs
+        manifest = b"---\nname: desktop-test\ndescription: Desktop approval test\n---\nData only.\n"
+        def blob_sha(content):
+            return hashlib.sha1(b"blob " + str(len(content)).encode() + b"\0" + content).hexdigest()
+        preview = SkillTreePreview(
+            repository="example/skills", commit="a" * 40,
+            skill_path="skills/desktop-test",
+            resources=(SkillResource("SKILL.md", blob_sha(manifest), len(manifest), "md"),),
+            unsupported=(), total_bytes=len(manifest), tree_complete=True,
+        )
+        tree = verify_skill_tree_blobs(preview, {"SKILL.md": manifest})
+        token = controller.approve_installed_skill_update(tree, confirmed=True)
+        result = controller.update_installed_skill(
+            tree, approval_token=token, confirmed=True,
+        )
+        self.assertTrue((result.directory / "SKILL.md").is_file())
+        self.assertEqual(
+            [event["action"] for event in approval_store.audit_events(owner_id=self.identity.actor_id)],
+            ["issued", "consumed"],
+        )
+        with self.assertRaises(PermissionError):
+            controller.update_installed_skill(
+                tree, approval_token=token, confirmed=True,
+            )
+
+    def test_installed_skill_update_rejects_expired_desktop_session(self):
+        workspace = Path(self.temp.name) / "workspace"
+        approval_store = LocalSkillInstallApprovalStore(
+            Path(self.temp.name) / "desktop-skill-approvals.sqlite3"
+        )
+        controller = DesktopCompanionController(
+            self.app, self.identity, self.sessions,
+            workspace_path=workspace, skill_install_approval_store=approval_store,
+        )
+        self.auth.revoke_session(self.identity.session_id)
+        with self.assertRaises(PermissionError):
+            controller.approve_installed_skill_update(object(), confirmed=True)
+
+    def test_installed_skill_management_fails_after_session_expiry(self):
+        workspace = Path(self.temp.name) / "workspace"
+        controller = DesktopCompanionController(
+            self.app, self.identity, self.sessions, workspace_path=workspace,
+        )
+        self.auth.revoke_session(self.identity.session_id)
+        with patch("core.installed_skill_registry.list_installed_skills") as listing:
+            with self.assertRaises(PermissionError):
+                controller.list_installed_skills()
+            listing.assert_not_called()
 
 
 if __name__ == "__main__":

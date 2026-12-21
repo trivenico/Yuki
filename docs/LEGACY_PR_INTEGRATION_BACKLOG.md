@@ -1,9 +1,107 @@
 # Legacy PR integration backlog
 
+> **Current integration status — 2026-12-19:** This historical backlog is
+> superseded for current branch/PR status by
+> [the current orphaned-capability audit](engineering/ORPHANED_CAPABILITY_AUDIT_2026-12-19.md).
+> That audit tracks PRs #1595–#1607, the selective learning reconciliation
+> ports, remaining owner-erasure composition, and exact-head CI gates. Treat
+> the historical branch names and status snapshots below as archival context,
+> not current merge instructions.
+
 **Audit snapshot:** 2026-12-13  
 **Purpose:** Preserve the existing Yuki capability backlog, identify dependency order, and prevent duplicate implementations while the local MVP is integrated through `main.py`.
 
 This is a review of the currently visible open-PR backlog and selected older PR chains. GitHub search returns at most 100 results per query; this document records the major capability clusters reviewed, not a claim that every historical PR has been exhaustively code-reviewed.
+
+## Current reconciliation pass — 20 December 2026
+
+The current integration candidate is PR #1606, branch
+`integration/conversation-erasure-knowledge-dec19`, exact head
+`4253e8c494315319356fdf99df60d954b6b385b2`. This is still a draft
+integration candidate, not a release. GitHub reports it open and draft; the
+mergeability field has fluctuated between reads and must not be used as a
+release gate by itself.
+
+### Historical PRs confirmed as already represented in #1606
+
+- **#1607 — Agentic intelligence roadmap:** the file
+  `docs/AGENTIC_INTELLIGENCE_ROADMAP.md` already exists on #1606 with the
+  roadmap content. The PR is one commit ahead but 661 commits behind the
+  integration branch; do not merge its stale branch or duplicate the file.
+- **#1609 — learning strategy advisor tests:** the exact added test module
+  `tests/test_learning_strategy_advisor.py` already exists on #1606. It
+  covers evidence thresholds, recommendation-only behavior, event replay,
+  schema migration, consent revocation, owner isolation and feedback/strategy
+  separation. The PR branch is one commit ahead but 507 commits behind #1606;
+  its patch is already represented and should not be merged wholesale.
+- **#1608 — host-owned OAuth erasure composition:** the current #1606 branch
+  already contains `OAuthErasureService`, the runtime's same-conversation
+  work-fence identity check, launcher/runtime injection, account-erasure
+  supervisor propagation, recovery documentation and restart-reconstruction
+  tests. Its six-file patch is therefore not a reason to merge its stale
+  branch; verify exact file/test parity before treating the PR as superseded.
+
+These findings are selective file/patch comparisons, not a complete audit of
+every commit in those PRs. Keep the PRs open until their authors/maintainers
+confirm supersession; do not merge stale branches merely to clear the list.
+
+### Newly observed PR backlog structure
+
+GitHub currently returns more than 100 open PRs for this repository. They are
+not one linear stack. The reviewed metadata shows several independent
+lineages: Knowledge Core (#1590/#1602/#1604/#1605), owner erasure and learning
+(#1595/#1597/#1598/#1599/#1608/#1609), classified cloud consent
+(#1594/#1610/#1611), specialist deployment and hosted control plane
+(#1534–#1537, #1545–#1549, #1578–#1584), and sandbox execution (#1585).
+Several heads are hundreds of commits behind the active integration branch;
+some report non-mergeable. Treat branch ancestry and changed-file overlap as
+mandatory review inputs. A green check on one branch does not certify another.
+
+### Additional selective source-presence checks
+
+The following historical capability source files were fetched from the current
+#1606 branch and confirmed present:
+
+- **#1600 OAuth owner erasure adapters:** `core/oauth_connection_registry.py`
+  and `core/oauth_credential_vault.py` are present. This confirms the
+  adapters exist, but does not certify provider revocation, secret-vault
+  security or erasure end-to-end without the dedicated tests and host
+  composition.
+- **#1597 conversation deletion:** `api/conversations.py` and
+  `core/conversation_store.py` are present. The current integration also
+  includes the owner-work fence/deletion lineage. Full API, concurrency,
+  recovery and cross-owner acceptance still require exact-head tests.
+- **#1595 consent-aware learning:** `learning/consent.py` and
+  `automation/learning_reconciliation_supervisor.py` are present, along with
+  the experience/preference stores and service. The production host still
+  needs trusted owner enumeration, maintenance authorization and the shared
+  erasure fence before reconciliation can be enabled. Do not start it by
+  default or treat ordinary conversation as model-training consent.
+- **#1599 PostgreSQL owner coordinator:** `core/postgres_owner_operation_coordinator.py`
+  is absent from #1606. Its historical implementation performs schema DDL
+  during construction; defer porting until migrations are moved into an
+  explicit, separately owned lifecycle. `api/production_bootstrap.py` is
+  also absent, so do not claim the historical production bootstrap is
+  integrated.
+
+These checks establish file presence/absence only. They do not establish
+behavioral equivalence or passing tests; inspect each changed-file patch and
+run the relevant exact-head suites before closing a historical PR.
+
+### Exact-head CI — 20 December 2026
+
+For #1606 head `4253e8c494315319356fdf99df60d954b6b385b2`, the current push
+workflow query reports:
+- successful: durable workflow store, dependency manifest audit, workflow
+  engine safety;
+- queued: execution evidence staging, inference payload encryption security,
+  authentication/login regressions, full Yuki quality gates.
+
+This is a live snapshot, not a completed result. Earlier successful targeted
+workflows on `135cf7172ef90ea3f353407d2f13310fb1869502` do not certify the
+later documentation-only head. The quality matrix on that earlier head had
+23 cancelled jobs; cancelled jobs are not passes. No full-suite, clean-install
+or production acceptance pass is claimed.
 
 ## Latest recovery update — 2026-12-14
 
@@ -990,3 +1088,40 @@ Remaining limitations: issuer identity authentication, signing-key custody/rotat
 ### Guarded evolution lifecycle recovery — PR #1381 — 2026-12-15
 
 Restored automation/evolution_manager.py, tests/test_evolution_manager.py and docs/AUTONOMOUS_EVOLUTION_ARCHITECTURE.md from the historical draft after reviewing the implementation. This is an immutable-value state machine requiring test and evaluation digests, a human approver, distinct staged and rollback references, and explicit activation/rollback operator identities. It cannot execute generated code, install skills, modify model weights, run training, merge code or deploy. It is a governance primitive only; durable candidate storage, isolated validation/training jobs, evaluation orchestration, model/skill/code artifact registries and dashboard integration remain separate work.
+
+
+### Reconciliation of classified cloud-consent PRs #1610 and #1611 — 2026-12-20
+
+A fresh file-level comparison against the active conversation-erasure integration confirms that the classified-routing primitives from #1610 are already present on this branch: `providers/routing_policy.py` and `providers/hybrid.py` have identical blob SHAs on both branches. The active branch also contains the consent store and its replay/expiry/owner-binding tests. Do not cherry-pick the duplicate implementation or merge the stale #1610 lineage merely to recover these files.
+
+#1611 contains additional provider-runtime/factory plumbing that is not byte-identical: it passes a single `cloud_principal` through provider construction and later provider switches. That shape is not safe to copy into the canonical multi-owner runtime without redesign: the launcher creates one shared provider runtime, while authenticated owner principals are resolved per owner. A process-wide principal could therefore bind cloud authorization to the wrong owner. Keep the cloud route disabled until the provider execution boundary receives a trusted per-request/per-owner principal (or an owner-isolated provider instance), and the exact prompt, destination, policy revision and one-shot consent grant are revalidated at dispatch. Retain the PR's propagation tests as design evidence, not proof of safe multi-tenant composition.
+
+The existing cloud-consent grant API is opt-in through a host-injected `CloudConsentGrantService`; the stock launcher does not create one. Its owner-approval verifier and grant-event audit callback remain host responsibilities. The production security context verifies the central authorization audit chain, but that alone does not prove that the separately injected grant-event callback is the same durable, independently anchored sink. Do not describe cloud-consent issue/revoke or cloud dispatch as production-enabled until the host proves both contracts and adds integration tests against the real bootstrap.
+
+### Exact-head CI refresh — 2026-12-20
+
+For commit `1896d413859e462900ffa30abf81a075f43be17d`, the refreshed workflow snapshot shows successful runs for durable workflow-store tests, execution-evidence staging, provider-worker integration, hosted specialist control plane, specialist manifest catalog, worker service, workflow-engine safety, authentication/login regressions, dependency manifest audit, PostgreSQL migration manifest and owner-scoped memory security. Cloud-consent/routing has partial matrix success with remaining jobs queued; consent-aware learning is still in progress on Ubuntu/macOS/Windows; canonical launcher/runtime composition is still in progress/queued; and the full Yuki quality-gates matrix has many jobs queued. These are targeted passes only, not a full-suite pass. No clean-install or production acceptance is claimed.
+
+
+### Production learning-host composition audit — 2026-12-20
+
+A focused source review confirms that consent-aware learning is not currently available through the strict production launcher. `api/launcher.py` constructs `OwnerLearningService` only in non-strict/local mode. `api/runtime.py` also rejects a supplied `learning_service` in its strict `require_central_authorization` feature guard, although it later knows how to bind an accepted service to the exact conversation-store owner-work fence and pass it to account-erasure processing. The authenticated learning routes live on `YukiConversationAPI`; they are therefore only useful when that service is actually composed into the canonical app.
+
+Do not remove the strict-mode guard as a shortcut. A production integration needs all of these contracts first: (1) a host-provisioned learning store with durability and multi-process semantics appropriate to the deployment (the current owner service uses owner-scoped filesystem records); (2) binding to the exact canonical conversation owner-work fence before any learning route is exposed; (3) per-request central authorization for consent read/update, feedback writes, preference writes, insights/recommendations and deletion, with the principal resolved from the authenticated session; (4) explicit local-learning consent distinct from model-training consent; and (5) account-erasure integration proving the same owner fence blocks writes and verifies deletion. The stock local launcher may continue using its workspace-local service; strict hosted learning remains disabled until those contracts and integration tests exist.
+
+The reconciliation worker/supervisor is also only a host-injected maintenance primitive: owner enumeration and independent owner authorization are supplied externally. Its SQLite maintenance lease is coordination metadata, not an atomic fence for writes to another database. Do not claim multi-host exactly-once processing or lease-fenced writes; production deployment must use a shared durable maintenance authority and make the reconciliation sink enforce a fencing generation transactionally, or keep reconciliation single-host/disabled.
+
+### Latest capability reconciliation — 2026-12-20, commit `2465c142e05de91164b49c36e2ae06c4a93eca8e`
+
+A further source-presence and changed-file review covered the older learning, evolution, companion and mission PR lineages:
+
+- **#1380, #1388 and #1389 — experience ledger, task-outcome capture and deterministic insight engine:** their core files are present in the current integration branch, including `learning/experience_store.py`, `learning/insight_engine.py` and the task-runtime integration. These are aggregate feedback/insight capabilities, not autonomous model-weight training.
+- **#1381 — guarded evolution lifecycle:** `automation/evolution_manager.py`, its regression tests and `docs/AUTONOMOUS_EVOLUTION_ARCHITECTURE.md` are present. The gate requires validation evidence, human approval, a staged artifact reference and a rollback reference before activation. It remains a state-machine primitive; it does not run tests, train models, install skills, merge or deploy.
+- **#1385–#1387 — desktop wake-word bridge and detector safety:** `voice/desktop_wakeword.py` and its model/detector safety tests are present. This does not establish always-on voice transcription or authorize tools.
+- **#1390 — improvement proposal and mission intelligence stack:** `learning/improvement_proposals.py`, `learning/control_plane.py`, `automation/mission_proposals.py` and the associated mission/delegation modules are absent from the current integration branch. Do not merge the stale stacked branch wholesale. The isolated historical proposal store persists aggregate signals, but its records do not carry an owner identity and its dismissal method accepts a caller-supplied actor string without authenticating that actor. It must be redesigned around owner-scoped storage, authenticated host authorization, consent/erasure fencing and durable concurrency before it can safely enter a multi-owner runtime.
+- **#1498 specialist fleet lineage:** earlier review findings remain: worker-fleet API/deployment dependencies must be reconciled as a coherent set; do not copy an API that imports a fleet type absent from its deployment module.
+
+The source-presence checks above do not prove behavioral parity. Keep these historical PRs open until maintainers confirm supersession or their changes are reconciled and tested; no stale branch is approved for wholesale merge.
+
+For exact integration head `2465c142e05de91164b49c36e2ae06c4a93eca8e`, GitHub reported 184 check runs: 27 successful, 17 in progress, 140 queued and no failures at the time of this audit. These are partial CI results, not a completed quality gate. No local test run, clean-install verification or production acceptance is claimed.
+

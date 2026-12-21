@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sqlite3
 from dataclasses import asdict
 import uuid
@@ -12,7 +13,7 @@ from collections.abc import Callable, Sequence
 
 from core.config import load_config
 from core.local_cli_runtime import build_local_conversation_runtime
-from core.portable_paths import desktop_data_root, ensure_private_directory
+from core.portable_paths import desktop_data_root, ensure_private_directory, workspace_path
 from core.sqlite_file_security import prepare_private_sqlite_path
 from core.auth import BuiltInAuthService
 from ui.desktop.storage import prepare_private_desktop_root
@@ -71,6 +72,11 @@ def build_parser() -> argparse.ArgumentParser:
     capability_commands = capabilities.add_subparsers(dest="capability_command", required=True)
     capability_commands.add_parser("list", help="List capability manifest entries and evidence status")
 
+    intelligence = sub.add_parser("intelligence", help="Inspect measurable intelligence evaluation foundations")
+    intelligence_commands = intelligence.add_subparsers(dest="intelligence_command", required=True)
+    intelligence_commands.add_parser("status", help="Show read-only provider, resource and intelligence foundation status")
+    intelligence_commands.add_parser("benchmarks", help="Show unscored capability dimensions and evidence requirements")
+
     skills = sub.add_parser("skills", help="Inspect local skill candidates safely")
     skill_commands = skills.add_subparsers(dest="skill_command", required=True)
     skill_commands.add_parser("scan", help="Statically scan skills without importing or executing them")
@@ -87,6 +93,21 @@ def build_parser() -> argparse.ArgumentParser:
     skill_commands.add_parser("audit", help="Compare skill modules with static registry wiring")
     external = skill_commands.add_parser("external", help="Manage quarantined third-party skill metadata; never executes imported code")
     external_commands = external.add_subparsers(dest="external_command", required=True)
+    external_install = external_commands.add_parser(
+        "install", help="Acquire and install one pinned GitHub skill after explicit local approval"
+    )
+    external_update = external_commands.add_parser(
+        "update", help="Install a newer pinned version alongside retained prior versions"
+    )
+    for version_command in (external_install, external_update):
+        version_command.add_argument("--repository", required=True)
+        version_command.add_argument("--commit", required=True, help="Immutable 40- or 64-character Git commit SHA")
+        version_command.add_argument("--skill-path", required=True, help="Explicit repository-relative skill directory")
+    external_commands.add_parser("installed-list", aliases=["list-installed"], help="List verified installed skill versions for this local owner")
+    external_show_installed = external_commands.add_parser("installed-show", aliases=["inspect"], help="Inspect one installed skill and verify its resource hashes")
+    external_show_installed.add_argument("install_id")
+    external_uninstall = external_commands.add_parser("uninstall", aliases=["remove"], help="Remove one exact owner-owned installed skill version")
+    external_uninstall.add_argument("install_id")
     external_stage = external_commands.add_parser("stage", help="Import a bounded skill pack into quarantine")
     external_stage.add_argument("source_file")
     external_stage.add_argument("--id", required=True, dest="skill_id")
@@ -133,10 +154,194 @@ def _run_external_skill_command(args, *, config_loader, input_fn, output_fn) -> 
         workspace_value = config.get("workspace") if isinstance(config, dict) else None
         if not isinstance(workspace_value, (str, Path)) or not str(workspace_value).strip():
             raise ValueError("A configured local workspace is required.")
-        workspace = Path(workspace_value).expanduser()
-        workspace.mkdir(parents=True, exist_ok=True)
+        workspace = workspace_path(str(workspace_value))
+        ensure_private_directory(workspace)
         actor = load_or_create_local_owner_id(workspace)
         catalog = ExternalSkillCatalog(workspace / "external_skill_catalog")
+
+        if args.external_command in {"installed-list", "list-installed", "installed-show", "inspect", "uninstall", "remove"}:
+            from core.installed_skill_registry import (
+                get_installed_skill, list_installed_skills, uninstall_skill,
+            )
+            installed_root = workspace / "external_skills" / "installed"
+            if args.external_command in {"installed-list", "list-installed"}:
+                records = list_installed_skills(installed_root, owner_id=actor)
+                _write_json({
+                    "execution_enabled": False,
+                    "count": len(records),
+                    "installed": [
+                        {
+                            "install_id": item.install_id,
+                            "repository": item.repository,
+                            "commit": item.commit,
+                            "skill_path": item.skill_path,
+                            "tree_digest": item.tree_digest,
+                            "installed_at": item.installed_at,
+                            "resource_count": item.resource_count,
+                            "total_bytes": item.total_bytes,
+                            "trust_state": "installed_untrusted",
+                        }
+                        for item in records
+                    ],
+                }, output_fn)
+                return 0
+            if args.external_command in {"installed-show", "inspect"}:
+                item = get_installed_skill(
+                    installed_root, owner_id=actor, install_id=args.install_id,
+                )
+                _write_json({
+                    "install_id": item.install_id,
+                    "directory": str(item.directory),
+                    "repository": item.repository,
+                    "commit": item.commit,
+                    "skill_path": item.skill_path,
+                    "tree_digest": item.tree_digest,
+                    "installed_at": item.installed_at,
+                    "resource_count": item.resource_count,
+                    "total_bytes": item.total_bytes,
+                    "trust_state": "installed_untrusted",
+                    "execution_enabled": False,
+                }, output_fn)
+                return 0
+            confirmation = input_fn(
+                f"Remove this exact installed skill version {args.install_id}? [y/N] "
+            )
+            if not isinstance(confirmation, str) or confirmation.strip().lower() not in {"y", "yes"}:
+                output_fn("Yuki: Installed skill removal cancelled.")
+                return 2
+            removed = uninstall_skill(
+                installed_root, owner_id=actor,
+                install_id=args.install_id, confirmed=True,
+            )
+            _write_json({
+                "install_id": removed.install_id,
+                "removed": True,
+                "repository": removed.repository,
+                "commit": removed.commit,
+                "skill_path": removed.skill_path,
+                "tree_digest": removed.tree_digest,
+                "execution_enabled": False,
+            }, output_fn)
+            return 0
+
+        if args.external_command in {"install", "update"}:
+            from core.github_https_transport import GitHubHTTPSJSONTransport
+            from core.github_skill_source import (
+                GitHubSkillAcquisitionError, GitHubSkillSource,
+            )
+            from core.skill_install_approval import LocalSkillInstallApprovalStore
+            from core.skill_packs import read_skill_pack_bytes
+            from core.verified_skill_installer import install_verified_skill, verified_skill_tree_digest
+
+            from core.installed_skill_registry import list_installed_skills
+
+            installed_root = workspace / "external_skills" / "installed"
+            prior_versions = list_installed_skills(installed_root, owner_id=actor)
+            matching_versions = tuple(
+                item for item in prior_versions
+                if item.repository == args.repository and item.skill_path == args.skill_path
+            )
+            if args.external_command == "update":
+                if not matching_versions:
+                    output_fn("Yuki: No verified installed version matches this repository and skill path; use install first.")
+                    return 2
+                if any(item.commit == args.commit for item in matching_versions):
+                    output_fn("Yuki: This exact commit is already installed; no update is needed.")
+                    return 2
+
+            token = os.environ.get("GITHUB_TOKEN")
+            transport = GitHubHTTPSJSONTransport(token=token if token else None)
+            source = GitHubSkillSource(request_json=transport)
+            try:
+                preview, verified = source.acquire(
+                    args.repository, args.commit, args.skill_path,
+                )
+            except GitHubSkillAcquisitionError as exc:
+                compatibility_preview = exc.preview
+                if compatibility_preview is None:
+                    raise
+                _write_json({
+                    **compatibility_preview.to_dict(),
+                    "compatibility_status": "incomplete",
+                    "reason": str(exc),
+                    "trust_state": "not_installed",
+                }, output_fn)
+                output_fn(
+                    "Yuki: This pinned skill contains unsupported resources; "
+                    "review the compatibility report. Nothing was installed."
+                )
+                return 2
+            manifest = next(item for item in verified.resources if item.path == "SKILL.md")
+            metadata = read_skill_pack_bytes(manifest.content, ".md")
+            output_fn("Pinned external skill preview (untrusted; scripts and dependencies are never executed):")
+            _write_json({
+                "repository": preview.repository,
+                "commit": preview.commit,
+                "skill_path": preview.skill_path,
+                "name": metadata["name"],
+                "description": metadata["description"],
+                "license": metadata.get("license", "unspecified"),
+                "resources": [{"path": item.path, "size": item.size} for item in preview.resources],
+                "total_bytes": preview.total_bytes,
+                "execution_enabled": False,
+            }, output_fn)
+            if args.external_command == "update":
+                _write_json({
+                    "update_mode": "versioned",
+                    "previous_versions_retained": [
+                        {"commit": item.commit, "install_id": item.install_id}
+                        for item in matching_versions
+                    ],
+                    "rollback_note": "Previous immutable versions remain on disk; automatic activation rollback is not implemented.",
+                }, output_fn)
+                prompt = "Install this newer pinned version and retain every previous version? [y/N] "
+            else:
+                prompt = "Install this exact pinned skill as untrusted data-only content? [y/N] "
+            confirmation = input_fn(prompt)
+            if not isinstance(confirmation, str) or confirmation.strip().lower() not in {"y", "yes"}:
+                output_fn("Yuki: External skill operation cancelled; no files were installed.")
+                return 2
+
+            approval_store = LocalSkillInstallApprovalStore(
+                workspace / "skill-install-approvals.sqlite3",
+            )
+            approval_token = approval_store.issue(
+                owner_id=actor,
+                repository=preview.repository,
+                commit=preview.commit,
+                skill_path=preview.skill_path,
+                tree_digest=verified_skill_tree_digest(verified),
+                confirmed=True,
+                ttl_seconds=120,
+            )
+
+            def verify_local_owner_approval(**binding):
+                return approval_store.consume(token=approval_token, **binding)
+
+            installed = install_verified_skill(
+                verified,
+                owner_id=actor,
+                confirm=True,
+                verify_owner_approval=verify_local_owner_approval,
+                directory=installed_root,
+            )
+            _write_json({
+                "operation": args.external_command,
+                "previous_versions_retained": [
+                    item.install_id for item in matching_versions
+                ] if args.external_command == "update" else [],
+                "install_id": installed.install_id,
+                "directory": str(installed.directory),
+                "repository": preview.repository,
+                "commit": preview.commit,
+                "skill_path": preview.skill_path,
+                "tree_digest": installed.tree_digest,
+                "resource_count": installed.resource_count,
+                "total_bytes": installed.total_bytes,
+                "trust_state": "installed_untrusted",
+                "execution_enabled": False,
+            }, output_fn)
+            return 0
 
         if args.external_command == "stage":
             record = catalog.stage(
@@ -378,6 +583,25 @@ def run_cli(
 ) -> int:
     args = build_parser().parse_args(argv)
 
+    if args.command == "intelligence" and args.intelligence_command == "status":
+        try:
+            from intelligence.status import build_intelligence_status
+            config = config_loader()
+            _write_json(build_intelligence_status(config), output_fn)
+            return 0
+        except Exception as exc:
+            output_fn(f"Yuki intelligence status failed ({type(exc).__name__}).")
+            return 4
+
+    if args.command == "intelligence" and args.intelligence_command == "benchmarks":
+        try:
+            from intelligence.benchmark_catalog import build_capability_benchmark_catalog
+            _write_json(build_capability_benchmark_catalog(), output_fn)
+            return 0
+        except Exception as exc:
+            output_fn(f"Yuki intelligence benchmark catalog failed ({type(exc).__name__}).")
+            return 4
+
     if args.command == "agents" and args.agent_command == "catalog":
         try:
             from automation.specialist_catalog import specialist_catalog
@@ -421,8 +645,8 @@ def run_cli(
             workspace_value = config.get("workspace") if isinstance(config, dict) else None
             if not isinstance(workspace_value, (str, Path)) or not str(workspace_value).strip():
                 raise ValueError("A configured local workspace is required.")
-            workspace = Path(workspace_value).expanduser()
-            workspace.mkdir(parents=True, exist_ok=True)
+            workspace = workspace_path(str(workspace_value))
+            ensure_private_directory(workspace)
             store = SkillApprovalStore(workspace / "skill-approvals.sqlite3")
 
             if args.skill_command == "approvals":
@@ -817,7 +1041,7 @@ def run_cli(
     try:
         config = config_loader()
         if provider_factory is create_provider:
-            workspace = Path(config.get("workspace", ".")).expanduser()
+            workspace = workspace_path(str(config.get("workspace", ".")))
             provider_runtime = build_provider_application_runtime(
                 config, state_path=workspace / "provider-selection.json",
             )

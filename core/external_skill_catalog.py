@@ -18,11 +18,13 @@ from threading import RLock
 from typing import Any
 
 from core.portable_paths import data_root
+from core.json_file_store import file_lock
 from core.skill_packs import read_skill_pack_bytes
 
 _ID_RE = re.compile(r"^[a-z][a-z0-9_.-]{1,95}$")
-_COMMIT_RE = re.compile(r"^[0-9a-f]{40,64}$")
+_COMMIT_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 _PATH_RE = re.compile(r"^[A-Za-z0-9_.@/-]{1,240}$")
+_LICENSE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.+() _-]{0,79}$")
 _ALLOWED_STATES = {"quarantined", "reviewed", "enabled", "disabled", "revoked"}
 _LOCK = RLock()
 
@@ -259,7 +261,11 @@ class ExternalSkillCatalog:
             raise ValueError("source_path_must_be_relative_and_contained")
         if not isinstance(commit, str) or not _COMMIT_RE.fullmatch(commit):
             raise ValueError("source_commit_must_be_immutable_git_sha")
-        if not isinstance(license_id, str) or not 1 <= len(license_id) <= 80:
+        if (
+            not isinstance(license_id, str)
+            or not _LICENSE_RE.fullmatch(license_id)
+            or license_id != license_id.strip()
+        ):
             raise ValueError("invalid_license_identifier")
         manifest = read_skill_pack_bytes(raw, path.suffix)
         digest = hashlib.sha256(raw).hexdigest()
@@ -287,13 +293,17 @@ class ExternalSkillCatalog:
             "audit": [{"action": "staged", "actor": "system", "at": now}],
         }
         target = self._path(skill_id)
+        # Atomic replacement protects readers from partial files, while this
+        # shared cross-process lock protects the read/check/write transaction.
+        # Without it, concurrent staging of one ID can silently replace provenance.
         with _LOCK:
-            if target.exists():
-                existing = self.get(skill_id)
-                if existing.get("source", {}).get("content_sha256") == digest:
-                    return existing
-                raise FileExistsError("external_skill_id_already_exists")
-            _atomic_json(target, record)
+            with file_lock(self.directory / ".catalog"):
+                if target.exists():
+                    existing = self.get(skill_id)
+                    if existing.get("source", {}).get("content_sha256") == digest:
+                        return existing
+                    raise FileExistsError("external_skill_id_already_exists")
+                _atomic_json(target, record)
         return record
 
     def list(self, *, trust_state: str | None = None) -> list[dict[str, Any]]:
@@ -346,20 +356,21 @@ class ExternalSkillCatalog:
         if not isinstance(note, str) or not note.strip() or len(note) > 2000:
             raise ValueError("bounded_review_note_required")
         with _LOCK:
-            record = self.get(skill_id)
-            if record.get("trust_state") != "quarantined":
-                raise ValueError("only_quarantined_skills_can_be_reviewed")
-            record["trust_state"] = "reviewed"
-            record["review"] = {
-                "reviewer": reviewer.strip(),
-                "security_reviewed": True,
-                "license_reviewed": True,
-                "note": note.strip(),
-                "at": _now(),
-            }
-            self._audit(record, "reviewed", reviewer.strip())
-            _atomic_json(self._path(skill_id), record)
-            return record
+            with file_lock(self.directory / ".catalog"):
+                record = self.get(skill_id)
+                if record.get("trust_state") != "quarantined":
+                    raise ValueError("only_quarantined_skills_can_be_reviewed")
+                record["trust_state"] = "reviewed"
+                record["review"] = {
+                    "reviewer": reviewer.strip(),
+                    "security_reviewed": True,
+                    "license_reviewed": True,
+                    "note": note.strip(),
+                    "at": _now(),
+                }
+                self._audit(record, "reviewed", reviewer.strip())
+                _atomic_json(self._path(skill_id), record)
+                return record
 
     def enable(self, skill_id: str, *, actor: str, confirm: bool = False) -> dict[str, Any]:
         """Explicitly enable a reviewed skill; does not execute or load it."""
@@ -368,13 +379,14 @@ class ExternalSkillCatalog:
         if not isinstance(actor, str) or not actor.strip() or len(actor) > 160:
             raise ValueError("actor_identity_required")
         with _LOCK:
-            record = self.get(skill_id)
-            if record.get("trust_state") != "reviewed" or not isinstance(record.get("review"), dict):
-                raise PermissionError("skill_requires_completed_review")
-            record["trust_state"] = "enabled"
-            self._audit(record, "enabled", actor.strip())
-            _atomic_json(self._path(skill_id), record)
-            return record
+            with file_lock(self.directory / ".catalog"):
+                record = self.get(skill_id)
+                if record.get("trust_state") != "reviewed" or not isinstance(record.get("review"), dict):
+                    raise PermissionError("skill_requires_completed_review")
+                record["trust_state"] = "enabled"
+                self._audit(record, "enabled", actor.strip())
+                _atomic_json(self._path(skill_id), record)
+                return record
 
     def disable(self, skill_id: str, *, actor: str, confirm: bool = False) -> dict[str, Any]:
         return self._change_state(skill_id, "disabled", actor=actor, confirm=confirm,
@@ -390,13 +402,14 @@ class ExternalSkillCatalog:
         if not isinstance(actor, str) or not actor.strip() or len(actor) > 160:
             raise ValueError("actor_identity_required")
         with _LOCK:
-            record = self.get(skill_id)
-            if record.get("trust_state") not in allowed:
-                raise ValueError("invalid_skill_lifecycle_transition")
-            record["trust_state"] = target
-            self._audit(record, target, actor.strip())
-            _atomic_json(self._path(skill_id), record)
-            return record
+            with file_lock(self.directory / ".catalog"):
+                record = self.get(skill_id)
+                if record.get("trust_state") not in allowed:
+                    raise ValueError("invalid_skill_lifecycle_transition")
+                record["trust_state"] = target
+                self._audit(record, target, actor.strip())
+                _atomic_json(self._path(skill_id), record)
+                return record
 
     @staticmethod
     def _audit(record, action, actor):

@@ -92,7 +92,7 @@ class LearningConsentAPITests(unittest.TestCase):
         self.assertEqual(payload, {"local_learning": False, "model_training": False})
 
     def test_structured_human_feedback_requires_consent_and_is_owner_scoped(self):
-        payload = {"task_type": "writing", "outcome": "user_corrected", "rating": 2}
+        payload = {"task_type": "writing", "outcome": "failure", "rating": 2}
         status, body = self.request("POST", "/v1/learning/feedback", self.alice.token, payload)
         self.assertEqual(status, 409)
         self.assertEqual(body["error"], "learning_consent_required")
@@ -104,7 +104,7 @@ class LearningConsentAPITests(unittest.TestCase):
         status, body = self.request("POST", "/v1/learning/feedback", self.alice.token, payload)
         self.assertEqual((status, body), (201, {"recorded": True}))
         summary = self.learning.summary(owner_id)
-        self.assertEqual(summary["by_outcome"]["user_corrected"], 1)
+        self.assertEqual(summary["by_outcome"]["failure"], 1)
         self.assertEqual(summary["training_eligible_signals"], 0)
         self.assertEqual(summary["human_feedback"]["rating_count"], 1)
         self.assertEqual(summary["human_feedback"]["average_rating"], 2.0)
@@ -159,6 +159,31 @@ class LearningConsentAPITests(unittest.TestCase):
         )
         self.assertEqual((status, payload), (200, {"deleted": True}))
         self.assertEqual(self.learning.summary(owner_id)["total"], 0)
+
+
+    def test_feedback_source_event_id_is_replay_safe_and_conflicts_are_rejected(self):
+        owner_id = self.auth.resolve_session(self.alice.token).user_id
+        self.learning.set_consent(
+            owner_id, local_learning=True, model_training=False, confirm=True,
+        )
+        payload = {
+            "task_type": "writing", "outcome": "success", "rating": 5,
+            "source_event_id": "conversation-task:feedback:v1",
+        }
+        for _ in range(2):
+            status, body = self.request(
+                "POST", "/v1/learning/feedback", self.alice.token, payload,
+            )
+            self.assertEqual((status, body), (201, {"recorded": True}))
+        self.assertEqual(self.learning.summary(owner_id)["total"], 1)
+
+        conflicting = dict(payload, task_type="research")
+        status, body = self.request(
+            "POST", "/v1/learning/feedback", self.alice.token, conflicting,
+        )
+        self.assertEqual(status, 409)
+        self.assertEqual(body["error"], "feedback_event_conflict")
+        self.assertEqual(self.learning.summary(owner_id)["total"], 1)
 
 
 if __name__ == "__main__":

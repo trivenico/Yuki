@@ -8,6 +8,8 @@ from __future__ import annotations
 import sys
 from typing import Any
 
+from core.portable_paths import desktop_data_root, workspace_path as resolve_workspace_path
+
 
 def _close_expired_controller(controller: Any) -> Exception | None:
     """Best-effort revoke and close a controller before returning to login.
@@ -171,11 +173,12 @@ def _cleanup_failed_desktop_initialization(
 def _build_services():
     from core.auth import BuiltInAuthService, task_permission_authorizer
     from core.config import load_config
-    from core.portable_paths import desktop_data_root
+    from core.portable_paths import desktop_data_root, workspace_path
     from core.provider_application_runtime import build_provider_application_runtime
     from companion.conversation import ConversationSession
     from ui.desktop.memory import create_desktop_memory
     from ui.desktop.storage import prepare_private_desktop_root
+    from core.skill_install_approval import LocalSkillInstallApprovalStore
     from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator
     from automation.specialist_catalog import build_specialist_agents
     from automation.task_runtime import TaskRuntime
@@ -197,22 +200,17 @@ def _build_services():
     )
     learning_service = OwnerLearningService(root / "learning")
     from core.sqlite_recovery import require_healthy_sqlite_stores
-    from core.profile_identity import load_or_create_profile_id, profile_memory_keyring_account
     keyring = load_os_keyring()
-    profile_id = load_or_create_profile_id(root)
-    memory_keyring_account = profile_memory_keyring_account(profile_id)
-    from core.sqlite_recovery import inspect_encrypted_memory_store
+    # Encrypted memory is validated only after authentication, against the
+    # account-scoped ciphertext path and keyring namespace. Never open the
+    # legacy profile-wide memory file during pre-authentication startup.
     require_healthy_sqlite_stores(
         {
             "authentication": root / "auth.sqlite3",
             "task_workflow": root / "tasks.sqlite3",
             "provider_health": root / "provider-health.sqlite3",
-            "conversation_history": Path(config["workspace"]) / "conversations.sqlite3",
+            "conversation_history": workspace_path(str(config["workspace"])) / "conversations.sqlite3",
         },
-        additional_checks=(inspect_encrypted_memory_store(
-            root / "memory.enc.json", keyring,
-            keyring_account=memory_keyring_account,
-        ),),
     )
     auth = BuiltInAuthService(str(root / "auth.sqlite3"))
     sessions = DesktopSessionManager(auth, keyring)
@@ -359,7 +357,7 @@ def run() -> int:
             raise
 
     try:
-        from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal, Slot
+        from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal, Slot, Qt
         from PySide6.QtWidgets import (
             QApplication, QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel,
             QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QPushButton,
@@ -668,6 +666,74 @@ def run() -> int:
             specialists_layout.addWidget(specialist_refresh)
             tabs.addTab(specialists_page, "Specialists")
 
+            skills_page = QWidget()
+            skills_layout = QVBoxLayout(skills_page)
+            skills_layout.addWidget(QLabel(
+                "Installed desktop skills are untrusted data-only resources. "
+                "Yuki never executes imported scripts or installs dependencies."
+            ))
+            skills_layout.addWidget(QLabel(
+                "Preview a public GitHub skill at an immutable commit. Review the verified resource list before explicit installation approval. Imported skills remain data-only and non-executable."
+            ))
+            self.skill_repository_input = QLineEdit()
+            self.skill_repository_input.setPlaceholderText("GitHub repository (owner/repository)")
+            self.skill_commit_input = QLineEdit()
+            self.skill_commit_input.setPlaceholderText("Full immutable commit SHA (40 or 64 hexadecimal characters)")
+            self.skill_path_input = QLineEdit()
+            self.skill_path_input.setPlaceholderText("Selected skill directory (for example: skills/research)")
+            for field in (
+                self.skill_repository_input, self.skill_commit_input, self.skill_path_input,
+            ):
+                field.textChanged.connect(self._clear_remote_skill_preview)
+            skills_layout.addWidget(self.skill_repository_input)
+            skills_layout.addWidget(self.skill_commit_input)
+            skills_layout.addWidget(self.skill_path_input)
+            skill_acquisition_actions = QHBoxLayout()
+            self.skill_preview_button = QPushButton("Preview pinned repository skill")
+            self.skill_preview_button.clicked.connect(self._preview_remote_skill)
+            self.skill_install_button = QPushButton("Approve and install preview")
+            self.skill_install_button.setEnabled(False)
+            self.skill_install_button.clicked.connect(self._install_previewed_skill)
+            skill_acquisition_actions.addWidget(self.skill_preview_button)
+            skill_acquisition_actions.addWidget(self.skill_install_button)
+            skills_layout.addLayout(skill_acquisition_actions)
+            self.skill_preview_view = QPlainTextEdit()
+            self.skill_preview_view.setReadOnly(True)
+            self.skill_preview_view.setMaximumHeight(180)
+            self.skill_preview_view.setPlaceholderText("A verified, read-only resource preview will appear here.")
+            skills_layout.addWidget(self.skill_preview_view)
+            self.skill_preview_state = None
+            self._skill_preview_request_id = 0
+            self._skill_preview_busy = False
+            for field in (
+                self.skill_repository_input, self.skill_commit_input, self.skill_path_input,
+            ):
+                field.textChanged.connect(self._clear_remote_skill_preview)
+            self.installed_skill_list = QListWidget()
+            skills_layout.addWidget(self.installed_skill_list, 1)
+            self.installed_skill_details = QPlainTextEdit()
+            self.installed_skill_details.setReadOnly(True)
+            self.installed_skill_details.setMaximumHeight(180)
+            self.installed_skill_details.setPlaceholderText(
+                "Select an installed skill and inspect its pinned source, version and integrity metadata."
+            )
+            skills_layout.addWidget(self.installed_skill_details)
+            skill_actions = QHBoxLayout()
+            skill_refresh = QPushButton("Refresh installed skills")
+            skill_refresh.clicked.connect(self._refresh_installed_skills)
+            self.skill_inspect_button = QPushButton("Inspect selected")
+            self.skill_inspect_button.clicked.connect(self._inspect_installed_skill)
+            self.skill_remove_button = QPushButton("Remove selected")
+            self.skill_remove_button.clicked.connect(self._remove_installed_skill)
+            skill_actions.addWidget(skill_refresh)
+            skill_actions.addWidget(self.skill_inspect_button)
+            skill_actions.addWidget(self.skill_remove_button)
+            skills_layout.addLayout(skill_actions)
+            self.skill_status = QLabel("Sign in to inspect installed desktop skills.")
+            self.skill_status.setWordWrap(True)
+            skills_layout.addWidget(self.skill_status)
+            tabs.addTab(skills_page, "Skills")
+
             plans_page = QWidget()
             plans_layout = QVBoxLayout(plans_page)
             plans_layout.addWidget(QLabel("Create a proposal. Nothing is queued until you review and dispatch it."))
@@ -771,7 +837,7 @@ def run() -> int:
                 "Yuki cannot recover a lost passphrase."
             ))
             backup_layout.addWidget(QLabel(
-                "Portable memory is optional. When enabled, its profile key is included only "
+                "Account-scoped memory is optional. Only the active authenticated account key can be included; legacy shared memory remains quarantined. "
                 "inside the passphrase-encrypted archive and imported into the destination OS keyring."
             ))
             self.backup_path = QLineEdit()
@@ -791,7 +857,7 @@ def run() -> int:
             backup_layout.addWidget(self.backup_passphrase)
             backup_layout.addWidget(self.backup_confirmation)
             self.include_memory_key = QCheckBox(
-                "Include portable encrypted-memory key (recommended for cross-device restore)"
+                "Include this account's encrypted-memory key (requires the same authenticated account on restore)"
             )
             self.include_memory_key.setChecked(False)
             backup_layout.addWidget(self.include_memory_key)
@@ -822,7 +888,7 @@ def run() -> int:
             self.import_memory_key = QCheckBox(
                 "Import portable encrypted-memory key into this computer's OS keyring"
             )
-            self.import_memory_key.setChecked(True)
+            self.import_memory_key.setChecked(False)
             backup_layout.addWidget(self.import_memory_key)
             self.backup_restore_button = QPushButton("Restore profile package into selected folder")
             self.backup_restore_button.clicked.connect(self._restore_backup)
@@ -1086,7 +1152,7 @@ MIGRATION COMPLETE — verified manifest written to destination."
             answer = QMessageBox.question(
                 self, "Create encrypted backup",
                 "Yuki will create an encrypted copy of its local profile. "
-                + ("The portable memory key will be included inside the encrypted archive if saved encrypted memory exists. " if self.include_memory_key.isChecked() else "Memory will remain tied to the source OS keyring. ")
+                + ("Account-scoped memory will be included only with its authenticated account key; legacy profile-wide memory remains excluded. " if self.include_memory_key.isChecked() else "If account memory exists, backup will be refused unless its key is explicitly included. ")
                 + "Keep the passphrase safe; it cannot be recovered. Continue?",
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
             )
@@ -1116,7 +1182,7 @@ MIGRATION COMPLETE — verified manifest written to destination."
                 self, "Restore backup",
                 "Restore will create a separate YUKI_HOME package with .yuki/ profile data and workspace/ files. "
                 "To use it later, configure YUKI_HOME to the selected folder and point the workspace at its workspace/ child. "
-                + ("If this backup contains a portable memory key, Yuki will import it into this computer's OS keyring. " if self.import_memory_key.isChecked() else "Portable memory key import is disabled. ")
+                + ("If the archive contains account-scoped memory, its key is imported only for the same authenticated actor ID; a different local identity is rejected. " if self.import_memory_key.isChecked() else "Encrypted memory will not be unlocked by this restore. ")
                 + "The running profile is unchanged. Continue?",
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
             )
@@ -1264,7 +1330,7 @@ MIGRATION COMPLETE — verified manifest written to destination."
             self.voice_status.setText("Microphone off. Spoken replies off. No background listening.")
             self.logout_button.setText("Sign out")
             config = load_config()
-            memory = create_desktop_memory(self.sessions.keyring)
+            memory = create_desktop_memory(self.sessions.keyring, actor_id=identity.actor_id)
             context = build_desktop_context(
                 authenticate=self.sessions.current_identity,
                 provider=self.provider,
@@ -1277,8 +1343,11 @@ MIGRATION COMPLETE — verified manifest written to destination."
                 raise DesktopStartupError("The authenticated desktop session changed.")
             specialist_controller = DesktopCompanionController(
                 context.application, context.identity, self.sessions,
-                workspace_path=Path(config["workspace"]),
+                workspace_path=resolve_workspace_path(config["workspace"]),
                 worker_supervisor=self.worker_supervisor,
+                skill_install_approval_store=LocalSkillInstallApprovalStore(
+                    desktop_data_root() / "skill-install-approvals.sqlite3"
+                ),
             )
             # Durable chat uses the canonical owner-scoped conversation runtime.
             # The existing specialist controller remains the authority for task
@@ -1299,8 +1368,225 @@ MIGRATION COMPLETE — verified manifest written to destination."
             self.chat_status.setText("Connected to your configured provider.")
             self.pages.setCurrentIndex(1)
             self._refresh_specialists()
+            self._refresh_installed_skills()
             self._refresh_tasks()
             self.message.setFocus()
+
+        def _clear_remote_skill_preview(self):
+            self._skill_preview_request_id += 1
+            if self._skill_preview_busy:
+                self._skill_preview_busy = False
+                self.busy = False
+                self.skill_preview_button.setEnabled(True)
+            self.skill_preview_state = None
+            self.skill_install_button.setEnabled(False)
+            self.skill_preview_view.clear()
+
+        def _preview_remote_skill(self):
+            if self.controller is None or self.busy:
+                return
+            repository = self.skill_repository_input.text().strip()
+            commit = self.skill_commit_input.text().strip()
+            skill_path = self.skill_path_input.text().strip()
+            if not repository or not commit or not skill_path:
+                self.skill_status.setText("Enter a repository, full immutable commit SHA and selected skill directory.")
+                return
+            self._clear_remote_skill_preview()
+            self.busy = True
+            self._skill_preview_busy = True
+            self.skill_preview_button.setEnabled(False)
+            self.skill_status.setText("Fetching the pinned Git tree and verifying every supported resource…")
+            controller = self.controller
+            request_id = self._skill_preview_request_id
+            worker = BackupWorker(
+                lambda: controller.preview_remote_skill(repository, commit, skill_path)
+            )
+            worker.signals.finished.connect(
+                lambda result, error, request_id=request_id:
+                    self._remote_skill_preview_finished(result, error, request_id)
+            )
+            self.pool.start(worker)
+
+        @Slot(object, object)
+        def _remote_skill_preview_finished(
+            self, result: Any, error: Any, request_id: int,
+        ):
+            if request_id != self._skill_preview_request_id:
+                # A newer input/session transition owns the UI state now.
+                # Never clear its busy flag or re-enable controls from this worker.
+                return
+            self._skill_preview_busy = False
+            self.busy = False
+            self.skill_preview_button.setEnabled(True)
+            if error is not None:
+                self._clear_remote_skill_preview()
+                self.skill_status.setText(
+                    "Remote skill preview failed closed (" + type(error).__name__ + "). No files were installed."
+                )
+                if isinstance(error, PermissionError):
+                    self._return_to_login()
+                return
+            preview, verified_tree = result
+            self.skill_preview_state = (preview, verified_tree)
+            lines = [
+                "VERIFIED REMOTE SKILL PREVIEW",
+                "",
+                "Repository: " + preview.repository,
+                "Immutable commit: " + preview.commit,
+                "Selected path: " + preview.skill_path,
+                "Complete tree: " + str(preview.tree_complete),
+                "Supported resources: " + str(len(preview.resources)),
+                "Total bytes: " + str(preview.total_bytes),
+                "",
+                "Resources:",
+            ]
+            lines.extend(
+                "  " + resource.path + " · " + str(resource.size) + " bytes · " + resource.sha
+                for resource in preview.resources[:128]
+            )
+            if len(preview.resources) > 128:
+                lines.append(
+                    "  … " + str(len(preview.resources) - 128)
+                    + " additional resources omitted from this preview display."
+                )
+            lines.extend([
+                "",
+                "Every listed blob was verified against the pinned Git tree.",
+                "No files have been written. Installation requires a separate confirmation.",
+                "Installed content remains untrusted and cannot execute scripts or install dependencies.",
+            ])
+            self.skill_preview_view.setPlainText("\n".join(lines))
+            self.skill_install_button.setEnabled(True)
+            self.skill_status.setText("Preview verified. Review the repository, commit, path and resource list before installing.")
+
+        def _install_previewed_skill(self):
+            if self.controller is None or self.busy or self.skill_preview_state is None:
+                return
+            preview, verified_tree = self.skill_preview_state
+            answer = QMessageBox.warning(
+                self, "Approve and install Agent Skill",
+                "Install this exact verified skill version?\n\n"
+                + preview.repository + "\n" + preview.commit + "\n"
+                + preview.skill_path + "\n"
+                + str(len(preview.resources)) + " resources · "
+                + str(preview.total_bytes) + " bytes\n\n"
+                + "This does not enable execution. Imported content remains untrusted.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+            self.busy = True
+            self.skill_install_button.setEnabled(False)
+            self.skill_preview_button.setEnabled(False)
+            for field in (
+                self.skill_repository_input, self.skill_commit_input, self.skill_path_input,
+            ):
+                field.setEnabled(False)
+            self.skill_status.setText("Consuming one-time owner approval and publishing the immutable skill version…")
+            controller = self.controller
+            def install():
+                token = controller.approve_installed_skill_update(
+                    verified_tree, confirmed=True,
+                )
+                return controller.update_installed_skill(
+                    verified_tree, approval_token=token, confirmed=True,
+                )
+            worker = BackupWorker(install)
+            worker.signals.finished.connect(self._remote_skill_install_finished)
+            self.pool.start(worker)
+
+        @Slot(object, object)
+        def _remote_skill_install_finished(self, result: Any, error: Any):
+            self.busy = False
+            self.skill_preview_button.setEnabled(True)
+            for field in (
+                self.skill_repository_input, self.skill_commit_input, self.skill_path_input,
+            ):
+                field.setEnabled(True)
+            if error is not None:
+                self._clear_remote_skill_preview()
+                self.skill_status.setText(
+                    "Skill installation failed (" + type(error).__name__ + "). The approval cannot be replayed."
+                )
+                if isinstance(error, PermissionError):
+                    self._return_to_login()
+                return
+            self._clear_remote_skill_preview()
+            self._refresh_installed_skills()
+            self.skill_status.setText(
+                "Verified skill version installed as untrusted data. Runtime execution remains disabled."
+            )
+
+        def _refresh_installed_skills(self):
+            self.installed_skill_list.clear()
+            self.installed_skill_details.clear()
+            if self.controller is None:
+                self.skill_status.setText("Sign in to inspect installed desktop skills.")
+                return
+            try:
+                records = self.controller.list_installed_skills()
+                for record in records:
+                    item = QListWidgetItem(
+                        record.repository + " · " + record.skill_path
+                        + " · " + record.commit[:12]
+                    )
+                    item.setData(Qt.ItemDataRole.UserRole, record.install_id)
+                    self.installed_skill_list.addItem(item)
+                self.skill_status.setText(
+                    str(len(records)) + " verified installed desktop skill version(s). "
+                    "All remain untrusted and non-executable."
+                )
+            except Exception as exc:
+                self.skill_status.setText(
+                    "Installed skill inventory unavailable (" + type(exc).__name__ + ")."
+                )
+
+        def _inspect_installed_skill(self):
+            item = self.installed_skill_list.currentItem()
+            if self.controller is None or item is None:
+                return
+            install_id = item.data(Qt.ItemDataRole.UserRole)
+            try:
+                record = self.controller.inspect_installed_skill(install_id)
+                self.installed_skill_details.setPlainText(
+                    "Repository: " + record.repository
+                    + "\nCommit: " + record.commit
+                    + "\nSkill path: " + record.skill_path
+                    + "\nTrust state: installed_untrusted"
+                    + "\nInstalled at: " + record.installed_at
+                    + "\nResources: " + str(record.resource_count)
+                    + "\nTotal bytes: " + str(record.total_bytes)
+                    + "\nTree SHA-256: " + record.tree_digest
+                )
+                self.skill_status.setText("Skill provenance and resource integrity verified.")
+            except Exception as exc:
+                self.installed_skill_details.clear()
+                self.skill_status.setText(
+                    "Skill inspection failed closed (" + type(exc).__name__ + ")."
+                )
+
+        def _remove_installed_skill(self):
+            item = self.installed_skill_list.currentItem()
+            if self.controller is None or item is None:
+                return
+            install_id = item.data(Qt.ItemDataRole.UserRole)
+            answer = QMessageBox.question(
+                self, "Remove installed skill",
+                "Remove this exact installed skill version? This cannot be undone.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+            try:
+                self.controller.remove_installed_skill(install_id, confirmed=True)
+                self._refresh_installed_skills()
+                self.skill_status.setText("The selected installed skill version was removed.")
+            except Exception as exc:
+                self.skill_status.setText(
+                    "Skill removal failed (" + type(exc).__name__ + ")."
+                )
 
         def _load_learning_consent(self, identity):
             if self.learning_service is None:
@@ -2031,6 +2317,9 @@ Version: {version}",
             self.learning_status.setText("Sign in to manage learning consent.")
             self.transcript.clear()
             self.specialist_list.clear()
+            self.installed_skill_list.clear()
+            self.installed_skill_details.clear()
+            self.skill_status.setText("Sign in to inspect installed desktop skills.")
             self.task_list.clear()
             self.task_progress_view.clear()
             self.backup_path.clear()
@@ -2056,6 +2345,8 @@ Version: {version}",
 
 
         def _return_to_login(self):
+            if hasattr(self, "skill_preview_state"):
+                self._clear_remote_skill_preview()
             controller = self.controller
             cleanup_error = _close_expired_controller(controller)
             self._clear_authenticated_session_ui()

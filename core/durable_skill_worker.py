@@ -68,6 +68,11 @@ class DurableSkillWorker:
         finally:
             stop.set()
             heartbeat_thread.join(timeout=max(1.0, self.heartbeat_interval_seconds + 0.5))
+        # A backend call can hang without raising. If the renewal thread is
+        # still alive after the bounded join, lease ownership is unknown; never
+        # publish a result whose execution outlived confirmed lease supervision.
+        if heartbeat_thread.is_alive():
+            raise RuntimeError("task lease heartbeat did not stop")
         if heartbeat_errors:
             raise RuntimeError("task lease heartbeat failed") from heartbeat_errors[0]
         return result
