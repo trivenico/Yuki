@@ -18,9 +18,9 @@ jobs:
     timeout-minutes: 45
     strategy:
       fail-fast: false
-      # Run the full suite on every supported Python minor on Linux and on
-      # the primary supported interpreter across Windows and macOS. The
-      # installed-CLI job below covers all three minors on all three OSes.
+      # Run the full suite on every supported Python minor on Linux and
+      # the primary supported interpreter on the supported Windows target.
+      # Desktop and CLI platform validation is limited to Windows and Linux.
       matrix:
         include:
           - os: ubuntu-latest
@@ -30,8 +30,6 @@ jobs:
           - os: ubuntu-latest
             python-version: "3.12"
           - os: windows-latest
-            python-version: "3.11"
-          - os: macos-latest
             python-version: "3.11"
     runs-on: ${{ matrix.os }}
     steps:
@@ -56,7 +54,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
         python-version: ["3.10", "3.11", "3.12"]
     runs-on: ${{ matrix.os }}
     steps:
