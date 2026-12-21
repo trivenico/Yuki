@@ -171,6 +171,7 @@ class ExternalSkillCatalog:
         license_id: str,
         actor: str,
         replace_existing: bool,
+        require_existing: bool,
     ) -> dict[str, Any]:
         """Parse metadata/content and place it in quarantine; never run scripts."""
         path = Path(source_file).expanduser()
@@ -237,6 +238,8 @@ class ExternalSkillCatalog:
         }
         target = self._path(skill_id)
         with self._transaction_lock():
+            if require_existing and not target.exists():
+                raise FileNotFoundError("external_skill_not_found")
             if target.exists():
                 existing = self.get(skill_id)
                 same_content = existing.get("source", {}).get("content_sha256") == digest
@@ -256,7 +259,7 @@ class ExternalSkillCatalog:
                 })
                 record["previous_versions"] = previous
                 prior_audit = existing.get("audit", [])
-                if not isinstance(prior_audit, list) or len(prior_audit) > 998:
+                if not isinstance(prior_audit, list) or len(prior_audit) > 997:
                     raise ValueError("external_skill_audit_history_invalid_or_full")
                 record["audit"] = list(prior_audit) + [
                     {"action": "updated", "actor": actor.strip(), "at": now,
@@ -274,7 +277,7 @@ class ExternalSkillCatalog:
         return self._stage(
             source_file, skill_id=skill_id, repository=repository,
             source_path=source_path, commit=commit, license_id=license_id,
-            actor=actor, replace_existing=False,
+            actor=actor, replace_existing=False, require_existing=False,
         )
 
     def update(
@@ -288,7 +291,7 @@ class ExternalSkillCatalog:
         return self._stage(
             source_file, skill_id=skill_id, repository=repository,
             source_path=source_path, commit=commit, license_id=license_id,
-            actor=actor, replace_existing=True,
+            actor=actor, replace_existing=True, require_existing=True,
         )
 
     def remove(self, skill_id: str, *, actor: str, confirm: bool = False) -> dict[str, Any]:

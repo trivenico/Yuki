@@ -126,6 +126,17 @@ class ExternalSkillCatalogTests(unittest.TestCase):
         updated_event = next(event for event in updated["audit"] if event["action"] == "updated")
         self.assertEqual(updated_event["actor"], "owner")
 
+
+    def test_update_requires_an_existing_catalog_record(self):
+        with self.assertRaises(FileNotFoundError):
+            self.catalog.update(
+                self.source, skill_id="google.missing",
+                repository="google/skills",
+                source_path="skills/research/test-research/SKILL.md",
+                commit="a" * 40, license_id="Apache-2.0",
+                confirm=True, actor="owner",
+            )
+
     def test_remove_tombstones_record_and_erases_imported_instructions(self):
         self.stage()
         with self.assertRaises(PermissionError):
