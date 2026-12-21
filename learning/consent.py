@@ -80,7 +80,7 @@ class LearningConsentStore:
             try:
                 return b"".join(chunks).decode("utf-8")
             except UnicodeDecodeError as exc:
-                raise LearningConsentError("_path_invalid") from exc
+                raise LearningConsentError("learning_consent_invalid") from exc
         finally:
             os.close(descriptor)
 
