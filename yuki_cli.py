@@ -33,6 +33,9 @@ def build_parser() -> argparse.ArgumentParser:
     ask.add_argument("prompt", help="Prompt text")
 
     sub.add_parser("chat", help="Start persistent local conversation chat")
+    awareness = sub.add_parser("awareness", help="Show a bounded, read-only operational awareness snapshot")
+    awareness.add_argument("--goal", default="", help="Optional current goal to include in the snapshot")
+    awareness.add_argument("--limit", type=int, default=50, help="Maximum task summaries to inspect (1-100)")
     sub.add_parser("web", help="Start the authenticated local web/API surface")
     skills = sub.add_parser("skills", help="Manage local and external skills")
     skill_commands = skills.add_subparsers(dest="skill_command", required=True)
@@ -341,6 +344,56 @@ def _run_learning_reconciliation_command(args, *, config_loader, output_fn) -> i
         output_fn(f"Yuki learning reconciliation failed ({type(exc).__name__}).")
         return 4
 
+def _run_operational_awareness_command(args, *, config_loader, output_fn) -> int:
+    """Render a bounded local task snapshot; never starts workers or providers."""
+    try:
+        from automation.local_worker_runtime import LOCAL_OPERATOR_ACTOR
+        from automation.task_runtime import TaskRuntime
+        from automation.workflow_store import WorkflowRunStore
+        from core.proactive_awareness import build_operational_awareness
+
+        if type(args.limit) is not int or not 1 <= args.limit <= 100:
+            raise ValueError("limit_must_be_between_1_and_100")
+        if not isinstance(args.goal, str) or len(args.goal) > 2000:
+            raise ValueError("goal_must_be_bounded_text")
+        config = config_loader()
+        workspace_value = config.get("workspace") if isinstance(config, dict) else None
+        if not isinstance(workspace_value, (str, Path)) or not str(workspace_value).strip():
+            raise ValueError("configured_workspace_required")
+        workspace = Path(workspace_value).expanduser()
+        workspace.mkdir(parents=True, exist_ok=True)
+        runtime = TaskRuntime(
+            WorkflowRunStore(str(workspace / "yuki_tasks.sqlite3")),
+            authorize=lambda actor, action, _task: (
+                actor == LOCAL_OPERATOR_ACTOR and action == "task:list"
+            ),
+        )
+        tasks = runtime.list_task_summaries(
+            actor_id=LOCAL_OPERATOR_ACTOR, limit=args.limit,
+        )
+        report = build_operational_awareness(
+            current_goal=args.goal, tasks=tasks, workers=(),
+        )
+        _write_json({
+            "snapshot": {
+                "mode": report.snapshot.mode,
+                "current_goal": report.snapshot.current_goal,
+                "known_context": list(report.snapshot.known_context),
+                "recent_events": list(report.snapshot.recent_events),
+                "uncertainty": report.snapshot.uncertainty,
+            },
+            "attention_items": list(report.attention_items),
+            "sources": {"authorized_task_summaries": len(tasks), "worker_registry_connected": False},
+            "mutations_performed": False,
+            "provider_initialized": False,
+        }, output_fn)
+        return 0
+    except Exception as exc:
+        output_fn(f"Yuki operational awareness failed ({type(exc).__name__}).")
+        return 4
+
+
+
 def _safe_ask(provider, prompt: str) -> tuple[str, int]:
     """Return a sanitized response and non-zero status for provider failures."""
     if not isinstance(prompt, str) or not prompt.strip():
@@ -498,6 +551,11 @@ def run_cli(
         except (ValueError, RuntimeError) as exc:
             output_fn(f"Yuki device agent failed ({type(exc).__name__}).")
             return 1
+
+    if args.command == "awareness":
+        return _run_operational_awareness_command(
+            args, config_loader=config_loader, output_fn=output_fn,
+        )
 
     if args.command == "intelligence" and args.intelligence_command == "status":
         try:
