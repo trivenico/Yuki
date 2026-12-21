@@ -57,11 +57,19 @@ class _RejectRedirectHandler(HTTPRedirectHandler):
 
 
 def _probe_ollama(base_url: str, timeout: float = 1.0, opener: Callable | None = None) -> Capability:
-    """Probe Ollama's local tags endpoint with a strict timeout and no credentials."""
-    if not 0 < timeout <= 3:
-        return Capability("unavailable", "Probe timeout must be greater than 0 and at most 3 seconds.")
+    """Probe Ollama's local tags endpoint with bounded input, response and timeout."""
+    if (
+        isinstance(timeout, bool)
+        or not isinstance(timeout, (int, float))
+        or not 0 < timeout <= 3
+    ):
+        return Capability("unavailable", "Probe timeout must be a finite number greater than 0 and at most 3 seconds.")
+    if not isinstance(base_url, str) or not base_url or len(base_url) > 2048:
+        return Capability("unavailable", "Ollama endpoint must be a bounded URL string.")
     try:
         parsed = urlsplit(base_url)
+        # Force validation of malformed ports before constructing a request.
+        _ = parsed.port
         if parsed.scheme not in {"http", "https"} or not parsed.hostname:
             return Capability("unavailable", "Ollama endpoint must be an HTTP(S) URL with a hostname.")
         if parsed.username or parsed.password or parsed.query or parsed.fragment:
@@ -77,7 +85,10 @@ def _probe_ollama(base_url: str, timeout: float = 1.0, opener: Callable | None =
             status = getattr(response, "status", 200)
             if status != 200:
                 return Capability("unavailable", f"Ollama endpoint returned HTTP {status}.")
-            payload = json.loads(response.read(1_000_001))
+            raw_payload = response.read(1_000_001)
+        if len(raw_payload) > 1_000_000:
+            return Capability("unavailable", "Ollama model-list response exceeded the 1 MB limit.")
+        payload = json.loads(raw_payload)
         if not isinstance(payload, dict) or not isinstance(payload.get("models", []), list):
             return Capability("unavailable", "Ollama endpoint returned an invalid model-list response.")
         return Capability("verified", "Ollama tags endpoint responded successfully; inference was not tested.")
