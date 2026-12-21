@@ -749,3 +749,37 @@ No branch was merged, deleted, force-updated, or rebased as part of this checkpo
 - Do not create new PRs for this recovery effort. Keep existing PRs open/draft until their unique work is either selectively recovered and documented or explicitly superseded.
 - Do not close issues based solely on code presence or partial CI.
 - Keep AGI/ASI as research objectives measured through reproducible improvements in reasoning, memory retrieval, planning, tool reliability, learning under explicit consent, and resource efficiency. Conversation-driven evolution should update owner-controlled memory/retrieval and feedback records, not silently retrain foundation-model weights.
+
+### Skill-pack parser hardening — selective recovery from PR #1521 — 2026-12-21
+
+Recovered the bounded byte-parser boundary from the open, draft PR #1521
+without merging its stale, stacked branch. The mainline changes are:
+
+- `core.skill_packs.read_skill_pack_bytes()` parses the exact bytes already
+  read by the caller and never reopens a source pathname. JSON and Agent Skills
+  Markdown share the same 64 KiB bound and existing duplicate-key/frontmatter
+  validation.
+- Agent Skills upstream metadata is preserved in a bounded, validated
+  `upstream_metadata` field. This is descriptive metadata only; it does not
+  grant tools, lower risk, or authorize execution.
+- `read_skill_pack()` opens once, validates the opened descriptor with
+  `fstat`, rejects non-regular and multiply-linked files, performs bounded
+  descriptor reads, and verifies that the path still names the opened file
+  after reading. POSIX uses `O_NOFOLLOW`; Windows reparse-point/ACL protection
+  is not established by this portable implementation and remains a release
+  requirement.
+- `tests/test_skill_pack_installation.py` now covers byte-parser metadata
+  preservation, byte-size limits, hard-link rejection, and a pathname
+  replacement race between descriptor open and read.
+
+Commits on canonical `main`:
+- `fa53750675158d9b3b19fc33d2c73e4dfb07686e` — descriptor-bound parser and
+  bounded upstream metadata.
+- `e8bce952074d628af4645493aa2f3d13ba981dbb` — parser and race regressions.
+
+GitHub returned no push-triggered workflow runs for the latest test commit
+when checked. No local test execution is claimed; exact-head CI is pending or
+not yet reported. This does not complete issue #368: owner-aware CLI/desktop
+registry convergence, provenance-aware lifecycle operations, full runtime
+dependency detection, and Windows/Linux adversarial tests remain outstanding.
+PR #1521 remains open and draft; no merge, new PR, or branch deletion occurred.
