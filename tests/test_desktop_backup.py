@@ -460,6 +460,66 @@ class DesktopBackupTests(unittest.TestCase):
             )
             self.assertFalse(destination.exists())
 
+    def test_account_restore_refuses_to_replace_existing_account_key(self):
+        from companion.secure_memory import EncryptedMemoryStore
+        from core.profile_identity import (
+            account_memory_keyring_account, account_memory_filename,
+            load_or_create_profile_id,
+        )
+
+        class Keyring:
+            def __init__(self):
+                self.values = {}
+                self.backend = type("Backend", (), {"priority": 1})()
+            def get_keyring(self):
+                return self.backend
+            def get_password(self, service, account):
+                return self.values.get((service, account))
+            def set_password(self, service, account, value):
+                self.values[(service, account)] = value
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "desktop"
+            source.mkdir()
+            profile_id = load_or_create_profile_id(source)
+            actor_id = "alice"
+            account = account_memory_keyring_account(profile_id, actor_id)
+            source_keyring = Keyring()
+            store = EncryptedMemoryStore(
+                source / account_memory_filename(profile_id, actor_id),
+                keyring_module=source_keyring, keyring_account=account,
+            )
+            store.add("backup must not replace a destination account key")
+            backup = root / "account.yukibak"
+            create_encrypted_backup(
+                source, backup, "a sufficiently long passphrase",
+                memory_key_export=store.export_key_for_encrypted_backup(
+                    profile_id, actor_id=actor_id,
+                ),
+                memory_actor_id=actor_id,
+            )
+
+            destination_keyring = Keyring()
+            existing_key = base64.b64encode(b"x" * 32).decode("ascii")
+            destination_keyring.set_password(
+                "yuki-companion-memory", account, existing_key,
+            )
+            destination = root / "restored"
+            with self.assertRaisesRegex(
+                BackupError, "Portable memory key import could not be confirmed",
+            ):
+                restore_encrypted_backup(
+                    backup, destination, "a sufficiently long passphrase",
+                    keyring_module=destination_keyring, import_memory_key=True,
+                    memory_actor_id=actor_id,
+                )
+            self.assertEqual(
+                destination_keyring.get_password("yuki-companion-memory", account),
+                existing_key,
+            )
+            self.assertFalse(destination.exists())
+
     def test_restore_refuses_to_overwrite_an_existing_profile_key(self):
         from companion.secure_memory import EncryptedMemoryStore
         from core.profile_identity import load_or_create_profile_id, profile_memory_keyring_account
