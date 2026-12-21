@@ -348,6 +348,7 @@ class TaskRuntime:
                 ),
                 "learning_eligible": learning_eligible,
             },
+            expected_lease_owner=worker_id.strip(),
         )
         self._record_learning_outcome(
             run, "success", completed.version, owner_id=owner_id,
@@ -377,6 +378,7 @@ class TaskRuntime:
                 "learning_consent_epoch": consent_epoch,
                 "learning_eligible": learning_eligible,
             },
+            expected_lease_owner=worker_id.strip(),
         )
         self._record_learning_outcome(
             run, "failure", failed.version, owner_id=owner_id,
