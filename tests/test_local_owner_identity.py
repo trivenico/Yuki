@@ -31,7 +31,7 @@ class LocalOwnerIdentityTests(unittest.TestCase):
     def test_invalid_existing_identity_fails_closed(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "local-owner-id"
-            path.write_text("not-an-owner-id\\n", encoding="ascii")
+            path.write_text("not-an-owner-id\n", encoding="ascii")
             if os.name != "nt":
                 path.chmod(0o600)
             with self.assertRaisesRegex(RuntimeError, "identity file is invalid"):
