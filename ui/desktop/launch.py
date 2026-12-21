@@ -628,6 +628,8 @@ def run() -> int:
             self.external_skill_inspect.clicked.connect(self._inspect_external_skill)
             self.external_skill_review = QPushButton("Review")
             self.external_skill_review.clicked.connect(self._review_external_skill)
+            self.external_skill_update = QPushButton("Update from SKILL.md")
+            self.external_skill_update.clicked.connect(self._update_external_skill)
             self.external_skill_enable = QPushButton("Enable metadata")
             self.external_skill_enable.clicked.connect(self._enable_external_skill)
             self.external_skill_disable = QPushButton("Disable")
@@ -638,7 +640,8 @@ def run() -> int:
             self.external_skill_remove.clicked.connect(self._remove_external_skill)
             for control in (
                 self.external_skill_refresh, self.external_skill_inspect,
-                self.external_skill_review, self.external_skill_enable,
+                self.external_skill_review, self.external_skill_update,
+                self.external_skill_enable,
                 self.external_skill_disable, self.external_skill_revoke,
                 self.external_skill_remove,
             ):
@@ -1287,6 +1290,7 @@ MIGRATION COMPLETE — verified manifest written to destination."
             state = skill.get("trust_state") if isinstance(skill, dict) else None
             self.external_skill_inspect.setEnabled(skill is not None)
             self.external_skill_review.setEnabled(state in {"quarantined", "reviewed", "disabled"})
+            self.external_skill_update.setEnabled(state not in {None, "removed"})
             self.external_skill_enable.setEnabled(state in {"reviewed", "disabled"})
             self.external_skill_disable.setEnabled(state == "enabled")
             self.external_skill_revoke.setEnabled(state not in {None, "revoked", "removed"})
@@ -1364,6 +1368,67 @@ MIGRATION COMPLETE — verified manifest written to destination."
             except Exception as exc:
                 self.external_skill_status.setText(
                     "Skill review failed (" + type(exc).__name__ + ")."
+                )
+                if isinstance(exc, PermissionError):
+                    self._return_to_login()
+
+        def _update_external_skill(self):
+            skill = self._selected_external_skill()
+            if self.controller is None or skill is None:
+                return
+            source_file, _ = QFileDialog.getOpenFileName(
+                self, "Select updated SKILL.md", "", "Skill instructions (SKILL.md);;Markdown files (*.md)"
+            )
+            if not source_file:
+                return
+            prompts = (
+                ("GitHub repository (OWNER/REPO)", "repository"),
+                ("Repository path to SKILL.md", "source_path"),
+                ("Full immutable 40-character commit SHA", "commit"),
+                ("License identifier", "license_id"),
+            )
+            metadata = {}
+            defaults = {
+                "repository": skill.get("repository", ""),
+                "source_path": skill.get("source_path", ""),
+                "commit": skill.get("commit", ""),
+                "license_id": skill.get("license_id", "UNKNOWN"),
+            }
+            for label, key in prompts:
+                value, accepted = QInputDialog.getText(
+                    self, "Update external skill", label, text=str(defaults[key])
+                )
+                if not accepted or not value.strip():
+                    return
+                metadata[key] = value.strip()
+            if len(metadata["commit"]) != 40 or any(
+                char not in "0123456789abcdef" for char in metadata["commit"]
+            ):
+                QMessageBox.warning(
+                    self, "Invalid commit",
+                    "Use the full lowercase immutable Git commit SHA.",
+                )
+                return
+            answer = QMessageBox.question(
+                self, "Confirm skill update",
+                "Replace this skill version? The new version will return to quarantine "
+                "and require a fresh source, license, and security review. No code will execute.",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+            )
+            if answer != QMessageBox.Yes:
+                return
+            try:
+                self.controller.update_external_skill(
+                    source_file, skill_id=skill["skill_id"],
+                    repository=metadata["repository"],
+                    source_path=metadata["source_path"],
+                    commit=metadata["commit"],
+                    license_id=metadata["license_id"], confirm=True,
+                )
+                self._refresh_external_skills()
+            except Exception as exc:
+                self.external_skill_status.setText(
+                    "Skill update failed (" + type(exc).__name__ + ")."
                 )
                 if isinstance(exc, PermissionError):
                     self._return_to_login()
@@ -2004,8 +2069,9 @@ Version: {version}",
                     self.voice_checkbox, self.voice_button, self.voice_stop_button,
                     self.voice_status, self.external_skill_list,
                     self.external_skill_refresh, self.external_skill_inspect,
-                    self.external_skill_review, self.external_skill_enable,
-                    self.external_skill_disable, self.external_skill_revoke,
+                    self.external_skill_review, self.external_skill_update,
+                    self.external_skill_enable, self.external_skill_disable,
+                    self.external_skill_revoke,
                     self.external_skill_remove,
                 ),
                 self.logout_button,
