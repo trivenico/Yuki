@@ -22,6 +22,7 @@ This document describes the implementation on the integration branch. It is inte
 - Remove an exact installed version through `yuki skills external uninstall INSTALL_ID`, with explicit confirmation, revalidation under the installer inter-process lock and atomic rename to a private tombstone before cleanup.
 - Keep staged external entries quarantined until explicit security and license review. Record review, enable, disable, and revoke transitions with a bounded audit history.
 - Provide CLI inspection and lifecycle commands under `yuki skills`; external catalog operations explicitly report that they do not enable execution.
+- Provide an authenticated desktop Skills page for listing, inspecting and removing the exact installed desktop-owned version after confirmation. The page verifies provenance and resource integrity through the same registry primitives as the CLI; it does not execute imported content.
 - Remove locally installed JSON skill packs through the existing `remove_skill_pack` helper.
 
 ## Explicitly not supported yet
@@ -30,8 +31,8 @@ This document describes the implementation on the integration branch. It is inte
 - A hosted/web/desktop owner-approval flow; the current one-shot approval store is local-CLI-only and its local owner identifier is not a network authentication credential.
 - Updating an installed skill in place, atomic active-version switching, automatic runtime rollback, or desktop lifecycle parity. The current `update` command is a side-by-side immutable install only; because imported skills remain data-only and have no active pointer, it does not switch execution or activate a version.
 - Exhaustively detecting runtime/dependency requirements expressed in natural-language instructions, arbitrary custom manifests, or dynamically referenced files. Filename-based detection covers common ecosystem manifests, lockfiles, toolchain selectors and build/deployment descriptors; it is a conservative early warning, not a complete dependency analyzer or compatibility guarantee.
-- A unified installed-skill registry shared by the CLI and desktop UI.
-- Complete installed-skill lifecycle parity in desktop.
+- A unified installed-skill registry shared by the CLI and desktop UI. Desktop inventory currently uses a separate `external_skills/desktop-installed` root because the CLI's local profile owner ID is not the authenticated desktop account ID; sharing requires an explicit, reviewed account-linking flow.
+- Desktop install/update UI; those operations remain available through the guarded CLI workflow. The desktop page currently supports list, inspect and confirmed removal only.
 - Automatic dependency installation, script execution, or shell/tool activation.
 
 The external catalog's `enabled` state is a metadata lifecycle state only. It does **not** register a skill for runtime execution, grant tool permissions, or make imported instructions trusted.
@@ -44,7 +45,7 @@ Yuki's `core.portable_paths.data_root()` uses these rules:
 - In a source checkout with repository-local `config.yaml`, the repository root remains the data root for developer compatibility.
 - Installed applications use the platform's per-user data directory by default.
 
-The current CLI external catalog is placed under the configured workspace as `external_skill_catalog`. The pinned GitHub installer publishes immutable version directories under `external_skills/installed` and records short-lived one-shot approvals in `skill-install-approvals.sqlite3`. Installed-version inventory and removal are available in the local CLI; `update` adds a side-by-side immutable version while preserving prior versions. Atomic active-version switching, automatic rollback, and desktop sharing are not yet implemented. The JSON skill-pack helper uses `data_root()/skill_packs`. These are not yet a single unified third-party skill registry.
+The current CLI external catalog is placed under the configured workspace as `external_skill_catalog`. The pinned GitHub installer publishes immutable version directories under `external_skills/installed` and records short-lived one-shot approvals in `skill-install-approvals.sqlite3`. Installed-version inventory and removal are available in the local CLI; `update` adds a side-by-side immutable version while preserving prior versions. The authenticated desktop page currently manages its own `external_skills/desktop-installed` owner namespace for inventory, inspection and confirmed removal. The CLI and desktop registries are intentionally not shared until a secure local-owner/account linking mechanism is implemented. Atomic active-version switching and automatic rollback are not implemented. The JSON skill-pack helper uses `data_root()/skill_packs`. These are not yet a single unified third-party skill registry.
 
 ## Security requirements for the remaining implementation
 
@@ -54,7 +55,7 @@ The current CLI external catalog is placed under the configured workspace as `ex
 4. Reject path traversal, absolute paths, symlinks/reparse points escaping the selected root, hard links where they undermine containment, special files, and files or aggregate trees exceeding explicit limits.
 5. Parse manifests with duplicate-key and unsupported-field rejection. Treat every instruction, template, and data file as untrusted content.
 6. Never execute scripts or install dependencies implicitly. Any future executable capability must be separate, explicitly opted into, approved per invocation, least-privilege, sandboxed where supported, and audited.
-7. Keep CLI and desktop bound to the same owner-scoped registry and approval authority; do not treat a UI state or catalog label as runtime authorization.
+7. Before unifying CLI and desktop storage, implement an explicit local-owner/account linking flow. Never infer that a CLI profile owner and authenticated desktop actor are the same identity; do not treat a UI state or catalog label as runtime authorization.
 8. Test malformed manifests, repository pinning, resource traversal, symlink/reparse-point handling, updates, removal, restart, and owner isolation on supported Windows and Linux targets.
 
 ## Current related work
@@ -65,7 +66,7 @@ Do not advertise full Agent Skills compatibility until repository acquisition, r
 
 ## Installed version inventory and removal
 
-The local CLI exposes the installed resource lifecycle:
+The local CLI exposes the full data-only installed resource lifecycle:
 
 - `yuki skills external installed-list` — list owner-owned installed versions after validating provenance, the complete resource set, file hashes and canonical tree digest.
 - `yuki skills external installed-show INSTALL_ID` — inspect one exact installed version with the same integrity checks.
@@ -157,3 +158,8 @@ CLI's installed-skill directory, and the CLI must not impersonate a desktop
 account. The current CLI lifecycle is useful but is not desktop lifecycle
 parity or a unified packaged registry.
 
+
+
+## Desktop installed-skill management
+
+The authenticated desktop UI exposes a Skills page for the active account. It can list verified desktop-owned installations, inspect pinned repository/commit/path and integrity metadata, and remove one exact version only after an explicit confirmation dialog. It does not install or update from the desktop UI yet; use the guarded CLI install/update commands for those operations. Desktop installs are stored under the configured workspace's `external_skills/desktop-installed` root and are not silently mixed with the CLI's local-profile registry. This separation is intentional until a trusted account-linking flow exists.
