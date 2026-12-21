@@ -1,8 +1,9 @@
-"""Lightweight canonical launcher for every Yuki entry surface.
+"""Lightweight canonical launcher for the Yuki CLI and guarded terminal.
 
-Keep this module safe to import in minimal installations. Optional terminal,
-desktop, API, voice and specialist dependencies are loaded only by the selected
-runtime, not while packaging metadata or CLI commands are being resolved.
+Keep this module safe to import in minimal installations. CLI and terminal
+implementation modules are loaded only when their surface is selected. The
+authenticated API and native desktop still use their dedicated launch paths;
+they are not yet dispatched by this module.
 """
 from __future__ import annotations
 
