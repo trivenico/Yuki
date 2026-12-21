@@ -1,8 +1,8 @@
 """Launch the authenticated Yuki web/API runtime with owned resources.
 
-The default bind is loopback. Public deployment requires explicit opt-in behind
-a trusted TLS-terminating reverse proxy and separately configured host/rate
-limits and secret provisioning.
+The launcher is intentionally loopback-only. Public deployment remains disabled
+until a separately reviewed reverse-proxy, trusted-host and rate-limit entrypoint
+is available.
 """
 from __future__ import annotations
 
