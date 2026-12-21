@@ -1,6 +1,8 @@
 import tempfile
 import unittest
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from api.runtime import ConversationRuntime
@@ -53,6 +55,35 @@ class WebLauncherTests(unittest.TestCase):
 
     def test_default_tool_policy_denies_all_tools(self):
         self.assertFalse(run_web.DenyAllTools.authorize_tool("anything"))
+
+    def test_public_bind_is_rejected_even_when_legacy_opt_in_is_set(self):
+        with patch.dict("os.environ", {
+            "YUKI_WEB_HOST": "0.0.0.0",
+            "YUKI_WEB_ALLOW_PUBLIC_BIND": "true",
+            "YUKI_WEB_PORT": "8000",
+        }), patch.object(run_web, "create_app") as create_app:
+            with self.assertRaisesRegex(SystemExit, "loopback binding only"):
+                run_web.main()
+        create_app.assert_not_called()
+
+    def test_launcher_closes_runtime_when_server_fails_before_lifespan(self):
+        class Runtime:
+            def __init__(self):
+                self.closed = False
+
+            def close(self):
+                self.closed = True
+
+        runtime = Runtime()
+        fake_uvicorn = SimpleNamespace(
+            run=lambda *args, **kwargs: (_ for _ in ()).throw(OSError("bind failed"))
+        )
+        with patch.dict(sys.modules, {"uvicorn": fake_uvicorn}), patch.dict(
+            "os.environ", {"YUKI_WEB_HOST": "127.0.0.1", "YUKI_WEB_PORT": "8000"}
+        ), patch.object(run_web, "create_app", return_value=runtime):
+            with self.assertRaisesRegex(OSError, "bind failed"):
+                run_web.main()
+        self.assertTrue(runtime.closed)
 
 
 if __name__ == "__main__":
