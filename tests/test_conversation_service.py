@@ -187,7 +187,7 @@ class ConversationServiceTests(unittest.TestCase):
         self.assertTrue(replay["replayed"])
         self.assertEqual(memory_calls, [("How should I respond?", 10)])
         self.assertIn("Use concise answers", model_contexts[0])
-        self.assertIn("\\n\\nThe following JSON", model_contexts[0])
+        self.assertIn("\n\nThe following JSON", model_contexts[0])
         self.assertNotIn("\\\\n\\\\nThe following JSON", model_contexts[0])
 
     def test_reply_persists_user_and_assistant_and_returns_version(self):
