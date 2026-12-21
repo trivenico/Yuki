@@ -952,3 +952,30 @@ A narrow subset of PR #1500 was implemented directly on current main without mer
 - Added regressions proving disconnect and request cancellation reach the worker callback, join the worker, and clear the active-generation registry.
 - Commits: 87cb6e4c426ed58fca8b237ed90cba23c7f07e82, e7cd0d8590ded0cf44d4282d405ab3899423ec57.
 - PR #1599 remains open/draft/unmerged. Its Postgres owner-operation fencing, consent erasure and other broad integration work remain deferred pending complete storage/runtime contract review and exact-head CI.
+
+
+### Mainline and parallel-branch reconciliation audit — 2026-12-21 09:03 UTC
+
+Canonical main was rechecked at `639762f025d0becbc8756124fc47156580fbf406`. The following branch comparisons were run against that exact head; ahead/behind counts are commit ancestry, not a quality score or merge recommendation.
+
+| Branch | Ahead | Behind | Review outcome |
+|---|---:|---:|---|
+| `api/owner-review-reconciliation-v1` | 425 | 190 | Defer wholesale. Adds a large independent-review/delegation subsystem and extensive changes to conversation and agent-coordinator runtime. Requires bounded schemas, owner-scoped evidence, task fencing, lifecycle and adversarial review before any file-level recovery. |
+| `architecture/api-provider-lifecycle-ownership` | 35 | 121 | Defer wholesale. Includes a 600-line alternate terminal entrypoint and a 533-line rewrite of `main.py`; reconcile against the current canonical launcher and packaging contract first. |
+| `architecture/canonical-main-entrypoint` | 3 | 121 | Small diff, but its `main.py` and packaging edits overlap the newer canonical runtime. Inspect exact patch and current launcher tests before selective recovery. |
+| `brain/api-memory-consent-integration` | 78 | 121 | Defer wholesale. It overlaps owner-memory and runtime work already selectively recovered; API launcher, memory facade and lifecycle additions require owner-bound consent and erasure composition checks. |
+| `brain/terminal-memory-consent-gating` | 82 | 121 | Defer wholesale. Similar overlapping memory/runtime changes plus a separate terminal implementation; do not reintroduce stale copies of current mainline behavior. |
+| `agents/100-specialist-catalog` | 112 | 121 | Defer wholesale. The specialist catalog is only one piece of a larger provider, memory, runtime and terminal composition. Catalog entries must remain non-executable until validated, authorized and available through the bounded task runtime. |
+
+The branch inventory also contains many additional architecture, brain, security, dependency and design branches. This audit did not merge, close, force-update or delete any branch. The default branch remains the only canonical integration target; useful work is to be transplanted as narrow, reviewed commits directly onto `main`.
+
+**Exact-head CI observation:** the workflow-runs query for `639762f025d0becbc8756124fc47156580fbf406` returned the Yuki quality-gates workflow as `pending` and multiple specialized workflows as `queued`. No passing conclusion was observed. These runs must be refreshed before treating this head as validated.
+
+**Next reconciliation priorities**
+1. Preserve the streaming cancellation/join regression fix already on main and obtain exact-head CI results before stacking more runtime changes.
+2. Continue the narrow PR #1599 review; do not import broad Postgres erasure work until owner-operation fencing and durable audit semantics are proven end-to-end.
+3. Reconcile the small canonical-entrypoint branch against the actual current `main.py` diff and packaging tests; avoid the alternate 600-line terminal implementation until its API and ownership contracts are independently reviewed.
+4. Keep cloud inference fail-closed until a fresh owner/task/prompt/destination-bound approval is carried through the actual invocation, retries, streaming and provider switching.
+5. Continue the CLI/desktop external-skill registry work only after defining separate per-owner namespaces and a provenance-preserving migration; do not flatten distinct owner identities into one shared directory.
+
+This is an inventory and risk decision, not a claim that the deferred branches are defective. Their unique capabilities remain candidates for selective recovery after their dependencies and tests are reconciled.
