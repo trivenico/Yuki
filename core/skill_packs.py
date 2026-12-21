@@ -302,9 +302,17 @@ def remove_skill_pack(name: str, directory: str | Path | None = None) -> bool:
     if not isinstance(name, str) or not NAME_RE.fullmatch(name):
         raise ValueError("Invalid skill pack name.")
     root = Path(directory).expanduser().resolve() if directory else installed_skill_directory()
-    target = (root / (name + ".json")).resolve()
-    if target.parent != root:
-        raise ValueError("Invalid skill pack path.")
+    # Do not resolve the final component: resolving a symlink here would make
+    # unlink() delete its target rather than the named skill-pack entry.
+    target = root / (name + ".json")
+    try:
+        info = target.lstat()
+    except FileNotFoundError:
+        return False
+    if not stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode):
+        raise ValueError("Installed skill pack must be a regular, non-symlink file.")
+    if info.st_nlink != 1:
+        raise ValueError("Installed skill pack hard links are not allowed.")
     try:
         target.unlink()
         return True
