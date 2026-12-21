@@ -17,6 +17,23 @@ from ui.desktop.backup import BackupError, create_encrypted_backup, restore_encr
 
 @unittest.skipUnless(importlib.util.find_spec("cryptography"), "cryptography optional extra is not installed")
 class DesktopBackupTests(unittest.TestCase):
+    def test_backup_manifest_parser_rejects_duplicate_keys_and_nonfinite_values(self):
+        from ui.desktop.backup import BackupError, _load_backup_manifest
+
+        invalid_manifests = (
+            b'{"schema_version":1,"schema_version":2,"files":[]}',
+            b'{"schema_version":1,"files":[{"path":"a","path":"b"}]}',
+            b'{"schema_version":1,"files":[],"metadata":{"score":NaN}}',
+            b'{"schema_version":1,"files":[],"metadata":{"score":Infinity}}',
+            b'[]',
+            b'{"schema_version":',
+        )
+        for raw in invalid_manifests:
+            with self.subTest(raw=raw):
+                with self.assertRaises(BackupError):
+                    _load_backup_manifest(raw)
+
+
     @unittest.skipUnless(os.name == "nt" or (os.name == "posix" and __import__("sys").platform in {"linux", "darwin"}), "exclusive directory rename is not supported")
     def test_restore_publication_never_replaces_concurrently_created_empty_directory(self):
         from ui.desktop.backup import _publish_directory_noreplace
