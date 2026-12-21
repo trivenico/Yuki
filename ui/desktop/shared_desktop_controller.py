@@ -250,6 +250,13 @@ class SharedDesktopControllerBridge:
     def revoke_external_skill(self, skill_id: str, *, confirm: bool) -> Any:
         return self._skill_call("revoke", skill_id, confirm=confirm)
 
+    def revoke_memory(self) -> None:
+        """Immediately invalidate account memory before queued logout cleanup begins."""
+        operation = getattr(self._specialists, "invalidate_memory", None)
+        if not callable(operation):
+            raise RuntimeError("desktop controller cannot revoke account memory independently.")
+        operation()
+
     def logout(self) -> bool:
         """Revoke the old authenticated controller, then close shared chat state."""
         with self._logout_condition:
