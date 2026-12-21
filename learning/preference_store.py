@@ -39,27 +39,67 @@ class PreferenceStore:
         self.path = Path(path).expanduser()
 
     def _validate_path(self) -> None:
-        if self.path.is_symlink():
-            raise PreferenceStoreError("preference store must not be a symlink")
+        """Validate the destination before a write; reads use an opened descriptor."""
         try:
             info = self.path.lstat()
         except FileNotFoundError:
             return
+        if stat.S_ISLNK(info.st_mode):
+            raise PreferenceStoreError("preference store must not be a symlink")
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
             raise PreferenceStoreError("preference store must be a regular single-link file")
+
+    def _read_store_text(self) -> str | None:
+        """Read through one verified descriptor, never by re-opening a path.
+
+        O_NOFOLLOW closes the final-component symlink race on POSIX. fstat checks
+        the opened object itself, so replacing the pathname after open cannot
+        redirect this read. The private parent directory remains a prerequisite.
+        """
+        flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0)
         if os.name == "posix":
-            os.chmod(self.path, 0o600)
+            flags |= getattr(os, "O_NOFOLLOW", 0)
+        else:
+            flags |= getattr(os, "O_BINARY", 0)
+            if self.path.is_symlink():
+                raise PreferenceStoreError("preference store must not be a symlink")
+        try:
+            descriptor = os.open(self.path, flags)
+        except FileNotFoundError:
+            return None
+        except OSError as exc:
+            raise PreferenceStoreError("preference store could not be opened safely") from exc
+        try:
+            info = os.fstat(descriptor)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise PreferenceStoreError(
+                    "preference store must be a regular single-link file"
+                )
+            if os.name == "posix":
+                if info.st_uid != os.getuid():
+                    raise PreferenceStoreError("preference store has an unexpected owner")
+                os.fchmod(descriptor, 0o600)
+            chunks: list[bytes] = []
+            total = 0
+            while True:
+                chunk = os.read(descriptor, min(65_536, 2_000_001 - total))
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > 2_000_000:
+                    raise PreferenceStoreError("preference store exceeds its size limit")
+                chunks.append(chunk)
+            try:
+                return b"".join(chunks).decode("utf-8")
+            except UnicodeDecodeError as exc:
+                raise PreferenceStoreError("preference store is not valid UTF-8") from exc
+        finally:
+            os.close(descriptor)
 
     def _load_unlocked(self) -> dict[str, Any]:
-        self._validate_path()
-        try:
-            raw = self.path.read_text(encoding="utf-8")
-        except FileNotFoundError:
+        raw = self._read_store_text()
+        if raw is None:
             return {"schema_version": _SCHEMA_VERSION, "records": []}
-        except OSError as exc:
-            raise PreferenceStoreError("preference store could not be read") from exc
-        if len(raw.encode("utf-8")) > 2_000_000:
-            raise PreferenceStoreError("preference store exceeds its size limit")
         try:
             data = json.loads(raw)
         except (json.JSONDecodeError, RecursionError) as exc:
