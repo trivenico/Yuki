@@ -145,16 +145,36 @@ class DesktopCompanionController:
         if self.workspace_path is not None:
             if self.workspace_path.exists() or self.workspace_path.is_symlink():
                 additional_roots["workspace"] = self.workspace_path
+        # The account namespace is derived from the authenticated session;
+        # never accept an actor ID supplied by the UI or archive.
+        from core.profile_identity import account_memory_filename, load_or_create_profile_id
+        profile_root = desktop_data_root()
+        profile_id = load_or_create_profile_id(profile_root)
+        account_memory = profile_root / account_memory_filename(profile_id, self.identity.actor_id)
+        legacy_memory = profile_root / "memory.enc.json"
+        if legacy_memory.exists() or legacy_memory.is_symlink():
+            from ui.desktop.backup import BackupError
+            raise BackupError(
+                "Legacy profile-wide memory is quarantined and cannot be included in a portable backup."
+            )
         memory_key_export = None
-        if include_memory_key:
-            raise RuntimeError(
-                "Portable export of account-scoped memory is not yet integrated. "
-                "Do not create a backup that claims to include the memory key."
+        if account_memory.exists() or account_memory.is_symlink():
+            if account_memory.is_symlink() or not account_memory.is_file():
+                from ui.desktop.backup import BackupError
+                raise BackupError("Account memory is not a safe regular file; backup was refused.")
+            if not include_memory_key:
+                from ui.desktop.backup import BackupError
+                raise BackupError(
+                    "Account memory exists. Explicitly enable encrypted memory-key export to include it safely."
+                )
+            memory_key_export = self.application.memory.export_key_for_encrypted_backup(
+                profile_id, actor_id=self.identity.actor_id,
             )
         return create_encrypted_backup(
-            desktop_data_root(), Path(destination), passphrase,
+            profile_root, Path(destination), passphrase,
             additional_roots=additional_roots,
             memory_key_export=memory_key_export,
+            memory_actor_id=self.identity.actor_id if memory_key_export is not None else None,
         )
 
     def restore_backup(
@@ -179,14 +199,13 @@ class DesktopCompanionController:
                 raise ValueError("Restore destination must be separate from the active Yuki workspace.")
         keyring_module = None
         if import_memory_key:
-            raise RuntimeError(
-                "Portable import of account-scoped memory is not yet integrated. "
-                "The existing profile-scoped key format cannot unlock account memory."
-            )
+            from ui.desktop.auth import load_os_keyring
+            keyring_module = load_os_keyring()
         return restore_encrypted_backup(
             Path(backup), target, passphrase,
             keyring_module=keyring_module,
             import_memory_key=import_memory_key,
+            memory_actor_id=self.identity.actor_id if import_memory_key else None,
         )
 
     def logout(self) -> bool:
