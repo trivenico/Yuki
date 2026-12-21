@@ -208,6 +208,31 @@ class SQLiteOwnerApprovalReferenceStore:
                 db.rollback()
                 raise
 
+    def purge_expired(self, *, limit: int = 1000) -> int:
+        """Delete a bounded batch of expired references for storage maintenance."""
+        if type(limit) is not int or not 1 <= limit <= 10_000:
+            raise ValueError("approval_purge_limit_out_of_range")
+        now = self._now()
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                cursor = db.execute(
+                    """DELETE FROM owner_cloud_approvals
+                       WHERE rowid IN (
+                           SELECT rowid FROM owner_cloud_approvals
+                           WHERE expires_at <= ?
+                           ORDER BY expires_at ASC
+                           LIMIT ?
+                       )""",
+                    (now, limit),
+                )
+                deleted = cursor.rowcount
+                db.commit()
+                return deleted
+            except Exception:
+                db.rollback()
+                raise
+
     def revoke(self, *, principal: Principal, approval_reference: str) -> bool:
         """Invalidate an unused approval reference for its authenticated owner."""
         try:
