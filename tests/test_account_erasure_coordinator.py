@@ -1,4 +1,5 @@
 import hashlib
+import os
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -380,6 +381,7 @@ class AccountErasureCoordinatorTests(unittest.TestCase):
             owner_id=self.owner.user_id, request_id=self.request["request_id"],
         ))
 
+    @unittest.skipUnless(os.name == "posix", "secure descriptor-relative erasure adapter is POSIX-only")
     def test_memory_stage_erases_only_owner_and_persists_tombstone(self):
         store = ConversationStore(str(Path(self.tempdir.name) / "conversations.sqlite3"))
         self._complete_prior_erasure_stages(store)
