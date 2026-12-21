@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import json
 import tempfile
 import unittest
 
@@ -13,8 +14,13 @@ from core.guarded_skill_runtime import OneShotSkillApprovals
 
 
 class Registry:
-    def __init__(self, *skills):
-        self.skills = {skill.name: skill for skill in skills}
+    def __init__(self):
+        self.skills = {}
+
+    def register(self, skill):
+        if skill.name in self.skills:
+            raise ValueError("duplicate_skill")
+        self.skills[skill.name] = skill
 
     def get(self, name):
         return self.skills.get(name)
@@ -51,12 +57,35 @@ class DurableSkillWorkerTests(unittest.TestCase):
         self.addCleanup(self.engine.close)
         self.approvals = OneShotSkillApprovals()
         self.high_risk = HighRiskSkill()
-        self.registry = Registry(ReadSkill(), self.high_risk)
+        self.low_risk = ReadSkill()
+        self.registry = Registry()
+        approval_store = SkillApprovalStore(root / "approvals.sqlite")
+        skills_root = root / "reviewed-skills"
+        skills_root.mkdir()
+        for skill in (self.low_risk, self.high_risk):
+            manifest = {
+                "name": skill.name,
+                "description": "Test skill manifest",
+                "risk": skill.risk,
+                "permissions": [],
+                "entrypoint": skill.name + ".py",
+            }
+            (skills_root / (skill.name + ".skill.json")).write_text(
+                json.dumps(manifest), encoding="utf-8",
+            )
         self.runtime = ApprovedSkillRuntime(
             self.registry,
-            SkillApprovalStore(root / "approvals.sqlite"),
+            approval_store,
             invocation_approvals=self.approvals,
         )
+        candidates = self.runtime.discover(skills_root)
+        for candidate in candidates:
+            approval_store.approve(candidate, approved_by="test-owner")
+        wired = self.runtime.wire_approved(
+            candidates,
+            {self.low_risk.name: self.low_risk, self.high_risk.name: self.high_risk},
+        )
+        self.assertEqual(set(wired), {self.low_risk.name, self.high_risk.name})
         self.worker = DurableSkillWorker(self.engine, self.runtime, worker_id="test-worker")
         self.goal = self.engine.create_goal()
 
