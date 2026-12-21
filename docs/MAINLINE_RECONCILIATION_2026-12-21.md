@@ -78,3 +78,23 @@ A green subset of CI or a successful package build is not a production-readiness
 - The top-level lifecycle description previously conflated local caller-supplied provenance with independently verified remote Git provenance. This follow-up separates those trust levels.
 - Desktop authenticated catalog operations exist at the service/controller layer; a user-facing desktop management panel remains outstanding. Catalog enablement is metadata only and never grants execution.
 - Do not mark issue #368 complete until dependency compatibility, complete remote resource preview/import, desktop UI, and Windows/Linux lifecycle/concurrency tests have evidence.
+
+
+## Follow-up audit — legacy capability branches and stacked consent work
+
+Additional exact-ref comparisons against `main`:
+
+| Branch | Ahead | Behind | Finding |
+|---|---:|---:|---|
+| `feat/context-window-management` | 0 | 1,011 | Fully behind; no unique commit to port. |
+| `feat/anthropic-native-provider` | 15 | 1,019 | Main lists Anthropic as planned/not implemented. The branch contains a native streaming adapter, but its factory/config/provider-manager integration predates current timeout, provider lifecycle and catalog contracts. Candidate for a narrow reimplementation, not a cherry-pick. |
+| `feat/bounded-parallel-specialist-workers` | 3 | 1,065 | Main already has bounded `run_concurrently`, worker-specific lease identities, lease renewal and provider-aware handlers. The branch is an older subset. |
+| `feat/cli-package-installation` | 26 | 912 | Main already has `main:main` console entrypoint, packaging metadata, first-run config and installed CLI matrix; branch is stale and not a transplant candidate. |
+| `feat/central-authorization-gateway` | 111 | 241 | Broad authorization/runtime divergence; compare contracts file-by-file, no wholesale merge. |
+| `feat/conversation-generation-fencing` | 19 | 908 | Very stale; current conversation service/store contracts have moved substantially. |
+| `brain/memory-context-provenance-integrity` | 64 | 159 | Potentially useful memory provenance work, but touches launcher, provider runtime, conversation and terminal composition; requires a narrow current-contract review. |
+| `brain/owner-memory-context-backend` | 68 | 159 | Broad overlap with current memory and conversation composition; no wholesale merge. |
+
+Stacked cloud-consent PRs remain non-main integration work. Current exact refs compare as follows: PR #1606 head `96eacbaa6c8d3a213689472cc05d0b3edcfd6700` is 2,756 commits ahead / 159 behind main; PR #1610 head `102a00d289cf38bd426ba4af23448a0f4fc866c8` is 1,880 ahead / 159 behind; PR #1611's head branch is 1,892 ahead / 159 behind. Compare responses are capped at 300 changed files and report these lines as diverged. PR #1606 is itself based on `fix/knowledge-runtime-protocol-contracts-dec19`, not main. The consent store, authenticated grant API and provider wiring are useful candidates, but the entire integration stack is not safe to merge into main. Cloud inference remains disabled/fail-closed until the exact invocation-scoped human identity, persisted task, fresh consent reference, prompt digest, destination digest and audited policy decision are passed through the actual provider dispatch and covered for streaming, retries, cancellation and replay.
+
+No branch was merged, deleted or force-updated. No new PR was created.
