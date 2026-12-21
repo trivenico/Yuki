@@ -37,7 +37,7 @@ class YukiCliTests(unittest.TestCase):
 
     def test_web_command_reports_optional_server_setup_failure(self):
         output = []
-        with patch("scripts.run_web.main", side_effect=SystemExit(
+        with patch("api.launcher.main", side_effect=SystemExit(
             "Install the optional web server."
         )):
             code = run_cli(["web"], output_fn=output.append)
