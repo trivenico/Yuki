@@ -38,6 +38,17 @@ class ConversationApplicationRuntimeTests(unittest.TestCase):
             reopened = ConversationStore(Path(directory) / "conversations.sqlite3")
             self.assertEqual(reopened.list_conversations(owner_id="local-owner-123"), [])
 
+    def test_passes_owner_scoped_memory_factory_to_conversation_service(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = ConversationStore(Path(directory) / "memory-runtime.sqlite3")
+            memory_factory = lambda owner_id: None
+            runtime = build_conversation_application_runtime(
+                {}, agent_loop=_agent_loop(), owner_id="local-owner",
+                store_factory=lambda config: store, memory_for_owner=memory_factory,
+            )
+            self.assertIs(runtime.conversations.memory_for_owner, memory_factory)
+            runtime.close()
+
     def test_api_runtime_can_leave_owner_resolution_to_authenticated_surface(self):
         with tempfile.TemporaryDirectory() as directory:
             store = ConversationStore(Path(directory) / "api.sqlite3")
