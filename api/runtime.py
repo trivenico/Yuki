@@ -56,7 +56,17 @@ class ConversationRuntime:
             if message["type"] == "lifespan.startup":
                 await send({"type": "lifespan.startup.complete"})
             elif message["type"] == "lifespan.shutdown":
-                self.close()
+                try:
+                    self.close()
+                except Exception:
+                    # ASGI servers need an explicit failure signal. Keep the
+                    # runtime open so the host can retry cleanup in its
+                    # outermost finally block or a controlled recovery path.
+                    await send({
+                        "type": "lifespan.shutdown.failed",
+                        "message": "Yuki runtime shutdown failed; owned resources remain available for retry.",
+                    })
+                    return
                 await send({"type": "lifespan.shutdown.complete"})
                 return
 
