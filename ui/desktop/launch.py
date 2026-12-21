@@ -1171,7 +1171,7 @@ MIGRATION COMPLETE — verified manifest written to destination."
             self.voice_status.setText("Microphone off. Spoken replies off. No background listening.")
             self.logout_button.setText("Sign out")
             config = load_config()
-            memory = create_desktop_memory(self.sessions.keyring)
+            memory = create_desktop_memory(self.sessions.keyring, actor_id=identity.actor_id)
             context = build_desktop_context(
                 authenticate=self.sessions.current_identity,
                 provider=self.provider,
