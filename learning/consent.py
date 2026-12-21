@@ -11,7 +11,7 @@ from typing import Any
 
 from core.json_file_store import atomic_write_json, file_lock
 
-_SCHEMA_VERSION = 1
+_SCHEMA_VERSION = 2
 
 
 class LearningConsentError(ValueError):
@@ -95,36 +95,55 @@ class LearningConsentStore:
         except (json.JSONDecodeError, RecursionError) as exc:
             raise LearningConsentError("learning_consent_invalid") from exc
         if (not isinstance(data, dict) or type(data.get("schema_version")) is not int
-                or data.get("schema_version") != _SCHEMA_VERSION
+                or data.get("schema_version") not in {1, _SCHEMA_VERSION}
                 or not isinstance(data.get("owners"), dict)):
             raise LearningConsentError("learning_consent_invalid")
+        legacy_schema = data["schema_version"] == 1
         if len(data["owners"]) > 100_000:
             raise LearningConsentError("learning_consent_size_limit")
         for key, value in data["owners"].items():
             if (not isinstance(key, str) or len(key) != 64
                     or not re.fullmatch(r"[0-9a-f]{64}", key)
                 or not isinstance(value, dict)
-                    or set(value) != {"local_learning", "model_training"}
+                    or set(value) != ({"local_learning", "model_training"} if legacy_schema else
+                                      {"local_learning", "model_training", "consent_epoch"})
                     or type(value["local_learning"]) is not bool
                     or type(value["model_training"]) is not bool
-                    or value["model_training"] and not value["local_learning"]):
+                    or value["model_training"] and not value["local_learning"]
+                    or (not legacy_schema and (type(value["consent_epoch"]) is not int
+                                               or value["consent_epoch"] < 0))):
                 raise LearningConsentError("learning_consent_invalid")
+            if legacy_schema:
+                value["consent_epoch"] = 0
+        data["schema_version"] = _SCHEMA_VERSION
         return data
 
-    def get(self, owner_id: str) -> tuple[bool, bool]:
+    def get_state(self, owner_id: str) -> tuple[bool, bool, int]:
         key = self._owner_key(owner_id)
         with file_lock(self.path):
             value = self._load_unlocked()["owners"].get(key, {})
-        return value.get("local_learning", False), value.get("model_training", False)
+        return (
+            value.get("local_learning", False),
+            value.get("model_training", False),
+            value.get("consent_epoch", 0),
+        )
+
+    def get(self, owner_id: str) -> tuple[bool, bool]:
+        local, training, _epoch = self.get_state(owner_id)
+        return local, training
 
     def delete(self, owner_id: str) -> bool:
         """Remove one owner's consent record without changing other owners."""
         key = self._owner_key(owner_id)
         with file_lock(self.path):
             data = self._load_unlocked()
-            if key not in data["owners"]:
-                return False
-            del data["owners"][key]
+            previous = data["owners"].get(key, {})
+            epoch = previous.get("consent_epoch", 0) + 1
+            data["owners"][key] = {
+                "local_learning": False,
+                "model_training": False,
+                "consent_epoch": epoch,
+            }
             atomic_write_json(self.path, data)
         return True
 
@@ -140,9 +159,12 @@ class LearningConsentStore:
         key = self._owner_key(owner_id)
         with file_lock(self.path):
             data = self._load_unlocked()
+            previous = data["owners"].get(key, {})
             data["owners"][key] = {
                 "local_learning": local_learning,
                 "model_training": model_training,
+                "consent_epoch": previous.get("consent_epoch", 0) + 1,
             }
+            data["schema_version"] = _SCHEMA_VERSION
             atomic_write_json(self.path, data)
         return local_learning, model_training
