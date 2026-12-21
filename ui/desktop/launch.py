@@ -94,6 +94,50 @@ def _retire_voice_session(session: Any, status_label: Any) -> bool:
     return failed
 
 
+def _retain_retired_speech_session(sessions: list[Any], session: Any) -> None:
+    """Keep one strong reference to a speech backend whose close must be retried."""
+    if session is not None and not any(item is session for item in sessions):
+        sessions.append(session)
+
+
+def _forget_retired_speech_session(
+    sessions: list[Any], session: Any,
+) -> list[Any]:
+    """Remove only the exact backend whose deferred close succeeded."""
+    return [item for item in sessions if item is not session]
+
+
+def _retry_retired_speech_sessions(
+    sessions: list[Any], status_label: Any,
+) -> list[Any]:
+    """Retry deferred speech-backend closes and retain only failed handles."""
+    remaining = []
+    for session in sessions:
+        if _close_retired_speech_session(session, status_label) is not None:
+            _retain_retired_speech_session(remaining, session)
+    return remaining
+
+
+def _revoke_speech_session_for_ui(
+    session: Any, *, playback_active: bool, retired_sessions: list[Any],
+    status_label: Any,
+) -> None:
+    """Revoke output immediately and defer close while playback owns the backend."""
+    if session is None:
+        return
+    try:
+        session.disable()
+    except Exception as exc:
+        status_label.setText(
+            "Warning: speech backend interruption failed ("
+            + type(exc).__name__ + ")."
+        )
+    if playback_active:
+        _retain_retired_speech_session(retired_sessions, session)
+    elif _close_retired_speech_session(session, status_label) is not None:
+        _retain_retired_speech_session(retired_sessions, session)
+
+
 def _close_retired_speech_session(session: Any, status_label: Any) -> Exception | None:
     """Close a revoked speech backend only after its playback worker has exited."""
     if session is None:
@@ -111,6 +155,7 @@ def _close_retired_speech_session(session: Any, status_label: Any) -> Exception 
 
 def _retire_speech_session(
     session: Any, *, playback_active: bool, status_label: Any,
+    retired_sessions: list[Any],
 ) -> bool:
     """Revoke speech immediately and close now only when no worker uses it.
 
@@ -129,11 +174,13 @@ def _retire_speech_session(
             + type(exc).__name__ + ")."
         )
     if playback_active:
+        _retain_retired_speech_session(retired_sessions, session)
         return failed
     try:
         session.close()
     except Exception as exc:
         failed = True
+        _retain_retired_speech_session(retired_sessions, session)
         status_label.setText(
             "Warning: spoken-reply backend cleanup failed ("
             + type(exc).__name__ + ")."
@@ -546,6 +593,7 @@ def run() -> int:
             self.voice_worker = None
             self.speech_session = None
             self.speech_worker = None
+            self._retired_speech_sessions = []
             self.busy = False
             self._session_generation = 0
             self._logout_started = False
@@ -1870,6 +1918,7 @@ Version: {version}",
                 cleanup_failed = _retire_speech_session(
                     session, playback_active=self.speech_worker is not None,
                     status_label=self.voice_status,
+                    retired_sessions=self._retired_speech_sessions,
                 )
                 self.speech_stop_button.setEnabled(False)
                 if self.speech_worker is None and self.controller is not None:
@@ -1950,9 +1999,18 @@ Version: {version}",
                 self.speech_worker = None
             if captured_session is not self.speech_session:
                 # A revoked worker may finish after a later login/session has
-                # started. Close its backend only after speak_stream() returns,
-                # and never let its callback overwrite a newer worker/UI.
-                _close_retired_speech_session(captured_session, self.chat_status)
+                # started. Close only after playback exits and retain the handle
+                # if a transient backend error requires shutdown retry.
+                if _close_retired_speech_session(
+                    captured_session, self.chat_status,
+                ) is None:
+                    self._retired_speech_sessions = _forget_retired_speech_session(
+                        self._retired_speech_sessions, captured_session,
+                    )
+                else:
+                    _retain_retired_speech_session(
+                        self._retired_speech_sessions, captured_session,
+                    )
                 if (
                     self.speech_worker is None
                     and self.controller is not None
@@ -2120,17 +2178,14 @@ Version: {version}",
             if self.voice_session is not None:
                 _close_voice_session(self.voice_session, self.voice_status)
             self.voice_session = None
-            if self.speech_session is not None:
-                try:
-                    self.speech_session.close()
-                except Exception as exc:
-                    # Continue clearing authenticated UI even if the audio
-                    # backend reports an interruption failure.
-                    self.chat_status.setText(
-                        "Warning: speech backend cleanup failed (" + type(exc).__name__ + ")."
-                    )
+            speech_session = self.speech_session
             self.speech_session = None
-            self.speech_worker = None
+            _revoke_speech_session_for_ui(
+                speech_session,
+                playback_active=self.speech_worker is not None,
+                retired_sessions=self._retired_speech_sessions,
+                status_label=self.chat_status,
+            )
             self.spoken_replies_checkbox.blockSignals(True)
             self.spoken_replies_checkbox.setChecked(False)
             self.spoken_replies_checkbox.blockSignals(False)
@@ -2262,6 +2317,7 @@ Version: {version}",
                 _retire_speech_session(
                     session, playback_active=self.speech_worker is not None,
                     status_label=self.chat_status,
+                    retired_sessions=self._retired_speech_sessions,
                 )
             self.setEnabled(False)
             if self.controller is not None:
@@ -2305,6 +2361,22 @@ Version: {version}",
                     + "). Successful steps were retained; close Yuki again to retry failed cleanup."
                 )
                 return
+            self._retired_speech_sessions = _retry_retired_speech_sessions(
+                self._retired_speech_sessions, self.chat_status,
+            )
+            if self._retired_speech_sessions:
+                self._shutdown_started = False
+                self.setEnabled(True)
+                self.login_status.setText(
+                    "Speech backend cleanup is incomplete. Close Yuki again to retry."
+                )
+                _restrict_window_to_shutdown_retry(self.pages)
+                QMessageBox.warning(
+                    self, "Yuki shutdown",
+                    "A retired speech backend could not be closed. Its cleanup handle "
+                    "has been retained; close Yuki again to retry.",
+                )
+                return
             self._shutdown_complete = True
             self.controller = None
             self.close()
@@ -2340,6 +2412,7 @@ Version: {version}",
                 _retire_speech_session(
                     session, playback_active=self.speech_worker is not None,
                     status_label=self.chat_status,
+                    retired_sessions=self._retired_speech_sessions,
                 )
             self.setEnabled(False)
             if self.controller is not None:
