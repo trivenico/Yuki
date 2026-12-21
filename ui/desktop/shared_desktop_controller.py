@@ -30,6 +30,9 @@ class SharedDesktopControllerBridge:
         "migrate_data",
         "create_backup",
         "restore_backup",
+        "list_installed_skills",
+        "inspect_installed_skill",
+        "remove_installed_skill",
     )
 
     def __init__(self, chat: Any, specialist_controller: Any) -> None:
@@ -182,6 +185,17 @@ class SharedDesktopControllerBridge:
 
     def restore_backup(self, backup: Path, destination: Path, passphrase: str) -> Any:
         return self._specialist_call("restore_backup", backup, destination, passphrase)
+
+    def list_installed_skills(self) -> Any:
+        return self._specialist_call("list_installed_skills")
+
+    def inspect_installed_skill(self, install_id: str) -> Any:
+        return self._specialist_call("inspect_installed_skill", install_id)
+
+    def remove_installed_skill(self, install_id: str, *, confirmed: bool = False) -> Any:
+        return self._specialist_call(
+            "remove_installed_skill", install_id, confirmed=confirmed,
+        )
 
     def logout(self) -> bool:
         """Revoke the old authenticated controller, then close shared chat state."""
