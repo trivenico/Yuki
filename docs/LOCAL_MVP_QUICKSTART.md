@@ -64,6 +64,8 @@ Use the same virtual-environment Python interpreter for all subsequent commands.
 - `python main.py brain plan "Review the architecture and propose the next safe implementation steps"` creates a durable, supervised Brain plan.
 - `python main.py brain status PLAN_ID` retrieves a saved plan.
 - `python main.py web` starts the authenticated local web/API surface.
+  - Create the first account with `python main.py auth bootstrap-admin`; the same private owner database is used by desktop and web sign-in.
+  - The web server binds to `127.0.0.1:8000` by default. This launcher is loopback-only; do not expose it directly to a public network.
 - `python main.py desktop` starts the optional desktop surface when its dependencies are installed.
 
 The canonical `main.py` launcher lazily dispatches to the selected surface. Application services stay in modular runtime/composition modules rather than being imported eagerly into the launcher.
