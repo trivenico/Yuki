@@ -1,0 +1,265 @@
+"""Authenticated heartbeat and capability registry for paired Yuki devices.
+
+Only bounded, descriptive hardware metadata is accepted. This service never
+accepts commands, code, model files, or arbitrary task payloads.
+"""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+from datetime import datetime, timedelta, timezone
+import json
+import re
+import sqlite3
+from typing import Any
+
+from core.device_pairing import DevicePairingService
+from core.sqlite_file_security import prepare_private_sqlite_path
+
+
+_NAME = re.compile(r"^[^\\x00-\\x1f\\x7f]{1,80}$")
+_STATUSES = frozenset({"idle", "busy", "degraded"})
+_MAX_VALUE = 2**60
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _stamp(value: datetime) -> str:
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError("clock_must_return_timezone_aware_datetime")
+    return value.astimezone(timezone.utc).isoformat()
+
+
+@dataclass(frozen=True)
+class DeviceHeartbeat:
+    device_id: str
+    status: str
+    sequence: int
+    reported_at: str
+    last_seen_at: str
+    capabilities: dict[str, Any]
+    online: bool
+
+
+class DeviceAgentService:
+    """Record replay-resistant heartbeat metadata for already-paired devices.
+
+    The registry deliberately shares the pairing database. This lets credential
+    authentication, revocation and heartbeat sequence advancement serialize in
+    one SQLite write transaction instead of creating a cross-database race.
+    """
+
+    def __init__(
+        self,
+        database_path: str,
+        pairing: DevicePairingService,
+        *,
+        online_window_seconds: int = 90,
+    ) -> None:
+        if not isinstance(pairing, DevicePairingService):
+            raise TypeError("pairing must be a DevicePairingService")
+        if (
+            type(online_window_seconds) is not int
+            or not 15 <= online_window_seconds <= 3600
+        ):
+            raise ValueError("online_window_seconds must be between 15 and 3600")
+        self.database_path = prepare_private_sqlite_path(database_path)
+        if (
+            __import__("pathlib").Path(self.database_path).resolve()
+            != __import__("pathlib").Path(pairing.database_path).expanduser().resolve()
+        ):
+            raise ValueError("device_agent_and_pairing_must_share_database")
+        self.pairing = pairing
+        self.online_window_seconds = online_window_seconds
+        with self._connect() as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute(
+                """
+                CREATE TABLE IF NOT EXISTS device_agent_state (
+                    device_id TEXT PRIMARY KEY,
+                    owner_id TEXT NOT NULL,
+                    status TEXT NOT NULL CHECK(status IN ('idle','busy','degraded')),
+                    sequence INTEGER NOT NULL CHECK(sequence >= 0),
+                    reported_at TEXT NOT NULL,
+                    last_seen_at TEXT NOT NULL,
+                    capabilities_json TEXT NOT NULL
+                )
+                """
+            )
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_device_agent_owner "
+                "ON device_agent_state(owner_id,last_seen_at)"
+            )
+
+    def _connect(self):
+        connection = sqlite3.connect(self.database_path, timeout=5.0)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA busy_timeout=5000")
+        connection.execute("PRAGMA foreign_keys=ON")
+        return _Connection(connection)
+
+    @staticmethod
+    def _validate_capabilities(value: Any) -> dict[str, Any]:
+        allowed = {
+            "os", "architecture", "cpu_cores", "ram_total_bytes",
+            "ram_available_bytes", "gpus", "storage_free_bytes",
+        }
+        if not isinstance(value, dict) or set(value) - allowed:
+            raise ValueError("invalid_capabilities")
+        result: dict[str, Any] = {}
+        for key in ("os", "architecture"):
+            item = value.get(key)
+            if item is not None:
+                if not isinstance(item, str) or not _NAME.fullmatch(item):
+                    raise ValueError("invalid_capabilities")
+                result[key] = item
+        for key in (
+            "cpu_cores", "ram_total_bytes", "ram_available_bytes",
+            "storage_free_bytes",
+        ):
+            item = value.get(key)
+            if item is not None:
+                if type(item) is not int or not 0 <= item <= _MAX_VALUE:
+                    raise ValueError("invalid_capabilities")
+                result[key] = item
+        if (
+            "ram_available_bytes" in result
+            and "ram_total_bytes" in result
+            and result["ram_available_bytes"] > result["ram_total_bytes"]
+        ):
+            raise ValueError("invalid_capabilities")
+        gpus = value.get("gpus", [])
+        if not isinstance(gpus, list) or len(gpus) > 8:
+            raise ValueError("invalid_capabilities")
+        safe_gpus = []
+        for gpu in gpus:
+            if not isinstance(gpu, dict) or set(gpu) - {
+                "name", "vendor", "memory_total_bytes", "memory_available_bytes"
+            }:
+                raise ValueError("invalid_capabilities")
+            safe_gpu = {}
+            for key in ("name", "vendor"):
+                item = gpu.get(key)
+                if item is not None:
+                    if not isinstance(item, str) or not _NAME.fullmatch(item):
+                        raise ValueError("invalid_capabilities")
+                    safe_gpu[key] = item
+            for key in ("memory_total_bytes", "memory_available_bytes"):
+                item = gpu.get(key)
+                if item is not None:
+                    if type(item) is not int or not 0 <= item <= _MAX_VALUE:
+                        raise ValueError("invalid_capabilities")
+                    safe_gpu[key] = item
+            if (
+                "memory_available_bytes" in safe_gpu
+                and "memory_total_bytes" in safe_gpu
+                and safe_gpu["memory_available_bytes"] > safe_gpu["memory_total_bytes"]
+            ):
+                raise ValueError("invalid_capabilities")
+            safe_gpus.append(safe_gpu)
+        if gpus:
+            result["gpus"] = safe_gpus
+        if len(json.dumps(result, separators=(",", ":"), allow_nan=False)) > 12_000:
+            raise ValueError("invalid_capabilities")
+        return result
+
+    def heartbeat(
+        self,
+        token: str,
+        *,
+        sequence: int,
+        status: str,
+        capabilities: dict[str, Any],
+    ) -> DeviceHeartbeat:
+        if type(sequence) is not int or not 1 <= sequence <= 2**63 - 1:
+            raise ValueError("invalid_sequence")
+        if not isinstance(status, str) or status not in _STATUSES:
+            raise ValueError("invalid_status")
+        safe_capabilities = self._validate_capabilities(capabilities)
+        timestamp = _stamp(_now())
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            device = self.pairing.authenticate_device_in_transaction(db, token)
+            if device is None:
+                raise PermissionError("invalid_device_credential")
+            row = db.execute(
+                "SELECT sequence FROM device_agent_state "
+                "WHERE device_id=? AND owner_id=?",
+                (device.device_id, device.owner_id),
+            ).fetchone()
+            if row is not None and sequence <= row["sequence"]:
+                raise ValueError("stale_heartbeat")
+            db.execute(
+                """
+                INSERT INTO device_agent_state(
+                    device_id,owner_id,status,sequence,reported_at,last_seen_at,
+                    capabilities_json
+                ) VALUES(?,?,?,?,?,?,?)
+                ON CONFLICT(device_id) DO UPDATE SET
+                    status=excluded.status,
+                    sequence=excluded.sequence,
+                    reported_at=excluded.reported_at,
+                    last_seen_at=excluded.last_seen_at,
+                    capabilities_json=excluded.capabilities_json
+                WHERE device_agent_state.owner_id=excluded.owner_id
+                """,
+                (
+                    device.device_id, device.owner_id, status, sequence,
+                    timestamp, timestamp,
+                    json.dumps(safe_capabilities, separators=(",", ":"), sort_keys=True),
+                ),
+            )
+        return DeviceHeartbeat(
+            device.device_id, status, sequence, timestamp, timestamp,
+            safe_capabilities, True,
+        )
+
+    def list_devices(self, owner_id: str) -> list[DeviceHeartbeat]:
+        if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 128:
+            raise ValueError("invalid_owner")
+        cutoff = _stamp(_now() - timedelta(seconds=self.online_window_seconds))
+        with self._connect() as db:
+            rows = db.execute(
+                """
+                SELECT device_id,status,sequence,reported_at,last_seen_at,capabilities_json
+                FROM device_agent_state WHERE owner_id=?
+                ORDER BY last_seen_at DESC,device_id LIMIT 100
+                """,
+                (owner_id,),
+            ).fetchall()
+        return [
+            DeviceHeartbeat(
+                row["device_id"], row["status"], row["sequence"],
+                row["reported_at"], row["last_seen_at"],
+                json.loads(row["capabilities_json"]),
+                row["last_seen_at"] >= cutoff,
+            )
+            for row in rows
+        ]
+
+    def revoke_device(self, owner_id: str, device_id: str) -> bool:
+        """Revoke credentials; retain last heartbeat metadata for audit."""
+        return self.pairing.revoke_device(owner_id, device_id)
+
+
+def heartbeat_to_dict(heartbeat: DeviceHeartbeat) -> dict[str, Any]:
+    return asdict(heartbeat)
+
+
+class _Connection:
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self.connection = connection
+
+    def __enter__(self) -> sqlite3.Connection:
+        return self.connection
+
+    def __exit__(self, exc_type, exc, tb) -> bool:
+        try:
+            if exc_type is None:
+                self.connection.commit()
+            else:
+                self.connection.rollback()
+        finally:
+            self.connection.close()
+        return False
