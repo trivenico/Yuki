@@ -94,6 +94,14 @@ class ApprovedSkillRuntime:
         return candidate, instance
 
     def approve_invocation(self, skill_name: str, argument: str = "") -> None:
+        if not isinstance(skill_name, str) or not skill_name or len(skill_name) > 128:
+            raise ValueError("A non-empty bounded skill name is required.")
+        if not isinstance(argument, str) or len(argument) > 20000:
+            raise ValueError("Approval argument must be text no longer than 20000 characters.")
+        try:
+            argument.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise ValueError("Approval argument must be valid UTF-8 text.") from exc
         if self._current_approved_instance(skill_name) is None:
             raise ValueError("Cannot approve invocation without a current persistent skill review.")
         self.invocation_approvals.approve(skill_name, argument)

@@ -93,7 +93,7 @@ class ApprovedSkillRuntimeTests(unittest.TestCase):
         self.assertFalse(result.ok)
         self.assertEqual(result.status, "not_found")
 
-    def test_unknown_risk_fails_closed_and_requires_one_shot_approval(self):
+    def test_unknown_risk_registration_requires_persistent_review(self):
         class UnknownRisk:
             name = "weather"
             risk = "custom-unreviewed-risk"
@@ -106,7 +106,7 @@ class ApprovedSkillRuntimeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.runtime.approve_invocation("weather")
 
-    def test_high_risk_skill_requires_one_shot_invocation_approval(self):
+    def test_high_risk_manual_registration_requires_persistent_review(self):
         class HighRisk:
             name = "weather"
             risk = "high"
@@ -120,6 +120,13 @@ class ApprovedSkillRuntimeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.runtime.approve_invocation("weather")
 
+
+
+    def test_invalid_invocation_approval_arguments_are_rejected(self):
+        with self.assertRaises(ValueError):
+            self.runtime.approve_invocation([], "")
+        with self.assertRaises(ValueError):
+            self.runtime.approve_invocation("weather", chr(0xD800))
 
     def test_unreviewed_registered_skill_is_blocked_before_invocation_approval(self):
         self.registry.register(DemoSkill())
