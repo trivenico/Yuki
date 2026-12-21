@@ -783,7 +783,7 @@ class WorkflowRunStore:
         if (not isinstance(owner_id, str) or not owner_id.strip()
                 or len(owner_id) > 256 or any(ord(ch) < 32 or ord(ch) == 127 for ch in owner_id)):
             raise ValueError("learning_owner_invalid")
-        return hashlib.sha256(b"yuki-learning-reconciliation-owner:v1\\x00" + owner_id.strip().encode("utf-8")).hexdigest()
+        return hashlib.sha256(b"yuki-learning-reconciliation-owner:v1:" + owner_id.strip().encode("utf-8")).hexdigest()
 
     def get_learning_reconciliation_cursor(self, owner_id: str) -> int:
         """Read an owner-keyed cursor without persisting the raw owner identifier."""
