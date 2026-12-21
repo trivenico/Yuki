@@ -356,7 +356,7 @@ def run() -> int:
             raise
 
     try:
-        from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal, Slot
+        from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal, Slot, Qt
         from PySide6.QtWidgets import (
             QApplication, QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel,
             QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QPushButton,
@@ -664,6 +664,41 @@ def run() -> int:
             specialist_refresh.clicked.connect(self._refresh_specialists)
             specialists_layout.addWidget(specialist_refresh)
             tabs.addTab(specialists_page, "Specialists")
+
+            skills_page = QWidget()
+            skills_layout = QVBoxLayout(skills_page)
+            skills_layout.addWidget(QLabel(
+                "Installed desktop skills are untrusted data-only resources. "
+                "Yuki never executes imported scripts or installs dependencies."
+            ))
+            skills_layout.addWidget(QLabel(
+                "Install/update remain available through the guarded CLI workflow; "
+                "this page supports account-scoped inventory, inspection and removal."
+            ))
+            self.installed_skill_list = QListWidget()
+            skills_layout.addWidget(self.installed_skill_list, 1)
+            self.installed_skill_details = QPlainTextEdit()
+            self.installed_skill_details.setReadOnly(True)
+            self.installed_skill_details.setMaximumHeight(180)
+            self.installed_skill_details.setPlaceholderText(
+                "Select an installed skill and inspect its pinned source, version and integrity metadata."
+            )
+            skills_layout.addWidget(self.installed_skill_details)
+            skill_actions = QHBoxLayout()
+            skill_refresh = QPushButton("Refresh installed skills")
+            skill_refresh.clicked.connect(self._refresh_installed_skills)
+            self.skill_inspect_button = QPushButton("Inspect selected")
+            self.skill_inspect_button.clicked.connect(self._inspect_installed_skill)
+            self.skill_remove_button = QPushButton("Remove selected")
+            self.skill_remove_button.clicked.connect(self._remove_installed_skill)
+            skill_actions.addWidget(skill_refresh)
+            skill_actions.addWidget(self.skill_inspect_button)
+            skill_actions.addWidget(self.skill_remove_button)
+            skills_layout.addLayout(skill_actions)
+            self.skill_status = QLabel("Sign in to inspect installed desktop skills.")
+            self.skill_status.setWordWrap(True)
+            skills_layout.addWidget(self.skill_status)
+            tabs.addTab(skills_page, "Skills")
 
             plans_page = QWidget()
             plans_layout = QVBoxLayout(plans_page)
@@ -1296,8 +1331,79 @@ MIGRATION COMPLETE — verified manifest written to destination."
             self.chat_status.setText("Connected to your configured provider.")
             self.pages.setCurrentIndex(1)
             self._refresh_specialists()
+            self._refresh_installed_skills()
             self._refresh_tasks()
             self.message.setFocus()
+
+        def _refresh_installed_skills(self):
+            self.installed_skill_list.clear()
+            self.installed_skill_details.clear()
+            if self.controller is None:
+                self.skill_status.setText("Sign in to inspect installed desktop skills.")
+                return
+            try:
+                records = self.controller.list_installed_skills()
+                for record in records:
+                    item = QListWidgetItem(
+                        record.repository + " · " + record.skill_path
+                        + " · " + record.commit[:12]
+                    )
+                    item.setData(Qt.ItemDataRole.UserRole, record.install_id)
+                    self.installed_skill_list.addItem(item)
+                self.skill_status.setText(
+                    str(len(records)) + " verified installed desktop skill version(s). "
+                    "All remain untrusted and non-executable."
+                )
+            except Exception as exc:
+                self.skill_status.setText(
+                    "Installed skill inventory unavailable (" + type(exc).__name__ + ")."
+                )
+
+        def _inspect_installed_skill(self):
+            item = self.installed_skill_list.currentItem()
+            if self.controller is None or item is None:
+                return
+            install_id = item.data(Qt.ItemDataRole.UserRole)
+            try:
+                record = self.controller.inspect_installed_skill(install_id)
+                self.installed_skill_details.setPlainText(
+                    "Repository: " + record.repository
+                    + "\\nCommit: " + record.commit
+                    + "\\nSkill path: " + record.skill_path
+                    + "\\nTrust state: installed_untrusted"
+                    + "\\nInstalled at: " + record.installed_at
+                    + "\\nResources: " + str(record.resource_count)
+                    + "\\nTotal bytes: " + str(record.total_bytes)
+                    + "\\nTree SHA-256: " + record.tree_digest
+                )
+                self.skill_status.setText("Skill provenance and resource integrity verified.")
+            except Exception as exc:
+                self.installed_skill_details.clear()
+                self.skill_status.setText(
+                    "Skill inspection failed closed (" + type(exc).__name__ + ")."
+                )
+
+        def _remove_installed_skill(self):
+            item = self.installed_skill_list.currentItem()
+            if self.controller is None or item is None:
+                return
+            install_id = item.data(Qt.ItemDataRole.UserRole)
+            answer = QMessageBox.question(
+                self, "Remove installed skill",
+                "Remove this exact installed skill version? This cannot be undone.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+            try:
+                self.controller.remove_installed_skill(install_id, confirmed=True)
+                self._refresh_installed_skills()
+                self.skill_status.setText("The selected installed skill version was removed.")
+            except Exception as exc:
+                self.skill_status.setText(
+                    "Skill removal failed (" + type(exc).__name__ + ")."
+                )
 
         def _load_learning_consent(self, identity):
             if self.learning_service is None:
