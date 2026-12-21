@@ -118,7 +118,7 @@ def fetch_pinned_skill(
     if not isinstance(encoded, str) or len(encoded) > ((MAX_PACK_BYTES + 2) // 3) * 4 + 16:
         raise ValueError("github_skill_blob_content_invalid")
     try:
-        raw = base64.b64decode(encoded, validate=False)
+        raw = base64.b64decode("".join(encoded.split()), validate=True)
     except (ValueError, TypeError) as exc:
         raise ValueError("github_skill_blob_base64_invalid") from exc
     if len(raw) != size:
