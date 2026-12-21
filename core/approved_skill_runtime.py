@@ -25,12 +25,16 @@ class ApprovedSkillRuntime:
         registry: Any,
         approval_store: SkillApprovalStore,
         invocation_approvals: OneShotSkillApprovals | None = None,
-        audit: Callable[[str, str], None] | None = None,
+        audit: Callable[[str, str], Any] | None = None,
+        require_audit: bool = False,
     ):
         self.registry = registry
         self.approval_store = approval_store
         self.invocation_approvals = invocation_approvals or OneShotSkillApprovals()
+        if type(require_audit) is not bool:
+            raise TypeError("require_audit must be a boolean")
         self.audit = audit
+        self.require_audit = require_audit
         self.wiring = ApprovedSkillWiringService(registry, approval_store)
         self._discovery_root: Path | None = None
         self._approved_instances: dict[str, tuple[SkillCandidate, Any]] = {}
@@ -143,4 +147,5 @@ class ApprovedSkillRuntime:
             approvals=self.invocation_approvals,
             audit=self.audit,
             expected_skill=self._approved_instances[skill_name][1],
+            require_audit=self.require_audit,
         )
