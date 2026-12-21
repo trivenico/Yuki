@@ -63,6 +63,7 @@ Use the same virtual-environment Python interpreter for all subsequent commands.
 - `python main.py chat` starts persistent local conversation chat.
 - `python main.py brain plan "Review the architecture and propose the next safe implementation steps"` creates a durable, supervised Brain plan.
 - `python main.py brain status PLAN_ID` retrieves a saved plan.
+- `python main.py brain tasks list --limit 50` lists bounded, authorized task summaries. Planning and listing do not run worker cycles; specialist execution remains separately supervised and approval-bound.
 - `python main.py web` starts the authenticated local web/API surface.
   - Create the first account with `python main.py auth bootstrap-admin`; the same private owner database is used by desktop and web sign-in.
   - The web server binds to `127.0.0.1:8000` by default. This launcher is loopback-only; do not expose it directly to a public network.
