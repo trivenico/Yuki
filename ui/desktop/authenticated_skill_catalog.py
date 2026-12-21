@@ -6,7 +6,8 @@ facade never imports or executes skill instructions.
 from __future__ import annotations
 
 from typing import Any
-from tempfile import NamedTemporaryFile
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from core.external_skill_catalog import ExternalSkillCatalog
 from core.github_skill_importer import fetch_pinned_skill
@@ -118,11 +119,11 @@ class AuthenticatedDesktopSkillCatalog:
         # The catalog accepts a path-based staging interface. Materialize only
         # the already-verified SKILL.md bytes into a private temporary file;
         # never trust the desktop-selected file as evidence for a Git commit.
-        with NamedTemporaryFile(mode="wb", prefix="yuki-pinned-skill-", suffix=".md") as verified:
-            verified.write(raw)
-            verified.flush()
+        with TemporaryDirectory(prefix="yuki-pinned-skill-") as temporary:
+            verified_path = Path(temporary) / "SKILL.md"
+            verified_path.write_bytes(raw)
             record = self._catalog.update(
-                verified.name, skill_id=skill_id,
+                str(verified_path), skill_id=skill_id,
                 repository=provenance["repository"],
                 source_path=provenance["path"],
                 commit=provenance["commit"], license_id=license_id,
