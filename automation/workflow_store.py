@@ -463,11 +463,6 @@ class WorkflowRunStore:
             current = self._row(row)
             if current.version != expected_version:
                 raise WorkflowConflict("workflow run version changed; reload before updating.")
-            if expected_lease_owner is not None:
-                if row["state"] != "running" or row["lease_owner"] != expected_lease_owner.strip():
-                    raise WorkflowTransitionError("only the current worker may commit a leased task.")
-                if not row["lease_expires_at"] or row["lease_expires_at"] < now:
-                    raise WorkflowConflict("expired workflow lease cannot commit a terminal state.")
             if to_state == "running" and self._requires_approval(current.definition):
                 if not (
                     row["approved_by"] and row["approved_at"]
@@ -699,6 +694,11 @@ class WorkflowRunStore:
             current = self._row(row)
             if current.version != expected_version:
                 raise WorkflowConflict("workflow run version changed; reload before updating.")
+            if expected_lease_owner is not None:
+                if row["state"] != "running" or row["lease_owner"] != expected_lease_owner.strip():
+                    raise WorkflowTransitionError("only the current worker may commit a leased task.")
+                if not row["lease_expires_at"] or row["lease_expires_at"] < now:
+                    raise WorkflowConflict("expired workflow lease cannot commit a terminal state.")
             if to_state == "running" and self._requires_approval(current.definition):
                 if not (row["approved_by"] and row["approved_at"] and row["approved_session_hash"]
                         and row["approval_digest"] == row["request_digest"]):
