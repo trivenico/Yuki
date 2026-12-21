@@ -522,6 +522,65 @@ class ControllerTests(unittest.TestCase):
             owner_id=self.identity.actor_id, install_id="a" * 64, confirmed=True,
         )
 
+    def test_installed_skill_update_requires_host_approval_verifier(self):
+        workspace = Path(self.temp.name) / "workspace"
+        controller = DesktopCompanionController(
+            self.app, self.identity, self.sessions, workspace_path=workspace,
+        )
+        with patch("core.verified_skill_installer.install_verified_skill") as install:
+            with self.assertRaisesRegex(PermissionError, "trusted_desktop_skill_approval_unavailable"):
+                controller.update_installed_skill(object(), confirmed=True)
+            install.assert_not_called()
+            with self.assertRaisesRegex(PermissionError, "explicit_desktop_skill_update_confirmation_required"):
+                controller.update_installed_skill(object())
+            install.assert_not_called()
+
+    def test_installed_skill_update_uses_live_owner_root_and_host_verifier(self):
+        workspace = Path(self.temp.name) / "workspace"
+        verifier = lambda **binding: True
+        controller = DesktopCompanionController(
+            self.app, self.identity, self.sessions,
+            workspace_path=workspace,
+            skill_install_approval_verifier=verifier,
+        )
+        tree = object()
+        expected_root = (
+            workspace / "external_skills" / "desktop-installed"
+            / hashlib.sha256(
+                b"yuki-desktop-installed-skills:v1\\0"
+                + self.identity.actor_id.encode("utf-8")
+            ).hexdigest()
+        )
+        installed = object()
+        with patch(
+            "core.verified_skill_installer.install_verified_skill",
+            return_value=installed,
+        ) as install:
+            self.assertIs(
+                controller.update_installed_skill(tree, confirmed=True),
+                installed,
+            )
+        install.assert_called_once_with(
+            tree,
+            owner_id=self.identity.actor_id,
+            confirm=True,
+            verify_owner_approval=verifier,
+            directory=expected_root,
+        )
+
+    def test_installed_skill_update_rejects_expired_desktop_session(self):
+        workspace = Path(self.temp.name) / "workspace"
+        controller = DesktopCompanionController(
+            self.app, self.identity, self.sessions,
+            workspace_path=workspace,
+            skill_install_approval_verifier=lambda **binding: True,
+        )
+        self.auth.revoke_session(self.identity.session_id)
+        with patch("core.verified_skill_installer.install_verified_skill") as install:
+            with self.assertRaises(PermissionError):
+                controller.update_installed_skill(object(), confirmed=True)
+            install.assert_not_called()
+
     def test_installed_skill_management_fails_after_session_expiry(self):
         workspace = Path(self.temp.name) / "workspace"
         controller = DesktopCompanionController(

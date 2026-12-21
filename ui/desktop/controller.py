@@ -23,6 +23,7 @@ class DesktopCompanionController:
         identity: AuthenticatedDesktopIdentity,
         sessions: DesktopSessionManager,
         *, workspace_path: Path | None = None, worker_supervisor=None,
+        skill_install_approval_verifier=None,
     ) -> None:
         if not isinstance(application, CompanionApplicationService):
             raise TypeError("application must be a CompanionApplicationService.")
@@ -40,6 +41,9 @@ class DesktopCompanionController:
             getattr(worker_supervisor, "run_cycle", None)
         ):
             raise TypeError("worker_supervisor must expose run_cycle().")
+        if skill_install_approval_verifier is not None and not callable(skill_install_approval_verifier):
+            raise TypeError("skill_install_approval_verifier must be callable when provided.")
+        self.skill_install_approval_verifier = skill_install_approval_verifier
         self.worker_supervisor = worker_supervisor
         self.workspace_path = Path(workspace_path).expanduser().resolve() if workspace_path is not None else None
 
@@ -166,6 +170,30 @@ class DesktopCompanionController:
         return get_installed_skill(
             self._installed_skill_root(), owner_id=actor_id,
             install_id=install_id,
+        )
+
+    def update_installed_skill(self, verified_tree, *, confirmed: bool = False):
+        """Install a separately approved immutable version for the live desktop owner.
+
+        The supplied tree must already have been verified against its pinned Git
+        tree. The injected verifier is host-owned and must consume durable,
+        owner/source/tree-bound approval. This operation never activates or runs
+        imported skill content; the prior version remains installed.
+        """
+        actor_id = self._require_live_session()
+        if confirmed is not True:
+            raise PermissionError("explicit_desktop_skill_update_confirmation_required")
+        verifier = self.skill_install_approval_verifier
+        if verifier is None:
+            raise PermissionError("trusted_desktop_skill_approval_unavailable")
+        from core.verified_skill_installer import install_verified_skill
+
+        return install_verified_skill(
+            verified_tree,
+            owner_id=actor_id,
+            confirm=True,
+            verify_owner_approval=verifier,
+            directory=self._installed_skill_root(),
         )
 
     def remove_installed_skill(self, install_id: str, *, confirmed: bool = False):

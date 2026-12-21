@@ -33,6 +33,7 @@ class SharedDesktopControllerBridge:
         "list_installed_skills",
         "inspect_installed_skill",
         "remove_installed_skill",
+        "update_installed_skill",
     )
 
     def __init__(self, chat: Any, specialist_controller: Any) -> None:
@@ -191,6 +192,11 @@ class SharedDesktopControllerBridge:
 
     def inspect_installed_skill(self, install_id: str) -> Any:
         return self._specialist_call("inspect_installed_skill", install_id)
+
+    def update_installed_skill(self, verified_tree: Any, *, confirmed: bool = False) -> Any:
+        return self._specialist_call(
+            "update_installed_skill", verified_tree, confirmed=confirmed,
+        )
 
     def remove_installed_skill(self, install_id: str, *, confirmed: bool = False) -> Any:
         return self._specialist_call(
