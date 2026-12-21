@@ -209,25 +209,36 @@ class DesktopCompanionController:
         )
 
     def logout(self) -> bool:
-        """Invalidate account memory before revoking and cleaning up the session."""
+        """Invalidate account memory immediately, then revoke and clean up the session."""
         errors: list[Exception] = []
         revoked = False
+
+        # Close the account-data boundary before any potentially slow task or
+        # credential cleanup. A retained facade must not remain usable during
+        # the logout window.
         try:
             self.application.memory.invalidate()
         except Exception as exc:
             errors.append(exc)
+
         try:
+            # Cancel work authorized by this exact session. The store serializes
+            # this against worker claims; memory is already unavailable.
             self.application.revoke_session_tasks(session_id=self.identity.session_id)
         except Exception as exc:
             errors.append(exc)
+
         try:
-            revoked = self.sessions.logout()
+            # Revoke credentials even if durable task cleanup failed.
+            revoked = self.sessions.logout(expected_identity=self.identity)
         except Exception as exc:
             errors.append(exc)
+
         try:
             self.application.reset_conversation()
         except Exception as exc:
             errors.append(exc)
+
         if errors:
             raise RuntimeError(
                 "Yuki could not complete every logout operation; verify session status."
