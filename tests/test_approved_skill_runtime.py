@@ -221,6 +221,30 @@ class ApprovedSkillRuntimeTests(unittest.TestCase):
         self.assertTrue(result.ok)
         self.assertEqual(events[0], ("skill:invoke", "execution_started"))
 
+    def test_final_audit_failure_reports_unknown_outcome_after_execution(self):
+        skill = DemoSkill()
+        executed = []
+        skill.execute = lambda argument="": executed.append(argument) or "done"
+        self.registry.register(skill)
+        self.store.approve(self.candidate, approved_by="operator")
+        events = []
+        def audit(action, status):
+            events.append((action, status))
+            return status == "execution_started"
+        runtime = ApprovedSkillRuntime(
+            self.registry, self.store, audit=audit, require_audit=True,
+        )
+        runtime.discover(self.root)
+        runtime.wire_approved((self.candidate,), {"weather": skill})
+        result = runtime.invoke("weather", "perform-side-effect")
+        self.assertEqual(executed, ["perform-side-effect"])
+        self.assertEqual(result.status, "audit_outcome_unknown")
+        self.assertIn("inspect side effects before retrying", result.message)
+        self.assertEqual(events, [
+            ("skill:invoke", "execution_started"),
+            ("skill:invoke", "completed"),
+        ])
+
     def test_non_json_result_data_is_not_returned(self):
         from core.guarded_skill_runtime import OneShotSkillApprovals, invoke_registered_skill
 
