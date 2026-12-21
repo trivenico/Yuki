@@ -103,52 +103,62 @@ def build_conversation_runtime(
         raise TypeError("owned_resources must be an iterable of closeable resources") from exc
     if any(resource is None for resource in owned_resources):
         raise TypeError("owned_resources cannot contain None")
-    if not isinstance(auth_service, BuiltInAuthService):
-        raise TypeError("auth_service must be a BuiltInAuthService.")
-    if not isinstance(agent_loop, AgentExecutionLoop):
-        raise TypeError("agent_loop must be an AgentExecutionLoop.")
-    if (device_pairing is None) != (inference_jobs is None):
-        raise ValueError("device_pairing and inference_jobs must be configured together")
-    if device_pairing is not None and inference_jobs.pairing is not device_pairing:
-        raise ValueError("inference_jobs must use the configured device_pairing service")
-    if device_agent is not None:
-        if not isinstance(device_agent, DeviceAgentService):
-            raise TypeError("device_agent must be a DeviceAgentService")
-        if device_pairing is None or device_agent.pairing is not device_pairing:
-            raise ValueError("device_agent requires the exact configured device_pairing service")
-    if income_opportunities is not None and not isinstance(
-        income_opportunities, SQLiteIncomeOpportunityStore
-    ):
-        raise TypeError("income_opportunities must be a SQLiteIncomeOpportunityStore")
-    if oauth_connections is not None and not isinstance(
-        oauth_connections, SQLiteOAuthConnectionRegistry
-    ):
-        raise TypeError("oauth_connections must be a SQLiteOAuthConnectionRegistry")
-    if prepared_oauth_provider_registry is not None:
-        if not isinstance(prepared_oauth_provider_registry, PreparedOAuthProviderRegistry):
-            raise TypeError("prepared_oauth_provider_registry must be a PreparedOAuthProviderRegistry")
-        if oauth_authorization_service_for_provider is not None or oauth_provider_catalog is not None:
-            raise ValueError("prepared OAuth registry cannot be combined with explicit OAuth resolver or catalog")
-        oauth_authorization_service_for_provider = (
-            prepared_oauth_provider_registry.authorization_service_for_provider
-        )
-        oauth_provider_catalog = prepared_oauth_provider_registry.provider_catalog
-    if mcp_runtime is not None and not isinstance(mcp_runtime, MCPRuntimeService):
-        raise TypeError("mcp_runtime must be an MCPRuntimeService")
-    if evaluation_service is not None and not isinstance(evaluation_service, EvaluationService):
-        raise TypeError("evaluation_service must be an EvaluationService")
-    if mcp_runtime is not None and oauth_connections is None:
-        raise ValueError("MCP management requires the OAuth connection registry")
-    if (oauth_connections is None) != (oauth_disconnect_service_for_provider is None):
-        raise ValueError("oauth_connections and disconnect service resolver must be configured together")
-    if oauth_authorization_service_for_provider is not None and oauth_connections is None:
-        raise ValueError("OAuth authorization requires the OAuth connection registry")
-    if oauth_authorization_service_for_provider is not None and not callable(oauth_authorization_service_for_provider):
-        raise TypeError("oauth_authorization_service_for_provider must be callable")
-    if oauth_provider_catalog is not None and not callable(oauth_provider_catalog):
-        raise TypeError("oauth_provider_catalog must be callable")
-    if oauth_provider_catalog is not None and oauth_authorization_service_for_provider is None:
-        raise ValueError("OAuth provider catalog requires authorization service configuration")
+    try:
+        if not isinstance(auth_service, BuiltInAuthService):
+            raise TypeError("auth_service must be a BuiltInAuthService.")
+        if not isinstance(agent_loop, AgentExecutionLoop):
+            raise TypeError("agent_loop must be an AgentExecutionLoop.")
+        if (device_pairing is None) != (inference_jobs is None):
+            raise ValueError("device_pairing and inference_jobs must be configured together")
+        if device_pairing is not None and inference_jobs.pairing is not device_pairing:
+            raise ValueError("inference_jobs must use the configured device_pairing service")
+        if device_agent is not None:
+            if not isinstance(device_agent, DeviceAgentService):
+                raise TypeError("device_agent must be a DeviceAgentService")
+            if device_pairing is None or device_agent.pairing is not device_pairing:
+                raise ValueError("device_agent requires the exact configured device_pairing service")
+        if income_opportunities is not None and not isinstance(
+            income_opportunities, SQLiteIncomeOpportunityStore
+        ):
+            raise TypeError("income_opportunities must be a SQLiteIncomeOpportunityStore")
+        if oauth_connections is not None and not isinstance(
+            oauth_connections, SQLiteOAuthConnectionRegistry
+        ):
+            raise TypeError("oauth_connections must be a SQLiteOAuthConnectionRegistry")
+        if prepared_oauth_provider_registry is not None:
+            if not isinstance(prepared_oauth_provider_registry, PreparedOAuthProviderRegistry):
+                raise TypeError("prepared_oauth_provider_registry must be a PreparedOAuthProviderRegistry")
+            if oauth_authorization_service_for_provider is not None or oauth_provider_catalog is not None:
+                raise ValueError("prepared OAuth registry cannot be combined with explicit OAuth resolver or catalog")
+            oauth_authorization_service_for_provider = (
+                prepared_oauth_provider_registry.authorization_service_for_provider
+            )
+            oauth_provider_catalog = prepared_oauth_provider_registry.provider_catalog
+        if mcp_runtime is not None and not isinstance(mcp_runtime, MCPRuntimeService):
+            raise TypeError("mcp_runtime must be an MCPRuntimeService")
+        if evaluation_service is not None and not isinstance(evaluation_service, EvaluationService):
+            raise TypeError("evaluation_service must be an EvaluationService")
+        if mcp_runtime is not None and oauth_connections is None:
+            raise ValueError("MCP management requires the OAuth connection registry")
+        if (oauth_connections is None) != (oauth_disconnect_service_for_provider is None):
+            raise ValueError("oauth_connections and disconnect service resolver must be configured together")
+        if oauth_authorization_service_for_provider is not None and oauth_connections is None:
+            raise ValueError("OAuth authorization requires the OAuth connection registry")
+        if oauth_authorization_service_for_provider is not None and not callable(oauth_authorization_service_for_provider):
+            raise TypeError("oauth_authorization_service_for_provider must be callable")
+        if oauth_provider_catalog is not None and not callable(oauth_provider_catalog):
+            raise TypeError("oauth_provider_catalog must be callable")
+        if oauth_provider_catalog is not None and oauth_authorization_service_for_provider is None:
+            raise ValueError("OAuth provider catalog requires authorization service configuration")
+    
+    except Exception:
+        try:
+            ResourceLifecycle(owned_resources, stop_on_error=True).close()
+        except Exception as cleanup_error:
+            raise RuntimeError(
+                "API runtime validation failed and owned resources could not be closed safely."
+            ) from cleanup_error
+        raise
 
     try:
         application = build_conversation_application_runtime(
