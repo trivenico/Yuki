@@ -319,6 +319,13 @@ class ControllerTests(unittest.TestCase):
             self.controller.respond("after logout")
 
 
+    def test_memory_facade_is_invalidated_before_logout_cleanup(self):
+        self.memory.enable_context()
+        self.controller.invalidate_memory()
+        self.assertFalse(self.memory.context_enabled)
+        with self.assertRaisesRegex(RuntimeError, "invalidated"):
+            self.memory.list_memories()
+
     def test_logout_cancels_tasks_approved_by_the_revoked_session(self):
         task = self.runtime.enqueue(
             actor_id=self.identity.actor_id,
