@@ -24,7 +24,10 @@ class FakeCatalog:
 
     def list(self, **kwargs):
         self.calls.append(("list", kwargs))
-        return [{"skill_id": "example.skill", "trust_state": "quarantined"}]
+        return [{
+            "skill_id": "example.skill", "trust_state": "quarantined",
+            "instructions": "untrusted payload",
+        }]
 
     def get(self, skill_id):
         self.calls.append(("get", skill_id))
@@ -71,6 +74,12 @@ class AuthenticatedDesktopSkillCatalogTests(unittest.TestCase):
     def test_catalog_namespace_comes_from_authenticated_actor_not_request_input(self):
         self.assertEqual(self.created[0].owner_id, self.identity.actor_id)
         self.assertNotIn("owner_id", self.facade.list()[0])
+
+    def test_list_never_returns_untrusted_instruction_text(self):
+        records = self.facade.list()
+        self.assertEqual(len(records), 1)
+        self.assertNotIn("instructions", records[0])
+        self.assertEqual(records[0]["skill_id"], "example.skill")
 
     def test_stage_and_get_never_return_untrusted_instruction_text(self):
         staged = self.facade.stage(
