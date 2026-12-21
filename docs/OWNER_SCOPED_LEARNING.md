@@ -32,10 +32,20 @@ learning feature**. It does not authenticate an owner argument. Callers must
 derive owner identity from a trusted authenticated principal; never accept an
 owner ID from an untrusted request body.
 
-It is not yet composed into the canonical conversation API, hosted runtime,
-task completion/failure event flow, desktop feedback UI or CLI. No background
-reconciliation worker is enabled by this recovery. No prompt, response,
-conversation transcript, artifact or credential is collected by these ledgers.
+`TaskRuntime` now has an optional post-commit hook for success/failure signals.
+It requires both an `OwnerLearningService`-compatible object and a trusted
+`learning_owner_resolver(WorkflowRun)` callback. The resolver must derive the
+owner from immutable authenticated task metadata, not from the completing
+worker or request data. The hook is disabled unless both dependencies are
+provided, is best-effort after the durable task transition, and uses a stable
+source-event key for idempotency. Regression tests cover distinct worker/owner
+identities and learning-store failure isolation.
+
+This optional hook is not yet composed into the canonical conversation API,
+hosted launcher, desktop runtime or CLI; the production host resolver has not
+been implemented here. No background reconciliation worker is enabled. No
+prompt, response, conversation transcript, artifact or credential is collected
+by these ledgers.
 
 The `model_training` flag records eligibility only. No dataset export,
 fine-tuning, reward-model training, online weight updates or model promotion is
@@ -47,7 +57,7 @@ evaluation and human promotion approval.
 ## Required production acceptance
 
 1. Authenticate and authorize the owner at every API/runtime boundary.
-2. Compose service calls only after durable task state transitions commit.
+2. Compose the optional task hook only with a trusted resolver that recovers the owner from persisted authenticated task metadata; call it only after durable task state transitions commit.
 3. Ensure learning-store failure cannot change task success/failure semantics.
 4. Verify revocation/deletion races, retries, owner isolation and account
    deletion propagation, including backup retention.
