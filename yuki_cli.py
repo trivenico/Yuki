@@ -85,6 +85,17 @@ def build_parser() -> argparse.ArgumentParser:
     catalog_commands = catalog.add_subparsers(dest="catalog_command", required=True)
     catalog_commands.add_parser("list", help="List all bounded specialist profiles")
 
+    brain = sub.add_parser("brain", help="Plan and inspect supervised specialist work")
+    brain_commands = brain.add_subparsers(dest="brain_command", required=True)
+    brain_plan = brain_commands.add_parser("plan", help="Create a durable plan; does not execute tasks")
+    brain_plan.add_argument("goal", help="Goal to decompose into bounded specialist tasks")
+    brain_status = brain_commands.add_parser("status", help="Inspect one persisted Brain plan")
+    brain_status.add_argument("plan_id")
+    brain_tasks = brain_commands.add_parser("tasks", help="Inspect durable specialist tasks")
+    brain_task_commands = brain_tasks.add_subparsers(dest="brain_task_command", required=True)
+    brain_task_list = brain_task_commands.add_parser("list", help="List authorized, redacted task summaries")
+    brain_task_list.add_argument("--limit", type=int, default=50, help="Maximum summaries to return (1-100)")
+
     learning = sub.add_parser("learning", help="Manage owner-controlled local learning")
     learning_commands = learning.add_subparsers(dest="learning_command", required=True)
     consent = learning_commands.add_parser("consent", help="Inspect or change local learning consent")
@@ -646,6 +657,56 @@ def run_cli(
     if args.command == "skills" and args.skill_command == "external":
         return _run_external_skill_command(args, config_loader=config_loader,
             input_fn=input_fn, output_fn=output_fn)
+
+    if args.command == "brain":
+        from core.local_brain_application_runtime import build_local_brain_application_runtime
+        runtime = None
+        try:
+            if args.brain_command == "tasks":
+                if type(args.limit) is not int or not 1 <= args.limit <= 100:
+                    raise ValueError("limit_must_be_between_1_and_100")
+            config = config_loader()
+            runtime = build_local_brain_application_runtime(config)
+            if args.brain_command == "plan":
+                plan = runtime.brain.create_plan(args.goal)
+                _write_json({
+                    "plan_id": plan.plan_id,
+                    "status": getattr(plan, "status", "created"),
+                    "subtask_count": len(getattr(plan, "subtasks", ())),
+                    "execution_started": False,
+                    "approval_required_before_execution": True,
+                }, output_fn)
+                return 0
+            if args.brain_command == "status":
+                plan = runtime.brain.get_plan(args.plan_id)
+                _write_json({
+                    "plan_id": plan.plan_id,
+                    "status": getattr(plan, "status", "unknown"),
+                    "subtask_count": len(getattr(plan, "subtasks", ())),
+                    "execution_started": False,
+                }, output_fn)
+                return 0
+            if args.brain_command == "tasks" and args.brain_task_command == "list":
+                tasks = runtime.workers.runtime.list_task_summaries(
+                    actor_id=runtime.workers.operator_actor_id,
+                    limit=args.limit,
+                )
+                _write_json({
+                    "tasks": tasks,
+                    "count": len(tasks),
+                    "execution_started": False,
+                }, output_fn)
+                return 0
+            return 2
+        except Exception as exc:
+            output_fn(f"Yuki Brain operation failed ({type(exc).__name__}).")
+            return 4
+        finally:
+            if runtime is not None:
+                try:
+                    runtime.close()
+                except Exception:
+                    output_fn("Yuki: Brain provider runtime could not close cleanly.")
 
     if args.command == "learning" and args.learning_command == "consent":
         return _run_learning_consent_command(args, config_loader=config_loader,
