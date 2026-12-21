@@ -398,12 +398,11 @@ class DesktopBackupTests(unittest.TestCase):
                 restored_alice.list()[0]["text"],
                 "alice private portable memory",
             )
-            bob_cannot_open_alice = EncryptedMemoryStore(
-                restored_path, keyring_module=bob_keyring,
-                keyring_account=account_memory_keyring_account(restored_id, "bob"),
-            )
             with self.assertRaises(RuntimeError):
-                bob_cannot_open_alice.list()
+                EncryptedMemoryStore(
+                    restored_path, keyring_module=bob_keyring,
+                    keyring_account=account_memory_keyring_account(restored_id, "bob"),
+                )
 
     def test_failed_profile_publication_preserves_concurrent_keyring_replacement(self):
         from companion.secure_memory import EncryptedMemoryStore
