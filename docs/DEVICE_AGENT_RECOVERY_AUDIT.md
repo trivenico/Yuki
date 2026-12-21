@@ -1,0 +1,61 @@
+# Device-agent and resource-scheduling recovery audit
+
+Date: 2026-12-21
+
+## Canonical main state
+
+The canonical branch already contains the paired-device credential and inference-job foundation:
+
+- `core/device_pairing.py` issues short-lived, single-use pairing challenges and revocable bearer credentials.
+- `core/inference_jobs.py` stores owner-scoped jobs and uses expiring, hashed worker leases.
+- `api/inference.py` exposes the existing pairing and inference-job HTTP surface.
+- `api/runtime.py` composes the pairing and inference-job services when both are supplied.
+
+The current `api/conversations.py` constructor does not accept a device-agent service and does not expose a device-heartbeat route. Therefore, adding a heartbeat registry alone would not make paired devices usable end-to-end.
+
+## Historical recovery candidates
+
+The historical `feature/device-agent-client` branch contains a coherent candidate set:
+
+- `core/device_agent.py`: authenticated, sequence-checked heartbeat metadata registry, bounded hardware capability validation, and optional capacity publication.
+- `core/device_agent_client.py`: HTTPS-first heartbeat client and effective resource discovery, including Linux cgroup mount-aware discovery.
+- `core/device_resource_reservations.py`: authenticated capacity publication and expiring resource leases with fencing tokens.
+- `core/distributed_model_scheduler.py`: deterministic best-fit placement decisions and optional reservation-backed placement.
+- `tests/test_device_agent.py`, `tests/test_device_agent_api.py`, `tests/test_device_agent_client.py`, `tests/test_device_resource_reservations.py`, `tests/test_distributed_model_scheduler.py`, and `tests/test_effective_container_resources.py`.
+
+That branch is 20 commits ahead and 1,039 commits behind `main` (diverged). The separate `feat/effective-container-resources` branch is 17 commits ahead and 1,039 behind. Neither is safe to merge wholesale.
+
+## Integration blockers before porting
+
+1. The candidate API wiring modifies `api/conversations.py` and `api/runtime.py`. It must be reconciled against the current API/runtime contracts, not copied as a branch-level merge.
+2. The historical `DeviceAgentService` creates its own SQLite database directly; it does not use the current `prepare_private_sqlite_path` hardening helper. The reservation store also needs a private-path review. Do not expose either store to production until this is fixed and tested.
+3. The heartbeat service and reservation ledger coordinate capacity publication across separate SQLite transactions. Crash recovery, stale-sequence fencing, revocation races, and outbox replay need adversarial tests on the integrated composition.
+4. The client sequence file uses a temporary file and replace, but concurrent writers and crash durability need explicit handling and tests.
+5. Resource placement is a decision, not execution. A placement result must not be interpreted as a dispatched workload. Execution requires a separate host-authorized worker boundary, fresh approval, isolation, cancellation and audit.
+6. The current main inference API and job worker are separate from this candidate scheduler. Do not imply distributed inference is active until an explicitly authorized execution adapter connects them.
+
+## Safe port sequence
+
+1. Port and harden the device heartbeat registry and client independently; add focused API routes using the existing authenticated conversation runtime and separate device bearer authentication.
+2. Add reservation storage with the repository's private SQLite path controls, owner/session validation, atomic admission, fencing and revocation tests.
+3. Port the pure placement scheduler and test it against current heartbeat schemas.
+4. Add one explicit, bounded integration path from placement to a reservation-backed worker. Keep it disabled until host isolation and execution authorization are verified.
+5. Run focused tests, the full quality gate, and cross-platform client tests on the exact `main` commit before describing the feature as complete.
+
+## Non-goals and safety boundaries
+
+- Heartbeats report bounded metadata; they do not authorize commands or remote code execution.
+- The scheduler selects one eligible device for one workload; it does not pool device memory or automatically launch work.
+- GPU discovery is optional. Unknown capacity must remain unknown, not be treated as free capacity.
+- A paired device is not automatically a trusted execution host for arbitrary code.
+- No historical branch is merged, no PR is created, and no branch is deleted by this audit.
+
+## Acceptance evidence still required
+
+- Private database path and file-permission tests on supported platforms.
+- Authenticated owner isolation, device revocation, replay/out-of-order heartbeat and stale capacity tests.
+- Crash/restart and outbox replay tests around cross-store capacity publication.
+- Atomic reservation contention, idempotency, expiry, fencing and stale-worker rejection tests.
+- API authentication, request-size, rate-limit and response-shape tests.
+- Effective CPU/memory discovery tests for cgroup v1/v2, mount namespaces and unknown usage.
+- Exact-head focused CI and full quality gates.
