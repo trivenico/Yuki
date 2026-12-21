@@ -30,6 +30,35 @@ class RuntimeReadinessTests(unittest.TestCase):
         self.assertIn("not verified", report["capabilities"]["pytorch"]["detail"])
         self.assertIn("not verified", report["capabilities"]["onnxruntime"]["detail"])
 
+    def test_ollama_readiness_redirect_handler_rejects_redirects(self):
+        from core.readiness import _RejectRedirectHandler
+
+        handler = _RejectRedirectHandler()
+        redirected = handler.redirect_request(
+            None, None, 302, "Found", {},
+            "http://169.254.169.254/latest/meta-data/",
+        )
+        self.assertIsNone(redirected)
+
+    def test_ollama_readiness_probe_rejects_non_success_response(self):
+        from core.readiness import _probe_ollama
+
+        class Response:
+            status = 302
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        result = _probe_ollama(
+            "http://127.0.0.1:11434",
+            opener=lambda request, timeout: Response(),
+        )
+        self.assertEqual(result.status, "unavailable")
+        self.assertIn("HTTP 302", result.detail)
+
     def test_empty_environment_reports_model_unconfigured(self):
         report = build_readiness_report(
             environ={},
