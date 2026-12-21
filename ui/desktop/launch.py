@@ -2251,6 +2251,15 @@ Version: {version}",
                     status_label=self.chat_status,
                 )
             self.setEnabled(False)
+            if self.controller is not None:
+                try:
+                    # Revoke memory before queued shutdown waits for active work.
+                    self.controller.revoke_memory()
+                except Exception as exc:
+                    self.login_status.setText(
+                        "Memory revocation could not yet be confirmed ("
+                        + type(exc).__name__ + "). Shutdown will retry cleanup."
+                    )
             self.login_status.setText(
                 "Yuki is safely signing out and shutting down…"
             )
