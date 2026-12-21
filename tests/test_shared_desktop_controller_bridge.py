@@ -37,6 +37,8 @@ class Specialists:
         if getattr(self, "fail_authorization", False):
             raise PermissionError("session expired")
         return name
+    def invalidate_memory(self):
+        self.calls.append(("invalidate_memory", (), {}))
     def logout(self):
         self.calls.append(("logout", (), {}))
         if self.fail_logout:
@@ -103,6 +105,12 @@ class SharedDesktopControllerBridgeTests(unittest.TestCase):
             ["list_specialists", "propose_agent_plan", "dispatch_agent_plan", "approve_task"],
         )
         self.assertEqual(chat.calls, [])
+
+    def test_memory_can_be_revoked_before_queued_logout(self):
+        bridge, chat, specialists = self.make()
+        bridge.revoke_memory()
+        self.assertEqual(specialists.calls, [("invalidate_memory", (), {})])
+        self.assertEqual(chat.close_count, 0)
 
     def test_logout_revokes_legacy_session_and_always_closes_shared_chat(self):
         bridge, chat, specialists = self.make()
