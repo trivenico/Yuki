@@ -657,3 +657,29 @@ does not finish production integration: the canonical host/API still needs to
 supply and test a resolver based on persisted task ownership, and the desktop,
 CLI and hosted runtime are not yet composed. Workflow runs for the latest
 commit are pending/in progress; no test pass is claimed.
+
+
+### Consent-gated conversation memory — selective recovery, 2026-12-21
+
+A small, dependency-compatible slice from
+`brain/consent-gated-memory-conversation-integration` was selectively
+recovered onto canonical `main`; the source branch was 5 commits ahead and
+68 behind at comparison time, so it was not merged.
+
+- `ConversationApplicationRuntime` now accepts an optional
+  `memory_for_owner` factory and passes it into `ConversationService`.
+- `ConversationService` resolves the memory facade from its trusted
+  `owner_id` only for a new turn, after ownership/version/replay checks.
+  It adds bounded, consent-gated context through
+  `build_memory_context_system_text`; disabled consent is a no-op and a
+  retrieval/validation failure prevents the model request.
+- Added runtime composition and conversation-service regression tests.
+- Commits: `33ab231`, `c1894d0`, `edfad33`, `acf97cd`.
+
+This is a composition seam, not a complete memory product. The host must
+provide a trustworthy owner-specific facade whose consent state and
+retrieval scope are derived from authenticated identity. This change does not
+wire the memory store into API, desktop or CLI launchers, and does not
+implement consent UI, erasure propagation, cross-device synchronization or
+automatic ingestion. CI was queued when checked; no local tests were run and
+no test pass is claimed.
