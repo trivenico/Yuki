@@ -103,7 +103,7 @@ class DeviceAgentService:
     @staticmethod
     def _validate_capabilities(value: Any) -> dict[str, Any]:
         allowed = {
-            "os", "architecture", "cpu_cores", "ram_total_bytes",
+            "os", "architecture", "cpu_cores", "cpu_millicores", "ram_total_bytes",
             "ram_available_bytes", "gpus", "storage_free_bytes",
         }
         if not isinstance(value, dict) or set(value) - allowed:
@@ -116,12 +116,16 @@ class DeviceAgentService:
                     raise ValueError("invalid_capabilities")
                 result[key] = item
         for key in (
-            "cpu_cores", "ram_total_bytes", "ram_available_bytes",
+            "cpu_cores", "cpu_millicores", "ram_total_bytes", "ram_available_bytes",
             "storage_free_bytes",
         ):
             item = value.get(key)
             if item is not None:
                 if type(item) is not int or not 0 <= item <= _MAX_VALUE:
+                    raise ValueError("invalid_capabilities")
+                if key == "cpu_cores" and item > 4096:
+                    raise ValueError("invalid_capabilities")
+                if key == "cpu_millicores" and item > 4_096_000:
                     raise ValueError("invalid_capabilities")
                 result[key] = item
         if (
