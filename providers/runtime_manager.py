@@ -17,6 +17,16 @@ from providers.catalog import build_provider_catalog
 from providers.factory import create_provider
 
 
+class _SelectedProviderAdapter:
+    """Resolve the manager's currently selected provider on each invocation."""
+
+    def __init__(self, manager: "ProviderRuntimeManager") -> None:
+        self._manager = manager
+
+    def resolve_provider(self):
+        return self._manager.current_provider()
+
+
 class ProviderRuntimeManager:
     """Safely switch the shared provider adapter and persist the selected ID."""
 
@@ -44,6 +54,27 @@ class ProviderRuntimeManager:
         self.catalog_factory = catalog_factory
         self._lock = threading.RLock()
         self._load_persisted_selection()
+
+    def current_provider(self):
+        """Return the active provider while holding the selection lock."""
+        with self._lock:
+            provider = getattr(self.adapter, "provider", None)
+            if provider is None:
+                raise RuntimeError("selected_provider_unavailable")
+            return provider
+
+    def current_selection(self) -> tuple[str, Any]:
+        """Read provider ID and provider object as one consistent snapshot."""
+        with self._lock:
+            provider_id = self.config.get("provider")
+            provider = getattr(self.adapter, "provider", None)
+            if not isinstance(provider_id, str) or not provider_id.strip() or provider is None:
+                raise RuntimeError("selected_provider_unavailable")
+            return provider_id.strip().lower(), provider
+
+    def create_selected_adapter(self):
+        """Create a lazy adapter that follows explicit provider switches."""
+        return _SelectedProviderAdapter(self)
 
     def catalog(self) -> list[dict[str, Any]]:
         with self._lock:
