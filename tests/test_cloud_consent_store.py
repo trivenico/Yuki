@@ -7,7 +7,13 @@ from pathlib import Path
 
 from core.authorization import AuthorizationDecision, AuthorizationRequest, Principal
 from core.authorization_gateway import AuthorizationGateway
-from core.cloud_consent_store import CloudConsentAuthorizationPolicy, CloudConsentGrantService, CloudConsentStore, SQLiteCloudConsentStore
+from core.cloud_consent_store import (
+    CloudConsentAuthorizationPolicy,
+    CloudConsentGrantService,
+    CloudConsentRevocationAuditPending,
+    CloudConsentStore,
+    SQLiteCloudConsentStore,
+)
 
 
 class SQLiteCloudConsentStoreTests(unittest.TestCase):
@@ -282,6 +288,30 @@ class SQLiteCloudConsentStoreTests(unittest.TestCase):
         self.assertTrue(service.revoke(principal=Principal("owner-1", "human"), token=token))
         self.assertEqual(events[0]["event"], "cloud_consent_grant_revoke_requested")
         self.assertEqual(events[1]["event"], "cloud_consent_grant_revoked")
+        self.assertFalse(self.store.consume(token=token, **self.binding))
+
+    def test_revoke_completion_audit_failure_reports_committed_revocation(self):
+        token = self.issue()
+        events = []
+
+        def audit(event):
+            events.append(event["event"])
+            if event["event"] == "cloud_consent_grant_revoked":
+                raise RuntimeError("audit backend unavailable")
+
+        service = CloudConsentGrantService(
+            self.store, verify_owner_approval=lambda **kwargs: True, audit=audit,
+        )
+        with self.assertRaisesRegex(
+            CloudConsentRevocationAuditPending, "cloud_consent_revoked_audit_pending"
+        ):
+            service.revoke(principal=Principal("owner-1", "human"), token=token)
+
+        self.assertEqual(events, [
+            "cloud_consent_grant_revoke_requested", "cloud_consent_grant_revoked",
+        ])
+        # Revocation committed before the completion audit failed; the grant
+        # must remain unusable and callers must not mistake the outcome.
         self.assertFalse(self.store.consume(token=token, **self.binding))
 
     def test_revoke_audit_failure_before_transition_preserves_active_grant(self):
