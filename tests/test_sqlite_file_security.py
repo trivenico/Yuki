@@ -35,6 +35,26 @@ class SQLiteFileSecurityTests(unittest.TestCase):
         self.root = Path(self.tempdir.name)
 
     @unittest.skipUnless(os.name == "posix", "POSIX permission semantics only")
+    def test_existing_permissive_parent_is_rejected_without_chmod(self):
+        parent = self.root / "shared"
+        parent.mkdir(mode=0o700)
+        parent.chmod(0o755)
+        with self.assertRaisesRegex(
+            SQLitePathSecurityError, "database_parent_permissions_not_private"
+        ):
+            prepare_private_sqlite_path(parent / "private.sqlite3")
+        self.assertEqual(stat.S_IMODE(parent.stat().st_mode), 0o755)
+        self.assertFalse((parent / "private.sqlite3").exists())
+
+    @unittest.skipUnless(os.name == "posix", "POSIX permission semantics only")
+    def test_private_parent_allows_database_and_sidecar_containment(self):
+        parent = self.root / "private"
+        parent.mkdir(mode=0o700)
+        path = Path(prepare_private_sqlite_path(parent / "private.sqlite3"))
+        self.assertEqual(stat.S_IMODE(parent.stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX permission semantics only")
     def test_new_database_is_owner_only(self):
         path = Path(prepare_private_sqlite_path(self.root / "private.sqlite3"))
         self.assertTrue(path.is_file())
