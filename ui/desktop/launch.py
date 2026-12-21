@@ -622,6 +622,8 @@ def run() -> int:
             self.external_skill_list.currentItemChanged.connect(self._update_external_skill_actions)
             skills_layout.addWidget(self.external_skill_list, 1)
             skill_actions = QHBoxLayout()
+            self.external_skill_add = QPushButton("Add pinned GitHub skill")
+            self.external_skill_add.clicked.connect(self._add_pinned_external_skill)
             self.external_skill_refresh = QPushButton("Refresh")
             self.external_skill_refresh.clicked.connect(self._refresh_external_skills)
             self.external_skill_inspect = QPushButton("Inspect")
@@ -639,7 +641,7 @@ def run() -> int:
             self.external_skill_remove = QPushButton("Remove")
             self.external_skill_remove.clicked.connect(self._remove_external_skill)
             for control in (
-                self.external_skill_refresh, self.external_skill_inspect,
+                self.external_skill_add, self.external_skill_refresh, self.external_skill_inspect,
                 self.external_skill_review, self.external_skill_update,
                 self.external_skill_enable,
                 self.external_skill_disable, self.external_skill_revoke,
@@ -1372,6 +1374,55 @@ MIGRATION COMPLETE — verified manifest written to destination."
                 if isinstance(exc, PermissionError):
                     self._return_to_login()
 
+        def _add_pinned_external_skill(self):
+            if self.controller is None:
+                return
+            prompts = (
+                ("Stable skill ID (for example vendor.skill)", "skill_id"),
+                ("GitHub repository (OWNER/REPO)", "repository"),
+                ("Repository path to SKILL.md", "source_path"),
+                ("Full immutable 40-character commit SHA", "commit"),
+                ("License identifier", "license_id"),
+            )
+            metadata = {}
+            for label, key in prompts:
+                default = "UNKNOWN" if key == "license_id" else ""
+                value, accepted = QInputDialog.getText(
+                    self, "Add pinned GitHub skill", label, text=default
+                )
+                if not accepted or not value.strip():
+                    return
+                metadata[key] = value.strip()
+            if len(metadata["commit"]) != 40 or any(
+                char not in "0123456789abcdef" for char in metadata["commit"]
+            ):
+                QMessageBox.warning(
+                    self, "Invalid commit",
+                    "Use the full lowercase immutable Git commit SHA.",
+                )
+                return
+            answer = QMessageBox.question(
+                self, "Confirm pinned skill import",
+                "Fetch this SKILL.md from the immutable GitHub commit and verify its commit, "
+                "tree, blob and content digests before staging it in quarantine? Imported "
+                "instructions remain untrusted and no code or dependencies will execute.",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+            )
+            if answer != QMessageBox.Yes:
+                return
+            self.external_skill_status.setText(
+                "Fetching and verifying the immutable GitHub skill…"
+            )
+            try:
+                self.controller.add_pinned_external_skill(**metadata)
+                self._refresh_external_skills()
+            except Exception as exc:
+                self.external_skill_status.setText(
+                    "Pinned skill import failed (" + type(exc).__name__ + ")."
+                )
+                if isinstance(exc, PermissionError):
+                    self._return_to_login()
+
         def _update_external_skill(self):
             skill = self._selected_external_skill()
             if self.controller is None or skill is None:
@@ -2012,6 +2063,7 @@ Version: {version}",
             self.transcript.clear()
             self.specialist_list.clear()
             self.external_skill_list.clear()
+            self.external_skill_add.setEnabled(False)
             self._update_external_skill_actions()
             self.external_skill_status.setText("Skill catalog is available after signing in.")
             self.task_list.clear()
