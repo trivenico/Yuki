@@ -3,6 +3,7 @@ import hashlib
 import unittest
 
 from core.github_skill_importer import fetch_pinned_skill
+from yuki_cli import build_parser
 
 
 OWNER = "example"
@@ -35,6 +36,19 @@ def response_map(*, mode="100644", commit=COMMIT, truncated=False, blob_sha=BLOB
 
 
 class PinnedGitHubSkillImporterTests(unittest.TestCase):
+    def test_cli_exposes_import_under_external_skill_lifecycle(self):
+        args = build_parser().parse_args([
+            "skills", "external", "add", "example/skills",
+            "--path", PATH, "--commit", COMMIT, "--id", "owner.research",
+        ])
+        self.assertEqual(args.command, "skills")
+        self.assertEqual(args.skill_command, "external")
+        self.assertEqual(args.external_command, "add")
+        self.assertEqual(args.repository, "example/skills")
+        self.assertEqual(args.source_path, PATH)
+        self.assertEqual(args.commit, COMMIT)
+        self.assertEqual(args.skill_id, "owner.research")
+
     def fetcher(self, values):
         def fetch(url):
             if url not in values:
