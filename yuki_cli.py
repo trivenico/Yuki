@@ -44,6 +44,12 @@ def build_parser() -> argparse.ArgumentParser:
     stage.add_argument("--source-path", required=True)
     stage.add_argument("--commit", required=True)
     stage.add_argument("--license", default="UNKNOWN", dest="license_id")
+    add = skill_commands.add_parser("add", help="Fetch one public GitHub SKILL.md at a verified immutable commit")
+    add.add_argument("repository", help="GitHub repository in OWNER/REPO form")
+    add.add_argument("--path", required=True, dest="source_path", help="Exact repository path to SKILL.md")
+    add.add_argument("--commit", required=True, help="Full immutable 40-character Git commit SHA")
+    add.add_argument("--id", required=True, dest="skill_id", help="Local catalog identifier")
+    add.add_argument("--license", dest="license_id", help="License identifier confirmed by the owner")
     listing = external_commands.add_parser("list")
     listing.add_argument("--state", choices=("quarantined", "reviewed", "enabled", "disabled", "revoked"))
     show = external_commands.add_parser("show")
@@ -93,6 +99,37 @@ def _run_external_skill_command(args, *, config_loader, input_fn, output_fn) -> 
         workspace.mkdir(parents=True, exist_ok=True)
         owner = load_or_create_local_owner_id(workspace)
         catalog = ExternalSkillCatalog(data_root() / "external_skill_catalog", owner_id=owner)
+        if args.external_command == "add":
+            from core.github_skill_importer import fetch_pinned_skill
+            import tempfile
+            repository_parts = args.repository.split("/")
+            if len(repository_parts) != 2:
+                raise ValueError("repository_must_be_OWNER_REPO")
+            owner_name, repository_name = repository_parts
+            provenance, raw = fetch_pinned_skill(
+                owner_name, repository_name, args.commit, args.source_path,
+            )
+            with tempfile.TemporaryDirectory(prefix="yuki-skill-import-") as temporary:
+                source = Path(temporary) / "SKILL.md"
+                source.write_bytes(raw)
+                record = catalog.stage(
+                    source, skill_id=args.skill_id,
+                    repository=provenance["repository"],
+                    source_path=provenance["path"], commit=provenance["commit"],
+                    license_id=args.license_id or provenance["pack"].get("license", "UNKNOWN"),
+                    actor=owner,
+                )
+            _write_json({
+                "skill_id": record["skill_id"],
+                "trust_state": record["trust_state"],
+                "content_sha256": record["source"]["content_sha256"],
+                "upstream_verification": provenance["verification"],
+                "verified_commit": provenance["commit"],
+                "verified_blob": provenance["blob_sha"],
+                "execution_enabled": False,
+                "next_step": "Review security and license before enabling; enablement does not execute the skill.",
+            }, output_fn)
+            return 0
         if args.external_command == "stage":
             record = catalog.stage(args.source_file, skill_id=args.skill_id,
                 repository=args.repository, source_path=args.source_path,
