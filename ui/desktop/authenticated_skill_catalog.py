@@ -101,7 +101,7 @@ class AuthenticatedDesktopSkillCatalog:
         self._require_live()
         return self._metadata(record)
 
-    def update(self, source_file: str, *, skill_id: str, repository: str,
+    def update(self, *, skill_id: str, repository: str,
                source_path: str, commit: str, license_id: str = "UNKNOWN",
                confirm: bool = False) -> dict[str, Any]:
         actor = self._require_live()
