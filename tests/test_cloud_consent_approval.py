@@ -81,6 +81,19 @@ class SQLiteOwnerApprovalReferenceStoreTests(unittest.TestCase):
         self.now[0] += 1.0
         self.assertFalse(self.consume(reference))
 
+    def test_expired_approval_cleanup_is_bounded(self):
+        self.issue(ttl_seconds=1)
+        self.issue(ttl_seconds=2)
+        self.issue(ttl_seconds=3)
+        self.now[0] += 3.0
+        self.assertEqual(self.store.purge_expired(limit=2), 2)
+        self.assertEqual(self.store.purge_expired(limit=2), 1)
+        self.assertEqual(self.store.purge_expired(limit=2), 0)
+        for invalid in (True, 0, -1, 10_001, 1.5):
+            with self.subTest(limit=invalid):
+                with self.assertRaises(ValueError):
+                    self.store.purge_expired(limit=invalid)
+
     def test_revoke_invalidates_unused_reference(self):
         reference = self.issue()
         self.assertTrue(self.store.revoke(
