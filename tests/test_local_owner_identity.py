@@ -82,6 +82,16 @@ class LocalOwnerIdentityTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "permissions are too broad"):
                 load_or_create_local_owner_id(directory)
 
+
+    def test_rejects_oversized_owner_identity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            identity = Path(directory) / "local-owner-id"
+            identity.write_text("local-" + "c" * 32 + "\\n" + ("x" * 300), encoding="ascii")
+            if os.name != "nt":
+                identity.chmod(0o600)
+            with self.assertRaisesRegex(RuntimeError, "file is oversized"):
+                load_or_create_local_owner_id(directory)
+
     def test_existing_identity_is_stable(self):
         with tempfile.TemporaryDirectory() as directory:
             first = load_or_create_local_owner_id(directory)
