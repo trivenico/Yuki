@@ -33,6 +33,11 @@ class DesktopBackupTests(unittest.TestCase):
                 with self.assertRaises(BackupError):
                     _load_backup_manifest(raw)
 
+        valid = b'{"schema_version":1,"files":[]}'
+        self.assertEqual(_load_backup_manifest(valid), {"schema_version": 1, "files": []})
+        with self.assertRaises(BackupError):
+            _load_backup_manifest(b" " * (2 * 1024 * 1024 + 1))
+
 
     @unittest.skipUnless(os.name == "nt" or (os.name == "posix" and __import__("sys").platform in {"linux", "darwin"}), "exclusive directory rename is not supported")
     def test_restore_publication_never_replaces_concurrently_created_empty_directory(self):
