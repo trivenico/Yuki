@@ -476,5 +476,73 @@ class YukiCliTests(unittest.TestCase):
         self.assertTrue(any("YUKI_DEVICE_TOKEN" in line for line in output))
 
 
+    def test_operational_awareness_reads_redacted_local_task_summaries(self):
+        from automation.task_runtime import TaskRuntime
+        from automation.workflow_store import WorkflowRunStore
+
+        with tempfile.TemporaryDirectory() as root:
+            store = WorkflowRunStore(str(Path(root) / "yuki_tasks.sqlite3"))
+            runtime = TaskRuntime(
+                store,
+                authorize=lambda actor, action, _task: (
+                    actor == "local-operator" and action == "task:create"
+                ),
+            )
+            runtime.enqueue(
+                actor_id="local-operator",
+                idempotency_key="awareness-private-task",
+                name="private-review",
+                steps=[{"name": "review", "action": "emit",
+                        "argument": "PRIVATE_CUSTOMER_PAYLOAD",
+                        "requires_approval": False}],
+            )
+            output = []
+            code = run_cli(
+                ["awareness", "--goal", "Finish safely", "--limit", "10"],
+                config_loader=lambda: {"workspace": root},
+                provider_factory=lambda _config: self.fail("awareness must not initialize provider"),
+                output_fn=output.append,
+            )
+            self.assertEqual(code, 0)
+            report = json.loads(output[0])
+            self.assertEqual(report["snapshot"]["current_goal"], "Finish safely")
+            self.assertEqual(report["sources"]["authorized_task_summaries"], 1)
+            self.assertFalse(report["sources"]["worker_registry_connected"])
+            self.assertFalse(report["mutations_performed"])
+            self.assertFalse(report["provider_initialized"])
+            self.assertIn("1 tasks", " ".join(report["snapshot"]["known_context"]))
+            self.assertNotIn("PRIVATE_CUSTOMER_PAYLOAD", output[0])
+
+    def test_operational_awareness_handles_empty_store_without_provider(self):
+        with tempfile.TemporaryDirectory() as root:
+            output = []
+            code = run_cli(
+                ["awareness"],
+                config_loader=lambda: {"workspace": root},
+                provider_factory=lambda _config: self.fail("awareness must not initialize provider"),
+                output_fn=output.append,
+            )
+            self.assertEqual(code, 0)
+            report = json.loads(output[0])
+            self.assertEqual(report["snapshot"]["uncertainty"], "unknown")
+            self.assertEqual(report["attention_items"], [])
+
+    def test_operational_awareness_rejects_out_of_range_limit(self):
+        output = []
+        code = run_cli(
+            ["awareness", "--limit", "101"],
+            config_loader=lambda: self.fail("invalid limit must be rejected before config access"),
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 4)
+        self.assertIn("ValueError", output[0])
+
+    def test_operational_awareness_command_is_exposed_in_parser(self):
+        args = build_parser().parse_args(["awareness", "--goal", "Ship safely", "--limit", "25"])
+        self.assertEqual(args.command, "awareness")
+        self.assertEqual(args.goal, "Ship safely")
+        self.assertEqual(args.limit, 25)
+
+
 if __name__ == "__main__":
     unittest.main()
