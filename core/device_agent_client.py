@@ -337,24 +337,53 @@ class DeviceAgentClient:
         )
 
     def _next_sequence(self) -> int:
+        """Advance the durable sequence under an OS-level inter-process lock."""
         self.sequence_path.parent.mkdir(parents=True, exist_ok=True)
+        descriptor = os.open(
+            self.sequence_path,
+            os.O_CREAT | os.O_RDWR,
+            0o600,
+        )
         try:
-            current = int(self.sequence_path.read_text(encoding="ascii").strip())
-        except FileNotFoundError:
-            current = 0
-        except (ValueError, OSError) as exc:
-            raise RuntimeError("device sequence state is unreadable; refusing unsafe reset") from exc
-        if not 0 <= current < 2**63 - 1:
-            raise RuntimeError("device sequence exhausted or invalid")
-        next_value = current + 1
-        temporary = self.sequence_path.with_name(self.sequence_path.name + ".tmp")
-        temporary.write_text(str(next_value), encoding="ascii")
-        try:
-            os.chmod(temporary, 0o600)
-        except OSError:
-            pass
-        os.replace(temporary, self.sequence_path)
-        return next_value
+            try:
+                os.chmod(self.sequence_path, 0o600)
+            except OSError:
+                pass
+            if os.name == "nt":
+                import msvcrt
+
+                if os.fstat(descriptor).st_size == 0:
+                    os.write(descriptor, b"0")
+                    os.fsync(descriptor)
+                os.lseek(descriptor, 0, os.SEEK_SET)
+                msvcrt.locking(descriptor, msvcrt.LK_LOCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(descriptor, fcntl.LOCK_EX)
+            with os.fdopen(descriptor, "r+", encoding="ascii", closefd=True) as state:
+                descriptor = -1
+                raw = state.read().strip()
+                try:
+                    current = int(raw) if raw else 0
+                except ValueError as exc:
+                    raise RuntimeError(
+                        "device sequence state is unreadable; refusing unsafe reset"
+                    ) from exc
+                if not 0 <= current < 2**63 - 1:
+                    raise RuntimeError("device sequence exhausted or invalid")
+                next_value = current + 1
+                state.seek(0)
+                state.truncate()
+                state.write(str(next_value))
+                state.flush()
+                os.fsync(state.fileno())
+                return next_value
+        except OSError as exc:
+            raise RuntimeError("device sequence state is unavailable") from exc
+        finally:
+            if descriptor >= 0:
+                os.close(descriptor)
 
     def send_heartbeat(self, capabilities: dict[str, Any] | None = None, *, status: str = "idle") -> dict[str, Any]:
         if status not in {"idle", "busy", "degraded"}:
