@@ -51,6 +51,11 @@ class HybridProvider:
         """Default route is local; callers must opt in to a named cloud task."""
         return self.generate_for("general", prompt)
 
+    @property
+    def cloud_routing_enabled(self) -> bool:
+        """Cloud routing stays disabled until trusted task-bound grants are composed."""
+        return False
+
     def generate_for(self, task: str, prompt: str) -> str:
         if self._closed:
             raise RuntimeError("Hybrid provider is closed.")
@@ -58,14 +63,10 @@ class HybridProvider:
             raise ValueError("A task name is required.")
         task_key = task.strip().lower()
         if task_key in self.cloud_tasks:
-            if self.cloud_provider is None:
-                raise RuntimeError("This task is cloud-routed but no cloud provider is configured.")
-            try:
-                if self.cloud_provider.is_available() is not True:
-                    raise RuntimeError("Cloud provider is not available.")
-            except Exception as exc:
-                raise RuntimeError("Cloud provider is not available.") from exc
-            return self.cloud_provider.generate(prompt)
+            raise RuntimeError(
+                "Cloud routing is disabled until authenticated, one-shot, "
+                "task-bound owner consent is enforced at provider dispatch."
+            )
         try:
             if self.local_provider.is_available() is not True:
                 raise RuntimeError("Local provider is not available; cloud fallback is disabled.")
