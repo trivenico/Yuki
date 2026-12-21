@@ -55,6 +55,46 @@ class DesktopServiceLifecycleTests(unittest.TestCase):
         ))
         self.assertEqual(events, ["controller"])
 
+    def test_worker_result_fence_rejects_stale_session_and_shutdown_callbacks(self):
+        from ui.desktop.launch import _is_current_session_callback
+
+        old_controller = object()
+        new_controller = object()
+        self.assertTrue(_is_current_session_callback(
+            old_controller, old_controller, 4, 4,
+            logout_started=False, shutdown_started=False,
+        ))
+        self.assertFalse(_is_current_session_callback(
+            old_controller, new_controller, 4, 5,
+            logout_started=False, shutdown_started=False,
+        ))
+        self.assertFalse(_is_current_session_callback(
+            old_controller, old_controller, 4, 4,
+            logout_started=True, shutdown_started=False,
+        ))
+        self.assertFalse(_is_current_session_callback(
+            old_controller, old_controller, 4, 4,
+            logout_started=False, shutdown_started=True,
+        ))
+
+    def test_voice_worker_callback_requires_current_worker_and_session(self):
+        from ui.desktop.launch import _is_current_voice_worker_callback
+
+        session = object()
+        worker = object()
+        self.assertTrue(_is_current_voice_worker_callback(
+            session, session, True, worker, worker,
+        ))
+        self.assertFalse(_is_current_voice_worker_callback(
+            session, session, True, worker, object(),
+        ))
+        self.assertFalse(_is_current_voice_worker_callback(
+            session, object(), True, worker, worker,
+        ))
+        self.assertFalse(_is_current_voice_worker_callback(
+            session, session, False, worker, worker,
+        ))
+
     def test_closes_in_reverse_order_and_deduplicates_shared_resources(self):
         events = []
         first = Resource("first", events)
