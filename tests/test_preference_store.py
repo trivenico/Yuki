@@ -180,6 +180,23 @@ class PreferenceStoreTests(unittest.TestCase):
         with self.assertRaises(PreferenceStoreError):
             self.store.summary()
 
+    def test_rejects_hard_linked_store(self):
+        target = Path(self.temp.name) / "target.json"
+        target.write_text('{"schema_version":1,"records":[]}', encoding="utf-8")
+        try:
+            self.path.hardlink_to(target)
+        except (NotImplementedError, OSError) as exc:
+            self.skipTest(f"hard-link creation unavailable: {exc}")
+        with self.assertRaisesRegex(PreferenceStoreError, "single-link"):
+            self.store.summary()
+
+    @unittest.skipUnless(__import__("os").name == "posix", "POSIX permission semantics")
+    def test_opened_store_descriptor_is_restricted_to_owner(self):
+        self.path.write_text('{"schema_version":1,"records":[]}', encoding="utf-8")
+        self.path.chmod(0o644)
+        self.assertEqual(self.store.summary()["total_comparisons"], 0)
+        self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+
 
 if __name__ == "__main__":
     unittest.main()
