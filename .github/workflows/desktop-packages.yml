@@ -26,8 +26,6 @@ jobs:
             artifact: yuki-desktop-linux
           - os: windows-latest
             artifact: yuki-desktop-windows
-          - os: macos-latest
-            artifact: yuki-desktop-macos
     runs-on: ${{ matrix.os }}
     env:
       QT_QPA_PLATFORM: offscreen
@@ -84,11 +82,6 @@ jobs:
         run: |
           export YUKI_SMOKE_TEST_LOG="$RUNNER_TEMP/yuki-smoke-test.log"
           ./dist/Yuki/Yuki --smoke-test || { cat "$YUKI_SMOKE_TEST_LOG" 2>/dev/null || true; exit 1; }
-      - name: Smoke-test packaged desktop runtime (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          export YUKI_SMOKE_TEST_LOG="$RUNNER_TEMP/yuki-smoke-test.log"
-          ./dist/Yuki.app/Contents/MacOS/Yuki --smoke-test || { cat "$YUKI_SMOKE_TEST_LOG" 2>/dev/null || true; exit 1; }
       - name: Generate Python environment SBOM
         run: cyclonedx-py environment --output-format JSON --output-file dist/yuki-python-environment.cdx.json
       - name: Generate SHA-256 checksums
