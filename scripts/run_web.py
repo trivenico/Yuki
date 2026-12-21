@@ -17,6 +17,7 @@ from core.device_pairing import DevicePairingService
 from core.income_opportunities import SQLiteIncomeOpportunityStore
 from core.inference_jobs import InferenceJobService
 from core.structured_tool_protocol import StructuredToolProtocol
+from core.resource_lifecycle import ResourceLifecycle
 from providers.agent_adapter import ProviderAgentAdapter
 from providers.factory import create_provider
 from providers.runtime_manager import ProviderRuntimeManager
@@ -48,32 +49,56 @@ def create_app():
                 raise
 
     provider = create_provider(config)
-    adapter = ProviderAgentAdapter(provider)
-    provider_manager = ProviderRuntimeManager(
-        config, adapter, workspace / "provider-selection.json", environ=os.environ,
-    )
-    protocol = StructuredToolProtocol(GuardedToolRuntime({}, DenyAllTools()))
-    agent_loop = AgentExecutionLoop(
-        adapter,
-        protocol,
-        stream_model=adapter.stream_model,
-        max_model_turns=8,
-        max_tool_calls=1,
-        max_duration_seconds=120,
-    )
-    inference_database = workspace / "inference.sqlite3"
-    device_pairing = DevicePairingService(inference_database)
-    inference_jobs = InferenceJobService(inference_database, device_pairing)
-    income_opportunities = SQLiteIncomeOpportunityStore(
-        str(workspace / "income-opportunities.sqlite3")
-    )
-    return build_conversation_runtime(
-        config, auth_service=auth, agent_loop=agent_loop,
-        provider_catalog=provider_manager.catalog,
-        provider_selector=provider_manager.select,
-        device_pairing=device_pairing, inference_jobs=inference_jobs,
-        income_opportunities=income_opportunities,
-    )
+    try:
+        adapter = ProviderAgentAdapter(provider)
+        provider_manager = ProviderRuntimeManager(
+            config, adapter, workspace / "provider-selection.json", environ=os.environ,
+        )
+    except Exception:
+        try:
+            ResourceLifecycle((provider,), stop_on_error=True).close()
+        except Exception as cleanup_error:
+            raise RuntimeError(
+                "Web startup failed and the initial provider could not be closed safely."
+            ) from cleanup_error
+        raise
+
+    owned_resources = (provider, provider_manager)
+    ownership_transferred = False
+    try:
+        protocol = StructuredToolProtocol(GuardedToolRuntime({}, DenyAllTools()))
+        agent_loop = AgentExecutionLoop(
+            adapter,
+            protocol,
+            stream_model=adapter.stream_model,
+            max_model_turns=8,
+            max_tool_calls=1,
+            max_duration_seconds=120,
+        )
+        inference_database = workspace / "inference.sqlite3"
+        device_pairing = DevicePairingService(inference_database)
+        inference_jobs = InferenceJobService(inference_database, device_pairing)
+        income_opportunities = SQLiteIncomeOpportunityStore(
+            str(workspace / "income-opportunities.sqlite3")
+        )
+        ownership_transferred = True
+        return build_conversation_runtime(
+            config, auth_service=auth, agent_loop=agent_loop,
+            provider_catalog=provider_manager.catalog,
+            provider_selector=provider_manager.select,
+            device_pairing=device_pairing, inference_jobs=inference_jobs,
+            income_opportunities=income_opportunities,
+            owned_resources=owned_resources,
+        )
+    except Exception:
+        if not ownership_transferred:
+            try:
+                ResourceLifecycle(owned_resources, stop_on_error=True).close()
+            except Exception as cleanup_error:
+                raise RuntimeError(
+                    "Web startup failed and provider resources could not be closed safely."
+                ) from cleanup_error
+        raise
 
 
 def main():
