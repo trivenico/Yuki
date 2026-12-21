@@ -547,21 +547,32 @@ class ControllerTests(unittest.TestCase):
             workspace_path=workspace,
             skill_install_approval_store=approval_store,
         )
-        from tests.test_verified_skill_installer import make_verified_tree
-        tree = make_verified_tree()
+        import hashlib
+        from core.skill_resource_preview import SkillResource, SkillTreePreview
+        from core.skill_resource_verification import verify_skill_tree_blobs
+        manifest = b"---\\nname: desktop-test\\ndescription: Desktop approval test\\n---\\nData only.\\n"
+        def blob_sha(content):
+            return hashlib.sha1(b"blob " + str(len(content)).encode() + b"\\0" + content).hexdigest()
+        preview = SkillTreePreview(
+            repository="example/skills", commit="a" * 40,
+            skill_path="skills/desktop-test",
+            resources=(SkillResource("SKILL.md", blob_sha(manifest), len(manifest), "md"),),
+            unsupported=(), total_bytes=len(manifest), tree_complete=True,
+        )
+        tree = verify_skill_tree_blobs(preview, {"SKILL.md": manifest})
         token = controller.approve_installed_skill_update(tree, confirmed=True)
-        from core.verified_skill_installer import install_verified_skill
-        result = install_verified_skill(
-            tree, owner_id=self.identity.actor_id, confirm=True,
-            verify_owner_approval=lambda **binding: approval_store.consume(token=token, **binding),
-            directory=controller._installed_skill_root(),
+        result = controller.update_installed_skill(
+            tree, approval_token=token, confirmed=True,
         )
         self.assertTrue((result.directory / "SKILL.md").is_file())
-        self.assertFalse(approval_store.consume(
-            token=token, owner_id=self.identity.actor_id, operation="install",
-            repository=tree.repository, commit=tree.commit,
-            skill_path=tree.skill_path, tree_digest=result.tree_digest,
-        ))
+        self.assertEqual(
+            [event["action"] for event in approval_store.audit_events(owner_id=self.identity.actor_id)],
+            ["issued", "consumed"],
+        )
+        with self.assertRaises(PermissionError):
+            controller.update_installed_skill(
+                tree, approval_token=token, confirmed=True,
+            )
 
     def test_installed_skill_update_rejects_expired_desktop_session(self):
         workspace = Path(self.temp.name) / "workspace"
