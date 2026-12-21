@@ -31,7 +31,9 @@ class YukiBackupRestoreTests(unittest.TestCase):
 
     def test_restores_regular_files_and_sqlite_into_new_directory(self):
         restored = restore_backup(self.archive, self.destination)
-        self.assertEqual(restored, self.destination)
+        # macOS resolves /var to /private/var and Windows may normalize
+        # the runner profile path casing. Compare canonical filesystem paths.
+        self.assertEqual(restored.resolve(), self.destination.resolve())
         self.assertEqual((restored / "notes.txt").read_text(encoding="utf-8"), "owner data")
         self.assertEqual(
             (restored / "nested" / "config.json").read_text(encoding="utf-8"),
