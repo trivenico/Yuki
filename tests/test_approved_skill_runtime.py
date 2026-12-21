@@ -8,7 +8,6 @@ import unittest
 
 from core.approved_skill_runtime import ApprovedSkillRuntime
 from core.approved_skill_wiring import SkillApprovalStore
-from skills.metadata_discovery import discover_skill_manifests
 
 
 class DemoSkill:
@@ -68,11 +67,11 @@ class ApprovedSkillRuntimeTests(unittest.TestCase):
             "name": "weather", "description": "Weather lookup",
             "risk": "low", "permissions": ["network"], "entrypoint": "weather.py",
         }), encoding="utf-8")
-        self.candidate = discover_skill_manifests(self.root)[0]
         self.registry = Registry()
         self.store = SkillApprovalStore(self.root / "approvals.db")
         self.events = []
         self.runtime = ApprovedSkillRuntime(self.registry, self.store, audit=lambda a, s: self.events.append((a, s)))
+        self.candidate = self.runtime.discover(self.root)[0]
 
     def test_only_approved_matching_risk_instance_is_wired(self):
         self.assertEqual(self.runtime.wire_approved((self.candidate,), {"weather": DemoSkill()}), ())
@@ -103,12 +102,9 @@ class ApprovedSkillRuntimeTests(unittest.TestCase):
                 return type("Result", (), {"ok": True, "message": "executed"})()
         self.registry.register(UnknownRisk())
         first = self.runtime.invoke("weather")
-        self.assertEqual(first.status, "approval_required")
-        self.runtime.approve_invocation("weather")
-        second = self.runtime.invoke("weather")
-        self.assertTrue(second.ok)
-        third = self.runtime.invoke("weather")
-        self.assertEqual(third.status, "approval_required")
+        self.assertEqual(first.status, "persistent_approval_required")
+        with self.assertRaises(ValueError):
+            self.runtime.approve_invocation("weather")
 
     def test_high_risk_skill_requires_one_shot_invocation_approval(self):
         class HighRisk:
@@ -120,12 +116,48 @@ class ApprovedSkillRuntimeTests(unittest.TestCase):
         # Register through the test registry to isolate invocation policy.
         self.registry.register(HighRisk())
         first = self.runtime.invoke("weather")
-        self.assertEqual(first.status, "approval_required")
-        self.runtime.approve_invocation("weather")
-        second = self.runtime.invoke("weather")
-        self.assertTrue(second.ok)
-        third = self.runtime.invoke("weather")
-        self.assertEqual(third.status, "approval_required")
+        self.assertEqual(first.status, "persistent_approval_required")
+        with self.assertRaises(ValueError):
+            self.runtime.approve_invocation("weather")
+
+
+    def test_unreviewed_registered_skill_is_blocked_before_invocation_approval(self):
+        self.registry.register(DemoSkill())
+        with self.assertRaisesRegex(ValueError, "persistent skill review"):
+            self.runtime.approve_invocation("weather")
+        result = self.runtime.invoke("weather")
+        self.assertEqual(result.status, "persistent_approval_required")
+
+    def test_revoked_persistent_review_blocks_and_burns_one_shot_approval(self):
+        skill = DemoSkill()
+        self.store.approve(self.candidate, approved_by="operator")
+        self.runtime.wire_approved((self.candidate,), {"weather": skill})
+        self.runtime.approve_invocation("weather", "sunny")
+        self.assertTrue(self.store.revoke(self.candidate.name, self.candidate.content_sha256))
+        result = self.runtime.invoke("weather", "sunny")
+        self.assertEqual(result.status, "persistent_approval_required")
+        self.assertFalse(self.runtime.invocation_approvals.consume("weather", "sunny"))
+
+    def test_manifest_change_after_wiring_blocks_invocation(self):
+        skill = DemoSkill()
+        self.store.approve(self.candidate, approved_by="operator")
+        self.runtime.wire_approved((self.candidate,), {"weather": skill})
+        self.runtime.approve_invocation("weather", "sunny")
+        manifest = self.root / "weather.skill.json"
+        manifest.write_text(manifest.read_text(encoding="utf-8") + " ", encoding="utf-8")
+        result = self.runtime.invoke("weather", "sunny")
+        self.assertEqual(result.status, "persistent_approval_required")
+
+    def test_registry_replacement_after_wiring_blocks_invocation(self):
+        original = DemoSkill()
+        replacement = DemoSkill()
+        self.store.approve(self.candidate, approved_by="operator")
+        self.runtime.wire_approved((self.candidate,), {"weather": original})
+        self.runtime.approve_invocation("weather", "sunny")
+        self.registry.items["weather"] = replacement
+        result = self.runtime.invoke("weather", "sunny")
+        self.assertEqual(result.status, "persistent_approval_required")
+        self.assertFalse(self.runtime.invocation_approvals.consume("weather", "sunny"))
 
     def test_structured_result_data_is_bounded(self):
         from core.guarded_skill_runtime import OneShotSkillApprovals, invoke_registered_skill
@@ -175,7 +207,10 @@ class ApprovedSkillRuntimeTests(unittest.TestCase):
             requires_approval = True
             def execute(self, argument=""):
                 return type("Result", (), {"ok": True, "message": "executed:" + argument})()
-        self.registry.register(HighRisk())
+        reviewed = HighRisk()
+        reviewed.risk = "low"
+        self.store.approve(self.candidate, approved_by="operator")
+        self.assertEqual(self.runtime.wire_approved((self.candidate,), {"weather": reviewed}), ("weather",))
         self.runtime.approve_invocation("weather", "approved-input")
         changed = self.runtime.invoke("weather", "changed-input")
         self.assertEqual(changed.status, "approval_required")
