@@ -16,6 +16,7 @@ from core.sqlite_file_security import prepare_private_sqlite_path
 
 _RULES = (
     (re.compile(r"^/v1/integrations/oauth/"), "oauth", 20, 60),
+    (re.compile(r"^/v1/cloud-consent(?:/|$)"), "cloud-consent", 10, 300),
     (re.compile(r"^/v1/devices/pair$"), "device-pair", 10, 900),
     (re.compile(r"^/v1/devices/pairing-challenges$"), "device-challenge", 5, 900),
     (re.compile(r"^/v1/devices/[^/]+$"), "device-revoke", 20, 60),
