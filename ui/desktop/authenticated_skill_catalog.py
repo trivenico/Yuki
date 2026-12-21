@@ -6,8 +6,10 @@ facade never imports or executes skill instructions.
 from __future__ import annotations
 
 from typing import Any
+from tempfile import NamedTemporaryFile
 
 from core.external_skill_catalog import ExternalSkillCatalog
+from core.github_skill_importer import fetch_pinned_skill
 from core.portable_paths import data_root
 
 
@@ -103,11 +105,25 @@ class AuthenticatedDesktopSkillCatalog:
                source_path: str, commit: str, license_id: str = "UNKNOWN",
                confirm: bool = False) -> dict[str, Any]:
         actor = self._require_live()
-        record = self._catalog.update(
-            source_file, skill_id=skill_id, repository=repository,
-            source_path=source_path, commit=commit, license_id=license_id,
-            confirm=confirm, actor=actor,
+        if not isinstance(repository, str) or repository.count("/") != 1:
+            raise ValueError("github_repository_must_be_OWNER_REPO")
+        owner, repo = repository.split("/", 1)
+        provenance, raw = fetch_pinned_skill(
+            owner, repo, commit, source_path,
         )
+        # The catalog accepts a path-based staging interface. Materialize only
+        # the already-verified SKILL.md bytes into a private temporary file;
+        # never trust the desktop-selected file as evidence for a Git commit.
+        with NamedTemporaryFile(mode="wb", prefix="yuki-pinned-skill-", suffix=".md") as verified:
+            verified.write(raw)
+            verified.flush()
+            record = self._catalog.update(
+                verified.name, skill_id=skill_id,
+                repository=provenance["repository"],
+                source_path=provenance["path"],
+                commit=provenance["commit"], license_id=license_id,
+                confirm=confirm, actor=actor,
+            )
         self._require_live()
         return self._metadata(record)
 
