@@ -94,6 +94,20 @@ def build_parser() -> argparse.ArgumentParser:
     intelligence_commands.add_parser("status", help="Show read-only provider and intelligence foundation status")
     intelligence_commands.add_parser("benchmarks", help="Show unscored capability dimensions and evidence requirements")
 
+    device_agent = sub.add_parser(
+        "device-agent", help="Run the paired-device heartbeat client (no remote task execution)"
+    )
+    device_agent.add_argument(
+        "--endpoint", default=None,
+        help="Yuki API base URL (or set YUKI_DEVICE_ENDPOINT)",
+    )
+    device_agent.add_argument("--interval", type=int, default=30)
+    device_agent.add_argument("--once", action="store_true")
+    device_agent.add_argument(
+        "--sequence-file", default=None,
+        help="Private persistent sequence file (or set YUKI_DEVICE_SEQUENCE_FILE)",
+    )
+
     auth = sub.add_parser("auth", help="Manage the local Yuki owner account")
     auth_commands = auth.add_subparsers(dest="auth_command", required=True)
     auth_commands.add_parser("bootstrap-admin", help="Create the first local administrator account")
@@ -419,6 +433,29 @@ def run_cli(
     password_input: Callable[[str], str] | None = None,
 ) -> int:
     args = build_parser().parse_args(argv)
+
+    if args.command == "device-agent":
+        import os
+        from core.device_agent_client import DeviceAgentClient, main as device_agent_main
+        endpoint = args.endpoint or os.environ.get("YUKI_DEVICE_ENDPOINT")
+        token = os.environ.get("YUKI_DEVICE_TOKEN")
+        sequence_file = args.sequence_file or os.environ.get("YUKI_DEVICE_SEQUENCE_FILE")
+        if not endpoint or not token:
+            output_fn("Set YUKI_DEVICE_ENDPOINT and YUKI_DEVICE_TOKEN before starting the paired device client.")
+            return 2
+        try:
+            from pathlib import Path
+            client = DeviceAgentClient(
+                endpoint, token,
+                sequence_path=sequence_file or (Path.home() / ".yuki" / "device-sequence"),
+            )
+            client.run(interval_seconds=args.interval, once=args.once)
+            return 0
+        except KeyboardInterrupt:
+            return 0
+        except (ValueError, RuntimeError) as exc:
+            output_fn(f"Yuki device agent failed ({type(exc).__name__}).")
+            return 1
 
     if args.command == "intelligence" and args.intelligence_command == "status":
         try:
