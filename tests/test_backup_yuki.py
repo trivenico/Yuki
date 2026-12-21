@@ -83,7 +83,9 @@ class YukiBackupTests(unittest.TestCase):
         destination = self.root / 'partial.txt'
         def mutate_during_copy(source_stream, target_stream, length):
             target_stream.write(source_stream.read())
-            source.write_text('after!', encoding='utf-8')
+            # Change the size as well as contents so filesystems with coarse
+            # timestamp resolution still expose the concurrent mutation.
+            source.write_text('after-mutated', encoding='utf-8')
         with patch('scripts.backup_yuki.shutil.copyfileobj', side_effect=mutate_during_copy):
             with self.assertRaisesRegex(RuntimeError, 'source_changed_during_snapshot'):
                 _copy_regular_file(source, destination, expected)
