@@ -104,6 +104,8 @@ class ConversationApplicationRuntimeTests(unittest.TestCase):
         self.assertIsInstance(raised.exception.__cause__, ResourceShutdownError)
 
     def test_base_exception_during_composition_still_closes_store(self):
+        from unittest.mock import patch
+
         class BrokenStore:
             def __init__(self):
                 self.close_calls = 0
