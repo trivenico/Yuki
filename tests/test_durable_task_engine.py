@@ -16,16 +16,20 @@ class DurableTaskEngineTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.db = Path(self.tmp.name) / "tasks.sqlite"
+        self._engines = []
         self.engine = DurableTaskEngine(self.db)
+        self._engines.append(self.engine)
         self.goal = self.engine.create_goal()
 
     def tearDown(self):
-        self.engine.close()
+        for engine in reversed(self._engines):
+            engine.close()
         self.tmp.cleanup()
 
     def test_singleton_worker_lock_is_exclusive_renewable_and_releasable(self):
         now = [1000.0]
         engine = DurableTaskEngine(":memory:", clock=lambda: now[0])
+        self._engines.append(engine)
         self.addCleanup(engine.close)
         self.assertTrue(engine.acquire_worker_lock(
             "sandbox-execution", "worker-one", lease_seconds=60,
@@ -68,6 +72,7 @@ class DurableTaskEngineTests(unittest.TestCase):
 
     def test_engine_close_is_idempotent_and_blocks_future_operations(self):
         engine = DurableTaskEngine(":memory:")
+        self._engines.append(engine)
         goal = engine.create_goal()
         engine.close()
         engine.close()
@@ -193,6 +198,7 @@ class DurableTaskEngineTests(unittest.TestCase):
     def test_task_survives_engine_restart_and_emits_events(self):
         task = self.engine.submit(self.goal, "summarize", {"text": "hello"}, idempotency_key="one")
         again = DurableTaskEngine(self.db)
+        self._engines.append(again)
         self.assertEqual(again.get_task(task["id"])["payload"], {"text": "hello"})
         self.assertEqual([e["event_type"] for e in again.list_events(self.goal)], ["goal.created", "task.queued"])
 
@@ -351,6 +357,7 @@ class DurableTaskEngineTests(unittest.TestCase):
 
         now = [100.0]
         recovery_engine = DurableTaskEngine(self.db, clock=lambda: now[0])
+        self._engines.append(recovery_engine)
         recovered_goal = recovery_engine.create_goal("audit-recovery")
         expired = recovery_engine.submit(
             recovered_goal, "recovery-audit-work", {},
@@ -480,6 +487,7 @@ class DurableTaskEngineTests(unittest.TestCase):
     def test_expired_lease_recovery_and_stale_worker_rejected(self):
         now = [100.0]
         engine = DurableTaskEngine(self.db, clock=lambda: now[0])
+        self._engines.append(engine)
         goal = engine.create_goal()
         task = engine.submit(goal, "work", {}, idempotency_key="lease", max_attempts=2)
         engine.claim("worker-a", lease_seconds=5)
@@ -580,6 +588,7 @@ class DurableTaskEngineTests(unittest.TestCase):
         finally:
             conn.close()
         migrated = DurableTaskEngine(legacy_db)
+        self._engines.append(migrated)
         conn = sqlite3.connect(legacy_db)
         try:
             columns = {row[1] for row in conn.execute("PRAGMA table_info(tasks)")}
