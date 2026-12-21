@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 import re
+from itertools import islice
 from typing import Any, Iterable
 
 _MODEL_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$")
@@ -101,7 +102,10 @@ class DistributedModelScheduler:
             raise TypeError("requirements_must_be_ModelRequirements")
         if isinstance(devices, (str, bytes, dict)):
             raise TypeError("devices_must_be_an_iterable_of_records")
-        records = list(devices)
+        try:
+            records = list(islice(iter(devices), self.max_devices + 1))
+        except TypeError as exc:
+            raise TypeError("devices_must_be_an_iterable_of_records") from exc
         if len(records) > self.max_devices:
             raise ValueError("device_limit_exceeded")
 
@@ -109,8 +113,14 @@ class DistributedModelScheduler:
         if allowed_device_ids is not None:
             if isinstance(allowed_device_ids, (str, bytes)):
                 raise TypeError("allowed_device_ids_must_be_an_iterable")
+            try:
+                allowed_values = list(islice(iter(allowed_device_ids), self.max_devices + 1))
+            except TypeError as exc:
+                raise TypeError("allowed_device_ids_must_be_an_iterable") from exc
+            if len(allowed_values) > self.max_devices:
+                raise ValueError("device_allowlist_limit_exceeded")
             allowlist = set()
-            for value in allowed_device_ids:
+            for value in allowed_values:
                 if not isinstance(value, str) or not _DEVICE_ID.fullmatch(value):
                     raise ValueError("invalid_allowed_device_id")
                 allowlist.add(value)
