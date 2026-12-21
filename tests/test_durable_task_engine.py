@@ -20,6 +20,7 @@ class DurableTaskEngineTests(unittest.TestCase):
         self.goal = self.engine.create_goal()
 
     def tearDown(self):
+        self.engine.close()
         self.tmp.cleanup()
 
     def test_singleton_worker_lock_is_exclusive_renewable_and_releasable(self):
