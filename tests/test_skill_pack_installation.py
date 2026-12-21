@@ -1,5 +1,6 @@
 """Regression tests for safe data-only skill packs."""
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -55,20 +56,23 @@ class SkillPackTests(unittest.TestCase):
         protected = installed / "protected.json"
         protected.write_text("preserve", encoding="utf-8")
         alias = installed / "taste_helper.json"
-        alias.symlink_to(protected)
+        try:
+            alias.symlink_to(protected)
+        except OSError as exc:
+            self.skipTest(f"symlink creation unavailable: {type(exc).__name__}")
         with self.assertRaisesRegex(ValueError, "non-symlink"):
             remove_skill_pack("taste_helper", installed)
         self.assertEqual(protected.read_text(encoding="utf-8"), "preserve")
         self.assertTrue(alias.is_symlink())
 
-    @unittest.skipUnless(hasattr(__import__("os"), "link"), "hard links unavailable")
+    @unittest.skipUnless(hasattr(os, "link"), "hard links unavailable")
     def test_remove_rejects_hard_link_without_deleting_other_name(self):
         installed = self.root / "installed"
         installed.mkdir()
         protected = installed / "protected.json"
         protected.write_text("preserve", encoding="utf-8")
         alias = installed / "taste_helper.json"
-        __import__("os").link(protected, alias)
+        os.link(protected, alias)
         with self.assertRaisesRegex(ValueError, "hard links"):
             remove_skill_pack("taste_helper", installed)
         self.assertEqual(protected.read_text(encoding="utf-8"), "preserve")
