@@ -235,6 +235,54 @@ class WorkflowRunStoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.store.list_runs(limit=101)
 
+
+    def test_learning_cursor_is_owner_hashed_and_compare_and_swap(self):
+        self.assertEqual(self.store.get_learning_reconciliation_cursor("owner-a"), 0)
+        run = self.create(key="learning-cursor")
+        event = self.store.append_task_event(
+            run.run_id, kind="task.created", actor_id="worker",
+            payload={"name": run.workflow_name}, expected_version=run.version,
+        )
+        page = self.store.list_task_events_after_event_id(after_event_id=0, limit=10)
+        self.assertEqual([item.event_id for item in page], [event.event_id])
+        self.assertEqual(
+            self.store.advance_learning_reconciliation_cursor(
+                "owner-a", expected_event_id=0, next_event_id=event.event_id,
+            ),
+            event.event_id,
+        )
+        self.assertEqual(self.store.get_learning_reconciliation_cursor("owner-a"), event.event_id)
+        self.assertEqual(self.store.get_learning_reconciliation_cursor("owner-b"), 0)
+        with self.assertRaises(WorkflowConflict):
+            self.store.advance_learning_reconciliation_cursor(
+                "owner-a", expected_event_id=0, next_event_id=event.event_id,
+            )
+        with self.store._connect() as db:
+            stored = db.execute(
+                "SELECT owner_digest FROM learning_reconciliation_cursors"
+            ).fetchall()
+        self.assertEqual(len(stored), 1)
+        self.assertNotEqual(stored[0]["owner_digest"], "owner-a")
+
+    def test_learning_event_page_is_bounded_and_ordered(self):
+        run = self.create(key="learning-events")
+        first = self.store.append_task_event(
+            run.run_id, kind="task.created", actor_id="worker",
+            payload={"ordinal": 1}, expected_version=run.version,
+        )
+        second = self.store.append_task_event(
+            run.run_id, kind="task.progress", actor_id="worker",
+            payload={"ordinal": 2}, expected_version=run.version + 1,
+        )
+        page = self.store.list_task_events_after_event_id(after_event_id=0, limit=1)
+        self.assertEqual([item.event_id for item in page], [first.event_id])
+        next_page = self.store.list_task_events_after_event_id(
+            after_event_id=first.event_id, limit=1,
+        )
+        self.assertEqual([item.event_id for item in next_page], [second.event_id])
+        with self.assertRaises(ValueError):
+            self.store.list_task_events_after_event_id(after_event_id=0, limit=101)
+
     def test_connections_are_closed(self):
         run = self.create()
         self.store.get(run.run_id)
