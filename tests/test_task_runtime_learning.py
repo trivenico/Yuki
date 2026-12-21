@@ -132,6 +132,39 @@ class TaskRuntimeLearningIntegrationTests(unittest.TestCase):
         self.assertEqual(result["recorded"], 1)
         self.assertEqual(self.learning.summary("task-owner")["total"], 1)
 
+
+    def test_reconciliation_keeps_owner_ledgers_isolated(self):
+        self.learning.set_consent(
+            "other-owner", local_learning=True, model_training=False, confirm=True,
+        )
+        self.runtime.learning_owner_resolver = (
+            lambda run: "other-owner" if run.workflow_name == "other-owner-task" else "task-owner"
+        )
+        other_task, other_claimed = self._claimed("other-owner-task")
+        target_task, target_claimed = self._claimed("target-owner-task")
+
+        with patch.object(
+            OwnerLearningService, "record_task_outcome",
+            side_effect=OSError("defer immediate learning"),
+        ):
+            self.runtime.complete(
+                actor_id="worker", task_id=other_task.task_id,
+                expected_version=other_claimed.version, worker_id="worker-a", result={},
+            )
+            self.runtime.complete(
+                actor_id="worker", task_id=target_task.task_id,
+                expected_version=target_claimed.version, worker_id="worker-a", result={},
+            )
+
+        target_result = self.runtime.reconcile_learning_events(actor_id="task-owner")
+        self.assertEqual(target_result["recorded"], 1)
+        self.assertEqual(self.learning.summary("task-owner")["total"], 1)
+        self.assertEqual(self.learning.summary("other-owner")["total"], 0)
+
+        other_result = self.runtime.reconcile_learning_events(actor_id="other-owner")
+        self.assertEqual(other_result["recorded"], 1)
+        self.assertEqual(self.learning.summary("other-owner")["total"], 1)
+
     def test_reconciliation_requires_dedicated_maintenance_authorization(self):
         task, claimed = self._claimed("reconcile-auth")
         self.runtime.complete(
