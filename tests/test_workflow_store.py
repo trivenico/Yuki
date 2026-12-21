@@ -158,8 +158,12 @@ class WorkflowRunStoreTests(unittest.TestCase):
 
     def test_event_terminal_transition_requires_worker_lease_owner(self):
         run = self.create(key="event-terminal-owner-required")
+        approved = self.store.approve(
+            run.run_id, actor_id="reviewer-1", session_id="session-1",
+            expected_version=run.version,
+        )
         claimed = self.store.claim_next(worker_id="worker-a")
-        self.assertEqual(claimed.run_id, run.run_id)
+        self.assertEqual(claimed.run_id, approved.run_id)
 
         with self.assertRaises(WorkflowTransitionError):
             self.store.transition_with_event(
