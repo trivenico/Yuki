@@ -243,6 +243,37 @@ class ConversationRuntimeTests(unittest.TestCase):
             runtime.close()
             self.assertEqual(events, ["manager", "manager", "provider"])
 
+    def test_validation_failure_closes_transferred_resources(self):
+        class Resource:
+            def __init__(self):
+                self.closed = False
+
+            def close(self):
+                self.closed = True
+
+        resource = Resource()
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(TypeError, "auth_service"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=object(), agent_loop=_loop(),
+                    owned_resources=(resource,),
+                )
+        self.assertTrue(resource.closed)
+
+    def test_validation_cleanup_failure_is_reported_without_hiding_original(self):
+        class Resource:
+            def close(self):
+                raise OSError("close failed")
+
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(RuntimeError, "validation failed"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=object(), agent_loop=_loop(),
+                    owned_resources=(Resource(),),
+                )
+
 
 if __name__ == "__main__":
     unittest.main()
