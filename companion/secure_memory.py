@@ -280,7 +280,9 @@ class EncryptedMemoryStore(MemoryStore):
         except OSError as exc:
             raise RuntimeError("Encrypted memory file is unreadable; no data was overwritten.") from exc
         if not stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode) or info.st_nlink != 1:
-            raise RuntimeError("Encrypted memory file must be a single-link regular file.")
+            raise RuntimeError(
+                "Encrypted memory file must not be a symbolic link and must be a single-link regular file."
+            )
         try:
             # O_NOFOLLOW is not available on every platform. Compare the opened
             # descriptor to the lstat snapshot as a second line of defence
