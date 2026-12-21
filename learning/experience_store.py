@@ -87,7 +87,7 @@ class ExperienceStore:
             try:
                 return b"".join(chunks).decode("utf-8")
             except UnicodeDecodeError as exc:
-                raise ExperienceStoreError("_store_path_invalid") from exc
+                raise ExperienceStoreError("experience store is not valid UTF-8") from exc
         finally:
             os.close(descriptor)
 
