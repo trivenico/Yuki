@@ -437,7 +437,7 @@ def run_cli(
 
     if args.command == "web":
         try:
-            from scripts.run_web import main as run_web
+            from api.launcher import main as run_web
             return int(run_web() or 0)
         except SystemExit as exc:
             if type(exc.code) is int:
