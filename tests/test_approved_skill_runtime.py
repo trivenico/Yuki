@@ -192,7 +192,6 @@ class ApprovedSkillRuntimeTests(unittest.TestCase):
         skill = DemoSkill()
         executed = []
         skill.execute = lambda argument="": executed.append(argument) or "should not run"
-        self.registry.register(skill)
         self.store.approve(self.candidate, approved_by="operator")
         runtime = ApprovedSkillRuntime(
             self.registry, self.store, audit=lambda _action, _status: False,
@@ -207,7 +206,6 @@ class ApprovedSkillRuntimeTests(unittest.TestCase):
 
     def test_required_audit_needs_positive_durable_receipt(self):
         skill = DemoSkill()
-        self.registry.register(skill)
         self.store.approve(self.candidate, approved_by="operator")
         events = []
         runtime = ApprovedSkillRuntime(
@@ -225,7 +223,6 @@ class ApprovedSkillRuntimeTests(unittest.TestCase):
         skill = DemoSkill()
         executed = []
         skill.execute = lambda argument="": executed.append(argument) or "done"
-        self.registry.register(skill)
         self.store.approve(self.candidate, approved_by="operator")
         events = []
         def audit(action, status):
