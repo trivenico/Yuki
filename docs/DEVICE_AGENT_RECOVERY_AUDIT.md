@@ -25,6 +25,20 @@ The historical `feature/device-agent-client` branch contains a coherent candidat
 
 That branch is 20 commits ahead and 1,039 commits behind `main` (diverged). The separate `feat/effective-container-resources` branch is 17 commits ahead and 1,039 behind. Neither is safe to merge wholesale.
 
+## Newly verified inference-worker reconciliation (2026-12-21)
+
+The historical worker stack is not a drop-in port:
+
+- Current `main/automation/local_inference_worker.py` uses the existing `lease_token` completion contract exposed by current `main/core/inference_jobs.py`.
+- Historical PR #582 introduced a different `claim_generation` + `claim_token` contract on `feature/distributed-model-placement`.
+- PR #600 fixed stale-claim completion for that historical contract, but it was merged into `feature/distributed-model-placement`, not into `main`.
+- PR #584 (remote client fencing) was closed unmerged and likewise targets the historical worker foundation.
+- PR #538 remains a broad draft with a non-mergeable stacked history. Its discussion records earlier mismatches between remote/local workers and the claim-fencing contract.
+
+Therefore, do not cherry-pick the worker changes from #600 or #584 into current main without first choosing one canonical lease/fencing model and migrating the service, local worker, remote API, client and tests together. The current `lease_token` contract is already present on main; preserving it is the lower-risk route unless a demonstrated security gap requires a coordinated migration.
+
+The same audit found that PR #592's mountinfo-aware cgroup resolver is contained in an intermediate resource branch. Its path-resolution tests are useful recovery material, but it has not been established as part of the current main client/runtime. Port it only alongside the complete current resource-discovery module and tests, not as a detached helper.
+
 ## Integration blockers before porting
 
 1. The candidate API wiring modifies `api/conversations.py` and `api/runtime.py`. It must be reconciled against the current API/runtime contracts, not copied as a branch-level merge.
