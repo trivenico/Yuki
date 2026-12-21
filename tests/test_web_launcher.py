@@ -30,10 +30,12 @@ class WebLauncherTests(unittest.TestCase):
             with patch.object(run_web, "load_config", return_value={
                 "workspace": directory, "storage_backend": "sqlite",
                 "provider": "openai",
-            }), patch.object(run_web, "create_provider", return_value=provider):
+            }), patch.object(run_web, "desktop_data_root", return_value=Path(directory) / ".yuki"), patch.object(
+                run_web, "create_provider", return_value=provider
+            ):
                 app = run_web.create_app()
             self.assertIsInstance(app, ConversationRuntime)
-            self.assertTrue((Path(directory) / "auth.sqlite3").exists())
+            self.assertTrue((Path(directory) / ".yuki" / "auth.sqlite3").exists())
             self.assertTrue(callable(app.app.provider_selector))
             self.assertTrue(callable(app.app.provider_catalog))
             app.close()
@@ -45,7 +47,9 @@ class WebLauncherTests(unittest.TestCase):
             with patch.object(run_web, "load_config", return_value={
                 "workspace": directory, "storage_backend": "sqlite",
                 "provider": "openai",
-            }), patch.object(run_web, "create_provider", return_value=provider), patch(
+            }), patch.object(run_web, "desktop_data_root", return_value=Path(directory) / ".yuki"), patch.object(
+                run_web, "create_provider", return_value=provider
+            ), patch(
                 "api.runtime.build_conversation_application_runtime",
                 side_effect=RuntimeError("simulated conversation startup failure"),
             ):
