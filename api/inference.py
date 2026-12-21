@@ -134,6 +134,8 @@ class AuthenticatedInferenceAPI:
                     )
                 except PermissionError:
                     return await self._respond(send, 401, {"error": "invalid_device_credential"})
+                except ValueError:
+                    return await self._respond(send, 409, {"error": "heartbeat_rejected"})
                 return await self._respond(send, 200, {"heartbeat": heartbeat_to_dict(heartbeat)})
 
             user = await self._user(scope)
