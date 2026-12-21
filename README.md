@@ -307,3 +307,21 @@ yuki chat
 ```
 
 The installed CLI creates a user-owned configuration from packaged safe defaults on first use. See [installation and provider setup](docs/INSTALLATION.md). This packaging milestone provides the stable CLI entry point; it does not make the broader agent runtime, desktop application, or product production-ready.
+
+
+## Bounded specialist catalog
+
+Yuki includes 100 curated specialist profiles across research, coding, testing,
+and reporting. These are routing profiles, not 100 permanently running model
+processes. They share four bounded provider-backed execution families and the
+existing durable coordinator, worker limits, and operator approval controls.
+Listing the catalog does not initialize a provider or dispatch work:
+
+```sh
+python main.py agents catalog list
+```
+
+A profile does not gain permissions from its name or capability label. Tool
+access remains governed by the existing task authorization and approval
+boundaries; the profiles currently specialize prompts and routing rather than
+providing 100 independent models or isolated execution environments.
