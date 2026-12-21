@@ -58,6 +58,18 @@ class CliPackagingTests(unittest.TestCase):
             self.assertEqual(launcher.main(["doctor"]), 7)
         run_cli.assert_called_once_with(["doctor"])
 
+    def test_desktop_dispatch_is_lazy_and_returns_desktop_exit_code(self):
+        desktop_run = Mock(return_value=9)
+        with patch.dict(sys.modules, {"ui.desktop.launch": SimpleNamespace(run=desktop_run)}):
+            self.assertEqual(launcher.main(["desktop"]), 9)
+        desktop_run.assert_called_once_with()
+
+    def test_desktop_dispatch_rejects_unhandled_arguments(self):
+        desktop_run = Mock(return_value=9)
+        with patch.dict(sys.modules, {"ui.desktop.launch": SimpleNamespace(run=desktop_run)}):
+            self.assertEqual(launcher.main(["desktop", "--unknown"]), 2)
+        desktop_run.assert_not_called()
+
     def test_terminal_dispatch_is_lazy_and_preserves_legacy_surface(self):
         terminal_main = Mock()
         with patch.dict(sys.modules, {"integrated_terminal": SimpleNamespace(main=terminal_main)}):
