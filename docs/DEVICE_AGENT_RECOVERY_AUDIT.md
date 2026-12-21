@@ -73,3 +73,16 @@ The same audit found that PR #592's mountinfo-aware cgroup resolver is contained
 - API authentication, request-size, rate-limit and response-shape tests.
 - Effective CPU/memory discovery tests for cgroup v1/v2, mount namespaces and unknown usage.
 - Exact-head focused CI and full quality gates.
+
+
+## Current-main implementation increment (2026-12-21)
+
+The first isolated code increment has now been added directly to `main`:
+
+- `core/distributed_model_scheduler.py` provides deterministic, best-fit, single-device placement decisions.
+- `tests/test_distributed_model_scheduler.py` covers best-fit ordering, offline/busy rejection, explicit GPU requirements, device allowlists, unknown-capacity fail-closed behavior, duplicate/malformed device records, bounded inventory, fractional CPU millicores, serialization, and boolean-as-integer rejection.
+- The scheduler accepts registry-shaped snapshots but does not itself authenticate their origin. Callers must supply fresh, authenticated registry records.
+- Placement is explicitly plan-only. No dispatch, reservation, model download, process execution, or memory pooling is performed.
+- The module is not yet composed into the authenticated device API or `main.py` CLI. That wiring depends on first integrating and hardening the heartbeat registry, private SQLite storage, and reservation lifecycle.
+
+The new source and test files were pushed to `main` in commits `464484f` and `a1fbc58`. GitHub Actions was triggered for the test commit; the initial workflow response showed jobs queued/pending, so no test pass is claimed.
