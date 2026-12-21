@@ -89,6 +89,10 @@ def build_parser() -> argparse.ArgumentParser:
     reconcile = learning_commands.add_parser("reconcile", help="Replay bounded consent-eligible task outcomes")
     reconcile.add_argument("--limit", type=int, default=100, help="Maximum task events to inspect (1-100)")
 
+    intelligence = sub.add_parser("intelligence", help="Inspect model-independent intelligence foundations")
+    intelligence_commands = intelligence.add_subparsers(dest="intelligence_command", required=True)
+    intelligence_commands.add_parser("benchmarks", help="Show unscored capability dimensions and evidence requirements")
+
     auth = sub.add_parser("auth", help="Manage the local Yuki owner account")
     auth_commands = auth.add_subparsers(dest="auth_command", required=True)
     auth_commands.add_parser("bootstrap-admin", help="Create the first local administrator account")
@@ -414,6 +418,15 @@ def run_cli(
     password_input: Callable[[str], str] | None = None,
 ) -> int:
     args = build_parser().parse_args(argv)
+
+    if args.command == "intelligence" and args.intelligence_command == "benchmarks":
+        try:
+            from intelligence.benchmark_catalog import build_capability_benchmark_catalog
+            _write_json(build_capability_benchmark_catalog(), output_fn)
+            return 0
+        except Exception as exc:
+            output_fn(f"Yuki intelligence benchmark catalog failed ({type(exc).__name__}).")
+            return 4
 
     if args.command == "agents" and args.agent_command == "catalog":
         try:
