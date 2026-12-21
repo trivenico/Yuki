@@ -111,6 +111,21 @@ No model-directed tool execution or autonomous project editing is enabled. AI an
 """)
 
 
+
+def _close_owned_provider(provider, output_fn=print):
+    """Close the terminal-owned provider without masking the session result."""
+    close = getattr(provider, "close", None)
+    if not callable(close):
+        return
+    try:
+        close()
+    except Exception:
+        try:
+            output_fn("Yuki: Provider cleanup failed.")
+        except Exception:
+            # A broken output stream must not mask the original shutdown path.
+            pass
+
 def main():
     config = load_config()
     workspace = Path(config["workspace"])
@@ -172,11 +187,13 @@ def main():
             command = input("\nYou > ").strip()
         except (EOFError, KeyboardInterrupt):
             print("\nYuki > Goodbye.")
+            _close_owned_provider(ai.provider)
             return
         if not command:
             continue
         if command in {"/quit", "/exit"}:
             print("Yuki > Goodbye.")
+            _close_owned_provider(ai.provider)
             return
         if command == "/help":
             print_help()
