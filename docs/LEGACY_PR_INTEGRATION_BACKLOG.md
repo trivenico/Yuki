@@ -857,3 +857,28 @@ No local Yuki checkout is mounted in this session, and GitHub reported no
 push-triggered workflow runs for the final commit when checked. The new tests
 have therefore not been executed here and CI is not yet verified. PR #1604
 remains open/draft; no merge, new PR, or branch deletion occurred.
+
+
+### SQLite task-store isolation and cross-platform CI expansion — 2026-12-21
+
+Selective recoveries from open draft PRs #1514, #1517 and #1601 were applied directly to canonical main; no PR was merged and no new PR was created.
+
+**PR #1514 — SQLite parent-directory sidecar protection**
+- core/sqlite_file_security.py now checks that the resolved POSIX parent is a directory owned by the current user and has no group/world permission bits before opening the database.
+- Unsafe existing parents are rejected without chmod. This intentionally avoids the upstream PR's behavior of changing an arbitrary existing directory to 0700, which could unexpectedly lock down shared locations.
+- tests/test_sqlite_file_security.py covers rejection without mutation and successful use of a private parent.
+- Commits: 72a46dbab03c4f0b374c3c7ddd0c411c760df646 and 95b93870ef7f4a6babded1449f61089b5838a642.
+
+**PR #1517 — durable agent task database**
+- yuki_agent_runtime.TaskStore now uses the shared prepare_private_sqlite_path() security boundary instead of resolving the requested path before validation.
+- Added POSIX owner-only mode, symlink rejection and hard-link rejection regression tests in tests/test_yuki_agent_runtime.py.
+- Commits: 04ebca8cd896556881668d3a45c9977b720bf60c and 8fc778904399293a307f0e5043e95bd784857480.
+
+**PR #1601 — supported Python compatibility matrix**
+- .github/workflows/tests.yml now runs the full unit suite on Python 3.10, 3.11 and 3.12 on Ubuntu, and Python 3.11 on Windows and macOS.
+- The existing installed-CLI matrix still covers Python 3.10–3.12 on all three operating systems.
+- Commit: 909942caa5b442f07f0eedd55e1b909cb77514ee.
+
+PRs #1514, #1517 and #1601 remain open/draft and unmerged; comments on each record the selective recovery. PR #1513's declarative execution-spec and operational-awareness modules were inspected but not transplanted: the three-file PR adds no corresponding tests or runtime integration in its diff, so it needs an independently tested composition path before recovery.
+
+The current head at the time of this note is 909942caa5b442f07f0eedd55e1b909cb77514ee. Exact-head workflows were queued or pending at the time of observation; no new tests are claimed as passing. No local repository checkout was available for test execution. Windows ACL/reparse-point hardening remains a separate requirement; POSIX parent/file checks do not establish Windows protection.
