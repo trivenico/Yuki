@@ -250,6 +250,38 @@ class AuthenticatedCloudConsentAPITests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status, 200)
         self.assertEqual(result, {"revoked": True})
 
+    async def test_completion_audit_failure_reports_grant_already_revoked(self):
+        payload = {
+            "task_id": "summarize-public-report",
+            "classification": "public",
+            "prompt_digest": "a" * 64,
+            "destination_digest": "b" * 64,
+            "approval_reference": "approval-ref-1",
+        }
+        status, result = await _request(self.app, "/v1/cloud-consent/grants", payload)
+        self.assertEqual(status, 201)
+        grant = result["grant"]
+
+        def fail_completion_audit(event):
+            if event["event"] == "cloud_consent_grant_revoked":
+                raise RuntimeError("audit backend unavailable")
+
+        self.grants._audit = fail_completion_audit
+        status, result = await _request(
+            self.app, "/v1/cloud-consent/grants/revoke", {"grant": grant},
+        )
+        self.assertEqual(status, 503)
+        self.assertEqual(result, {
+            "error": "grant_revoked_audit_pending", "revoked": True,
+        })
+
+        # A retry cannot accidentally imply the grant is still active.
+        status, result = await _request(
+            self.app, "/v1/cloud-consent/grants/revoke", {"grant": grant},
+        )
+        self.assertEqual(status, 409)
+        self.assertEqual(result["error"], "grant_revoke_not_confirmed")
+
     async def test_invalid_owner_approval_is_rejected(self):
         payload = {
             "task_id": "summarize-public-report",
