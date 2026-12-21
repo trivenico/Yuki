@@ -468,3 +468,57 @@ must pass before release.
 - The new API regression test drives the ASGI login route through ten invalid attempts and checks the eleventh request returns 429 with `Retry-After`. Auth regression tests cover shared-instance durable buckets and expired account lockout windows.
 - `main.py` remains a lazy canonical dispatcher into `yuki_cli` and `integrated_terminal`; runtime composition remains in `core`/`api` launchers. This is intentional separation of concerns, not an incomplete launcher.
 - No local test execution is claimed. Exact-head GitHub Actions must pass before these changes are considered validated.
+
+## Follow-up recovery audit — 2026-12-21 (canonical main)
+
+This pass rechecked the current default branch rather than assuming that work present
+on a historical integration branch is already available to users on `main`.
+
+### PR #1608 — host-owned OAuth account erasure composition
+
+- PR #1608 remains open, draft, unmerged, and targets
+  `integration/conversation-erasure-knowledge-dec19`, not `main`. Its head is
+  `3899f18947b2b2ae3db086df75f6a53d1ec1270b`; its declared base is
+  `e83a9836884b8741116210f100b0d4520dcfe399`.
+- The PR adds launcher/runtime injection and exact shared owner-work-fence
+  validation for a host-owned `OAuthErasureService`, plus restart-recovery tests
+  and an operator recovery runbook.
+- A direct file-presence check on `main` found no
+  `core/oauth_erasure_service.py` or `tests/test_oauth_erasure_service.py`.
+  The current `api/runtime.py` also has no OAuth erasure service composition
+  parameter. The PR's `api/launcher.py` path is not present on `main`.
+- Therefore, do not copy the runtime wiring alone. Recover the complete dependency
+  slice (service, durable journal, credential/connection stores, shared owner
+  fence, lifecycle and tests) against the actual `main` APIs. Keep provider
+  revocation host-supplied and fail closed when no trusted adapter exists.
+- Preserve ambiguous remote-revocation outcomes for operator review; never retry
+  a potentially completed provider side effect automatically.
+
+### PR #1595 — consent-gated owner learning
+
+- PR #1595 remains open, draft, unmerged, and its 41-file change set spans the
+  API launcher/runtime, task and workflow stores, hosted/local workers, auth,
+  learning stores, reconciliation and tests.
+- The current `main` branch does not contain
+  `learning/consent.py`, `learning/experience_store.py`, or
+  `learning/service.py`. Presence on the divergent integration lineage is not
+  proof of integration into the canonical application.
+- Recover this as a dependency-aware feature slice, not a wholesale PR merge.
+  First define canonical owner/task outcome events and the existing auth/runtime
+  interfaces; then port consent, preference/experience persistence, idempotent
+  reconciliation and supervised maintenance lifecycle with tests.
+- Keep local preference/memory learning consent distinct from any offline model
+  training consent. Everyday conversation must not silently authorize training
+  foundation-model weights or export owner data.
+
+### Validation and delivery policy
+
+- The focused owner-identity hardening commit
+  `cdf861fc7fdd063e578f1fc3032be81e445df4fc` is on `main`. At this audit,
+  its 17 push-triggered workflow runs include 2 successful, 2 in progress,
+  12 queued and 1 pending; this is partial CI, not a complete green quality gate.
+- No local checkout/test execution is available in this session. Do not claim
+  tests pass unless exact-head results establish that.
+- `main` remains canonical. No PR was created, no PR merged, and no branch
+  history rewritten during this audit. Keep capability recovery traceable through
+  direct, focused commits to `main` and update this backlog as evidence changes.
