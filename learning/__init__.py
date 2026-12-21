@@ -1,5 +1,7 @@
 """Consent-aware, content-minimizing learning primitives for Yuki.
 
-Modules in this package provide storage primitives only. Application runtimes
-must supply authenticated owner scoping and explicit consent enforcement.
+This package provides bounded learning ledgers and an owner-scoped service.
+The service accepts an owner identity from its trusted caller; it does not
+authenticate callers or expose an HTTP API. Application runtimes must derive
+owner identity from an authenticated principal and enforce explicit consent.
 """
