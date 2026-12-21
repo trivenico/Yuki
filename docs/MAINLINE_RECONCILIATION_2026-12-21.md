@@ -69,3 +69,12 @@ The native desktop package workflow `50740444324` completed successfully for uns
 AGI/ASI remain research aspirations, not demonstrated product capabilities. Improve Yuki through measurable, consent-controlled memory and retrieval, evaluated reasoning/planning, feedback-based adaptation, tool reliability, and resource efficiency. Everyday conversation must not silently retrain foundation-model weights. Add CUDA/C++, Triton, Rust, JAX, Mojo/MAX or TypeScript only where a measured workload and supported deployment justify the complexity.
 
 A green subset of CI or a successful package build is not a production-readiness certificate.
+
+
+## Follow-up audit — 2026-12-21 06:45 UTC
+
+- Canonical `main` is still `c219c07122556a9e1fa66ee41a7070092dbfba2c` (`fix(skills): reject malformed GitHub blob responses`).
+- The public GitHub importer is narrower than full Agent Skills repository compatibility: it imports one pinned `SKILL.md` only. It verifies commit/tree/blob identity and rejects executable or symlink blobs, but does not yet fetch sibling resources, create a full file preview, detect all runtime/dependency requirements, or support private repositories.
+- The top-level lifecycle description previously conflated local caller-supplied provenance with independently verified remote Git provenance. This follow-up separates those trust levels.
+- Desktop authenticated catalog operations exist at the service/controller layer; a user-facing desktop management panel remains outstanding. Catalog enablement is metadata only and never grants execution.
+- Do not mark issue #368 complete until dependency compatibility, complete remote resource preview/import, desktop UI, and Windows/Linux lifecycle/concurrency tests have evidence.
