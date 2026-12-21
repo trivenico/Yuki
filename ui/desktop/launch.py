@@ -1272,7 +1272,7 @@ MIGRATION COMPLETE — verified manifest written to destination."
                 raise DesktopStartupError("The authenticated desktop session changed.")
             specialist_controller = DesktopCompanionController(
                 context.application, context.identity, self.sessions,
-                workspace_path=Path(config["workspace"]),
+                workspace_path=__import__("core.portable_paths", fromlist=["workspace_path"]).workspace_path(config["workspace"]),
                 worker_supervisor=self.worker_supervisor,
             )
             # Durable chat uses the canonical owner-scoped conversation runtime.
