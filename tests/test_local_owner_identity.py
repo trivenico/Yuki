@@ -107,7 +107,7 @@ class LocalOwnerIdentityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             identity = root / "local-owner-id"
-            identity.write_text("local-" + "d" * 32 + "\\n", encoding="ascii")
+            identity.write_text("local-" + "d" * 32 + "\n", encoding="ascii")
             identity.chmod(0o600)
             os.link(identity, root / "identity-alias")
             with self.assertRaisesRegex(RuntimeError, "must not have hard links"):
