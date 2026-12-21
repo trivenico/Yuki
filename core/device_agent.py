@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 import json
 import re
 import sqlite3
+from pathlib import Path
 from typing import Any
 
 from core.device_pairing import DevicePairingService
@@ -66,8 +67,8 @@ class DeviceAgentService:
             raise ValueError("online_window_seconds must be between 15 and 3600")
         self.database_path = prepare_private_sqlite_path(database_path)
         if (
-            __import__("pathlib").Path(self.database_path).resolve()
-            != __import__("pathlib").Path(pairing.database_path).expanduser().resolve()
+            Path(self.database_path).resolve()
+            != Path(pairing.database_path).expanduser().resolve()
         ):
             raise ValueError("device_agent_and_pairing_must_share_database")
         self.pairing = pairing
