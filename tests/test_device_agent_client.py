@@ -61,6 +61,20 @@ class DeviceAgentClientTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "too large"):
             self.client.send_heartbeat({"os": "x" * 16000})
 
+    def test_sequence_updates_are_serialized_across_client_instances(self):
+        from concurrent.futures import ThreadPoolExecutor
+        clients = [
+            DeviceAgentClient(
+                "https://yuki.example.test", "x" * 32,
+                sequence_path=self.sequence, opener=Mock(),
+            )
+            for _ in range(12)
+        ]
+        with ThreadPoolExecutor(max_workers=12) as pool:
+            values = list(pool.map(lambda client: client._next_sequence(), clients))
+        self.assertEqual(sorted(values), list(range(1, 13)))
+        self.assertEqual(self.sequence.read_text(), "12")
+
     def test_discovery_reports_only_bounded_host_metadata(self):
         caps = discover_capabilities()
         self.assertIn("os", caps)
