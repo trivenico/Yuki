@@ -142,7 +142,7 @@ class DesktopCompanionController:
         # so a shared directory would let two accounts collide on the same skill.
         actor_id = self._require_live_session()
         owner_namespace = hashlib.sha256(
-            b"yuki-desktop-installed-skills:v1\\0" + actor_id.encode("utf-8")
+            b"yuki-desktop-installed-skills:v1\0" + actor_id.encode("utf-8")
         ).hexdigest()
         return (
             self.workspace_path / "external_skills" / "desktop-installed"
