@@ -7,7 +7,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 
+from core.authorization import AuthorizationRequest
+from core.cloud_consent_approval import SQLiteOwnerApprovalReferenceStore
 from core.cloud_consent_store import (
     CloudConsentGrantService,
     CloudConsentRevocationAuditPending,
@@ -39,7 +42,8 @@ class AuthenticatedCloudConsentAPI:
     """Issue and revoke request-bound grants for the authenticated human owner."""
 
     def __init__(self, app, auth_service, grant_service: CloudConsentGrantService,
-                 production_security: ProductionSecurityContext):
+                 production_security: ProductionSecurityContext,
+                 approval_store: SQLiteOwnerApprovalReferenceStore | None = None):
         if not isinstance(grant_service, CloudConsentGrantService):
             raise TypeError("cloud_consent_grant_service_required")
         if not isinstance(production_security, ProductionSecurityContext):
@@ -48,12 +52,18 @@ class AuthenticatedCloudConsentAPI:
         self.auth = auth_service
         self.grants = grant_service
         self.security = production_security
+        if approval_store is not None and not isinstance(
+            approval_store, SQLiteOwnerApprovalReferenceStore
+        ):
+            raise TypeError("trusted_owner_approval_store_required")
+        self.approvals = approval_store
 
     def __getattr__(self, name):
         return getattr(self.app, name)
 
     async def __call__(self, scope, receive, send):
         if scope.get("type") != "http" or scope.get("path") not in {
+            "/v1/cloud-consent/approvals",
             "/v1/cloud-consent/grants", "/v1/cloud-consent/grants/revoke",
         }:
             await self.app(scope, receive, send)
@@ -73,6 +83,47 @@ class AuthenticatedCloudConsentAPI:
             if principal.kind != "human":
                 return await self._respond(send, 403, {"error": "human_owner_required"})
             payload = await self._body(receive)
+            if path == "/v1/cloud-consent/approvals":
+                if self.approvals is None:
+                    return await self._respond(send, 503, {"error": "owner_approval_unavailable"})
+                required = {"task_id", "classification", "prompt_digest", "destination_digest"}
+                if not required.issubset(payload) or set(payload) - required - {"ttl_seconds"}:
+                    return await self._respond(send, 400, {"error": "invalid_request"})
+                if not all(isinstance(payload.get(key), str) for key in required):
+                    return await self._respond(send, 400, {"error": "invalid_request"})
+                ttl = payload.get("ttl_seconds", 300)
+                if type(ttl) is not int or not 1 <= ttl <= 900:
+                    return await self._respond(send, 400, {"error": "invalid_request"})
+                if payload["classification"] != "public":
+                    return await self._respond(send, 403, {"error": "public_data_only"})
+                if not re.fullmatch(r"[0-9a-f]{64}", payload["prompt_digest"]) or not re.fullmatch(
+                    r"[0-9a-f]{64}", payload["destination_digest"]
+                ):
+                    return await self._respond(send, 400, {"error": "invalid_request"})
+                resource = (
+                    "cloud:class:public:provider-sha256:" + payload["destination_digest"]
+                    + ":prompt-sha256:" + payload["prompt_digest"]
+                )
+                self.security.authorization_gateway.require(AuthorizationRequest(
+                    principal=principal,
+                    action="provider:cloud_consent:approve",
+                    resource=resource,
+                    risk="high",
+                    task_id=payload["task_id"],
+                    expected_policy_revision=self.security.policy_revision,
+                ))
+                reference = await asyncio.to_thread(
+                    self.approvals.issue,
+                    principal=principal,
+                    task_id=payload["task_id"],
+                    classification=payload["classification"],
+                    prompt_digest=payload["prompt_digest"],
+                    destination_digest=payload["destination_digest"],
+                    ttl_seconds=ttl,
+                )
+                return await self._respond(send, 201, {
+                    "approval_reference": reference, "expires_in_seconds": ttl,
+                })
             if path == "/v1/cloud-consent/grants":
                 required = {
                     "task_id", "classification", "prompt_digest",
