@@ -444,6 +444,8 @@ class WorkflowRunStore:
             raise ValueError("lease_seconds must be an integer from 1 to 3600.")
         if to_state in {"succeeded", "failed"} and expected_lease_owner is None:
             raise WorkflowTransitionError("terminal worker outcomes require the current lease owner.")
+        if to_state in {"succeeded", "failed"} and expected_lease_owner is None:
+            raise WorkflowTransitionError("terminal worker outcomes require the current lease owner.")
         if expected_lease_owner is not None and (
             not isinstance(expected_lease_owner, str)
             or not expected_lease_owner.strip()
