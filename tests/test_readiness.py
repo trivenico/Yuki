@@ -59,6 +59,41 @@ class RuntimeReadinessTests(unittest.TestCase):
         self.assertEqual(result.status, "unavailable")
         self.assertIn("HTTP 302", result.detail)
 
+    def test_ollama_readiness_rejects_oversized_model_list(self):
+        from core.readiness import _probe_ollama
+
+        class Response:
+            status = 200
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self, limit):
+                self.limit = limit
+                return b" " * limit
+
+        result = _probe_ollama(
+            "http://127.0.0.1:11434",
+            opener=lambda request, timeout: Response(),
+        )
+        self.assertEqual(result.status, "unavailable")
+        self.assertIn("1 MB limit", result.detail)
+
+    def test_ollama_readiness_rejects_invalid_endpoint_and_timeout(self):
+        from core.readiness import _probe_ollama
+
+        for endpoint, timeout in (
+            ("http://[invalid-ipv6", 1.0),
+            ("http://127.0.0.1:11434", True),
+            ("http://127.0.0.1:11434", float("inf")),
+            ("x" * 2049, 1.0),
+        ):
+            result = _probe_ollama(endpoint, timeout)
+            self.assertEqual(result.status, "unavailable")
+
     def test_empty_environment_reports_model_unconfigured(self):
         report = build_readiness_report(
             environ={},
