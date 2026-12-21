@@ -150,9 +150,18 @@ def build_conversation_runtime(
     if oauth_provider_catalog is not None and oauth_authorization_service_for_provider is None:
         raise ValueError("OAuth provider catalog requires authorization service configuration")
 
-    application = build_conversation_application_runtime(
-        config, agent_loop=agent_loop, agent_loop_for_owner=agent_loop_for_owner,
-    )
+    try:
+        application = build_conversation_application_runtime(
+            config, agent_loop=agent_loop, agent_loop_for_owner=agent_loop_for_owner,
+        )
+    except Exception:
+        try:
+            ResourceLifecycle(owned_resources, stop_on_error=True).close()
+        except Exception as cleanup_error:
+            raise RuntimeError(
+                "API runtime startup failed and owned resources could not be closed safely."
+            ) from cleanup_error
+        raise
     lifecycle = ResourceLifecycle((*owned_resources, application), stop_on_error=True)
     try:
         app = YukiConversationAPI(
