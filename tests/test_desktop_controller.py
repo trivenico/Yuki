@@ -550,9 +550,9 @@ class ControllerTests(unittest.TestCase):
         import hashlib
         from core.skill_resource_preview import SkillResource, SkillTreePreview
         from core.skill_resource_verification import verify_skill_tree_blobs
-        manifest = b"---\\nname: desktop-test\\ndescription: Desktop approval test\\n---\\nData only.\\n"
+        manifest = b"---\nname: desktop-test\ndescription: Desktop approval test\n---\nData only.\n"
         def blob_sha(content):
-            return hashlib.sha1(b"blob " + str(len(content)).encode() + b"\\0" + content).hexdigest()
+            return hashlib.sha1(b"blob " + str(len(content)).encode() + b"\0" + content).hexdigest()
         preview = SkillTreePreview(
             repository="example/skills", commit="a" * 40,
             skill_path="skills/desktop-test",

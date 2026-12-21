@@ -8,7 +8,7 @@ from __future__ import annotations
 import sys
 from typing import Any
 
-from core.portable_paths import workspace_path as resolve_workspace_path
+from core.portable_paths import desktop_data_root, workspace_path as resolve_workspace_path
 
 
 def _close_expired_controller(controller: Any) -> Exception | None:
