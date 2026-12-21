@@ -798,3 +798,31 @@ Current-main comparisons were refreshed after the two parser/test commits and th
 | `brain/consent-gated-memory-conversation-integration` | 5 | 85 | Its narrow conversation-memory integration is already selectively recovered; recheck only for unique remaining deltas. |
 
 PR #1521 remains open and draft, head `d55149c03f11eee85e238a8d53df66e8019e1d7b`, based on `security/bind-builtin-trust-to-instance-identity`, not main. It has 6 changed files and 8 commits in its PR metadata. No branch was merged, deleted, force-updated or rebased.
+
+### Skill-pack install publication race — 2026-12-21
+
+A second filesystem race was found in the existing data-only skill-pack installer.
+The old sequence checked that the destination did not exist and then used
+`os.replace`; another process could create the destination between the check
+and replacement, causing its file to be overwritten.
+
+The installer now publishes the fsynced same-directory temporary file with
+`os.link(temp, destination)`. Creating a hard link at an existing destination
+fails atomically rather than replacing it. The temporary name is removed in the
+existing cleanup path. If the filesystem does not support hard links, install
+fails closed rather than falling back to a racy overwrite.
+
+Regression test: `tests/test_skill_pack_installation.py` simulates a concurrent
+destination creation at the publication boundary and verifies that the
+concurrent file remains unchanged and the temporary file is cleaned up.
+
+Commits:
+- `23d9eede07c6eb38eb250f9db91dfcdfe3d6f571` — no-replace publication.
+- `29daa40bc2c178ee0ed1567f2b48dabc027191da` — collision regression test.
+
+The narrow `feat/wire-installed-skill-packs-into-runtime` branch is 4 commits
+ahead and 992 behind current main, with only `skills/registry.py` and
+`tests/test_skill_pack_installation.py` in its compare response. The registry
+integration is already present on main; its added tests are an older copy and
+do not include the newer Agent Skills Markdown and descriptor-bound parser
+coverage. No code was transplanted from this stale branch.
