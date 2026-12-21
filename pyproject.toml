@@ -45,7 +45,7 @@ email = [
 yuki = "main:main"
 
 [tool.setuptools]
-py-modules = ["main", "yuki_cli"]
+py-modules = ["main", "integrated_terminal", "yuki_cli"]
 include-package-data = true
 
 [tool.setuptools.packages.find]
