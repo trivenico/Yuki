@@ -97,7 +97,7 @@ class SkillExecutionManifestTests(unittest.TestCase):
         with self.assertRaises(SkillManifestError):
             parse_manifest_json(b" " * 65537)
         with self.assertRaises(SkillManifestError):
-            parse_manifest_json(b"\\xff")
+            parse_manifest_json(b"\xff")
 
     def test_validation_does_not_mutate_caller_data(self):
         original = json.loads(json.dumps(self.value))
