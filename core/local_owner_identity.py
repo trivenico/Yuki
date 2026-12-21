@@ -23,8 +23,13 @@ def _read_owner_id(path: Path) -> str:
         metadata = os.fstat(fd)
         if not stat.S_ISREG(metadata.st_mode):
             raise RuntimeError("Local Yuki owner identity must be a regular file.")
-        if os.name != "nt" and metadata.st_mode & 0o077:
-            raise RuntimeError("Local Yuki owner identity permissions are too broad; restrict the file to its owner.")
+        if os.name == "posix":
+            if metadata.st_uid != os.getuid():
+                raise RuntimeError("Local Yuki owner identity must be owned by the current user.")
+            if metadata.st_nlink != 1:
+                raise RuntimeError("Local Yuki owner identity must not have hard links.")
+            if metadata.st_mode & 0o077:
+                raise RuntimeError("Local Yuki owner identity permissions are too broad; restrict the file to its owner.")
         with os.fdopen(fd, "r", encoding="ascii") as stream:
             fd = -1
             value = stream.read(257)
@@ -49,6 +54,14 @@ def load_or_create_local_owner_id(root: str | Path | None = None) -> str:
     """
     directory = Path(root).expanduser() if root is not None else data_root()
     directory.mkdir(parents=True, exist_ok=True)
+    if os.name == "posix":
+        directory_info = directory.stat(follow_symlinks=False)
+        if not stat.S_ISDIR(directory_info.st_mode):
+            raise RuntimeError("Local Yuki owner identity parent must be a directory.")
+        if directory_info.st_uid != os.getuid():
+            raise RuntimeError("Local Yuki owner identity parent must be owned by the current user.")
+        if directory_info.st_mode & 0o022:
+            raise RuntimeError("Local Yuki owner identity parent directory must not be group/world writable.")
     path = directory / _FILENAME
 
     try:
