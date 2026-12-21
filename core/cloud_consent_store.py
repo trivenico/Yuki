@@ -396,6 +396,14 @@ class CloudConsentAuthorizationPolicy:
         return decision
 
 
+class CloudConsentRevocationAuditPending(RuntimeError):
+    """Grant revocation succeeded, but its completion audit could not be persisted.
+
+    Callers must treat the grant as revoked. The preceding durable
+    revoke-request event remains the recovery/audit intent record.
+    """
+
+
 class CloudConsentGrantService:
     """Trusted host boundary for issuing and revoking owner-approved grants.
 
@@ -513,7 +521,17 @@ class CloudConsentGrantService:
         try:
             result = self._audit(outcome)
             if result is False:
+                if revoked:
+                    raise CloudConsentRevocationAuditPending(
+                        "cloud_consent_revoked_audit_pending"
+                    )
                 return False
-        except Exception:
+        except CloudConsentRevocationAuditPending:
+            raise
+        except Exception as exc:
+            if revoked:
+                raise CloudConsentRevocationAuditPending(
+                    "cloud_consent_revoked_audit_pending"
+                ) from exc
             return False
         return revoked
