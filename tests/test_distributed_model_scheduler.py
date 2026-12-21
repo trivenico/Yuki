@@ -135,6 +135,34 @@ class DistributedModelSchedulerTests(unittest.TestCase):
         result = self.scheduler.plan(ModelRequirements("org/model", 1000), [record])
         self.assertIsNone(result.device_id)
 
+    def test_device_generator_is_bounded_before_full_materialization(self):
+        consumed = []
+
+        def records():
+            while True:
+                consumed.append(len(consumed))
+                yield device("node-" + str(len(consumed)))
+
+        with self.assertRaisesRegex(ValueError, "device_limit_exceeded"):
+            DistributedModelScheduler(max_devices=2).plan(
+                ModelRequirements("org/model", 1000), records()
+            )
+        self.assertEqual(len(consumed), 3)
+
+    def test_allowlist_generator_is_bounded(self):
+        def allowlist():
+            index = 0
+            while True:
+                yield "node-" + str(index)
+                index += 1
+
+        with self.assertRaisesRegex(ValueError, "device_allowlist_limit_exceeded"):
+            DistributedModelScheduler(max_devices=2).plan(
+                ModelRequirements("org/model", 1000),
+                [device("node-0")],
+                allowed_device_ids=allowlist(),
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
