@@ -408,6 +408,7 @@ class AccountErasureCoordinator:
                 "owner_memory_namespace_unsafe",
                 "owner_memory_file_unsafe",
                 "owner_memory_namespace_permissions_unsafe",
+                "owner_memory_erasure_safe_directory_adapter_unavailable",
                 "owner_memory_erasure_request_conflict",
             }
             self.ledger.fail_stage(
