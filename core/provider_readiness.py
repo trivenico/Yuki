@@ -58,16 +58,19 @@ def build_provider_readiness(
         )
     else:
         executable = executable_finder("gemini")
-        ready = bool(executable)
+        ready = False
         detail = (
-            "Gemini CLI is installed; user authentication and inference are not verified."
-            if ready else
+            "Gemini CLI is installed, but user authentication is not verified; strict readiness remains blocked."
+            if executable else
             "Install the Gemini CLI and authenticate it for this user."
         )
 
     return {
         "provider": provider,
-        "status": "configured" if ready else "needs_setup",
+        "status": (
+            "authentication_unverified" if provider == "gemini" and executable
+            else "configured" if ready else "needs_setup"
+        ),
         "verified": False,
         "detail": detail,
     }
