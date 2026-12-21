@@ -813,6 +813,11 @@ class WorkflowRunStore:
             current = int(row["last_event_id"]) if row else 0
             if current != expected_event_id:
                 raise WorkflowConflict("learning reconciliation cursor changed concurrently.")
+            maximum = db.execute(
+                "SELECT COALESCE(MAX(event_id), 0) FROM task_events"
+            ).fetchone()[0]
+            if next_event_id > maximum:
+                raise ValueError("learning_cursor_cannot_skip_unobserved_events")
             if row is None:
                 db.execute(
                     "INSERT INTO learning_reconciliation_cursors(owner_digest,last_event_id,updated_at) "
