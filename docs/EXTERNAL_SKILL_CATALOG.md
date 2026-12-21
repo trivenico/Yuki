@@ -22,11 +22,15 @@ boundary.
 
 `stage -> quarantined -> reviewed -> enabled -> disabled/revoked`
 
-- Stage reads a bounded regular file through one open descriptor, rejects
-  symlinks and hard links, parses safe Agent Skills metadata and records the
-  SHA-256 digest. Repository, path and full Git commit SHA are currently
-  caller-supplied metadata; the commit format is validated, but the remote
-  repository and path are not fetched or independently verified yet.
+- Local stage reads a bounded regular file through one open descriptor,
+  rejects symlinks and hard links, parses safe Agent Skills metadata and
+  records the SHA-256 digest. Metadata supplied to this local operation is not
+  independently verified as remote provenance.
+- The separate public GitHub CLI importer fetches a pinned full commit SHA,
+  resolves the recursive Git tree, verifies the selected regular non-executable
+  `SKILL.md` blob against its Git object SHA-1, and records tree/blob/content
+  digests. Do not describe local caller-supplied metadata and verified remote
+  provenance as the same trust level.
 - Review requires explicit confirmation of both security and license review
   and a bounded rationale.
 - Enable changes catalog metadata only. It does not load, register, or execute
@@ -62,7 +66,10 @@ for public GitHub repositories. The importer resolves the exact commit, obtains
 its recursive Git tree, requires one regular non-executable `SKILL.md` blob,
 bounds API and blob sizes, and verifies the Git blob SHA-1 object digest before
 passing the exact bytes through the existing safe Agent Skills parser and
-owner-scoped quarantine catalog. The commit SHA must be the full 40-character
+owner-scoped quarantine catalog. It currently imports only that one document;
+it does not fetch sibling resources or produce a complete multi-file preview.
+Local-directory resource handling and remote GitHub resource acquisition are
+separate capabilities and must not be conflated. The commit SHA must be the full 40-character
 immutable object ID; branch names and tags are not accepted. Redirects are
 restricted to HTTPS `api.github.com`. The importer does not clone repositories,
 follow submodules, execute code, install dependencies, or use ambient private
@@ -79,8 +86,9 @@ yuki skills external add OWNER/REPO --path skills/research/SKILL.md \\
 The resulting record remains quarantined and execution-disabled. Repository,
 path, commit, tree and blob provenance are independently checked against the
 GitHub API and Git object hash. The owner must still review security and license
-rights. Automated dependency-compatibility detection, desktop management UI,
-and external skill execution remain unimplemented.
+rights. Automated dependency-compatibility detection, a desktop management UI,
+remote sibling-resource acquisition/preview, private-repository support, and
+external skill execution remain unimplemented.
 
 ## Desktop integration
 
