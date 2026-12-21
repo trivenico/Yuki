@@ -133,6 +133,30 @@ class AuthenticatedCloudConsentAPITests(unittest.IsolatedAsyncioTestCase):
             destination_digest=payload["destination_digest"],
         ))
 
+    async def test_approval_endpoint_fails_closed_when_gateway_denies(self):
+        self.security.authorization_gateway.require = lambda request: (
+            (_ for _ in ()).throw(PermissionError("approval_policy_denied"))
+        )
+        payload = {
+            "task_id": "summarize-public-report",
+            "classification": "public",
+            "prompt_digest": "a" * 64,
+            "destination_digest": "b" * 64,
+        }
+        status, result = await _request(
+            self.app, "/v1/cloud-consent/approvals", payload,
+        )
+        self.assertEqual(status, 403)
+        self.assertEqual(result["error"], "cloud_consent_denied")
+        self.assertFalse(self.approvals.consume(
+            principal=Principal("owner-1", "human"),
+            approval_reference="nonexistent",
+            task_id=payload["task_id"],
+            classification=payload["classification"],
+            prompt_digest=payload["prompt_digest"],
+            destination_digest=payload["destination_digest"],
+        ))
+
     async def test_approval_endpoint_rejects_non_public_and_missing_store(self):
         payload = {
             "task_id": "sensitive-task",
