@@ -82,7 +82,7 @@ class ExperienceStore:
                     break
                 total += len(chunk)
                 if total > 5000000:
-                    raise ExperienceStoreError("_store_path_size_limit")
+                    raise ExperienceStoreError("experience store exceeds its size limit")
                 chunks.append(chunk)
             try:
                 return b"".join(chunks).decode("utf-8")
