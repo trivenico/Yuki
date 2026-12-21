@@ -111,6 +111,10 @@ class AuthenticatedDesktopSkillCatalog:
         provenance, raw = fetch_pinned_skill(
             owner, repo, commit, source_path,
         )
+        # Network retrieval may outlive the desktop session; revalidate before
+        # writing the fetched bytes into the authenticated owner's catalog.
+        if self._require_live() != actor:
+            raise PermissionError("desktop_session_owner_changed")
         # The catalog accepts a path-based staging interface. Materialize only
         # the already-verified SKILL.md bytes into a private temporary file;
         # never trust the desktop-selected file as evidence for a Git commit.
