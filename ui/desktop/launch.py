@@ -703,6 +703,7 @@ def run() -> int:
             self.skill_preview_view.setPlaceholderText("A verified, read-only resource preview will appear here.")
             skills_layout.addWidget(self.skill_preview_view)
             self.skill_preview_state = None
+            self._skill_preview_request_id = 0
             for field in (
                 self.skill_repository_input, self.skill_commit_input, self.skill_path_input,
             ):
@@ -1371,6 +1372,7 @@ MIGRATION COMPLETE — verified manifest written to destination."
             self.message.setFocus()
 
         def _clear_remote_skill_preview(self):
+            self._skill_preview_request_id += 1
             self.skill_preview_state = None
             self.skill_install_button.setEnabled(False)
             self.skill_preview_view.clear()
@@ -1389,14 +1391,27 @@ MIGRATION COMPLETE — verified manifest written to destination."
             self.skill_preview_button.setEnabled(False)
             self.skill_status.setText("Fetching the pinned Git tree and verifying every supported resource…")
             controller = self.controller
+            request_id = self._skill_preview_request_id
             worker = BackupWorker(
                 lambda: controller.preview_remote_skill(repository, commit, skill_path)
             )
-            worker.signals.finished.connect(self._remote_skill_preview_finished)
+            worker.signals.finished.connect(
+                lambda result, error, request_id=request_id:
+                    self._remote_skill_preview_finished(result, error, request_id)
+            )
             self.pool.start(worker)
 
         @Slot(object, object)
-        def _remote_skill_preview_finished(self, result: Any, error: Any):
+        def _remote_skill_preview_finished(
+            self, result: Any, error: Any, request_id: int,
+        ):
+            if request_id != self._skill_preview_request_id:
+                self.busy = False
+                self.skill_preview_button.setEnabled(True)
+                self.skill_status.setText(
+                    "Preview inputs changed while fetching. Run the preview again."
+                )
+                return
             self.busy = False
             self.skill_preview_button.setEnabled(True)
             if error is not None:
