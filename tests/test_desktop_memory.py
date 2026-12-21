@@ -172,6 +172,45 @@ class DesktopMemoryTests(unittest.TestCase):
                 keyring.get_password("yuki-companion-memory", "default"),
             )
 
+    def test_two_accounts_cannot_read_or_delete_each_others_memories(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "profile"
+            keyring = FakeKeyring()
+            with patch("ui.desktop.memory.desktop_data_root", return_value=root):
+                alice = create_desktop_memory(keyring, actor_id="alice")
+                bob = create_desktop_memory(keyring, actor_id="bob")
+            alice.enable()
+            bob.enable()
+            alice_entry = alice.remember("alice-only private note")
+            bob_entry = bob.remember("bob-only private note")
+            self.assertEqual([x["text"] for x in alice.list_memories()], ["alice-only private note"])
+            self.assertEqual([x["text"] for x in bob.list_memories()], ["bob-only private note"])
+            self.assertFalse(bob.forget(alice_entry["id"]))
+            self.assertEqual([x["text"] for x in alice.list_memories()], ["alice-only private note"])
+            self.assertEqual([x["text"] for x in bob.list_memories()], ["bob-only private note"])
+
+    def test_missing_account_key_does_not_fall_back_to_legacy_default_key(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "profile"
+            keyring = FakeKeyring()
+            with patch("ui.desktop.memory.desktop_data_root", return_value=root):
+                memory = create_desktop_memory(keyring, actor_id="alice")
+                memory.enable()
+                memory.remember("preserve encrypted account history")
+            profile_id = load_or_create_profile_id(root)
+            account = account_memory_keyring_account(profile_id, "alice")
+            path = root / account_memory_filename(profile_id, "alice")
+            original = path.read_bytes()
+            keyring.values.pop(("yuki-companion-memory", account))
+            keyring.set_password(
+                "yuki-companion-memory", "default",
+                "bGVnYWN5LXNoYXJlZC1rZXktcGxhY2Vob2xkZXI=",
+            )
+            with self.assertRaisesRegex(RuntimeError, "Could not safely access"):
+                create_desktop_memory(keyring, actor_id="alice")
+            self.assertEqual(path.read_bytes(), original)
+            self.assertNotIn(("yuki-companion-memory", account), keyring.values)
+
     def test_desktop_memory_requires_a_keyring_module(self):
         with self.assertRaises(TypeError):
             create_desktop_memory(object())

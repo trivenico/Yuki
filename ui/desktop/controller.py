@@ -147,12 +147,10 @@ class DesktopCompanionController:
                 additional_roots["workspace"] = self.workspace_path
         memory_key_export = None
         if include_memory_key:
-            from core.profile_identity import load_or_create_profile_id
-            profile_root = desktop_data_root()
-            memory_file = profile_root / "memory.enc.json"
-            if memory_file.exists() or memory_file.is_symlink():
-                profile_id = load_or_create_profile_id(profile_root)
-                memory_key_export = self.application.memory.export_key_for_encrypted_backup(profile_id)
+            raise RuntimeError(
+                "Portable export of account-scoped memory is not yet integrated. "
+                "Do not create a backup that claims to include the memory key."
+            )
         return create_encrypted_backup(
             desktop_data_root(), Path(destination), passphrase,
             additional_roots=additional_roots,
@@ -181,8 +179,10 @@ class DesktopCompanionController:
                 raise ValueError("Restore destination must be separate from the active Yuki workspace.")
         keyring_module = None
         if import_memory_key:
-            from ui.desktop.auth import load_os_keyring
-            keyring_module = load_os_keyring()
+            raise RuntimeError(
+                "Portable import of account-scoped memory is not yet integrated. "
+                "The existing profile-scoped key format cannot unlock account memory."
+            )
         return restore_encrypted_backup(
             Path(backup), target, passphrase,
             keyring_module=keyring_module,

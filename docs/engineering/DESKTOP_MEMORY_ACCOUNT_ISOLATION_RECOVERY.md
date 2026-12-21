@@ -1,15 +1,16 @@
 # Desktop account-scoped memory recovery
 
-**Status:** Required security work; not yet integrated into canonical `main`.
+**Status:** Core account isolation is now partially implemented on canonical `main`; account-bound portable backup/restore and cross-platform acceptance remain open.
 
 ## Current-main finding — 2026-12-21
 
-The desktop memory composition on `main` is still profile-scoped:
+The desktop memory composition on `main` now requires the authenticated actor and derives separate account namespaces. The following work remains:
 
-- `ui/desktop/memory.py:create_desktop_memory()` accepts only a keyring module and writes the shared `memory.enc.json` file.
-- Its keyring label is derived from `profile_id`, not the authenticated account.
-- `ui/desktop/launch.py` calls `create_desktop_memory(self.sessions.keyring)` after login but does not pass the authenticated `identity.actor_id`.
-- Therefore two different authenticated accounts using the same OS profile can share the same encrypted memory namespace. This is the data-isolation issue tracked by [#1072](https://github.com/trivenico/Yuki/issues/1072).
+- `ui/desktop/memory.py:create_desktop_memory()` now requires `actor_id` and uses opaque account-scoped filenames and keyring labels derived from `(profile_id, actor_id)`.
+- `ui/desktop/launch.py` supplies `identity.actor_id` from the authenticated session.
+- The encrypted backend now uses descriptor-bound no-follow reads and a cross-process key-creation lock. Account-scoped keys never inherit the shared legacy default key; the old profile-wide ciphertext is not opened by the new account-scoped path.
+- `CompanionMemory` now serializes operations with invalidation; desktop logout invalidates the facade before slower task and credential cleanup.
+- Regression tests now cover two-account storage separation, cross-account read/delete isolation, missing account-key fallback and stale-facade invalidation. These tests have not yet been executed in this environment.
 
 Do not treat encryption alone as account isolation. The key and ciphertext namespace must both be bound to the live authenticated account.
 
@@ -43,3 +44,8 @@ Recover and validate the following as one coherent security slice against curren
 - Keep #1072 open until all acceptance criteria are demonstrated. Keep #1073 draft/unmerged until its changes are reconciled and exact-head checks pass.
 
 This document records an integration blocker and a recovery plan. It does not claim the fix is already present or that desktop memory is production-safe for multiple accounts.
+
+
+## Current implementation boundary
+
+Portable account-memory key export/import is deliberately blocked in `ui/desktop/controller.py` until the encrypted archive envelope and restore path are updated to authenticate the account namespace. The regular profile backup may preserve encrypted account ciphertext, but it does not make that memory portable to a different keyring. Do not enable memory-key export/import or claim cross-device memory restore until that work and its tests are integrated.
