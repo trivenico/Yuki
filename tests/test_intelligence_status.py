@@ -67,6 +67,30 @@ class IntelligenceStatusTests(unittest.TestCase):
             for item in report["model_independent_foundations"]
         ))
 
+
+    def test_cli_exposes_status_without_initializing_a_provider(self):
+        import json
+        from unittest.mock import patch
+        from yuki_cli import build_parser, run_cli
+
+        parser = build_parser()
+        choices = parser._subparsers._group_actions[0].choices
+        intelligence_choices = choices["intelligence"]._subparsers._group_actions[0].choices
+        self.assertIn("status", intelligence_choices)
+        output = []
+        with patch("yuki_cli.create_provider", side_effect=AssertionError("provider must not initialize")):
+            code = run_cli(
+                ["intelligence", "status"],
+                config_loader=lambda: {"provider": "offline"},
+                output_fn=output.append,
+            )
+        self.assertEqual(code, 0)
+        self.assertEqual(len(output), 1)
+        report = json.loads(output[0])
+        self.assertTrue(report["read_only"])
+        self.assertFalse(report["agi_claim"])
+        self.assertFalse(report["asi_claim"])
+
     def test_rejects_invalid_config_and_unbounded_catalog(self):
         with self.assertRaisesRegex(TypeError, "config must be a dictionary"):
             build_intelligence_status(None)
