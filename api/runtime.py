@@ -24,6 +24,7 @@ from core.agent_execution_loop import AgentExecutionLoop
 from core.authorization import AuthorizationRequest, Principal
 from core.authorization_gateway import AuthorizationGateway
 from core.cloud_consent_store import CloudConsentGrantService
+from core.cloud_consent_approval import SQLiteOwnerApprovalReferenceStore
 from core.production_security import ProductionSecurityContext
 from core.auth import BuiltInAuthService
 from core.authorized_skill_proposals import AuthorizedSkillProposalService
@@ -417,6 +418,7 @@ def build_conversation_runtime(
     sandbox_execution_runtime: SandboxExecutionRuntime | None = None,
     authorization_gateway: AuthorizationGateway | None = None,
     cloud_consent_grant_service: CloudConsentGrantService | None = None,
+    cloud_consent_approval_store: SQLiteOwnerApprovalReferenceStore | None = None,
     production_security: ProductionSecurityContext | None = None,
     require_central_authorization: bool = False,
     knowledge_search_enabled: bool = False,
@@ -455,6 +457,12 @@ def build_conversation_runtime(
         raise ValueError("knowledge_search_requires_central_authorization")
     if authorization_gateway is not None and not isinstance(authorization_gateway, AuthorizationGateway):
         raise TypeError("authorization_gateway must be an AuthorizationGateway")
+    if cloud_consent_approval_store is not None and not isinstance(
+        cloud_consent_approval_store, SQLiteOwnerApprovalReferenceStore
+    ):
+        raise TypeError("cloud_consent_approval_store_must_be_trusted_store")
+    if (cloud_consent_grant_service is None) != (cloud_consent_approval_store is None):
+        raise ValueError("cloud_consent_service_and_approval_store_must_be_composed_together")
     if cloud_consent_grant_service is not None:
         if not isinstance(cloud_consent_grant_service, CloudConsentGrantService):
             raise TypeError("cloud_consent_grant_service_must_be_trusted_service")
@@ -722,6 +730,7 @@ def build_conversation_runtime(
         if cloud_consent_grant_service is not None:
             app = AuthenticatedCloudConsentAPI(
                 app, auth_service, cloud_consent_grant_service, production_security,
+                cloud_consent_approval_store,
             )
         if skill_proposal_service is not None:
             app = AuthenticatedSkillProposalAPI(app, skill_proposal_service)
