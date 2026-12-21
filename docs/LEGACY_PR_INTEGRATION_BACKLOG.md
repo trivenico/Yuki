@@ -905,3 +905,15 @@ PRs #1515 and #1526 remain open/draft and unmerged. Their comments record the se
 PR #1513 was inspected but not transplanted. The declarative AgentExecutionSpec has bounded outer fields, but nested input_contract recursion has no explicit depth/node budget before recursive freezing and serialization. The OperationalAwarenessService calls a worker registry's general list_workers() method; its worker-health authorization callback does not itself prove actor-scoped worker visibility. The PR adds no tests or runtime composition changes. Recovery is deferred until recursive budgets, owner-scoped worker summaries, and cross-owner negative tests are present. A review comment records these blockers.
 
 After the readiness and SQLite regression commits, the latest canonical main head is 3d1712014e32ecd274a0eadcdf5aba40ee022af0. Its exact-head push workflow query reports 17 workflows: 3 in progress, 13 queued, and 1 pending; no completed conclusions were returned at observation time. Combined commit status is empty. Earlier runs on intermediate heads were cancelled by subsequent pushes, so they are not evidence of passing tests. No local test execution is claimed.
+
+
+### Provider setup diagnostics recovered from PR #1500 — 2026-12-21
+
+A narrow subset of PR #1500 was implemented directly on current main without merging the stale application-runtime branch.
+
+- Added core/provider_readiness.py: read-only configuration checks for OpenAI key presence/model selection, Ollama executable/model selection, and Gemini CLI presence. It never displays secret values, makes network requests, initializes providers, or claims authentication/inference verification.
+- `yuki doctor` includes provider setup status, sanitizes configuration-load errors, and returns nonzero for invalid provider configuration.
+- Added tests/test_provider_readiness.py and CLI integration regression tests.
+- Hybrid-provider setup/routing changes were intentionally not recovered: end-to-end request-bound cloud consent is still incomplete, and setup must not imply cloud routing is authorized.
+- Commits: e557540d661de212a4e4253beb0cdcd967739193, 16540e18072bda3631031312d038f4518683a930, 012351c80d104824d79432c92b0f1314663048d3, 33dd4e193a57ab5ea0f26ecf06b144f3eeb244ba.
+- PR #1500 remains open/draft and unmerged; a comment records the selective recovery. Exact-head CI and local tests are pending/not run in this session.
