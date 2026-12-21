@@ -36,3 +36,24 @@ Status reflects the repository audit context available for this document, not a 
 4. Do not bulk-import community skills or execute remote plugins without source review, permission declarations, integrity checks, and an isolated execution boundary.
 5. Prefer small, reviewable PRs with exact-head CI evidence. Do not merge a security-sensitive PR on the basis of a PR description or stale workflow results.
 6. Reconcile this register against the original URLs in earlier project conversations when they become available; where names are ambiguous (for example “Hermer” or “Myraa”), verify identity before making feature decisions.
+
+
+## Verified upstream reuse present on main — 21 December 2026
+
+The following source-level integrations were checked against the current main tree. Their presence is not a claim of full upstream feature parity or production acceptance.
+
+| Upstream | Yuki implementation on main | Verified boundary / remaining gap |
+|---|---|---|
+| Hermes Agent | skills/upstream/hermes/systematic-debugging/SKILL.md contains a Yuki-adapted, four-phase root-cause debugging skill. The file records the upstream source revision and MIT license; licenses/MIT-Hermes-Agent.txt and THIRD_PARTY_NOTICES.md carry attribution. | Optional data-only skill guidance; it is not automatically loaded and grants no tools. The imported skill remains subject to Yuki's risk and approval controls. Hermes' agent runtime, scheduling, messaging and delegated-agent system have not been imported. |
+| OpenClaw + Hermes Agent Skills format | core/skill_packs.py parses bounded SKILL.md YAML frontmatter and converts Markdown to Yuki's data-only skill-pack contract. | This is a compatibility subset, not OpenClaw's runtime. Imported text does not grant command, shell, network or account permissions. It does not establish multi-file resource execution or sandboxing. |
+| OpenJarvis | providers/evaluation_stats.py reuses the upstream benchmark statistics helper from a pinned source revision; providers/model_evaluation.py uses it for latency distribution reporting. The Apache-2.0 license and third-party notice are present. | This is a narrow statistics utility, not OpenJarvis' local model engine, device orchestration, skill runtime or energy-aware scheduler. The current expected-term score is only a narrow proxy and requires human review for general model quality. |
+| Stonic AI | The repository contains earlier Stonic-inspired desktop onboarding/readiness work and documents the UX as a reference. | No claim of Stonic feature parity: a polished character/avatar, continuous voice presence, and broad computer-control experience are not established by those primitives. |
+
+## Integration decisions
+
+1. Keep Yuki's Python application/runtime and authorization contracts authoritative. Do not place multiple upstream agent loops or permission systems in the same process.
+2. Reuse Hermes' debugging method as optional guidance; preserve upstream attribution and Yuki-specific tool/approval constraints.
+3. Keep OpenClaw/Hermes skill compatibility data-only until a separately reviewed, isolated execution backend exists.
+4. Keep OpenJarvis statistics as a narrow, attributed helper. Any broader inference/runtime adoption needs a provider adapter, dependency/license review, hardware-specific benchmarks, and offline fallback.
+5. Treat Stonic as a product-experience reference; implement visual presence, voice and computer interaction as separately consented, measurable capabilities.
+6. Evaluate Google Jules-style asynchronous coding only after durable job lifecycle, workspace isolation, cancellation, audit and recovery acceptance tests pass.
