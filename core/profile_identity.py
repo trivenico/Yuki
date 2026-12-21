@@ -26,6 +26,15 @@ def _read_profile_id(path: Path) -> str:
         flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
         descriptor = os.open(path, flags)
         try:
+            opened = os.fstat(descriptor)
+            if (
+                not stat.S_ISREG(opened.st_mode)
+                or opened.st_nlink != 1
+                or (opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino)
+                or opened.st_size <= 0
+                or opened.st_size > _MAX_PROFILE_ID_BYTES
+            ):
+                raise ProfileIdentityError("Yuki profile identity changed while opening.")
             chunks = []
             remaining = _MAX_PROFILE_ID_BYTES + 1
             while remaining:
@@ -35,12 +44,25 @@ def _read_profile_id(path: Path) -> str:
                 chunks.append(chunk)
                 remaining -= len(chunk)
             raw = b"".join(chunks)
+            after = os.fstat(descriptor)
+            if (
+                (after.st_dev, after.st_ino) != (opened.st_dev, opened.st_ino)
+                or after.st_nlink != 1
+                or after.st_size != opened.st_size
+                or after.st_mtime_ns != opened.st_mtime_ns
+                or after.st_ctime_ns != opened.st_ctime_ns
+            ):
+                raise ProfileIdentityError("Yuki profile identity changed while reading.")
         finally:
             os.close(descriptor)
         if len(raw) > _MAX_PROFILE_ID_BYTES:
             raise ProfileIdentityError("Yuki profile identity file exceeds its size limit.")
         payload = json.loads(raw.decode("utf-8"))
-        if not isinstance(payload, dict) or payload.get("schema_version") != 1:
+        if (
+            not isinstance(payload, dict)
+            or type(payload.get("schema_version")) is not int
+            or payload.get("schema_version") != 1
+        ):
             raise ValueError("invalid profile identity schema")
         value = payload.get("profile_id")
         parsed = uuid.UUID(value) if isinstance(value, str) else None
