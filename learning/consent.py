@@ -133,7 +133,7 @@ class LearningConsentStore:
         return local, training
 
     def delete(self, owner_id: str) -> bool:
-        """Remove one owner's consent record without changing other owners."""
+        """Revoke one owner while retaining a minimal epoch tombstone to block stale replay."""
         key = self._owner_key(owner_id)
         with file_lock(self.path):
             data = self._load_unlocked()
