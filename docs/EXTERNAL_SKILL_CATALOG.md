@@ -57,7 +57,7 @@ metadata-only and execution-disabled.
 
 ## Import limitation
 
-The CLI supports `yuki skills add OWNER/REPO --path PATH --commit SHA --id ID`
+The CLI supports `yuki skills external add OWNER/REPO --path PATH --commit SHA --id ID`
 for public GitHub repositories. The importer resolves the exact commit, obtains
 its recursive Git tree, requires one regular non-executable `SKILL.md` blob,
 bounds API and blob sizes, and verifies the Git blob SHA-1 object digest before
@@ -72,7 +72,7 @@ unauthenticated importer.
 Example:
 
 ```sh
-yuki skills add OWNER/REPO --path skills/research/SKILL.md \\
+yuki skills external add OWNER/REPO --path skills/research/SKILL.md \\
   --commit FULL_40_CHARACTER_COMMIT_SHA --id owner.research
 ```
 
