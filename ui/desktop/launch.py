@@ -327,7 +327,7 @@ def run() -> int:
             QApplication, QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel,
             QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QPushButton,
             QStackedWidget, QVBoxLayout, QWidget, QTabWidget,
-            QListWidget, QListWidgetItem, QTextEdit, QFileDialog,
+            QListWidget, QListWidgetItem, QTextEdit, QFileDialog, QInputDialog,
         )
     except ImportError as exc:
         raise RuntimeError(
@@ -611,6 +611,43 @@ def run() -> int:
             specialist_refresh.clicked.connect(self._refresh_specialists)
             specialists_layout.addWidget(specialist_refresh)
             tabs.addTab(specialists_page, "Specialists")
+
+            skills_page = QWidget()
+            skills_layout = QVBoxLayout(skills_page)
+            skills_layout.addWidget(QLabel(
+                "Owner-scoped third-party skill metadata. Imported instructions are untrusted; "
+                "review and enable do not execute skill code."
+            ))
+            self.external_skill_list = QListWidget()
+            self.external_skill_list.currentItemChanged.connect(self._update_external_skill_actions)
+            skills_layout.addWidget(self.external_skill_list, 1)
+            skill_actions = QHBoxLayout()
+            self.external_skill_refresh = QPushButton("Refresh")
+            self.external_skill_refresh.clicked.connect(self._refresh_external_skills)
+            self.external_skill_inspect = QPushButton("Inspect")
+            self.external_skill_inspect.clicked.connect(self._inspect_external_skill)
+            self.external_skill_review = QPushButton("Review")
+            self.external_skill_review.clicked.connect(self._review_external_skill)
+            self.external_skill_enable = QPushButton("Enable metadata")
+            self.external_skill_enable.clicked.connect(self._enable_external_skill)
+            self.external_skill_disable = QPushButton("Disable")
+            self.external_skill_disable.clicked.connect(self._disable_external_skill)
+            self.external_skill_revoke = QPushButton("Revoke")
+            self.external_skill_revoke.clicked.connect(self._revoke_external_skill)
+            self.external_skill_remove = QPushButton("Remove")
+            self.external_skill_remove.clicked.connect(self._remove_external_skill)
+            for control in (
+                self.external_skill_refresh, self.external_skill_inspect,
+                self.external_skill_review, self.external_skill_enable,
+                self.external_skill_disable, self.external_skill_revoke,
+                self.external_skill_remove,
+            ):
+                skill_actions.addWidget(control)
+            skills_layout.addLayout(skill_actions)
+            self.external_skill_status = QLabel("Skill catalog is available after signing in.")
+            self.external_skill_status.setWordWrap(True)
+            skills_layout.addWidget(self.external_skill_status)
+            tabs.addTab(skills_page, "Skills")
 
             plans_page = QWidget()
             plans_layout = QVBoxLayout(plans_page)
@@ -1200,6 +1237,7 @@ MIGRATION COMPLETE — verified manifest written to destination."
             self.chat_status.setText("Connected to your configured provider.")
             self.pages.setCurrentIndex(1)
             self._refresh_specialists()
+            self._refresh_external_skills()
             self._refresh_tasks()
             self.message.setFocus()
 
@@ -1236,6 +1274,134 @@ MIGRATION COMPLETE — verified manifest written to destination."
                     self.specialist_list.addItem(item)
             except Exception as exc:
                 self.chat_status.setText("Specialist catalog unavailable (" + type(exc).__name__ + ").")
+                if isinstance(exc, PermissionError):
+                    self._return_to_login()
+
+        def _selected_external_skill(self):
+            item = self.external_skill_list.currentItem()
+            return item.data(256) if item is not None else None
+
+        def _update_external_skill_actions(self, *_args):
+            skill = self._selected_external_skill()
+            state = skill.get("trust_state") if isinstance(skill, dict) else None
+            self.external_skill_inspect.setEnabled(skill is not None)
+            self.external_skill_review.setEnabled(state in {"quarantined", "reviewed", "disabled"})
+            self.external_skill_enable.setEnabled(state in {"reviewed", "disabled"})
+            self.external_skill_disable.setEnabled(state == "enabled")
+            self.external_skill_revoke.setEnabled(state not in {None, "revoked", "removed"})
+            self.external_skill_remove.setEnabled(state not in {None, "removed"})
+
+        def _refresh_external_skills(self):
+            if self.controller is None:
+                return
+            try:
+                self.external_skill_list.clear()
+                for skill in self.controller.list_external_skills():
+                    skill = dict(skill)
+                    skill_id = skill.get("skill_id", "unknown")
+                    state = skill.get("trust_state", "unknown")
+                    item = QListWidgetItem(f"{skill_id} — {state}")
+                    item.setData(256, skill)
+                    self.external_skill_list.addItem(item)
+                self._update_external_skill_actions()
+                self.external_skill_status.setText(
+                    f"Loaded {self.external_skill_list.count()} owner-scoped skill record(s)."
+                )
+            except Exception as exc:
+                self.external_skill_status.setText(
+                    "Skill catalog unavailable (" + type(exc).__name__ + ")."
+                )
+                if isinstance(exc, PermissionError):
+                    self._return_to_login()
+
+        def _inspect_external_skill(self):
+            skill = self._selected_external_skill()
+            if self.controller is None or skill is None:
+                return
+            try:
+                skill = self.controller.get_external_skill(skill["skill_id"])
+                fields = (
+                    "skill_id", "trust_state", "repository", "source_path", "commit",
+                    "license_id", "content_sha256", "compatibility", "review",
+                    "updated_at", "history",
+                )
+                details = "\n".join(
+                    f"{key}: {skill[key]}" for key in fields if key in skill
+                )
+                QMessageBox.information(self, "External skill metadata", details or "No metadata available.")
+            except Exception as exc:
+                self.external_skill_status.setText(
+                    "Skill inspection failed (" + type(exc).__name__ + ")."
+                )
+                if isinstance(exc, PermissionError):
+                    self._return_to_login()
+
+        def _review_external_skill(self):
+            skill = self._selected_external_skill()
+            if self.controller is None or skill is None:
+                return
+            note, accepted = QInputDialog.getText(
+                self, "Review external skill",
+                "Record your source and license review note:",
+            )
+            if not accepted or not note.strip():
+                return
+            answer = QMessageBox.question(
+                self, "Confirm skill review",
+                "Have you independently reviewed both the skill instructions and its license? "
+                "This records review only; it does not execute the skill.",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+            )
+            if answer != QMessageBox.Yes:
+                return
+            try:
+                self.controller.review_external_skill(
+                    skill["skill_id"], security_reviewed=True,
+                    license_reviewed=True, note=note.strip(), confirm=True,
+                )
+                self._refresh_external_skills()
+            except Exception as exc:
+                self.external_skill_status.setText(
+                    "Skill review failed (" + type(exc).__name__ + ")."
+                )
+                if isinstance(exc, PermissionError):
+                    self._return_to_login()
+
+        def _enable_external_skill(self):
+            self._change_external_skill_state("enable", "Enable this reviewed skill's metadata?")
+
+        def _disable_external_skill(self):
+            self._change_external_skill_state("disable", "Disable this skill?")
+
+        def _revoke_external_skill(self):
+            self._change_external_skill_state("revoke", "Revoke this skill and its trust state?")
+
+        def _remove_external_skill(self):
+            self._change_external_skill_state("remove", "Remove this skill's imported instructions?")
+
+        def _change_external_skill_state(self, operation, prompt):
+            skill = self._selected_external_skill()
+            if self.controller is None or skill is None:
+                return
+            answer = QMessageBox.question(
+                self, "Confirm external skill change", prompt,
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+            )
+            if answer != QMessageBox.Yes:
+                return
+            try:
+                method = {
+                    "enable": self.controller.enable_external_skill,
+                    "disable": self.controller.disable_external_skill,
+                    "revoke": self.controller.revoke_external_skill,
+                    "remove": self.controller.remove_external_skill,
+                }[operation]
+                method(skill["skill_id"], confirm=True)
+                self._refresh_external_skills()
+            except Exception as exc:
+                self.external_skill_status.setText(
+                    "Skill update failed (" + type(exc).__name__ + ")."
+                )
                 if isinstance(exc, PermissionError):
                     self._return_to_login()
 
@@ -1780,6 +1946,9 @@ Version: {version}",
             self.memory_toggle.blockSignals(False)
             self.transcript.clear()
             self.specialist_list.clear()
+            self.external_skill_list.clear()
+            self._update_external_skill_actions()
+            self.external_skill_status.setText("Skill catalog is available after signing in.")
             self.task_list.clear()
             self.task_progress_view.clear()
             self.backup_path.clear()
