@@ -59,9 +59,14 @@ are written to the durable authorization audit chain.
 
 ## Integration boundary
 
-This module is a storage/verifier component; it does not authenticate users,
-render an approval UI, or automatically enable cloud inference. The canonical
-launcher and authenticated cloud-consent API still require host composition
-of the approval store, trusted identity resolution and durable audit writer.
-Until that complete composition is present and verified, cloud inference must
-remain fail-closed. The current public-data-only restriction is intentional.
+The canonical strict launcher now constructs the approval store, cloud grant
+store and lifecycle audit adapter in the private production workspace. The
+authenticated API exposes the separate approval action, and the runtime mounts
+it only with the paired grant and approval stores. This still does not provide
+a complete end-user confirmation dialog or authorize provider execution.
+
+The cloud-generation resource boundary must independently consume the
+request-bound grant through the shared authorization policy before any payload
+leaves the local runtime. Until that dispatch enforcement and a real owner
+confirmation UI are verified end to end, cloud inference must remain
+fail-closed. The public-data-only restriction is intentional.
