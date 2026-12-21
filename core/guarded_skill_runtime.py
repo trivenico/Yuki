@@ -299,14 +299,16 @@ def invoke_registered_skill(
     try:
         result = execute(argument)
     except Exception as exc:
-        if require_audit and record("execution_failed") is not True:
-            return SkillInvocationResult(
-                False,
-                "Skill execution raised an error and its final audit event could not be persisted; inspect side effects before retrying.",
-                skill_name,
-                "audit_outcome_unknown",
-            )
-        record("execution_failed")
+        if require_audit:
+            if record("execution_failed") is not True:
+                return SkillInvocationResult(
+                    False,
+                    "Skill execution raised an error and its final audit event could not be persisted; inspect side effects before retrying.",
+                    skill_name,
+                    "audit_outcome_unknown",
+                )
+        else:
+            record("execution_failed")
         return SkillInvocationResult(False, f"Skill invocation failed safely ({type(exc).__name__}).", skill_name, "execution_failed")
 
     data = None
