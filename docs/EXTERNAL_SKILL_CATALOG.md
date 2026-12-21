@@ -1,0 +1,52 @@
+# External skill catalog
+
+Yuki's external skill catalog stores imported skill packs as untrusted metadata.
+It does not import Python entrypoints, execute scripts, install dependencies, or
+grant runtime permissions.
+
+## Owner isolation
+
+Each catalog instance requires an explicit `owner_id`. The catalog derives a
+domain-separated SHA-256 namespace from that identity and stores records below
+that owner-specific directory. The local CLI uses its stable local-owner
+identity. A desktop or hosted runtime must pass its authenticated actor
+identity; it must not reuse the local CLI identity or accept an owner ID from
+an untrusted request payload.
+
+The owner ID is not written into record filenames or exposed by catalog list
+operations. This namespace is an isolation boundary, not authentication:
+callers are responsible for supplying an identity from the correct trust
+boundary.
+
+## Lifecycle
+
+`stage -> quarantined -> reviewed -> enabled -> disabled/revoked`
+
+- Stage reads a bounded regular file through one open descriptor, rejects
+  symlinks and hard links, verifies immutable Git commit provenance, parses
+  safe Agent Skills metadata and records the SHA-256 digest.
+- Review requires explicit confirmation of both security and license review
+  and a bounded rationale.
+- Enable changes catalog metadata only. It does not load, register, or execute
+  the imported skill.
+- Disable and revoke are explicit, audited state transitions.
+
+All imported instructions remain untrusted data. They must never be promoted
+to system/developer instructions or used to bypass normal tool authorization.
+
+## Storage and concurrency
+
+Records are stored as per-skill JSON documents under the owner namespace.
+Writes use fsync followed by atomic replacement. A per-owner lock file uses
+OS-level advisory locking (POSIX `flock` or Windows byte-range locking) to
+serialize read-modify-write operations across processes; an in-process lock
+also serializes threads.
+
+## Runtime boundary
+
+An enabled catalog record is not executable permission. Runtime integration
+must bind each invocation to the owner identity, current immutable content
+digest, persistent review state, exact registered instance, per-action
+approval, and an isolated execution boundary. Until that integration and
+adversarial platform tests are complete, imported external skills remain
+metadata-only and execution-disabled.

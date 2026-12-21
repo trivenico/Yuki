@@ -1,7 +1,9 @@
 import json
+import tempfile
 import unittest
+from pathlib import Path
 
-from yuki_cli import run_cli
+from yuki_cli import build_parser, run_cli
 
 
 class FakeProvider:
@@ -368,6 +370,26 @@ class YukiCliTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertNotIn("secret payload", output[0])
 
+
+
+    def test_external_skill_cli_stages_quarantined_metadata(self):
+        from core.external_skill_catalog import ExternalSkillCatalog
+        from core.local_owner_identity import load_or_create_local_owner_id
+        with tempfile.TemporaryDirectory() as root:
+            source = Path(root) / "SKILL.md"
+            source.write_text("---\\nname: safe-guidance\\ndescription: Guidance only\\n---\\nUntrusted text.\\n", encoding="utf-8")
+            output = []
+            code = run_cli(["skills", "external", "stage", str(source),
+                "--id", "example.safe-guidance", "--repository", "example/skills",
+                "--source-path", "skills/safe/SKILL.md", "--commit", "a" * 40],
+                config_loader=lambda: {"workspace": root}, output_fn=output.append)
+            self.assertEqual(code, 0)
+            payload = json.loads(output[0])
+            self.assertEqual(payload["trust_state"], "quarantined")
+            self.assertFalse(payload["execution_enabled"])
+            owner = load_or_create_local_owner_id(root)
+            catalog = ExternalSkillCatalog(Path(root) / "external_skill_catalog", owner_id=owner)
+            self.assertEqual(catalog.get("example.safe-guidance")["trust_state"], "quarantined")
 
 if __name__ == "__main__":
     unittest.main()

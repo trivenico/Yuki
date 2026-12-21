@@ -33,6 +33,24 @@ def build_parser() -> argparse.ArgumentParser:
     ask.add_argument("prompt", help="Prompt text")
 
     sub.add_parser("chat", help="Start persistent local conversation chat")
+    skills = sub.add_parser("skills", help="Manage local and external skills")
+    skill_commands = skills.add_subparsers(dest="skill_command", required=True)
+    external = skill_commands.add_parser("external", help="Manage quarantined third-party skill metadata")
+    external_commands = external.add_subparsers(dest="external_command", required=True)
+    stage = external_commands.add_parser("stage", help="Stage an untrusted skill pack in quarantine")
+    stage.add_argument("source_file")
+    stage.add_argument("--id", required=True, dest="skill_id")
+    stage.add_argument("--repository", required=True)
+    stage.add_argument("--source-path", required=True)
+    stage.add_argument("--commit", required=True)
+    stage.add_argument("--license", default="UNKNOWN", dest="license_id")
+    listing = external_commands.add_parser("list")
+    listing.add_argument("--state", choices=("quarantined", "reviewed", "enabled", "disabled", "revoked"))
+    show = external_commands.add_parser("show")
+    show.add_argument("skill_id")
+    for command in ("review", "enable", "disable", "revoke"):
+        subcommand = external_commands.add_parser(command)
+        subcommand.add_argument("skill_id")
 
     auth = sub.add_parser("auth", help="Manage the local Yuki owner account")
     auth_commands = auth.add_subparsers(dest="auth_command", required=True)
@@ -42,6 +60,56 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _write_json(value, output_fn: Callable[[str], object] = print) -> None:
     output_fn(json.dumps(value, indent=2, ensure_ascii=False, sort_keys=True))
+
+
+def _run_external_skill_command(args, *, config_loader, input_fn, output_fn) -> int:
+    """Owner-scoped metadata lifecycle; external code is never imported or executed."""
+    from core.external_skill_catalog import ExternalSkillCatalog
+    from core.local_owner_identity import load_or_create_local_owner_id
+    try:
+        config = config_loader()
+        workspace_value = config.get("workspace") if isinstance(config, dict) else None
+        if not isinstance(workspace_value, (str, Path)) or not str(workspace_value).strip():
+            raise ValueError("configured_workspace_required")
+        workspace = Path(workspace_value).expanduser()
+        workspace.mkdir(parents=True, exist_ok=True)
+        owner = load_or_create_local_owner_id(workspace)
+        catalog = ExternalSkillCatalog(workspace / "external_skill_catalog", owner_id=owner)
+        if args.external_command == "stage":
+            record = catalog.stage(args.source_file, skill_id=args.skill_id,
+                repository=args.repository, source_path=args.source_path,
+                commit=args.commit, license_id=args.license_id)
+            _write_json({"skill_id": record["skill_id"], "trust_state": record["trust_state"],
+                "content_sha256": record["source"]["content_sha256"], "execution_enabled": False}, output_fn)
+            return 0
+        if args.external_command == "list":
+            _write_json({"execution_enabled": False, "records": catalog.list(trust_state=args.state)}, output_fn)
+            return 0
+        if args.external_command == "show":
+            _write_json(catalog.get(args.skill_id), output_fn)
+            return 0
+        if args.external_command == "review":
+            security = input_fn("Security review completed for this exact source? [y/N] ")
+            license_ok = input_fn("License and usage rights verified? [y/N] ")
+            note = input_fn("Review note (required, max 2000 characters): ")
+            confirm = input_fn("Record review? [y/N] ")
+            if any(not isinstance(v, str) or v.strip().lower() not in {"y", "yes"}
+                   for v in (security, license_ok, confirm)):
+                output_fn("Yuki: review not confirmed; record remains quarantined.")
+                return 2
+            record = catalog.review(args.skill_id, reviewer=owner, security_reviewed=True,
+                license_reviewed=True, note=note, confirm=True)
+        else:
+            confirm = input_fn(f"Confirm {args.external_command} for {args.skill_id}? [y/N] ")
+            if not isinstance(confirm, str) or confirm.strip().lower() not in {"y", "yes"}:
+                return 2
+            record = getattr(catalog, args.external_command)(args.skill_id, actor=owner, confirm=True)
+        _write_json({"skill_id": record["skill_id"], "trust_state": record["trust_state"],
+            "execution_enabled": False}, output_fn)
+        return 0
+    except Exception as exc:
+        output_fn(f"Yuki external skill operation failed ({type(exc).__name__}).")
+        return 4
 
 
 def _safe_ask(provider, prompt: str) -> tuple[str, int]:
@@ -212,6 +280,10 @@ def run_cli(
         }
         _write_json(report, output_fn)
         return 2 if blocking_reasons else 0
+
+    if args.command == "skills" and args.skill_command == "external":
+        return _run_external_skill_command(args, config_loader=config_loader,
+            input_fn=input_fn, output_fn=output_fn)
 
     if args.command == "chat":
         runtime = None
