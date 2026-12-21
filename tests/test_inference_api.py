@@ -156,7 +156,7 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
         status, body = self.request("POST", "/v1/devices/heartbeat", {
             "sequence": 1, "status": "idle", "capabilities": {},
         }, token)
-        self.assertEqual((status, body["error"]), (400, "invalid_request"))
+        self.assertEqual((status, body["error"]), (409, "heartbeat_rejected"))
         status, body = self.request("GET", "/v1/devices/registry", token=self.owner_one.token)
         self.assertEqual(status, 200)
         self.assertEqual(len(body["devices"]), 1)
