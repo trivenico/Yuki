@@ -1,6 +1,7 @@
 """Testable desktop companion controller; deliberately independent of Qt."""
 from __future__ import annotations
 
+import hashlib
 import uuid
 from pathlib import Path
 
@@ -136,9 +137,17 @@ class DesktopCompanionController:
     def _installed_skill_root(self) -> Path:
         if self.workspace_path is None:
             raise RuntimeError("The authenticated desktop skill workspace is not configured.")
-        # Desktop installs are isolated from the unauthenticated CLI profile
-        # until an explicit local-owner/account linking flow exists.
-        return self.workspace_path / "external_skills" / "desktop-installed"
+        # Keep each authenticated desktop account in a separate opaque
+        # namespace. Repository/path/commit IDs do not include owner identity,
+        # so a shared directory would let two accounts collide on the same skill.
+        actor_id = self._require_live_session()
+        owner_namespace = hashlib.sha256(
+            b"yuki-desktop-installed-skills:v1\\0" + actor_id.encode("utf-8")
+        ).hexdigest()
+        return (
+            self.workspace_path / "external_skills" / "desktop-installed"
+            / owner_namespace
+        )
 
     def list_installed_skills(self):
         """List only integrity-verified skills owned by the live desktop account."""
