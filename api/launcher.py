@@ -13,6 +13,8 @@ from api.runtime import build_conversation_runtime
 from core.agent_execution_loop import AgentExecutionLoop
 from core.auth import BuiltInAuthService
 from core.config import load_config
+from core.portable_paths import desktop_data_root, workspace_path
+from ui.desktop.storage import prepare_private_desktop_root
 from core.guarded_tool_runtime import GuardedToolRuntime
 from core.device_pairing import DevicePairingService
 from core.income_opportunities import SQLiteIncomeOpportunityStore
@@ -34,10 +36,13 @@ class DenyAllTools:
 
 def create_app():
     config = load_config()
-    workspace = Path(config["workspace"]).expanduser()
+    workspace = workspace_path(str(config["workspace"]))
     workspace.mkdir(parents=True, exist_ok=True)
+    profile_root = prepare_private_desktop_root(desktop_data_root())
 
-    auth = BuiltInAuthService(str(workspace / "auth.sqlite3"))
+    # CLI bootstrap, native desktop login and the web surface must resolve the
+    # same authenticated owner database; conversation data stays in workspace.
+    auth = BuiltInAuthService(str(profile_root / "auth.sqlite3"))
     bootstrap_username = os.environ.get("YUKI_BOOTSTRAP_ADMIN_USERNAME", "").strip()
     bootstrap_password = os.environ.get("YUKI_BOOTSTRAP_ADMIN_PASSWORD", "")
     if bootstrap_username or bootstrap_password:
