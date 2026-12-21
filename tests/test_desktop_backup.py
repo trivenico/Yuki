@@ -323,6 +323,88 @@ class DesktopBackupTests(unittest.TestCase):
             )
             self.assertEqual(restored.list()[0]["text"], "portable private memory")
 
+    def test_account_scoped_memory_backup_is_bound_to_authenticated_actor(self):
+        from companion.secure_memory import EncryptedMemoryStore
+        from core.profile_identity import (
+            account_memory_filename, account_memory_keyring_account,
+            load_or_create_profile_id,
+        )
+
+        class Keyring:
+            def __init__(self):
+                self.values = {}
+                self.backend = type("Backend", (), {"priority": 1})()
+            def get_keyring(self):
+                return self.backend
+            def get_password(self, service, account):
+                return self.values.get((service, account))
+            def set_password(self, service, account, value):
+                self.values[(service, account)] = value
+            def delete_password(self, service, account):
+                self.values.pop((service, account), None)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "desktop"
+            source.mkdir()
+            profile_id = load_or_create_profile_id(source)
+            alice_keyring = Keyring()
+            alice_path = source / account_memory_filename(profile_id, "alice")
+            alice_account = account_memory_keyring_account(profile_id, "alice")
+            alice_store = EncryptedMemoryStore(
+                alice_path, keyring_module=alice_keyring,
+                keyring_account=alice_account,
+            )
+            alice_store.add("alice private portable memory")
+            backup = root / "alice.yukibak"
+            create_encrypted_backup(
+                source, backup, "a sufficiently long passphrase",
+                memory_key_export=alice_store.export_key_for_encrypted_backup(
+                    profile_id, actor_id="alice",
+                ),
+                memory_actor_id="alice",
+            )
+
+            bob_keyring = Keyring()
+            bob_destination = root / "restored-for-bob"
+            with self.assertRaisesRegex(
+                BackupError, "account envelope authentication failed",
+            ):
+                restore_encrypted_backup(
+                    backup, bob_destination, "a sufficiently long passphrase",
+                    keyring_module=bob_keyring, import_memory_key=True,
+                    memory_actor_id="bob",
+                )
+            self.assertEqual(bob_keyring.values, {})
+            self.assertFalse(bob_destination.exists())
+
+            alice_destination = root / "restored-for-alice"
+            result = restore_encrypted_backup(
+                backup, alice_destination, "a sufficiently long passphrase",
+                keyring_module=alice_keyring, import_memory_key=True,
+                memory_actor_id="alice",
+            )
+            self.assertTrue(result["memory_key_imported"])
+            restored_id = load_or_create_profile_id(alice_destination / ".yuki")
+            restored_path = (
+                alice_destination / ".yuki"
+                / account_memory_filename(restored_id, "alice")
+            )
+            restored_alice = EncryptedMemoryStore(
+                restored_path, keyring_module=alice_keyring,
+                keyring_account=account_memory_keyring_account(restored_id, "alice"),
+            )
+            self.assertEqual(
+                restored_alice.list()[0]["text"],
+                "alice private portable memory",
+            )
+            bob_cannot_open_alice = EncryptedMemoryStore(
+                restored_path, keyring_module=bob_keyring,
+                keyring_account=account_memory_keyring_account(restored_id, "bob"),
+            )
+            with self.assertRaises(RuntimeError):
+                bob_cannot_open_alice.list()
+
     def test_failed_profile_publication_preserves_concurrent_keyring_replacement(self):
         from companion.secure_memory import EncryptedMemoryStore
         from core.profile_identity import load_or_create_profile_id, profile_memory_keyring_account
