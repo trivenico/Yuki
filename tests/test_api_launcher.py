@@ -648,6 +648,19 @@ class ApiLauncherTests(unittest.TestCase):
                 )
 
             self.assertTrue(captured["knowledge_search_enabled"])
+            from core.cloud_consent_approval import SQLiteOwnerApprovalReferenceStore
+            from core.cloud_consent_store import CloudConsentGrantService
+            approval_store = captured["cloud_consent_approval_store"]
+            grant_service = captured["cloud_consent_grant_service"]
+            self.assertIsInstance(approval_store, SQLiteOwnerApprovalReferenceStore)
+            self.assertIsInstance(grant_service, CloudConsentGrantService)
+            self.assertIs(grant_service._verify.__self__, approval_store)
+            self.assertTrue((Path(directory) / "cloud-approvals.sqlite3").is_file())
+            self.assertTrue((Path(directory) / "cloud-consent.sqlite3").is_file())
+            self.assertTrue(grant_service._audit({
+                "event": "cloud_consent_launcher_composition_test",
+            }))
+            self.assertTrue(audit.verify_chain())
             loop = captured["agent_loop_for_owner"]("alice")
             self.assertEqual(owners, ["alice"])
             self.assertEqual(
