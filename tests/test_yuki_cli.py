@@ -436,5 +436,28 @@ class YukiCliTests(unittest.TestCase):
             choices["agents"]._subparsers._group_actions[0].choices["catalog"]._subparsers._group_actions[0].choices,
         )
 
+    def test_device_agent_parser_exposes_safe_heartbeat_options(self):
+        args = build_parser().parse_args([
+            "device-agent", "--endpoint", "https://yuki.example.test",
+            "--interval", "45", "--once",
+        ])
+        self.assertEqual(args.command, "device-agent")
+        self.assertEqual(args.endpoint, "https://yuki.example.test")
+        self.assertEqual(args.interval, 45)
+        self.assertTrue(args.once)
+
+    def test_device_agent_requires_out_of_band_token_without_loading_provider(self):
+        output = []
+        with patch.dict("os.environ", {}, clear=True):
+            code = run_cli(
+                ["device-agent", "--endpoint", "https://yuki.example.test"],
+                output_fn=output.append,
+                config_loader=lambda: self.fail("device agent must not load provider config"),
+                provider_factory=lambda config: self.fail("device agent must not initialize provider"),
+            )
+        self.assertEqual(code, 2)
+        self.assertTrue(any("YUKI_DEVICE_TOKEN" in line for line in output))
+
+
 if __name__ == "__main__":
     unittest.main()
