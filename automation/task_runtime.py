@@ -60,13 +60,52 @@ class TaskRecord:
 class TaskRuntime:
     """Task-oriented API with idempotent enqueue and versioned progress events."""
 
-    def __init__(self, store: WorkflowRunStore, *, authorize: Callable[[str, str, str], bool] | None = None):
+    def __init__(
+        self, store: WorkflowRunStore, *,
+        authorize: Callable[[str, str, str], bool] | None = None,
+        learning_service: Any | None = None,
+        learning_owner_resolver: Callable[[WorkflowRun], str] | None = None,
+    ):
         if not isinstance(store, WorkflowRunStore):
             raise TypeError("store must be a WorkflowRunStore.")
         if authorize is not None and not callable(authorize):
             raise TypeError("authorize must be callable.")
+        if learning_service is not None and not callable(
+            getattr(learning_service, "record_task_outcome", None)
+        ):
+            raise TypeError("learning_service must provide record_task_outcome().")
+        if (learning_service is None) != (learning_owner_resolver is None):
+            raise TypeError("learning service and trusted owner resolver must be supplied together.")
+        if learning_owner_resolver is not None and not callable(learning_owner_resolver):
+            raise TypeError("learning_owner_resolver must be callable.")
         self.store = store
         self.authorize = authorize
+        self.learning_service = learning_service
+        self.learning_owner_resolver = learning_owner_resolver
+
+    def _record_learning_outcome(
+        self, run: WorkflowRun, outcome: str, committed_version: int,
+    ) -> None:
+        """Best-effort learning after commit, resolved to the persisted task owner.
+
+        The resolver is a trusted host callback. It must derive the owner from
+        immutable, authenticated task metadata, never from the completing worker
+        or a caller-controlled request field. Learning failures cannot alter the
+        already-committed task transition.
+        """
+        if self.learning_service is None or self.learning_owner_resolver is None:
+            return
+        try:
+            owner_id = self.learning_owner_resolver(run)
+            if not isinstance(owner_id, str) or not owner_id.strip():
+                return
+            self.learning_service.record_task_outcome(
+                owner_id.strip(), outcome,
+                source_event_id=f"task:{run.run_id}:{outcome}:{committed_version}",
+            )
+        except Exception:
+            # Learning is an optional post-commit side effect and fails closed.
+            return
 
     @staticmethod
     def _actor(actor_id: str) -> str:
@@ -289,6 +328,7 @@ class TaskRuntime:
             result=result, event_kind="task.completed", actor_id=actor,
             event_payload={"state_version": expected_version + 1},
         )
+        self._record_learning_outcome(run, "success", completed.version)
         return self._record(completed)
 
     def fail(self, *, actor_id: str, task_id: str, expected_version: int,
@@ -308,6 +348,7 @@ class TaskRuntime:
             error_code=error_code, event_kind="task.failed", actor_id=actor,
             event_payload={"error_code": error_code, "state_version": expected_version + 1},
         )
+        self._record_learning_outcome(run, "failure", failed.version)
         return self._record(failed)
 
 
