@@ -222,6 +222,60 @@ class YukiCliTests(unittest.TestCase):
         self.assertEqual(report["status"], "installed_authentication_unverified")
         self.assertEqual(report["availability_scope"], "executable_installed_only")
 
+    def test_doctor_includes_provider_setup_without_live_request(self):
+        output = []
+        code = run_cli(
+            ["doctor"],
+            config_loader=lambda: {"provider": "openai", "openai_model": "model-x"},
+            provider_factory=lambda _config: (_ for _ in ()).throw(
+                AssertionError("doctor must not initialize a provider")
+            ),
+            readiness_builder=FakeReport,
+            provider_readiness_builder=lambda _config: {
+                "provider": "openai", "status": "needs_setup",
+                "verified": False, "detail": "Set OPENAI_API_KEY.",
+            },
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 0)
+        report = json.loads(output[0])
+        self.assertEqual(report["provider"]["status"], "needs_setup")
+        self.assertFalse(report["provider"]["verified"])
+
+    def test_doctor_reports_invalid_provider_configuration(self):
+        output = []
+        code = run_cli(
+            ["doctor"],
+            config_loader=lambda: {"provider": "unknown"},
+            readiness_builder=FakeReport,
+            provider_readiness_builder=lambda _config: {
+                "provider": "unknown", "status": "invalid_configuration",
+                "verified": False, "detail": "Unsupported provider.",
+            },
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 2)
+        self.assertEqual(
+            json.loads(output[0])["provider"]["status"], "invalid_configuration"
+        )
+
+    def test_doctor_configuration_failure_is_sanitized(self):
+        output = []
+        code = run_cli(
+            ["doctor"],
+            config_loader=lambda: (_ for _ in ()).throw(
+                RuntimeError("private config path and credentials")
+            ),
+            readiness_builder=FakeReport,
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 2)
+        self.assertEqual(
+            json.loads(output[0])["provider"]["status"], "configuration_error"
+        )
+        self.assertNotIn("private config path", output[0])
+        self.assertNotIn("credentials", output[0])
+
     def test_doctor_is_json_and_does_not_initialize_provider(self):
         output = []
         def forbidden_provider_factory(config):
