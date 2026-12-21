@@ -36,16 +36,24 @@ class LocalOwnerIdentityTests(unittest.TestCase):
                 "import sys; "
                 "print(load_or_create_local_owner_id(sys.argv[1]))"
             )
-            processes = [
-                subprocess.Popen(
-                    [sys.executable, "-c", script, directory],
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    text=True,
-                )
-                for _ in range(12)
-            ]
-            results = [process.communicate(timeout=30) for process in processes]
+            processes = []
+            try:
+                for _ in range(12):
+                    processes.append(subprocess.Popen(
+                        [sys.executable, "-c", script, directory],
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        text=True,
+                    ))
+                results = [process.communicate(timeout=30) for process in processes]
+            finally:
+                # A timeout or startup failure must not leak child processes
+                # into later tests or leave temporary directories in use.
+                for process in processes:
+                    if process.poll() is None:
+                        process.kill()
+                for process in processes:
+                    process.communicate()
             for process, (stdout, stderr) in zip(processes, results):
                 self.assertEqual(process.returncode, 0, msg=stderr)
                 self.assertRegex(stdout.strip(), r"^local-[A-Za-z0-9_-]{24,64}$")
