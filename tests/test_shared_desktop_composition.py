@@ -208,5 +208,55 @@ class SharedDesktopCompositionTests(unittest.TestCase):
         self.assertIs(build.call_args.args[0], config)
 
 
+    @patch("ui.desktop.shared_desktop_composition.build_authenticated_desktop_conversation")
+    def test_cleanup_failures_are_retained_without_masking_composition_error(self, build):
+        class BrokenSession(FakeSession):
+            def close(self):
+                self.close_count += 1
+                raise OSError("conversation close failed")
+
+        class BrokenSpecialist:
+            def logout(self):
+                raise RuntimeError("specialist logout failed")
+
+        session = BrokenSession()
+        build.return_value = session
+        specialists = BrokenSpecialist()
+
+        with self.assertRaises(TypeError) as raised:
+            build_shared_desktop_controller(
+                {}, provider=object(), identity=object(), sessions=object(),
+                specialist_controller=specialists,
+                skill_catalog_factory=lambda **kwargs: None,
+            )
+
+        self.assertEqual(session.close_count, 1)
+        failures = raised.exception.yuki_cleanup_failures
+        self.assertEqual(len(failures), 2)
+        self.assertIs(failures[0][0], session)
+        self.assertIs(failures[1][0], specialists)
+        self.assertIsInstance(failures[0][1], OSError)
+        self.assertIsInstance(failures[1][1], RuntimeError)
+
+    @patch("ui.desktop.shared_desktop_composition.build_authenticated_desktop_conversation")
+    def test_base_exception_during_skill_composition_still_revokes_session(self, build):
+        session = FakeSession()
+        build.return_value = session
+        specialists = SpecialistController()
+        add_specialist_contract(specialists)
+
+        def interrupted(**kwargs):
+            raise KeyboardInterrupt("skill composition interrupted")
+
+        with self.assertRaisesRegex(KeyboardInterrupt, "skill composition interrupted"):
+            build_shared_desktop_controller(
+                {}, provider=object(), identity=object(), sessions=object(),
+                specialist_controller=specialists, skill_catalog_factory=interrupted,
+            )
+
+        self.assertEqual(session.close_count, 1)
+        self.assertEqual(specialists.logout_count, 1)
+
+
 if __name__ == "__main__":
     unittest.main()
