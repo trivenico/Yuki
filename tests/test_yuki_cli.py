@@ -276,6 +276,48 @@ class YukiCliTests(unittest.TestCase):
         self.assertNotIn("private config path", output[0])
         self.assertNotIn("credentials", output[0])
 
+    def test_doctor_strict_fails_when_provider_needs_setup(self):
+        output = []
+        code = run_cli(
+            ["doctor", "--strict"],
+            config_loader=lambda: {"provider": "openai"},
+            readiness_builder=FakeReport,
+            provider_readiness_builder=lambda _config: {
+                "provider": "openai", "status": "needs_setup",
+                "verified": False, "detail": "Provider credentials are missing.",
+            },
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 2)
+        report = json.loads(output[0])
+        self.assertEqual(report["readiness_gate"]["mode"], "strict")
+        self.assertFalse(report["readiness_gate"]["passed"])
+        self.assertEqual(
+            report["readiness_gate"]["blocking_reasons"], ["provider_setup_required"]
+        )
+
+    def test_doctor_informational_mode_allows_missing_provider_setup(self):
+        output = []
+        code = run_cli(
+            ["doctor"],
+            config_loader=lambda: {"provider": "openai"},
+            readiness_builder=FakeReport,
+            provider_readiness_builder=lambda _config: {
+                "provider": "openai", "status": "needs_setup",
+                "verified": False, "detail": "Provider credentials are missing.",
+            },
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 0)
+        report = json.loads(output[0])
+        self.assertEqual(report["readiness_gate"]["mode"], "informational")
+        self.assertTrue(report["readiness_gate"]["passed"])
+
+    def test_doctor_strict_option_is_exposed_in_cli_parser(self):
+        from yuki_cli import build_parser
+        parsed = build_parser().parse_args(["doctor", "--strict"])
+        self.assertTrue(parsed.strict)
+
     def test_doctor_is_json_and_does_not_initialize_provider(self):
         output = []
         def forbidden_provider_factory(config):
