@@ -92,5 +92,18 @@ class SkillExecutionManifestTests(unittest.TestCase):
         self.assertFalse(verify_artifact_digest(artifact + b"!", digest))
 
 
+
+    def test_parser_rejects_oversized_and_invalid_utf8_input(self):
+        with self.assertRaises(SkillManifestError):
+            parse_manifest_json(b" " * 65537)
+        with self.assertRaises(SkillManifestError):
+            parse_manifest_json(b"\\xff")
+
+    def test_validation_does_not_mutate_caller_data(self):
+        original = json.loads(json.dumps(self.value))
+        validate_manifest(original)
+        self.assertEqual(original, self.value)
+
+
 if __name__ == "__main__":
     unittest.main()
