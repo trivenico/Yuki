@@ -41,7 +41,7 @@ class SharedDesktopControllerBridge:
         if not callable(getattr(specialist_controller, "logout", None)):
             raise TypeError("specialist controller must provide logout().")
         if skill_catalog is not None:
-            for name in ("stage", "list", "get", "review", "update", "remove", "enable", "disable", "revoke"):
+            for name in ("stage", "stage_pinned", "list", "get", "review", "update", "remove", "enable", "disable", "revoke"):
                 if not callable(getattr(skill_catalog, name, None)):
                     raise TypeError(f"skill catalog is missing {name}().")
         self._chat = chat
@@ -219,6 +219,9 @@ class SharedDesktopControllerBridge:
         if authorization_error is not None:
             self._close_after_authorization_failure()
             raise authorization_error
+
+    def add_pinned_external_skill(self, **metadata: Any) -> Any:
+        return self._skill_call("stage_pinned", **metadata)
 
     def list_external_skills(self, *, trust_state: str | None = None) -> Any:
         return self._skill_call("list", trust_state=trust_state)
