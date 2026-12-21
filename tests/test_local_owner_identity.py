@@ -56,6 +56,32 @@ class LocalOwnerIdentityTests(unittest.TestCase):
             if os.name != "nt":
                 self.assertEqual(identity_file.stat().st_mode & 0o777, 0o600)
 
+
+    def test_rejects_symlinked_owner_identity(self):
+        if not hasattr(os, "O_NOFOLLOW"):
+            self.skipTest("O_NOFOLLOW is unavailable on this platform")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / "identity-target"
+            target.write_text("local-" + "a" * 32 + "\\n", encoding="ascii")
+            identity = root / "local-owner-id"
+            try:
+                identity.symlink_to(target)
+            except (OSError, NotImplementedError):
+                self.skipTest("symlinks unavailable")
+            with self.assertRaises(OSError):
+                load_or_create_local_owner_id(root)
+
+    def test_rejects_owner_identity_with_broad_posix_permissions(self):
+        if os.name == "nt":
+            self.skipTest("POSIX permission bits are not authoritative on Windows")
+        with tempfile.TemporaryDirectory() as directory:
+            identity = Path(directory) / "local-owner-id"
+            identity.write_text("local-" + "b" * 32 + "\\n", encoding="ascii")
+            identity.chmod(0o644)
+            with self.assertRaisesRegex(RuntimeError, "permissions are too broad"):
+                load_or_create_local_owner_id(directory)
+
     def test_existing_identity_is_stable(self):
         with tempfile.TemporaryDirectory() as directory:
             first = load_or_create_local_owner_id(directory)
