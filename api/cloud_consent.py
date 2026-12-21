@@ -8,7 +8,10 @@ from __future__ import annotations
 import asyncio
 import json
 
-from core.cloud_consent_store import CloudConsentGrantService
+from core.cloud_consent_store import (
+    CloudConsentGrantService,
+    CloudConsentRevocationAuditPending,
+)
 from core.production_security import ProductionSecurityContext
 
 _MAX_BODY = 8_192
@@ -105,6 +108,12 @@ class AuthenticatedCloudConsentAPI:
             return await self._respond(send, 200, {"revoked": True})
         except _RequestBodyTooLarge:
             return await self._respond(send, 413, {"error": "request_body_too_large"})
+        except CloudConsentRevocationAuditPending:
+            # The store transition already committed. Never tell the owner the
+            # grant is still active merely because its completion audit is pending.
+            return await self._respond(send, 503, {
+                "error": "grant_revoked_audit_pending", "revoked": True,
+            })
         except PermissionError:
             return await self._respond(send, 403, {"error": "cloud_consent_denied"})
         except (ValueError, TypeError):
