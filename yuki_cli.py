@@ -69,7 +69,7 @@ def build_parser() -> argparse.ArgumentParser:
     update.add_argument("--repository", help="GitHub OWNER/REPO provenance")
     update.add_argument("--source-path", dest="source_path", help="Exact repository path to SKILL.md")
     update.add_argument("--commit", help="Full immutable 40-character Git commit SHA")
-    update.add_argument("--license", dest="license_id", help="License identifier confirmed by the owner")
+    update.add_argument("--license", default=None, dest="license_id", help="License identifier confirmed by the owner")
     remove = external_commands.add_parser("remove", help="Remove imported instructions while retaining a provenance tombstone")
     remove.add_argument("skill_id")
     for command in ("review", "enable", "disable", "revoke"):
@@ -194,12 +194,12 @@ def _run_external_skill_command(args, *, config_loader, input_fn, output_fn) -> 
             if not isinstance(confirm, str) or confirm.strip().lower() not in {"y", "yes"}:
                 return 2
             if args.source_file:
-                if not all((args.repository, args.source_path, args.commit, args.license_id)):
-                    raise ValueError("local_skill_update_requires_repository_source_path_commit_and_license")
+                if not all((args.repository, args.source_path, args.commit)):
+                    raise ValueError("local_skill_update_requires_repository_source_path_and_commit")
                 record = catalog.update(
                     args.source_file, skill_id=args.skill_id, repository=args.repository,
                     source_path=args.source_path, commit=args.commit,
-                    license_id=args.license_id, confirm=True, actor=owner,
+                    license_id=args.license_id or "UNKNOWN", confirm=True, actor=owner,
                 )
             else:
                 if not all((args.repository, args.source_path, args.commit)):
