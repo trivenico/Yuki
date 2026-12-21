@@ -133,6 +133,42 @@ class DesktopCompanionController:
             expected_version=expected_version,
         )
 
+    def _installed_skill_root(self) -> Path:
+        if self.workspace_path is None:
+            raise RuntimeError("The authenticated desktop skill workspace is not configured.")
+        return self.workspace_path / "external_skills" / "installed"
+
+    def list_installed_skills(self):
+        """List only integrity-verified skills owned by the live desktop account."""
+        from core.installed_skill_registry import list_installed_skills
+
+        actor_id = self._require_live_session()
+        return list_installed_skills(
+            self._installed_skill_root(), owner_id=actor_id,
+        )
+
+    def inspect_installed_skill(self, install_id: str):
+        """Inspect one exact installed version after revalidating its full tree."""
+        from core.installed_skill_registry import get_installed_skill
+
+        actor_id = self._require_live_session()
+        return get_installed_skill(
+            self._installed_skill_root(), owner_id=actor_id,
+            install_id=install_id,
+        )
+
+    def remove_installed_skill(self, install_id: str, *, confirmed: bool = False):
+        """Remove one exact account-owned version after an explicit UI confirmation."""
+        from core.installed_skill_registry import uninstall_skill
+
+        actor_id = self._require_live_session()
+        if confirmed is not True:
+            raise PermissionError("explicit_installed_skill_removal_confirmation_required")
+        return uninstall_skill(
+            self._installed_skill_root(), owner_id=actor_id,
+            install_id=install_id, confirmed=True,
+        )
+
     def _validate_migration_destination(self, destination: Path) -> Path:
         raw = Path(destination).expanduser()
         if raw.is_symlink():
