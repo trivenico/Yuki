@@ -109,7 +109,7 @@ This roadmap does not declare the repository production-ready. The active integr
 - PR #1578: open; provider health and hosted specialist integration on the hosted control-plane lineage.
 - PR #1603: open; reconciled Knowledge Core foundation.
 - PR #1585: open; approval-bound sandbox foundation.
-- PR #1595: open; consent, experience and owner-learning service slices have now been selectively recovered to main, but authenticated API and task-runtime integration remain outstanding.
+- PR #1595: open; consent, experience and owner-learning service slices have been selectively recovered to main. The local task runtime and explicit CLI consent/reconciliation path are now integrated; authenticated desktop/web API composition, feedback UI, broader retention workflows and cross-platform acceptance remain outstanding.
 - PR #1598 and #1599: open; broader account-erasure and memory/security lifecycle work.
 - PR #1498 and #1580: open; shared application runtime and desktop task-runtime parity.
 
@@ -138,3 +138,8 @@ Local owner consent can be inspected and changed through `python main.py learnin
 
 
 Consent schema version 2 adds an owner consent-generation counter. Existing version 1 records migrate in memory with generation zero and are rewritten on the next explicit consent update. Revocation retains only a one-way owner-keyed generation tombstone so stale task events cannot become eligible after consent is re-enabled; learning signal ledgers are still erased when local consent is disabled.
+
+
+## Provider dispatch security correction — 21 December 2026
+
+The canonical `main` hybrid provider now fails closed for every cloud-allow-listed task. A task name or `YUKI_CLOUD_TASKS` entry is routing configuration, not owner approval. The integrated terminal checks this capability before prompting, and the provider rejects the call before invoking the cloud adapter. This deliberately disables legacy cloud inference until a trusted host injects a one-shot grant bound to the authenticated owner, unique execution ID, exact prompt digest, classification, provider destination, policy revision and expiry. Re-enablement also requires replay, retry, streaming, provider-switch, cancellation and audit-failure tests. See `docs/CLOUD_PROVIDER_ROUTING_GUARDRAIL.md`.
