@@ -2,12 +2,15 @@ import importlib.util
 import json
 import os
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from ui.desktop.memory import create_desktop_memory
 from companion.secure_memory import EncryptedMemoryStore
+from companion.memory import MemoryStore
+from companion.memory_consent import CompanionMemory
 from core.profile_identity import load_or_create_profile_id, account_memory_keyring_account, account_memory_filename
 
 
@@ -137,6 +140,51 @@ class DesktopMemoryTests(unittest.TestCase):
                 memory.enable_context()
             with self.assertRaisesRegex(RuntimeError, "invalidated"):
                 memory.context_entries(query="session")
+
+    def test_invalidation_waits_for_inflight_memory_read_then_revokes_all_later_reads(self):
+        entered_store = threading.Event()
+        release_store = threading.Event()
+        invalidated = threading.Event()
+        read_errors = []
+
+        class BlockingMemoryStore(MemoryStore):
+            def list(self, limit=50):
+                entered_store.set()
+                if not release_store.wait(timeout=2):
+                    raise TimeoutError("test did not release blocked memory read")
+                return []
+
+        with tempfile.TemporaryDirectory() as directory:
+            memory = CompanionMemory(BlockingMemoryStore(Path(directory) / "memory.json"))
+            memory.enable_context()
+
+            def read_context():
+                try:
+                    memory.context_entries(query="account memory")
+                except Exception as exc:
+                    read_errors.append(exc)
+
+            reader = threading.Thread(target=read_context)
+            reader.start()
+            self.assertTrue(entered_store.wait(timeout=1), "memory read did not reach store")
+
+            revoker = threading.Thread(target=lambda: (memory.invalidate(), invalidated.set()))
+            revoker.start()
+            # Invalidation shares the facade lock with reads: it cannot report
+            # completion while an earlier read still owns the memory boundary.
+            self.assertFalse(invalidated.wait(timeout=0.05))
+            release_store.set()
+            reader.join(timeout=2)
+            revoker.join(timeout=2)
+
+            self.assertFalse(reader.is_alive())
+            self.assertFalse(revoker.is_alive())
+            self.assertEqual(read_errors, [])
+            self.assertTrue(invalidated.is_set())
+            with self.assertRaisesRegex(RuntimeError, "invalidated"):
+                memory.context_entries(query="account memory")
+            with self.assertRaisesRegex(RuntimeError, "invalidated"):
+                memory.list_memories()
 
     def test_desktop_memory_requires_authenticated_actor(self):
         with tempfile.TemporaryDirectory() as directory:
