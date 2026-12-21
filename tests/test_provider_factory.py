@@ -31,6 +31,21 @@ class ProviderFactoryTests(unittest.TestCase):
         self.assertIsNone(provider.cloud_provider)
         self.assertEqual(provider.cloud_tasks, frozenset())
 
+    def test_hybrid_cloud_allowlist_does_not_enable_cloud_dispatch(self):
+        provider = create_provider(
+            {"provider": "hybrid", "ollama_model": "local-model"},
+            environ={
+                "YUKI_CLOUD_MODEL": "cloud-model",
+                "YUKI_CLOUD_TASKS": "summarize_public_page",
+                "OPENAI_API_KEY": "test-key",
+            },
+        )
+        self.assertIsInstance(provider, HybridProvider)
+        self.assertEqual(provider.cloud_tasks, frozenset({"summarize_public_page"}))
+        self.assertFalse(provider.cloud_routing_enabled)
+        with self.assertRaisesRegex(RuntimeError, "task-bound owner consent"):
+            provider.generate_for("summarize_public_page", "public text")
+
     def test_openai_factory_uses_configured_model_and_timeout(self):
         provider = create_provider(
             {"openai_model": "configured-model", "provider_timeout_seconds": 23},
