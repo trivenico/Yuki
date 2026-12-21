@@ -44,7 +44,7 @@ def build_parser() -> argparse.ArgumentParser:
     stage.add_argument("--source-path", required=True)
     stage.add_argument("--commit", required=True)
     stage.add_argument("--license", default="UNKNOWN", dest="license_id")
-    add = skill_commands.add_parser("add", help="Fetch one public GitHub SKILL.md at a verified immutable commit")
+    add = external_commands.add_parser("add", help="Fetch one public GitHub SKILL.md at a verified immutable commit")
     add.add_argument("repository", help="GitHub repository in OWNER/REPO form")
     add.add_argument("--path", required=True, dest="source_path", help="Exact repository path to SKILL.md")
     add.add_argument("--commit", required=True, help="Full immutable 40-character Git commit SHA")
