@@ -200,6 +200,61 @@ class ConversationRuntimeTests(unittest.TestCase):
             ])
             self.assertTrue(runtime._closed)
 
+    def test_asgi_lifespan_reports_shutdown_failure_and_retains_retry(self):
+        events = []
+
+        class Resource:
+            def __init__(self):
+                self.fail_once = True
+
+            def close(self):
+                events.append("close")
+                if self.fail_once:
+                    self.fail_once = False
+                    raise OSError("temporary shutdown failure")
+
+        resource = Resource()
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(
+                str(Path(directory) / "auth.sqlite"), password_iterations=100_000
+            )
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                owned_resources=(resource,),
+            )
+            events_in = [
+                {"type": "lifespan.startup"},
+                {"type": "lifespan.shutdown"},
+            ]
+            sent = []
+
+            async def receive():
+                return events_in.pop(0)
+
+            async def send(message):
+                sent.append(message)
+
+            import asyncio
+            asyncio.run(runtime({"type": "lifespan"}, receive, send))
+
+            self.assertEqual(sent, [
+                {"type": "lifespan.startup.complete"},
+                {
+                    "type": "lifespan.shutdown.failed",
+                    "message": (
+                        "Yuki runtime shutdown failed; owned resources remain "
+                        "available for retry."
+                    ),
+                },
+            ])
+            self.assertFalse(runtime._closed)
+            self.assertEqual(events, ["close"])
+
+            runtime.close()
+            self.assertTrue(runtime._closed)
+            self.assertEqual(events, ["close", "close"])
+
     def test_invalid_dependencies_fail_before_store_creation(self):
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaisesRegex(TypeError, "auth_service"):
