@@ -484,5 +484,54 @@ class ControllerTests(unittest.TestCase):
 
 
 
+    def test_installed_skill_inventory_and_inspection_use_authenticated_owner(self):
+        from types import SimpleNamespace
+        workspace = Path(self.temp.name) / "workspace"
+        controller = DesktopCompanionController(
+            self.app, self.identity, self.sessions, workspace_path=workspace,
+        )
+        expected_root = workspace / "external_skills" / "installed"
+        record = SimpleNamespace(install_id="a" * 64, repository="owner/repo")
+        with patch("core.installed_skill_registry.list_installed_skills", return_value=(record,)) as listing:
+            self.assertEqual(controller.list_installed_skills(), (record,))
+        listing.assert_called_once_with(expected_root, owner_id=self.identity.actor_id)
+        with patch("core.installed_skill_registry.get_installed_skill", return_value=record) as inspect:
+            self.assertIs(controller.inspect_installed_skill("a" * 64), record)
+        inspect.assert_called_once_with(
+            expected_root, owner_id=self.identity.actor_id, install_id="a" * 64,
+        )
+
+    def test_installed_skill_removal_requires_confirmation_and_live_owner(self):
+        from types import SimpleNamespace
+        workspace = Path(self.temp.name) / "workspace"
+        controller = DesktopCompanionController(
+            self.app, self.identity, self.sessions, workspace_path=workspace,
+        )
+        with patch("core.installed_skill_registry.uninstall_skill") as uninstall:
+            with self.assertRaisesRegex(PermissionError, "confirmation_required"):
+                controller.remove_installed_skill("a" * 64)
+            uninstall.assert_not_called()
+            record = SimpleNamespace(install_id="a" * 64)
+            uninstall.return_value = record
+            self.assertIs(
+                controller.remove_installed_skill("a" * 64, confirmed=True), record,
+            )
+        uninstall.assert_called_once_with(
+            workspace / "external_skills" / "installed",
+            owner_id=self.identity.actor_id, install_id="a" * 64, confirmed=True,
+        )
+
+    def test_installed_skill_management_fails_after_session_expiry(self):
+        workspace = Path(self.temp.name) / "workspace"
+        controller = DesktopCompanionController(
+            self.app, self.identity, self.sessions, workspace_path=workspace,
+        )
+        self.auth.revoke_session(self.identity.session_id)
+        with patch("core.installed_skill_registry.list_installed_skills") as listing:
+            with self.assertRaises(PermissionError):
+                controller.list_installed_skills()
+            listing.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
