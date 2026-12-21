@@ -942,3 +942,13 @@ A narrow subset of PR #1500 was implemented directly on current main without mer
 - PR #1514's chmod-existing-parent approach was rejected; main retains fail-closed rejection of permissive/foreign-owned parents without changing them. PR #1517 task-store hardening and PR #1601 CI matrix are already represented on main; neither stale branch is merged.
 - PR #1521's exact-bytes parsing is already on main. Its external catalog/quarantine CLI remains deferred until CLI and desktop account namespaces have an explicit per-owner registry and migration plan.
 - Comments added to PRs #1514, #1517, #1521 and #1601; all remain open/draft/unmerged.
+
+
+### Streaming conversation worker lifecycle recovered from PR #1599 — 2026-12-21
+
+- Recovered only the ASGI streaming lifecycle fixes, not the broad owner-erasure/production-bootstrap PR.
+- A full bounded SSE queue can no longer prevent the worker from publishing its terminal sentinel; cleanup evicts queued frames as needed and tolerates an already-closed event loop.
+- Disconnect watcher receive failures now signal cooperative cancellation. Direct ASGI request-task cancellation also signals cancellation and awaits the synchronous `asyncio.to_thread` worker before leaving the request scope; cancelling the asyncio task alone cannot stop its thread.
+- Added regressions proving disconnect and request cancellation reach the worker callback, join the worker, and clear the active-generation registry.
+- Commits: 87cb6e4c426ed58fca8b237ed90cba23c7f07e82, e7cd0d8590ded0cf44d4282d405ab3899423ec57.
+- PR #1599 remains open/draft/unmerged. Its Postgres owner-operation fencing, consent erasure and other broad integration work remain deferred pending complete storage/runtime contract review and exact-head CI.
