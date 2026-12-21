@@ -33,6 +33,18 @@ def prepare_private_sqlite_path(database_path: str | Path) -> str:
     try:
         parent = requested.parent.resolve()
         parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if os.name == "posix":
+            # SQLite journals/WAL/SHM files live beside the database. A private
+            # database inode is insufficient if its containing directory is
+            # accessible to other users. Refuse unsafe parents rather than
+            # chmod'ing an existing directory (which could be shared, e.g. /tmp).
+            parent_info = parent.stat()
+            if not stat.S_ISDIR(parent_info.st_mode):
+                raise SQLitePathSecurityError("database_parent_must_be_directory")
+            if parent_info.st_uid != os.getuid():
+                raise SQLitePathSecurityError("database_parent_must_be_owned_by_user")
+            if stat.S_IMODE(parent_info.st_mode) & 0o077:
+                raise SQLitePathSecurityError("database_parent_permissions_not_private")
         target = parent / requested.name
         flags = os.O_RDWR | os.O_CREAT
         flags |= getattr(os, "O_CLOEXEC", 0)
