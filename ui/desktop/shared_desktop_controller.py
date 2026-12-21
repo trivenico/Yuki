@@ -31,7 +31,7 @@ class SharedDesktopControllerBridge:
         "restore_backup",
     )
 
-    def __init__(self, chat: Any, specialist_controller: Any) -> None:
+    def __init__(self, chat: Any, specialist_controller: Any, skill_catalog: Any = None) -> None:
         for name in ("respond", "list_conversations", "select_conversation", "history", "set_memory_context", "memory_context_enabled", "logout"):
             if not callable(getattr(chat, name, None)):
                 raise TypeError("chat controller does not implement the shared chat contract.")
@@ -40,8 +40,13 @@ class SharedDesktopControllerBridge:
                 raise TypeError(f"specialist controller is missing {name}().")
         if not callable(getattr(specialist_controller, "logout", None)):
             raise TypeError("specialist controller must provide logout().")
+        if skill_catalog is not None:
+            for name in ("stage", "list", "get", "review", "enable", "disable", "revoke"):
+                if not callable(getattr(skill_catalog, name, None)):
+                    raise TypeError(f"skill catalog is missing {name}().")
         self._chat = chat
         self._specialists = specialist_controller
+        self._skills = skill_catalog
         self._closed = False
         self._logout_complete = False
         self._logout_in_progress = False
@@ -192,6 +197,49 @@ class SharedDesktopControllerBridge:
             "restore_backup", backup, destination, passphrase,
             import_memory_key=import_memory_key,
         )
+
+    def _skill_call(self, name: str, *args: Any, **kwargs: Any) -> Any:
+        if self._skills is None:
+            raise RuntimeError("Authenticated desktop skill management is not configured.")
+        if name not in {"stage", "list", "get", "review", "enable", "disable", "revoke"}:
+            raise AttributeError(name)
+        with self._logout_condition:
+            if self._closed:
+                raise RuntimeError("desktop controller bridge is closed.")
+            self._active_specialist_operations += 1
+        authorization_error: PermissionError | None = None
+        try:
+            return getattr(self._skills, name)(*args, **kwargs)
+        except PermissionError as exc:
+            authorization_error = exc
+        finally:
+            with self._logout_condition:
+                self._active_specialist_operations -= 1
+                self._logout_condition.notify_all()
+        if authorization_error is not None:
+            self._close_after_authorization_failure()
+            raise authorization_error
+
+    def list_external_skills(self, *, trust_state: str | None = None) -> Any:
+        return self._skill_call("list", trust_state=trust_state)
+
+    def get_external_skill(self, skill_id: str) -> Any:
+        return self._skill_call("get", skill_id)
+
+    def stage_external_skill(self, source_file: str, **metadata: Any) -> Any:
+        return self._skill_call("stage", source_file, **metadata)
+
+    def review_external_skill(self, skill_id: str, **review: Any) -> Any:
+        return self._skill_call("review", skill_id, **review)
+
+    def enable_external_skill(self, skill_id: str, *, confirm: bool) -> Any:
+        return self._skill_call("enable", skill_id, confirm=confirm)
+
+    def disable_external_skill(self, skill_id: str, *, confirm: bool) -> Any:
+        return self._skill_call("disable", skill_id, confirm=confirm)
+
+    def revoke_external_skill(self, skill_id: str, *, confirm: bool) -> Any:
+        return self._skill_call("revoke", skill_id, confirm=confirm)
 
     def logout(self) -> bool:
         """Revoke the old authenticated controller, then close shared chat state."""

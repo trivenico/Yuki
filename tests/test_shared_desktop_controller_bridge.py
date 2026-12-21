@@ -50,6 +50,27 @@ def add_methods(target):
         setattr(target, name, lambda *args, _name=name, **kwargs: target._call(_name, *args, **kwargs))
 
 
+
+class Skills:
+    def __init__(self):
+        self.calls = []
+        self.fail_authorization = False
+
+    def _call(self, name, *args, **kwargs):
+        self.calls.append((name, args, kwargs))
+        if self.fail_authorization:
+            raise PermissionError("desktop session expired")
+        return {"operation": name}
+
+    def stage(self, *args, **kwargs): return self._call("stage", *args, **kwargs)
+    def list(self, *args, **kwargs): return self._call("list", *args, **kwargs)
+    def get(self, *args, **kwargs): return self._call("get", *args, **kwargs)
+    def review(self, *args, **kwargs): return self._call("review", *args, **kwargs)
+    def enable(self, *args, **kwargs): return self._call("enable", *args, **kwargs)
+    def disable(self, *args, **kwargs): return self._call("disable", *args, **kwargs)
+    def revoke(self, *args, **kwargs): return self._call("revoke", *args, **kwargs)
+
+
 class SharedDesktopControllerBridgeTests(unittest.TestCase):
     def make(self, *, fail_logout=False):
         chat = Chat()
@@ -153,6 +174,35 @@ class SharedDesktopControllerBridgeTests(unittest.TestCase):
         self.assertEqual(chat.close_count, 1)
         self.assertEqual(specialists.calls[-1][0], "logout")
 
+
+
+    def test_authenticated_skill_catalog_operations_are_exposed_through_bridge(self):
+        chat = Chat()
+        specialists = Specialists()
+        add_methods(specialists)
+        skills = Skills()
+        bridge = SharedDesktopControllerBridge(chat, specialists, skills)
+        bridge.list_external_skills(trust_state="quarantined")
+        bridge.get_external_skill("example.skill")
+        bridge.stage_external_skill("/tmp/SKILL.md", skill_id="example.skill")
+        bridge.review_external_skill("example.skill", confirm=True)
+        bridge.enable_external_skill("example.skill", confirm=True)
+        bridge.disable_external_skill("example.skill", confirm=True)
+        bridge.revoke_external_skill("example.skill", confirm=True)
+        self.assertEqual([item[0] for item in skills.calls],
+            ["list", "get", "stage", "review", "enable", "disable", "revoke"])
+        self.assertEqual(chat.calls, [])
+        self.assertEqual(specialists.calls, [])
+
+    def test_skill_catalog_session_expiry_closes_both_desktop_surfaces(self):
+        bridge, chat, specialists = self.make()
+        skills = Skills()
+        bridge._skills = skills
+        skills.fail_authorization = True
+        with self.assertRaisesRegex(PermissionError, "expired"):
+            bridge.list_external_skills()
+        self.assertEqual(chat.close_count, 1)
+        self.assertEqual(specialists.calls[-1][0], "logout")
 
     def test_concurrent_logout_closes_authorization_gate_and_runs_once(self):
         entered = threading.Event()

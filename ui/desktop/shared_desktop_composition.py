@@ -14,6 +14,7 @@ from ui.desktop.shared_conversation_session import (
     build_authenticated_desktop_conversation,
 )
 from ui.desktop.shared_desktop_controller import SharedDesktopControllerBridge
+from ui.desktop.authenticated_skill_catalog import AuthenticatedDesktopSkillCatalog
 
 
 def build_shared_desktop_controller(
@@ -25,6 +26,7 @@ def build_shared_desktop_controller(
     specialist_controller: Any,
     memory: Any = None,
     store_factory: Callable[[dict[str, Any]], Any] = create_conversation_store,
+    skill_catalog_factory: Callable[..., Any] = AuthenticatedDesktopSkillCatalog,
 ) -> SharedDesktopControllerBridge:
     """Build a desktop controller with durable chat and preserved specialist APIs.
 
@@ -45,7 +47,8 @@ def build_shared_desktop_controller(
             store_factory=store_factory,
         )
         chat = SharedDesktopChatController(conversation_session)
-        return SharedDesktopControllerBridge(chat, specialist_controller)
+        skill_catalog = skill_catalog_factory(identity=identity, sessions=sessions)
+        return SharedDesktopControllerBridge(chat, specialist_controller, skill_catalog)
     except Exception:
         # A failed chat composition must not leave the already-authenticated
         # legacy controller or its memory-consent state alive.

@@ -59,6 +59,37 @@ def add_specialist_contract(target):
 
 
 class SharedDesktopCompositionTests(unittest.TestCase):
+
+    def test_composes_authenticated_skill_catalog_with_exact_session_identity(self):
+        from types import SimpleNamespace
+        session = FakeSession()
+        specialists = SpecialistController()
+        add_specialist_contract(specialists)
+        identity = SimpleNamespace(actor_id="desktop-actor", session_id="session-1")
+        sessions = SimpleNamespace(current_identity=lambda: identity)
+        received = {}
+
+        class FakeSkillCatalog:
+            def stage(self, *args, **kwargs): return {}
+            def list(self, *args, **kwargs): return []
+            def get(self, *args, **kwargs): return {}
+            def review(self, *args, **kwargs): return {}
+            def enable(self, *args, **kwargs): return {}
+            def disable(self, *args, **kwargs): return {}
+            def revoke(self, *args, **kwargs): return {}
+
+        def factory(**kwargs):
+            received.update(kwargs)
+            return FakeSkillCatalog()
+
+        build_shared_desktop_controller(
+            {}, provider=object(), identity=identity, sessions=sessions,
+            specialist_controller=specialists,
+            skill_catalog_factory=factory,
+        )
+        self.assertIs(received["identity"], identity)
+        self.assertIs(received["sessions"], sessions)
+
     @patch("ui.desktop.shared_desktop_composition.build_authenticated_desktop_conversation")
     def test_composes_durable_chat_and_preserves_specialist_controller(self, build):
         session = FakeSession()
@@ -68,7 +99,7 @@ class SharedDesktopCompositionTests(unittest.TestCase):
 
         bridge = build_shared_desktop_controller(
             {"workspace": "/tmp/yuki"},
-            provider=object(), identity=object(), sessions=object(),
+            provider=object(), identity=object(), sessions=object(), skill_catalog_factory=lambda **kwargs: None, skill_catalog_factory=lambda **kwargs: None,
             specialist_controller=specialists, memory=object(),
         )
 
@@ -88,7 +119,7 @@ class SharedDesktopCompositionTests(unittest.TestCase):
         specialists = SpecialistController()
         add_specialist_contract(specialists)
         bridge = build_shared_desktop_controller(
-            {}, provider=object(), identity=object(), sessions=object(),
+            {}, provider=object(), identity=object(), sessions=object(), skill_catalog_factory=lambda **kwargs: None,
             specialist_controller=specialists,
         )
 
@@ -111,7 +142,7 @@ class SharedDesktopCompositionTests(unittest.TestCase):
 
         with self.assertRaises(TypeError):
             build_shared_desktop_controller(
-                {}, provider=object(), identity=object(), sessions=object(),
+                {}, provider=object(), identity=object(), sessions=object(), skill_catalog_factory=lambda **kwargs: None,
                 specialist_controller=object(),
             )
 
@@ -126,7 +157,7 @@ class SharedDesktopCompositionTests(unittest.TestCase):
 
         with self.assertRaisesRegex(RuntimeError, "store initialization failed"):
             build_shared_desktop_controller(
-                {}, provider=object(), identity=object(), sessions=object(),
+                {}, provider=object(), identity=object(), sessions=object(), skill_catalog_factory=lambda **kwargs: None,
                 specialist_controller=specialists, memory=object(),
             )
 
@@ -140,7 +171,7 @@ class SharedDesktopCompositionTests(unittest.TestCase):
 
         with self.assertRaises(TypeError):
             build_shared_desktop_controller(
-                {}, provider=object(), identity=object(), sessions=object(),
+                {}, provider=object(), identity=object(), sessions=object(), skill_catalog_factory=lambda **kwargs: None,
                 specialist_controller=specialists, memory=object(),
             )
 

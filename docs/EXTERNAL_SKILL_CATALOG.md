@@ -50,3 +50,19 @@ digest, persistent review state, exact registered instance, per-action
 approval, and an isolated execution boundary. Until that integration and
 adversarial platform tests are complete, imported external skills remain
 metadata-only and execution-disabled.
+
+## Desktop integration
+
+The shared desktop controller composes `AuthenticatedDesktopSkillCatalog`
+from the trusted `AuthenticatedDesktopIdentity` and the session manager.
+The facade derives its owner namespace from `identity.actor_id`; it accepts no
+owner ID from presentation code. Every list, read, stage, review, enable,
+disable and revoke operation revalidates the live session before and after the
+catalog operation. A session verification failure fails closed and the shared
+desktop bridge logs out both chat and specialist surfaces.
+
+Desktop list and detail results omit raw imported instruction text. The
+underlying catalog remains metadata-only. An enabled state is not an execution
+grant, and the desktop integration does not load imported code or register
+external handlers. The CLI and desktop intentionally use different owner
+namespaces even though both resolve storage under the same portable data root.
