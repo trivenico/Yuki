@@ -681,6 +681,10 @@ def run() -> int:
             self.skill_commit_input.setPlaceholderText("Full immutable commit SHA (40 or 64 hexadecimal characters)")
             self.skill_path_input = QLineEdit()
             self.skill_path_input.setPlaceholderText("Selected skill directory (for example: skills/research)")
+            for field in (
+                self.skill_repository_input, self.skill_commit_input, self.skill_path_input,
+            ):
+                field.textChanged.connect(self._clear_remote_skill_preview)
             skills_layout.addWidget(self.skill_repository_input)
             skills_layout.addWidget(self.skill_commit_input)
             skills_layout.addWidget(self.skill_path_input)
@@ -1427,7 +1431,7 @@ MIGRATION COMPLETE — verified manifest written to destination."
                 "No files have been written. Installation requires a separate confirmation.",
                 "Installed content remains untrusted and cannot execute scripts or install dependencies.",
             ])
-            self.skill_preview_view.setPlainText("\\n".join(lines))
+            self.skill_preview_view.setPlainText("\n".join(lines))
             self.skill_install_button.setEnabled(True)
             self.skill_status.setText("Preview verified. Review the repository, commit, path and resource list before installing.")
 
@@ -1437,11 +1441,11 @@ MIGRATION COMPLETE — verified manifest written to destination."
             preview, verified_tree = self.skill_preview_state
             answer = QMessageBox.warning(
                 self, "Approve and install Agent Skill",
-                "Install this exact verified skill version?\\n\\n"
-                + preview.repository + "\\n" + preview.commit + "\\n"
-                + preview.skill_path + "\\n"
+                "Install this exact verified skill version?\n\n"
+                + preview.repository + "\n" + preview.commit + "\n"
+                + preview.skill_path + "\n"
                 + str(len(preview.resources)) + " resources · "
-                + str(preview.total_bytes) + " bytes\\n\\n"
+                + str(preview.total_bytes) + " bytes\n\n"
                 + "This does not enable execution. Imported content remains untrusted.",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
