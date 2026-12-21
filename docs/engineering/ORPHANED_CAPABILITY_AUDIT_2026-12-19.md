@@ -1802,3 +1802,12 @@ durable skill worker must remain classified as an in-process integration
 prototype and must not be represented as production-isolated execution.
 Keep issue #345 open. Do not merge PR #1556 or #1592 wholesale to claim this
 gate is satisfied.
+
+
+## Selective recovery — trusted cloud provider composition (21 December 2026)
+
+Historical PR #1611's host-composition change has now been selectively applied to the current integration branch rather than merging its divergent base. The provider runtime accepts an all-or-none trusted authorization gateway, human principal and policy revision; the context is passed only when constructing the hybrid provider, including later provider switches. The local Brain and canonical Yuki application builders propagate the same host-owned dependencies. The provider factory rejects partial dependencies and rejects authorization dependencies for non-hybrid providers. Specialist compatibility handlers remain local-only; an allowlist or legacy boolean is not authorization.
+
+Regression coverage was added for initial provider construction, persisted provider switching, canonical application composition, dependency validation, and specialist local-only behavior.
+
+This is a composition seam, not owner-facing grant issuance. The canonical launcher still does not construct the trusted principal/gateway or expose an approval flow that issues request-bound grants. Cloud inference therefore remains unavailable unless a trusted host explicitly injects the complete authorization context. No new PR or merge was created. Exact-head workflow runs for the resulting commits have not yet been returned by GitHub; no test pass is claimed.
