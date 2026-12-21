@@ -39,6 +39,24 @@ and call `approval_store.issue()` only as the result of a deliberate approval
 interaction. It must never expose an endpoint that lets an unauthenticated
 caller mint references or let the model approve its own cloud transfer.
 
+## Authenticated owner approval API
+
+The strict canonical launcher composes the approval store and grant service
+from the production workspace. The authenticated endpoint
+`POST /v1/cloud-consent/approvals` accepts only task ID, public classification,
+prompt digest, provider destination digest and an optional bounded TTL. It
+first calls the shared production authorization gateway with the distinct
+`provider:cloud_consent:approve` action and exact request binding, then issues
+the one-shot reference. A policy that does not explicitly allow this action
+fails closed. The client must invoke this endpoint only after a clear owner
+confirmation UI; it is not a model/tool action.
+
+The returned reference is submitted to
+`POST /v1/cloud-consent/grants`, where the grant service consumes it once.
+Both operations require an authenticated human session and a fresh
+independent audit-anchor verification. Approval and grant lifecycle events
+are written to the durable authorization audit chain.
+
 ## Integration boundary
 
 This module is a storage/verifier component; it does not authenticate users,
