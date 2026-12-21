@@ -673,9 +673,32 @@ def run() -> int:
                 "Yuki never executes imported scripts or installs dependencies."
             ))
             skills_layout.addWidget(QLabel(
-                "Install/update remain available through the guarded CLI workflow; "
-                "this page supports account-scoped inventory, inspection and removal."
+                "Preview a public GitHub skill at an immutable commit. Review the verified resource list before explicit installation approval. Imported skills remain data-only and non-executable."
             ))
+            self.skill_repository_input = QLineEdit()
+            self.skill_repository_input.setPlaceholderText("GitHub repository (owner/repository)")
+            self.skill_commit_input = QLineEdit()
+            self.skill_commit_input.setPlaceholderText("Full immutable commit SHA (40 or 64 hexadecimal characters)")
+            self.skill_path_input = QLineEdit()
+            self.skill_path_input.setPlaceholderText("Selected skill directory (for example: skills/research)")
+            skills_layout.addWidget(self.skill_repository_input)
+            skills_layout.addWidget(self.skill_commit_input)
+            skills_layout.addWidget(self.skill_path_input)
+            skill_acquisition_actions = QHBoxLayout()
+            self.skill_preview_button = QPushButton("Preview pinned repository skill")
+            self.skill_preview_button.clicked.connect(self._preview_remote_skill)
+            self.skill_install_button = QPushButton("Approve and install preview")
+            self.skill_install_button.setEnabled(False)
+            self.skill_install_button.clicked.connect(self._install_previewed_skill)
+            skill_acquisition_actions.addWidget(self.skill_preview_button)
+            skill_acquisition_actions.addWidget(self.skill_install_button)
+            skills_layout.addLayout(skill_acquisition_actions)
+            self.skill_preview_view = QPlainTextEdit()
+            self.skill_preview_view.setReadOnly(True)
+            self.skill_preview_view.setMaximumHeight(180)
+            self.skill_preview_view.setPlaceholderText("A verified, read-only resource preview will appear here.")
+            skills_layout.addWidget(self.skill_preview_view)
+            self.skill_preview_state = None
             self.installed_skill_list = QListWidget()
             skills_layout.addWidget(self.installed_skill_list, 1)
             self.installed_skill_details = QPlainTextEdit()
@@ -1338,6 +1361,122 @@ MIGRATION COMPLETE — verified manifest written to destination."
             self._refresh_installed_skills()
             self._refresh_tasks()
             self.message.setFocus()
+
+        def _clear_remote_skill_preview(self):
+            self.skill_preview_state = None
+            self.skill_install_button.setEnabled(False)
+            self.skill_preview_view.clear()
+
+        def _preview_remote_skill(self):
+            if self.controller is None or self.busy:
+                return
+            repository = self.skill_repository_input.text().strip()
+            commit = self.skill_commit_input.text().strip()
+            skill_path = self.skill_path_input.text().strip()
+            if not repository or not commit or not skill_path:
+                self.skill_status.setText("Enter a repository, full immutable commit SHA and selected skill directory.")
+                return
+            self._clear_remote_skill_preview()
+            self.busy = True
+            self.skill_preview_button.setEnabled(False)
+            self.skill_status.setText("Fetching the pinned Git tree and verifying every supported resource…")
+            controller = self.controller
+            worker = BackupWorker(
+                lambda: controller.preview_remote_skill(repository, commit, skill_path)
+            )
+            worker.signals.finished.connect(self._remote_skill_preview_finished)
+            self.pool.start(worker)
+
+        @Slot(object, object)
+        def _remote_skill_preview_finished(self, result: Any, error: Any):
+            self.busy = False
+            self.skill_preview_button.setEnabled(True)
+            if error is not None:
+                self._clear_remote_skill_preview()
+                self.skill_status.setText(
+                    "Remote skill preview failed closed (" + type(error).__name__ + "). No files were installed."
+                )
+                if isinstance(error, PermissionError):
+                    self._return_to_login()
+                return
+            preview, verified_tree = result
+            self.skill_preview_state = (preview, verified_tree)
+            lines = [
+                "VERIFIED REMOTE SKILL PREVIEW",
+                "",
+                "Repository: " + preview.repository,
+                "Immutable commit: " + preview.commit,
+                "Selected path: " + preview.skill_path,
+                "Complete tree: " + str(preview.tree_complete),
+                "Supported resources: " + str(len(preview.resources)),
+                "Total bytes: " + str(preview.total_bytes),
+                "",
+                "Resources:",
+            ]
+            lines.extend(
+                "  " + resource.path + " · " + str(resource.size) + " bytes · " + resource.sha
+                for resource in preview.resources[:128]
+            )
+            lines.extend([
+                "",
+                "Every listed blob was verified against the pinned Git tree.",
+                "No files have been written. Installation requires a separate confirmation.",
+                "Installed content remains untrusted and cannot execute scripts or install dependencies.",
+            ])
+            self.skill_preview_view.setPlainText("\\n".join(lines))
+            self.skill_install_button.setEnabled(True)
+            self.skill_status.setText("Preview verified. Review the repository, commit, path and resource list before installing.")
+
+        def _install_previewed_skill(self):
+            if self.controller is None or self.busy or self.skill_preview_state is None:
+                return
+            preview, verified_tree = self.skill_preview_state
+            answer = QMessageBox.warning(
+                self, "Approve and install Agent Skill",
+                "Install this exact verified skill version?\\n\\n"
+                + preview.repository + "\\n" + preview.commit + "\\n"
+                + preview.skill_path + "\\n"
+                + str(len(preview.resources)) + " resources · "
+                + str(preview.total_bytes) + " bytes\\n\\n"
+                + "This does not enable execution. Imported content remains untrusted.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+            self.busy = True
+            self.skill_install_button.setEnabled(False)
+            self.skill_preview_button.setEnabled(False)
+            self.skill_status.setText("Consuming one-time owner approval and publishing the immutable skill version…")
+            controller = self.controller
+            def install():
+                token = controller.approve_installed_skill_update(
+                    verified_tree, confirmed=True,
+                )
+                return controller.update_installed_skill(
+                    verified_tree, approval_token=token, confirmed=True,
+                )
+            worker = BackupWorker(install)
+            worker.signals.finished.connect(self._remote_skill_install_finished)
+            self.pool.start(worker)
+
+        @Slot(object, object)
+        def _remote_skill_install_finished(self, result: Any, error: Any):
+            self.busy = False
+            self.skill_preview_button.setEnabled(True)
+            if error is not None:
+                self._clear_remote_skill_preview()
+                self.skill_status.setText(
+                    "Skill installation failed (" + type(error).__name__ + "). The approval cannot be replayed."
+                )
+                if isinstance(error, PermissionError):
+                    self._return_to_login()
+                return
+            self._clear_remote_skill_preview()
+            self._refresh_installed_skills()
+            self.skill_status.setText(
+                "Verified skill version installed as untrusted data. Runtime execution remains disabled."
+            )
 
         def _refresh_installed_skills(self):
             self.installed_skill_list.clear()
@@ -2166,6 +2305,8 @@ Version: {version}",
 
 
         def _return_to_login(self):
+            if hasattr(self, "skill_preview_state"):
+                self._clear_remote_skill_preview()
             controller = self.controller
             cleanup_error = _close_expired_controller(controller)
             self._clear_authenticated_session_ui()
