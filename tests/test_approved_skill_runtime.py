@@ -188,6 +188,39 @@ class ApprovedSkillRuntimeTests(unittest.TestCase):
         self.assertLessEqual(len(result.data["payload"]), 64)
         self.assertIn(("skill:invoke", "result_data_truncated"), events)
 
+    def test_required_audit_failure_blocks_skill_before_execution(self):
+        skill = DemoSkill()
+        executed = []
+        skill.execute = lambda argument="": executed.append(argument) or "should not run"
+        self.registry.register(skill)
+        self.store.approve(self.candidate, approved_by="operator")
+        runtime = ApprovedSkillRuntime(
+            self.registry, self.store, audit=lambda _action, _status: False,
+            require_audit=True,
+        )
+        runtime.discover(self.root)
+        runtime.wire_approved((self.candidate,), {"weather": skill})
+        result = runtime.invoke("weather", "sensitive-action")
+        self.assertFalse(result.ok)
+        self.assertEqual(result.status, "audit_unavailable")
+        self.assertEqual(executed, [])
+
+    def test_required_audit_needs_positive_durable_receipt(self):
+        skill = DemoSkill()
+        self.registry.register(skill)
+        self.store.approve(self.candidate, approved_by="operator")
+        events = []
+        runtime = ApprovedSkillRuntime(
+            self.registry, self.store,
+            audit=lambda action, status: events.append((action, status)) or True,
+            require_audit=True,
+        )
+        runtime.discover(self.root)
+        runtime.wire_approved((self.candidate,), {"weather": skill})
+        result = runtime.invoke("weather", "approved")
+        self.assertTrue(result.ok)
+        self.assertEqual(events[0], ("skill:invoke", "execution_started"))
+
     def test_non_json_result_data_is_not_returned(self):
         from core.guarded_skill_runtime import OneShotSkillApprovals, invoke_registered_skill
 
