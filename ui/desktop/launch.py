@@ -1376,11 +1376,9 @@ MIGRATION COMPLETE — verified manifest written to destination."
             skill = self._selected_external_skill()
             if self.controller is None or skill is None:
                 return
-            source_file, _ = QFileDialog.getOpenFileName(
-                self, "Select updated SKILL.md", "", "Skill instructions (SKILL.md);;Markdown files (*.md)"
+            self.external_skill_status.setText(
+                "Fetching and verifying the immutable GitHub commit before updating…"
             )
-            if not source_file:
-                return
             prompts = (
                 ("GitHub repository (OWNER/REPO)", "repository"),
                 ("Repository path to SKILL.md", "source_path"),
@@ -1411,15 +1409,16 @@ MIGRATION COMPLETE — verified manifest written to destination."
                 return
             answer = QMessageBox.question(
                 self, "Confirm skill update",
-                "Replace this skill version? The new version will return to quarantine "
-                "and require a fresh source, license, and security review. No code will execute.",
+                "Fetch SKILL.md from the specified immutable GitHub commit and replace this version? "
+                "GitHub commit, tree, blob and content digests will be verified. The new version "
+                "returns to quarantine and requires fresh review. No code will execute.",
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
             )
             if answer != QMessageBox.Yes:
                 return
             try:
                 self.controller.update_external_skill(
-                    source_file, skill_id=skill["skill_id"],
+                    skill_id=skill["skill_id"],
                     repository=metadata["repository"],
                     source_path=metadata["source_path"],
                     commit=metadata["commit"],
