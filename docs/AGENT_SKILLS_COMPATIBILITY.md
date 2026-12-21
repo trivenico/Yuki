@@ -29,7 +29,7 @@ This document describes the implementation on the integration branch. It is inte
 
 - Fetching a moving branch or resolving an unpinned repository revision at install time.
 - A hosted/web/desktop owner-approval flow; the current one-shot approval store is local-CLI-only and its local owner identifier is not a network authentication credential.
-- Updating an installed skill in place, atomic active-version switching, automatic runtime rollback, or desktop lifecycle parity. The current `update` command is a side-by-side immutable install only; because imported skills remain data-only and have no active pointer, it does not switch execution or activate a version.
+- Desktop install/update UI, atomic active-version switching, and automatic runtime rollback. The current CLI `update` command is a side-by-side immutable install only; because imported skills remain data-only and have no active pointer, it does not switch execution or activate a version.
 - Exhaustively detecting runtime/dependency requirements expressed in natural-language instructions, arbitrary custom manifests, or dynamically referenced files. Filename-based detection covers common ecosystem manifests, lockfiles, toolchain selectors and build/deployment descriptors; it is a conservative early warning, not a complete dependency analyzer or compatibility guarantee.
 - A unified installed-skill registry shared by the CLI and desktop UI. Desktop inventory currently uses a separate `external_skills/desktop-installed` root because the CLI's local profile owner ID is not the authenticated desktop account ID; sharing requires an explicit, reviewed account-linking flow.
 - Desktop install/update UI; those operations remain available through the guarded CLI workflow. The desktop page currently supports list, inspect and confirmed removal only.
@@ -157,7 +157,6 @@ Until these gates are implemented, the desktop must not read or mutate the
 CLI's installed-skill directory, and the CLI must not impersonate a desktop
 account. The current CLI lifecycle is useful but is not desktop lifecycle
 parity or a unified packaged registry.
-
 
 
 ## Desktop installed-skill management
