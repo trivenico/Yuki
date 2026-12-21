@@ -136,7 +136,9 @@ class DesktopCompanionController:
     def _installed_skill_root(self) -> Path:
         if self.workspace_path is None:
             raise RuntimeError("The authenticated desktop skill workspace is not configured.")
-        return self.workspace_path / "external_skills" / "installed"
+        # Desktop installs are isolated from the unauthenticated CLI profile
+        # until an explicit local-owner/account linking flow exists.
+        return self.workspace_path / "external_skills" / "desktop-installed"
 
     def list_installed_skills(self):
         """List only integrity-verified skills owned by the live desktop account."""
