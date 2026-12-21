@@ -1,0 +1,99 @@
+"""Owner-resolved, post-commit task learning integration tests."""
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from automation.task_runtime import TaskRuntime
+from automation.workflow_store import WorkflowRunStore
+from learning.service import OwnerLearningService
+
+
+class TaskRuntimeLearningIntegrationTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.workflow_store = WorkflowRunStore(
+            str(Path(self.temp.name) / "tasks.sqlite3")
+        )
+        self.learning = OwnerLearningService(Path(self.temp.name) / "learning")
+        self.learning.set_consent(
+            "task-owner", local_learning=True, model_training=False, confirm=True,
+        )
+        self.runtime = TaskRuntime(
+            self.workflow_store,
+            authorize=lambda actor, action, task: (
+                actor == "worker" and action in {"task:create", "task:complete", "task:fail"}
+            ),
+            learning_service=self.learning,
+            # The worker identity is deliberately different from the owner.
+            # Production hosts must resolve this from trusted persisted task metadata.
+            learning_owner_resolver=lambda run: "task-owner",
+        )
+
+    def _claimed(self, name):
+        task = self.runtime.enqueue(
+            actor_id="worker",
+            idempotency_key=f"learning:{name}",
+            name=name,
+            steps=[{"name": "step", "action": "emit", "argument": "safe"}],
+        )
+        claimed = self.workflow_store.claim_next(worker_id="worker-a")
+        self.assertIsNotNone(claimed)
+        return task, claimed
+
+    def test_success_is_recorded_after_task_commit_under_resolved_owner(self):
+        task, claimed = self._claimed("successful")
+        completed = self.runtime.complete(
+            actor_id="worker", task_id=task.task_id,
+            expected_version=claimed.version, worker_id="worker-a",
+            result={"private": "not copied"},
+        )
+        self.assertEqual(completed.state, "succeeded")
+        self.assertEqual(self.learning.summary("task-owner")["total"], 1)
+        self.assertEqual(self.learning.summary("worker")["total"], 0)
+
+    def test_failure_is_recorded_after_task_commit_under_resolved_owner(self):
+        task, claimed = self._claimed("failed")
+        failed = self.runtime.fail(
+            actor_id="worker", task_id=task.task_id,
+            expected_version=claimed.version, worker_id="worker-a",
+            error_code="worker_failed",
+        )
+        self.assertEqual(failed.state, "failed")
+        self.assertEqual(
+            self.learning.summary("task-owner")["by_outcome"]["failure"], 1,
+        )
+
+    def test_learning_failure_does_not_reverse_committed_task(self):
+        task, claimed = self._claimed("ledger-error")
+        with patch.object(
+            OwnerLearningService, "record_task_outcome",
+            side_effect=OSError("ledger unavailable"),
+        ):
+            completed = self.runtime.complete(
+                actor_id="worker", task_id=task.task_id,
+                expected_version=claimed.version, worker_id="worker-a", result={},
+            )
+        self.assertEqual(completed.state, "succeeded")
+        self.assertEqual(self.workflow_store.get(task.task_id).state, "succeeded")
+
+    def test_owner_resolver_failure_fails_closed_without_blocking_task(self):
+        self.runtime.learning_owner_resolver = lambda run: (_ for _ in ()).throw(
+            RuntimeError("owner lookup unavailable")
+        )
+        task, claimed = self._claimed("owner-resolution-error")
+        completed = self.runtime.complete(
+            actor_id="worker", task_id=task.task_id,
+            expected_version=claimed.version, worker_id="worker-a", result={},
+        )
+        self.assertEqual(completed.state, "succeeded")
+        self.assertEqual(self.learning.summary("task-owner")["total"], 0)
+
+    def test_learning_service_requires_trusted_owner_resolver_pair(self):
+        with self.assertRaisesRegex(TypeError, "supplied together"):
+            TaskRuntime(self.workflow_store, learning_service=self.learning)
+
+
+if __name__ == "__main__":
+    unittest.main()
