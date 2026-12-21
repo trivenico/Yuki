@@ -45,6 +45,43 @@ class ProviderRuntimeManagerTests(unittest.TestCase):
             self.assertEqual(restored.config["provider"], "ollama")
             self.assertEqual(restored.catalog()[1]["selected"], True)
 
+    def test_selected_adapter_resolves_provider_after_explicit_switch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = {"provider": "openai"}
+            adapter = SimpleNamespace(provider=SimpleNamespace(name="initial"))
+            manager = ProviderRuntimeManager(
+                config, adapter, Path(directory) / "selection.json",
+                environ={"YUKI_OLLAMA_MODEL": "qwen3"},
+                provider_factory=lambda cfg, environ: SimpleNamespace(name=cfg["provider"]),
+                catalog_factory=_catalog,
+            )
+            selected = manager.create_selected_adapter()
+            first = selected.resolve_provider()
+            manager.select("ollama")
+            second = selected.resolve_provider()
+            self.assertEqual(first.name, "initial")
+            self.assertIs(second, adapter.provider)
+            self.assertEqual(second.name, "ollama")
+
+    def test_current_selection_returns_provider_and_id_as_one_snapshot(self):
+        with tempfile.TemporaryDirectory() as directory:
+            initial = object()
+            adapter = SimpleNamespace(provider=initial)
+            config = {"provider": "openai"}
+            manager = ProviderRuntimeManager(
+                config, adapter, Path(directory) / "selection.json",
+                environ={"YUKI_OLLAMA_MODEL": "qwen3"},
+                provider_factory=lambda cfg, environ: (cfg["provider"], object()),
+                catalog_factory=_catalog,
+            )
+            provider_id, provider = manager.current_selection()
+            self.assertEqual(provider_id, "openai")
+            self.assertIs(provider, initial)
+            manager.select("ollama")
+            provider_id, provider = manager.current_selection()
+            self.assertEqual(provider_id, "ollama")
+            self.assertIs(provider, adapter.provider)
+
     def test_unready_and_unimplemented_providers_are_rejected_without_mutation(self):
         with tempfile.TemporaryDirectory() as directory:
             config = {"provider": "openai"}
