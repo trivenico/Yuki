@@ -37,13 +37,15 @@ class Response:
 
 
 class HybridProviderTests(unittest.TestCase):
-    def test_defaults_to_local_and_only_named_tasks_route_to_cloud(self):
+    def test_defaults_to_local_and_allowlisted_cloud_tasks_fail_closed(self):
         local, cloud = FakeProvider("local"), FakeProvider("cloud")
         router = HybridProvider(local, cloud, cloud_tasks={"summarize_public_page"})
         self.assertEqual(router.generate("private notes"), "local")
-        self.assertEqual(router.generate_for("summarize_public_page", "public text"), "cloud")
+        self.assertFalse(router.cloud_routing_enabled)
+        with self.assertRaisesRegex(RuntimeError, "task-bound owner consent"):
+            router.generate_for("summarize_public_page", "public text")
         self.assertEqual(local.calls, ["private notes"])
-        self.assertEqual(cloud.calls, ["public text"])
+        self.assertEqual(cloud.calls, [])
 
     def test_never_falls_back_to_cloud_when_local_is_unavailable(self):
         local, cloud = FakeProvider(available=False), FakeProvider()
@@ -52,9 +54,9 @@ class HybridProviderTests(unittest.TestCase):
             router.generate_for("private_task", "private")
         self.assertEqual(cloud.calls, [])
 
-    def test_cloud_task_requires_configured_available_provider(self):
-        router = HybridProvider(FakeProvider(), None, cloud_tasks={"cloud_task"})
-        with self.assertRaisesRegex(RuntimeError, "no cloud provider"):
+    def test_cloud_task_is_disabled_even_when_provider_is_configured(self):
+        router = HybridProvider(FakeProvider(), FakeProvider(), cloud_tasks={"cloud_task"})
+        with self.assertRaisesRegex(RuntimeError, "task-bound owner consent"):
             router.generate_for("cloud_task", "text")
 
     def test_rejects_insecure_cloud_endpoint_and_remote_plain_http_local_endpoint(self):
