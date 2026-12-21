@@ -201,7 +201,7 @@ class SharedDesktopControllerBridge:
     def _skill_call(self, name: str, *args: Any, **kwargs: Any) -> Any:
         if self._skills is None:
             raise RuntimeError("Authenticated desktop skill management is not configured.")
-        if name not in {"stage", "list", "get", "review", "update", "remove", "enable", "disable", "revoke"}:
+        if name not in {"stage", "stage_pinned", "list", "get", "review", "update", "remove", "enable", "disable", "revoke"}:
             raise AttributeError(name)
         with self._logout_condition:
             if self._closed:
