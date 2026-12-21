@@ -2,9 +2,17 @@ import unittest
 from importlib.metadata import PackageNotFoundError
 
 from core.skill_compatibility import build_skill_compatibility_report
+from yuki_cli import build_parser
 
 
 class SkillCompatibilityReportTests(unittest.TestCase):
+    def test_cli_exposes_read_only_compatibility_command(self):
+        args = build_parser().parse_args(["skills", "external", "compatibility", "owner.research"])
+        self.assertEqual(args.command, "skills")
+        self.assertEqual(args.skill_command, "external")
+        self.assertEqual(args.external_command, "compatibility")
+        self.assertEqual(args.skill_id, "owner.research")
+
     def test_missing_declaration_is_not_misreported_as_compatible(self):
         report = build_skill_compatibility_report({})
         self.assertEqual(report["overall"], "not_declared")
