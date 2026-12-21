@@ -574,3 +574,67 @@ cross-platform reparse-point/ACL hardening remains a release requirement.
 Regression coverage now includes hard-link rejection and owner-only POSIX
 permissions. Tests have not been executed locally. GitHub Actions for the
 resulting `main` commit are queued/pending; no green result is claimed.
+
+
+## Selective owner-learning recovery on canonical main — 2026-12-21 (continued)
+
+Recovered from the open, unmerged PR #1595 without merging its highly divergent
+runtime stack:
+
+- `learning/consent.py`
+- `learning/experience_store.py`
+- `learning/insight_engine.py`
+- `learning/service.py`
+- `tests/test_learning_service.py`
+- `tests/test_learning_experience_store.py`
+- `tests/test_learning_insight_engine.py`
+
+The consent and experience stores were hardened during recovery to read through
+one verified file descriptor, use POSIX `O_NOFOLLOW` where available, validate
+the opened regular single-link file and owner, bound reads, and restrict POSIX
+permissions on the descriptor. Regression tests cover hard-link rejection and
+POSIX mode correction. The owner service serializes writes and revocation with
+an owner lifecycle lock, revokes consent before erasure, keeps per-owner ledgers
+separate, and provides advisory-only aggregate recommendations.
+
+This is **not yet wired into the task runtime, authenticated API, desktop UI or
+CLI**. The owner identifier is supplied by a trusted caller; authentication
+must be composed at the host boundary. It must not be exposed to network
+callers as a caller-selected owner ID. Windows ACL/reparse-point guarantees and
+cross-platform execution remain unverified. No local test execution is
+available in this environment.
+
+### Branch audit — selective candidates, not merge instructions
+
+A focused compare against `main` found:
+
+- `learning/task-outcome-integration-v1`: 9 commits ahead, 126 behind,
+  6 changed files. Its task-runtime hook receives the actor completing/failing
+  a task and uses a generic shared experience-store dependency. It does not
+  prove that this actor is the task's authenticated owner or that the ledger is
+  owner-isolated under the lifecycle lock. Do not port this hook as-is; adapt
+  it to the new `OwnerLearningService` only after task ownership is resolved
+  from trusted persisted task metadata and tests prove post-commit behavior.
+- `feature/specialist-outcome-learning-integration`: 191 ahead, 877 behind,
+  89 changed files; too divergent for bulk integration.
+- `fix/host-owned-oauth-erasure-composition-dec19`: 1,876 ahead, 57 behind,
+  300 changed files in the compare response; do not merge wholesale.
+- `privacy/oauth-local-erasure-adapters-clean`: 1,376 ahead, 57 behind,
+  300 changed files in the compare response; do not merge wholesale.
+- `security/oauth-lifecycle-hardening`: 220 ahead, 131 behind, 57 changed
+  files; inspect dependency slices before recovery.
+- `integration/approval-bound-sandbox-execution-foundation`: 1,636 ahead,
+  57 behind, 300 changed files in the compare response; do not merge wholesale.
+- `integration/100-specialist-local-brain`: 13 ahead, 51 behind, 11 changed
+  files; catalog/runtime wiring still needs current-main compatibility review.
+- `feat/100-specialist-agent-catalog`: 4 ahead, 936 behind, 2 changed files;
+  inspect only its catalog/test delta if not already superseded.
+- `fix/phase143-approval-binding-on-current-main`: 3 ahead, 971 behind,
+  3 changed files; compare against current approval-bound runtime before use.
+- `feat/skill-inspect-command-mainline`: 8 ahead, 972 behind, 2 changed
+  files; inspect its CLI/test delta against issue #368 before use.
+
+Closed PRs #1605, #1607, #1609 and #1571 were closed unmerged; their closure
+does not mean their code is present in `main`. Recover only unique, verified
+changes after checking current-main equivalents. No branch was merged or
+deleted during this audit.
