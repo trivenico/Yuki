@@ -882,3 +882,19 @@ Selective recoveries from open draft PRs #1514, #1517 and #1601 were applied dir
 PRs #1514, #1517 and #1601 remain open/draft and unmerged; comments on each record the selective recovery. PR #1513's declarative execution-spec and operational-awareness modules were inspected but not transplanted: the three-file PR adds no corresponding tests or runtime integration in its diff, so it needs an independently tested composition path before recovery.
 
 The current head at the time of this note is 909942caa5b442f07f0eedd55e1b909cb77514ee. Exact-head workflows were queued or pending at the time of observation; no new tests are claimed as passing. No local repository checkout was available for test execution. Windows ACL/reparse-point hardening remains a separate requirement; POSIX parent/file checks do not establish Windows protection.
+
+
+### Local Ollama readiness redirect protection and SQLite owner regression — 2026-12-21
+
+Selective recoveries from PRs #1526 and #1515 were applied directly to canonical main.
+
+**PR #1526 — readiness probe redirect handling**
+- core/readiness.py now constructs its default HTTP opener with a redirect handler that refuses redirects. A local loopback readiness probe therefore cannot be redirected to an arbitrary remote destination.
+- Non-200 responses continue to be reported as unavailable; tests cover redirect-handler refusal and an injected HTTP 302 response.
+- Commits: 6058b455416cb4a5d4f34f104b427b46aef3b9dd and f0ae55f27fdd82eaff4690d62210c9952e3a8a86.
+
+**PR #1515 — foreign-owned SQLite parent regression**
+- Recovered the ownership test concept, not the branch's older permission-tightening expectation. Current main rejects a foreign-owned parent without changing its mode or creating the database file.
+- Commit: b0e9c35647c9c769bdb46e6ca81342724311b0f2.
+
+PRs #1515 and #1526 remain open/draft and unmerged. Their comments record the selective recoveries. No new PR or branch deletion was performed. CI for the latest code commits has not yet completed, and no local test run is claimed. The redirect defense applies to the default opener; tests that inject a custom opener are a test seam and must not be used to bypass production policy.
