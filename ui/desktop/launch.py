@@ -1470,6 +1470,10 @@ MIGRATION COMPLETE — verified manifest written to destination."
             self.busy = True
             self.skill_install_button.setEnabled(False)
             self.skill_preview_button.setEnabled(False)
+            for field in (
+                self.skill_repository_input, self.skill_commit_input, self.skill_path_input,
+            ):
+                field.setEnabled(False)
             self.skill_status.setText("Consuming one-time owner approval and publishing the immutable skill version…")
             controller = self.controller
             def install():
@@ -1487,6 +1491,10 @@ MIGRATION COMPLETE — verified manifest written to destination."
         def _remote_skill_install_finished(self, result: Any, error: Any):
             self.busy = False
             self.skill_preview_button.setEnabled(True)
+            for field in (
+                self.skill_repository_input, self.skill_commit_input, self.skill_path_input,
+            ):
+                field.setEnabled(True)
             if error is not None:
                 self._clear_remote_skill_preview()
                 self.skill_status.setText(
