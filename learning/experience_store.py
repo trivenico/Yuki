@@ -65,7 +65,7 @@ class ExperienceStore:
         except FileNotFoundError:
             return None
         except OSError as exc:
-            raise ExperienceStoreError("_store_path_unavailable") from exc
+            raise ExperienceStoreError("experience store could not be opened safely") from exc
         try:
             info = os.fstat(descriptor)
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
