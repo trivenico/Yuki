@@ -2,36 +2,9 @@
 from datetime import datetime, timezone
 from pathlib import Path
 import shlex
+import sys
 
-from companion import DEFAULT_PERSONA
-from companion.memory import MemoryStore
-from companion.proactive import ReminderQueue
-from companion.evolution import DailyEvolutionCycle
-from core.agent import YukiCoreAgent
-from core.config import load_config
-from core.permissions import ApprovalRequest, PermissionGate
-from core.planner import Planner
-from core.vector_memory import VectorMemory
-from defense.firewall import FirewallManager, FirewallError
-from defense.ids import PortScanDetector, PacketSniffer, IDSError
-from hackback.exploit_runner import ExploitRunner
-from hackback.recon import NmapRecon, ReconError
-from hackback.sandbox import DockerSandbox, SandboxError
-from knowledge.indexer import KnowledgeIndexer
-from skills.registry import SkillRegistry
-from voice.stt import FasterWhisperSTT, STTError
-from voice.tts import LocalTTS, TTSError
-from voice.wakeword import WakeWordDetector, WakeWordError
-from voice.speaker_verification import SpeakerVerifier, SpeakerVerificationError
-from providers.factory import create_provider
-from providers.hybrid import HybridProvider
-from yuki_agent import YukiAgent
-from core.task_agent import ApprovedTaskAgent
-from core.readiness import build_readiness_report
-from core.resilience import ResilienceMonitor
-from core.self_healing import SelfHealingEngine
-from core.recovery_audit import RecoveryAuditLog
-from automation.local_worker_runtime import build_local_worker_runtime
+
 
 
 def _ask_approval(request):
@@ -44,10 +17,14 @@ def _ask_approval(request):
 
 
 def _confirm(action, reason, risk="medium"):
+    from core.permissions import ApprovalRequest
     return _ask_approval(ApprovalRequest(action=action, reason=reason, risk=risk))
 
 
 def build_agent(config):
+    from core.agent import YukiCoreAgent
+    from core.permissions import PermissionGate
+    from skills.registry import SkillRegistry
     workspace = Path(config["workspace"]).expanduser()
     workspace.mkdir(parents=True, exist_ok=True)
     registry = SkillRegistry.defaults(
@@ -107,7 +84,36 @@ No model-directed tool execution or autonomous project editing is enabled. AI an
 """)
 
 
-def main():
+def _run_integrated_terminal():
+    from companion import DEFAULT_PERSONA
+    from companion.memory import MemoryStore
+    from companion.proactive import ReminderQueue
+    from companion.evolution import DailyEvolutionCycle
+    from core.agent import YukiCoreAgent
+    from core.config import load_config
+    from core.permissions import ApprovalRequest, PermissionGate
+    from core.planner import Planner
+    from core.vector_memory import VectorMemory
+    from defense.firewall import FirewallManager, FirewallError
+    from defense.ids import PortScanDetector, PacketSniffer, IDSError
+    from hackback.exploit_runner import ExploitRunner
+    from hackback.recon import NmapRecon, ReconError
+    from hackback.sandbox import DockerSandbox, SandboxError
+    from knowledge.indexer import KnowledgeIndexer
+    from skills.registry import SkillRegistry
+    from voice.stt import FasterWhisperSTT, STTError
+    from voice.tts import LocalTTS, TTSError
+    from voice.wakeword import WakeWordDetector, WakeWordError
+    from voice.speaker_verification import SpeakerVerifier, SpeakerVerificationError
+    from providers.factory import create_provider
+    from providers.hybrid import HybridProvider
+    from yuki_agent import YukiAgent
+    from core.task_agent import ApprovedTaskAgent
+    from core.readiness import build_readiness_report
+    from core.resilience import ResilienceMonitor
+    from core.self_healing import SelfHealingEngine
+    from core.recovery_audit import RecoveryAuditLog
+    from automation.local_worker_runtime import build_local_worker_runtime
     config = load_config()
     workspace = Path(config["workspace"])
     workspace.mkdir(parents=True, exist_ok=True)
@@ -539,5 +545,15 @@ def main():
             print("Yuki > No live LLM is connected yet. Use /help for supported commands.")
 
 
+def main(argv=None):
+    """Canonical entrypoint for the integrated terminal and packaged CLI."""
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    if arguments:
+        from yuki_cli import run_cli
+        return run_cli(arguments)
+    _run_integrated_terminal()
+    return 0
+
+
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
