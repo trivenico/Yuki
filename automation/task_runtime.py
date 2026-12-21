@@ -83,25 +83,38 @@ class TaskRuntime:
         self.learning_service = learning_service
         self.learning_owner_resolver = learning_owner_resolver
 
-    def _record_learning_outcome(
-        self, run: WorkflowRun, outcome: str, committed_version: int,
-    ) -> None:
-        """Best-effort learning after commit, resolved to the persisted task owner.
-
-        The resolver is a trusted host callback. It must derive the owner from
-        immutable, authenticated task metadata, never from the completing worker
-        or a caller-controlled request field. Learning failures cannot alter the
-        already-committed task transition.
-        """
+    def _capture_learning_consent(self, run: WorkflowRun) -> tuple[str | None, int | None, bool]:
+        """Snapshot the task owner's consent generation before committing an outcome."""
         if self.learning_service is None or self.learning_owner_resolver is None:
+            return None, None, False
+        try:
+            owner_id = self._actor(self.learning_owner_resolver(run))
+            state = self.learning_service.consent_state_for_owner(owner_id)
+            if not isinstance(state, dict):
+                return owner_id, None, False
+            epoch = state.get("consent_epoch")
+            if type(epoch) is not int or epoch < 0:
+                return owner_id, None, False
+            return owner_id, epoch, state.get("local_learning") is True
+        except Exception:
+            # An unresolved owner or consent state is never eligible for learning.
+            return None, None, False
+
+    def _record_learning_outcome(
+        self, run: WorkflowRun, outcome: str, committed_version: int, *,
+        owner_id: str | None, consent_epoch: int | None, learning_eligible: bool,
+    ) -> None:
+        """Best-effort post-commit learning fenced to the consent generation at commit."""
+        if (
+            self.learning_service is None or not learning_eligible
+            or owner_id is None or consent_epoch is None
+        ):
             return
         try:
-            owner_id = self.learning_owner_resolver(run)
-            if not isinstance(owner_id, str) or not owner_id.strip():
-                return
             self.learning_service.record_task_outcome(
-                owner_id.strip(), outcome,
+                owner_id, outcome,
                 source_event_id=f"task:{run.run_id}:{outcome}:{committed_version}",
+                expected_consent_epoch=consent_epoch,
             )
         except Exception:
             # Learning is an optional post-commit side effect and fails closed.
@@ -323,12 +336,20 @@ class TaskRuntime:
             raise WorkflowTransitionError("only the current worker may complete a running task.")
         if not run.lease_expires_at or datetime.fromisoformat(run.lease_expires_at) < datetime.now(timezone.utc):
             raise WorkflowConflict("expired lease cannot complete task.")
+        owner_id, consent_epoch, learning_eligible = self._capture_learning_consent(run)
         completed = self.store.transition_with_event(
             task_id, expected_version=expected_version, to_state="succeeded",
             result=result, event_kind="task.completed", actor_id=actor,
-            event_payload={"state_version": expected_version + 1},
+            event_payload={
+                "state_version": expected_version + 1,
+                "learning_consent_epoch": consent_epoch,
+                "learning_eligible": learning_eligible,
+            },
         )
-        self._record_learning_outcome(run, "success", completed.version)
+        self._record_learning_outcome(
+            run, "success", completed.version, owner_id=owner_id,
+            consent_epoch=consent_epoch, learning_eligible=learning_eligible,
+        )
         return self._record(completed)
 
     def fail(self, *, actor_id: str, task_id: str, expected_version: int,
@@ -343,12 +364,21 @@ class TaskRuntime:
             raise WorkflowTransitionError("only the current worker may fail a running task.")
         if not isinstance(error_code, str) or not _CODE.fullmatch(error_code):
             raise ValueError("error_code must be a bounded identifier.")
+        owner_id, consent_epoch, learning_eligible = self._capture_learning_consent(run)
         failed = self.store.transition_with_event(
             task_id, expected_version=expected_version, to_state="failed",
             error_code=error_code, event_kind="task.failed", actor_id=actor,
-            event_payload={"error_code": error_code, "state_version": expected_version + 1},
+            event_payload={
+                "error_code": error_code,
+                "state_version": expected_version + 1,
+                "learning_consent_epoch": consent_epoch,
+                "learning_eligible": learning_eligible,
+            },
         )
-        self._record_learning_outcome(run, "failure", failed.version)
+        self._record_learning_outcome(
+            run, "failure", failed.version, owner_id=owner_id,
+            consent_epoch=consent_epoch, learning_eligible=learning_eligible,
+        )
         return self._record(failed)
 
 
@@ -391,7 +421,25 @@ class TaskRuntime:
                 skipped += 1
                 continue
             state_version = event.payload.get("state_version")
-            if type(state_version) is not int or state_version < 1:
+            consent_epoch = event.payload.get("learning_consent_epoch")
+            if (
+                type(state_version) is not int or state_version < 1
+                or event.payload.get("learning_eligible") is not True
+                or type(consent_epoch) is not int or consent_epoch < 0
+            ):
+                skipped += 1
+                continue
+            try:
+                consent_state = self.learning_service.consent_state_for_owner(actor)
+            except Exception:
+                raise RuntimeError("learning_consent_state_unavailable") from None
+            if (
+                not isinstance(consent_state, dict)
+                or consent_state.get("local_learning") is not True
+                or consent_state.get("consent_epoch") != consent_epoch
+            ):
+                # Do not backfill signals created while consent was disabled or
+                # under a prior consent generation.
                 skipped += 1
                 continue
             outcome = "success" if event.kind == "task.completed" else "failure"
@@ -399,6 +447,7 @@ class TaskRuntime:
             try:
                 accepted = self.learning_service.record_task_outcome(
                     actor, outcome, source_event_id=source_event_id,
+                    expected_consent_epoch=consent_epoch,
                 )
             except Exception:
                 # Leave the cursor untouched; a retry safely replays this page.
