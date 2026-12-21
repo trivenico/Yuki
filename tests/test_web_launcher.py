@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from api.runtime import ConversationRuntime
 from api import launcher as run_web
+from yuki_cli import run_cli
 
 
 class _Provider:
@@ -88,6 +89,37 @@ class WebLauncherTests(unittest.TestCase):
             with self.assertRaisesRegex(OSError, "bind failed"):
                 run_web.main()
         self.assertTrue(runtime.closed)
+
+    def test_cli_bootstrap_account_can_authenticate_through_web_runtime(self):
+        with tempfile.TemporaryDirectory() as directory:
+            profile = Path(directory) / ".yuki"
+            output = []
+            password = "correct horse battery"
+            with patch("yuki_cli.desktop_data_root", return_value=profile):
+                code = run_cli(
+                    ["auth", "bootstrap-admin"],
+                    input_fn=lambda _prompt: "web-owner",
+                    password_input=lambda _prompt: password,
+                    output_fn=output.append,
+                )
+            self.assertEqual(code, 0, output)
+
+            provider = _Provider()
+            with patch.object(run_web, "load_config", return_value={
+                "workspace": str(Path(directory) / "workspace"),
+                "storage_backend": "sqlite", "provider": "openai",
+            }), patch.object(
+                run_web, "desktop_data_root", return_value=profile
+            ), patch.object(run_web, "create_provider", return_value=provider):
+                app = run_web.create_app()
+            try:
+                api = app.app
+                while not hasattr(api, "auth"):
+                    api = api.app
+                issued = api.auth.authenticate("web-owner", password)
+                self.assertEqual(issued.user.username, "web-owner")
+            finally:
+                app.close()
 
 
 if __name__ == "__main__":
