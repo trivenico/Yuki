@@ -24,6 +24,10 @@ class FakeCatalog:
         self.calls.append(("stage", source, kwargs))
         return {"skill_id": kwargs["skill_id"], "instructions": "untrusted payload", "trust_state": "quarantined"}
 
+    def stage(self, source, **kwargs):
+        self.calls.append(("stage", source, kwargs, Path(source).read_bytes()))
+        return {"skill_id": kwargs["skill_id"], "trust_state": "quarantined", "instructions": "untrusted"}
+
     def list(self, **kwargs):
         self.calls.append(("list", kwargs))
         return [{
@@ -76,6 +80,48 @@ class AuthenticatedDesktopSkillCatalogTests(unittest.TestCase):
     def test_catalog_namespace_comes_from_authenticated_actor_not_request_input(self):
         self.assertEqual(self.created[0].owner_id, self.identity.actor_id)
         self.assertNotIn("owner_id", self.facade.list()[0])
+
+    def test_stage_pinned_verifies_before_quarantine_and_redacts_result(self):
+        verified = {
+            "repository": "example/skills", "path": "skills/SKILL.md",
+            "commit": "d" * 40, "blob_sha": "e" * 40,
+        }
+        with patch(
+            "ui.desktop.authenticated_skill_catalog.fetch_pinned_skill",
+            return_value=(verified, b"# New skill\\n"),
+        ) as fetch:
+            result = self.facade.stage_pinned(
+                skill_id="example.skill", repository="example/skills",
+                source_path="skills/SKILL.md", commit="d" * 40,
+            )
+        fetch.assert_called_once_with("example", "skills", "d" * 40, "skills/SKILL.md")
+        stage_call = next(call for call in self.created[0].calls if call[0] == "stage")
+        self.assertEqual(stage_call[2]["actor"], self.identity.actor_id)
+        self.assertEqual(stage_call[2]["commit"], verified["commit"])
+        self.assertEqual(stage_call[3], b"# New skill\\n")
+        self.assertNotIn("instructions", result)
+        self.assertFalse(Path(stage_call[1]).exists())
+
+    def test_pinned_stage_revalidates_session_after_fetch(self):
+        verified = {
+            "repository": "example/skills", "path": "skills/SKILL.md",
+            "commit": "d" * 40, "blob_sha": "e" * 40,
+        }
+        def expire_session(*args):
+            self.sessions.identity = SimpleNamespace(
+                actor_id="different-owner", session_id="session-2",
+            )
+            return verified, b"# New skill"
+        with patch(
+            "ui.desktop.authenticated_skill_catalog.fetch_pinned_skill",
+            side_effect=expire_session,
+        ):
+            with self.assertRaises(PermissionError):
+                self.facade.stage_pinned(
+                    skill_id="example.skill", repository="example/skills",
+                    source_path="skills/SKILL.md", commit="d" * 40,
+                )
+        self.assertEqual(self.created[0].calls, [])
 
     def test_list_never_returns_untrusted_instruction_text(self):
         records = self.facade.list()
