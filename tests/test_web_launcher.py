@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from api.runtime import ConversationRuntime
-from scripts import run_web
+from api import launcher as run_web
 
 
 class _Provider:
