@@ -50,6 +50,9 @@ class CliPackagingTests(unittest.TestCase):
         self.assertIn('"main"', content)
         self.assertIn('"integrated_terminal"', content)
         self.assertIn('"yuki_cli"', content)
+        self.assertIn('"api*"', content)
+        self.assertIn('web = ["uvicorn[standard]>=0.30,<1.0"]', content)
+        self.assertIn('ui = ["web/*.html", "web/*.js", "web/*.css"]', content)
         self.assertIn('core = ["default_config.yaml"]', content)
 
     def test_cli_dispatch_is_lazy_and_returns_cli_exit_code(self):
