@@ -14,6 +14,14 @@ from collections.abc import Sequence
 def main(argv: Sequence[str] | None = None) -> int:
     """Dispatch explicit CLI commands or start the guarded integrated terminal."""
     arguments = list(sys.argv[1:] if argv is None else argv)
+    if arguments and arguments[0] == "desktop":
+        if len(arguments) != 1:
+            print("The desktop command does not accept additional arguments.", file=sys.stderr)
+            return 2
+        from ui.desktop.launch import run as run_desktop
+
+        return int(run_desktop())
+
     if arguments:
         from yuki_cli import run_cli
 
