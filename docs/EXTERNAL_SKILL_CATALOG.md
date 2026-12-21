@@ -57,11 +57,30 @@ metadata-only and execution-disabled.
 
 ## Import limitation
 
-The current CLI stages a local file. It does not yet implement
-`yuki skills add OWNER/REPO`, remote commit verification, repository path
-selection from GitHub, or automated dependency-compatibility detection. Do not
-treat the stored repository/commit fields as verified upstream provenance until
-that importer is implemented and its pinned-commit tests pass.
+The CLI supports `yuki skills add OWNER/REPO --path PATH --commit SHA --id ID`
+for public GitHub repositories. The importer resolves the exact commit, obtains
+its recursive Git tree, requires one regular non-executable `SKILL.md` blob,
+bounds API and blob sizes, and verifies the Git blob SHA-1 object digest before
+passing the exact bytes through the existing safe Agent Skills parser and
+owner-scoped quarantine catalog. The commit SHA must be the full 40-character
+immutable object ID; branch names and tags are not accepted. Redirects are
+restricted to HTTPS `api.github.com`. The importer does not clone repositories,
+follow submodules, execute code, install dependencies, or use ambient private
+repository credentials. Private repositories are not supported by this
+unauthenticated importer.
+
+Example:
+
+```sh
+yuki skills add OWNER/REPO --path skills/research/SKILL.md \\
+  --commit FULL_40_CHARACTER_COMMIT_SHA --id owner.research
+```
+
+The resulting record remains quarantined and execution-disabled. Repository,
+path, commit, tree and blob provenance are independently checked against the
+GitHub API and Git object hash. The owner must still review security and license
+rights. Automated dependency-compatibility detection, desktop management UI,
+and external skill execution remain unimplemented.
 
 ## Desktop integration
 
