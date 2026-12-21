@@ -1,9 +1,15 @@
 import base64
 import hashlib
 import unittest
+import os
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
 
 from core.github_skill_importer import fetch_pinned_skill
-from yuki_cli import build_parser
+from yuki_cli import build_parser, run_cli
+from core.external_skill_catalog import ExternalSkillCatalog
+from core.local_owner_identity import load_or_create_local_owner_id
 
 
 OWNER = "example"
@@ -132,6 +138,57 @@ class PinnedGitHubSkillImporterTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "metadata_mismatch"):
             fetch_pinned_skill(OWNER, REPOSITORY, COMMIT, PATH,
                                fetch_json=self.fetcher(values))
+
+
+    def test_cli_pinned_github_update_replaces_source_and_returns_to_quarantine(self):
+        updated_raw = (
+            b"---\\nname: research-helper\\ndescription: Updated research helper\\n"
+            b"license: MIT\\n---\\nUse the revised research workflow.\\n"
+        )
+        with tempfile.TemporaryDirectory(prefix="yuki-cli-skill-update-test-") as temporary:
+            root = Path(temporary)
+            workspace = root / "workspace"
+            workspace.mkdir()
+            with patch.dict(os.environ, {"YUKI_HOME": str(root)}):
+                actor = load_or_create_local_owner_id(workspace)
+                catalog = ExternalSkillCatalog(root / "external_skill_catalog", owner_id=actor)
+                initial = root / "initial.md"
+                initial.write_bytes(RAW)
+                catalog.stage(
+                    initial, skill_id="owner.research", repository="example/skills",
+                    source_path=PATH, commit="c" * 40, license_id="MIT", actor=actor,
+                )
+                provenance = {
+                    "repository": "example/skills", "path": PATH,
+                    "commit": "d" * 40, "blob_sha": "e" * 40,
+                }
+                output = []
+                with patch(
+                    "core.github_skill_importer.fetch_pinned_skill",
+                    return_value=(provenance, updated_raw),
+                ) as fetch:
+                    status = run_cli(
+                        [
+                            "skills", "external", "update", "--id", "owner.research",
+                            "--repository", "example/skills", "--source-path", PATH,
+                            "--commit", "d" * 40,
+                        ],
+                        config_loader=lambda: {"workspace": str(workspace)},
+                        input_fn=lambda _prompt: "yes",
+                        output_fn=output.append,
+                    )
+                self.assertEqual(status, 0, output)
+                fetch.assert_called_once_with("example", "skills", "d" * 40, PATH)
+                updated = catalog.get("owner.research")
+                self.assertEqual(updated["trust_state"], "quarantined")
+                self.assertEqual(updated["source"]["commit"], "d" * 40)
+                self.assertEqual(
+                    updated["source"]["content_sha256"],
+                    hashlib.sha256(updated_raw).hexdigest(),
+                )
+                self.assertEqual(len(updated["previous_versions"]), 1)
+                self.assertIsNone(updated["review"])
+                self.assertIn("updated", [event["action"] for event in updated["audit"]])
 
 
 if __name__ == "__main__":
