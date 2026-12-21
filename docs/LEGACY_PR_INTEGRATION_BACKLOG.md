@@ -826,3 +826,34 @@ ahead and 992 behind current main, with only `skills/registry.py` and
 integration is already present on main; its added tests are an older copy and
 do not include the newer Agent Skills Markdown and descriptor-bound parser
 coverage. No code was transplanted from this stale branch.
+
+### Bounded nested Agent Skills metadata — selective recovery from PR #1604 — 2026-12-21
+
+Recovered only the recursive upstream-metadata validation behavior from the
+quality-gate work in PR #1604. The PR is based on a divergent Knowledge Core
+integration branch and also changes unrelated provider, readiness, desktop,
+and workflow tests; none of those changes were transplanted.
+
+Mainline implementation:
+- `core/skill_packs.py` now validates nested upstream metadata recursively.
+- Maximum nesting depth is 4; the traversal budget is 256 values; each mapping
+  is limited to 32 entries and each list to 20 items.
+- Keys use the existing bounded identifier grammar. Strings are limited to
+  500 characters, integers to 63 bits, and floating-point values must be finite.
+- Only JSON/YAML-compatible scalar, list, and mapping values are retained.
+- Imported metadata remains descriptive only; it does not grant tools, reduce
+  skill risk, or authorize execution.
+
+Regression coverage in `tests/test_skill_pack_installation.py` exercises
+nested metadata preservation, depth and total-node limits, invalid keys,
+non-finite numbers, oversized strings/integers, and unsupported values.
+
+Commits on `main`:
+- `2d0f92d218d7034d0d129c99b12cfe9142e00fb3` — bounded recursive metadata validator.
+- `7a2bc710fc7a7424b30ee1edfed64aa565b9f96b` — nested metadata regression tests.
+- `b5e2def68bb06d22e1da57bd7b00a30c73fd458e` — corrected aggregate-node-budget test.
+
+No local Yuki checkout is mounted in this session, and GitHub reported no
+push-triggered workflow runs for the final commit when checked. The new tests
+have therefore not been executed here and CI is not yet verified. PR #1604
+remains open/draft; no merge, new PR, or branch deletion occurred.
