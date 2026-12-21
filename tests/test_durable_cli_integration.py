@@ -1,6 +1,7 @@
 """CLI-level tests proving durable tasks are wired through the approved skill runtime."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -13,8 +14,13 @@ from core.guarded_skill_runtime import OneShotSkillApprovals
 
 
 class Registry:
-    def __init__(self, *skills):
-        self.skills = {skill.name: skill for skill in skills}
+    def __init__(self):
+        self.skills = {}
+
+    def register(self, skill):
+        if skill.name in self.skills:
+            raise ValueError("duplicate_skill")
+        self.skills[skill.name] = skill
 
     def get(self, name):
         return self.skills.get(name)
@@ -68,21 +74,42 @@ class DurableCliIntegrationTests(unittest.TestCase):
         self.db = root / "durable.sqlite"
         self.low = LowRiskSkill()
         self.high = HighRiskSkill()
-        self.registry = Registry(self.low, self.high)
         self.approvals = OneShotSkillApprovals()
         self.approval_store = SkillApprovalStore(root / "approvals.sqlite")
+        skills_root = root / "reviewed-skills"
+        skills_root.mkdir()
+        for skill in (self.low, self.high):
+            manifest = {
+                "name": skill.name,
+                "description": "Test skill manifest",
+                "risk": skill.risk,
+                "permissions": [],
+                "entrypoint": skill.name + ".py",
+            }
+            (skills_root / (skill.name + ".skill.json")).write_text(
+                json.dumps(manifest), encoding="utf-8",
+            )
 
-        # Mirror the real CLI lifecycle: each command rebuilds the registry
-        # and runtime facade, while one-shot approvals are shared process state.
-        # This catches accidental reliance on retaining one runtime instance
-        # between the /skill approve and /durable run commands.
+        # Each CLI command rebuilds the runtime and registry. The exact
+        # manifest digest has a persistent owner review; one-shot invocation
+        # approval remains process-local and bound to the exact argument.
         def build_runtime():
+            registry = Registry()
             runtime = ApprovedSkillRuntime(
-                self.registry,
+                registry,
                 self.approval_store,
                 invocation_approvals=self.approvals,
             )
-            return self.registry, runtime
+            candidates = runtime.discover(skills_root)
+            for candidate in candidates:
+                self.approval_store.approve(candidate, approved_by="test-owner")
+            wired = runtime.wire_approved(
+                candidates,
+                {self.low.name: self.low, self.high.name: self.high},
+            )
+            if set(wired) != {self.low.name, self.high.name}:
+                raise AssertionError("test skill manifests were not wired")
+            return registry, runtime
 
         self.patches = [
             patch.object(yuki, "_DURABLE_TASK_DB", self.db),
