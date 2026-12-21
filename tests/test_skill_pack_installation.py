@@ -91,8 +91,10 @@ class SkillPackTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "structural budget"):
             validate_skill_pack(self.manifest(upstream_metadata=deep))
 
-        wide = {"items": [f"value-{index}" for index in range(20)]}
-        wide["extra"] = ["one", "two", "three"]
+        wide = {
+            f"field{field}": [f"value-{item}" for item in range(20)]
+            for field in range(16)
+        }
         with self.assertRaisesRegex(ValueError, "structural budget"):
             validate_skill_pack(self.manifest(upstream_metadata=wide))
 
