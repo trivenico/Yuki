@@ -29,7 +29,7 @@ class FakeReport:
 class YukiCliTests(unittest.TestCase):
     def test_web_command_uses_authenticated_launcher(self):
         output = []
-        with patch("scripts.run_web.main", return_value=None) as launcher:
+        with patch("api.launcher.main", return_value=None) as launcher:
             code = run_cli(["web"], output_fn=output.append)
         self.assertEqual(code, 0)
         launcher.assert_called_once_with()
