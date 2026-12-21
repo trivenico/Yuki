@@ -917,3 +917,18 @@ A narrow subset of PR #1500 was implemented directly on current main without mer
 - Hybrid-provider setup/routing changes were intentionally not recovered: end-to-end request-bound cloud consent is still incomplete, and setup must not imply cloud routing is authorized.
 - Commits: e557540d661de212a4e4253beb0cdcd967739193, 16540e18072bda3631031312d038f4518683a930, 012351c80d104824d79432c92b0f1314663048d3, 33dd4e193a57ab5ea0f26ecf06b144f3eeb244ba.
 - PR #1500 remains open/draft and unmerged; a comment records the selective recovery. Exact-head CI and local tests are pending/not run in this session.
+
+
+### Strict provider readiness gate recovered from PR #1505 — 2026-12-21
+
+- Added `yuki doctor --strict` with machine-readable readiness gate fields: mode, passed, stable blocking reason codes, and explicit provider inference verification state.
+- Default `yuki doctor` remains informational for first-run onboarding; strict mode blocks when provider setup is incomplete. Invalid configuration blocks both modes.
+- The gate remains configuration-only and does not contact providers or claim live inference verification.
+- Added CLI parser/behavior regression tests.
+- Commits: 00f2f716e0ba2ce443189d18fb04f283822813e1, b5044b152c83b650be180bf39461ff962d980400. PR #1505 remains open/draft/unmerged; comment records recovery.
+
+### Additional PR review — 2026-12-21
+
+- PR #1528 planner initialization depends on `integrated_terminal.py`, which is absent from current main. Its proposed change cannot be applied safely to a nonexistent/stale terminal entrypoint; defer until canonical launcher/runtime ownership is reconciled.
+- PR #1529 provider-specific specialist health attribution depends on `automation/provider_health.py` and a selected-provider adapter API that current main does not contain. The branch also supplies a provider ID placeholder (`selected-provider`) in its worker composition, so transplanting only its observer would misattribute health. Defer until the provider health store and manager adapter are designed and tested together.
+- Neither PR was merged or transplanted wholesale.
