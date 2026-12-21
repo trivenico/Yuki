@@ -1,4 +1,6 @@
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 import unittest
 from pathlib import Path
 
@@ -314,6 +316,38 @@ class ConversationStoreTests(unittest.TestCase):
                     idempotency_key="assistant:expired", expected_version=0,
                     lease_token="expired-worker",
                 )
+
+    def test_concurrent_idempotent_appends_create_exactly_one_message(self):
+        workers = 8
+        barrier = Barrier(workers)
+        conversation_id = self.conversation["conversation_id"]
+
+        def append_same_message(_):
+            barrier.wait(timeout=5)
+            return self.store.append_message(
+                owner_id=self.owner,
+                conversation_id=conversation_id,
+                role="user",
+                content="One durable message despite concurrent retries",
+                idempotency_key="concurrent-retry-1",
+                expected_version=0,
+            )
+
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+            results = list(executor.map(append_same_message, range(workers)))
+
+        self.assertEqual(sum(result["created"] for result in results), 1)
+        message_ids = {result["message"]["message_id"] for result in results}
+        self.assertEqual(len(message_ids), 1)
+        messages = self.store.list_messages(
+            owner_id=self.owner, conversation_id=conversation_id,
+        )
+        self.assertEqual(len(messages), 1)
+        self.assertEqual(messages[0]["content"], "One durable message despite concurrent retries")
+        self.assertEqual(self.store.get_conversation(
+            owner_id=self.owner, conversation_id=conversation_id,
+        )["version"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()
