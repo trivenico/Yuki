@@ -71,17 +71,22 @@ class EncryptedMemoryStore(MemoryStore):
             # account; concurrent first-run stores must share one DEK.
             with file_lock(_keyring_lock_path(self._keyring_account)):
                 encoded = self._keyring.get_password(_SERVICE, self._keyring_account)
-                # Account-scoped stores never inherit the legacy shared-profile key.
-                if encoded is None and self.path.exists() and self._keyring_account.startswith("account:"):
-                    raise RuntimeError("An existing account memory file has no account-specific key.")
-                if encoded is None and self.path.exists() and self._keyring_account != _ACCOUNT:
-                    legacy = self._keyring.get_password(_SERVICE, _ACCOUNT)
-                    if legacy is None:
+                # Never replace a missing key when ciphertext already exists.
+                # Account-scoped stores cannot inherit a shared profile key;
+                # legacy profile stores may migrate only when that old key exists.
+                if encoded is None and self.path.exists():
+                    if self._keyring_account.startswith("account:"):
+                        raise RuntimeError("An existing account memory file has no account-specific key.")
+                    if self._keyring_account != _ACCOUNT:
+                        legacy = self._keyring.get_password(_SERVICE, _ACCOUNT)
+                        if legacy is None:
+                            raise RuntimeError("An existing encrypted memory file has no keyring key.")
+                        self._keyring.set_password(_SERVICE, self._keyring_account, legacy)
+                        if self._keyring.get_password(_SERVICE, self._keyring_account) != legacy:
+                            raise RuntimeError("Could not verify migrated memory key.")
+                        encoded = legacy
+                    else:
                         raise RuntimeError("An existing encrypted memory file has no keyring key.")
-                    self._keyring.set_password(_SERVICE, self._keyring_account, legacy)
-                    if self._keyring.get_password(_SERVICE, self._keyring_account) != legacy:
-                        raise RuntimeError("Could not verify migrated memory key.")
-                    encoded = legacy
                 if encoded is None:
                     key = os.urandom(32)
                     encoded = base64.b64encode(key).decode("ascii")
