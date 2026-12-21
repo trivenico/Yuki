@@ -75,7 +75,7 @@ class LearningConsentStore:
                     break
                 total += len(chunk)
                 if total > 1000000:
-                    raise LearningConsentError("_path_size_limit")
+                    raise LearningConsentError("learning_consent_size_limit")
                 chunks.append(chunk)
             try:
                 return b"".join(chunks).decode("utf-8")
