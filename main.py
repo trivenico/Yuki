@@ -1,10 +1,8 @@
-"""Lightweight canonical launcher for the Yuki CLI and guarded terminal.
+"""Canonical, lightweight entry point for every supported Yuki surface.
 
-Keep this module safe to import in minimal installations. CLI and terminal
-implementation modules are loaded only when their surface is selected.
-The authenticated local web/API is available through the explicit `web` command;
-the native desktop is available through the explicit `desktop` command. Both
-surfaces load their own security-aware runtime only when selected.
+Keep this module safe to import in minimal installations. Application
+composition stays in domain/runtime modules; this file only dispatches to the
+selected surface and imports that surface lazily.
 """
 from __future__ import annotations
 
@@ -13,8 +11,9 @@ from collections.abc import Sequence
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Dispatch explicit CLI commands or start the guarded integrated terminal."""
+    """Dispatch CLI, authenticated web/API, desktop, or guarded terminal."""
     arguments = list(sys.argv[1:] if argv is None else argv)
+
     if arguments and arguments[0] == "desktop":
         if len(arguments) != 1:
             print("The desktop command does not accept additional arguments.", file=sys.stderr)
@@ -22,6 +21,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         from ui.desktop.launch import run as run_desktop
 
         return int(run_desktop())
+
+    if arguments and arguments[0] == "web":
+        if len(arguments) != 1:
+            print("The web command does not accept additional arguments.", file=sys.stderr)
+            return 2
+        from api.launcher import main as run_web
+
+        result = run_web()
+        return int(result or 0)
 
     if arguments:
         from yuki_cli import run_cli
