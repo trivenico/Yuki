@@ -17,6 +17,44 @@ class Resource:
 
 
 class DesktopServiceLifecycleTests(unittest.TestCase):
+    def test_failed_desktop_composition_revokes_only_issued_session_without_controller(self):
+        from ui.desktop.launch import _close_expired_controller
+
+        identity = object()
+
+        class Sessions:
+            def __init__(self):
+                self.revoked = []
+
+            def logout(self, *, expected_identity=None):
+                self.revoked.append(expected_identity)
+                return True
+
+        sessions = Sessions()
+        self.assertIsNone(_close_expired_controller(
+            None, sessions=sessions, expected_identity=identity,
+        ))
+        self.assertEqual(sessions.revoked, [identity])
+
+    def test_expired_controller_cleanup_prefers_controller_owner(self):
+        from ui.desktop.launch import _close_expired_controller
+
+        events = []
+        identity = object()
+
+        class Controller:
+            def logout(self):
+                events.append("controller")
+
+        class Sessions:
+            def logout(self, *, expected_identity=None):
+                events.append(("sessions", expected_identity))
+
+        self.assertIsNone(_close_expired_controller(
+            Controller(), sessions=Sessions(), expected_identity=identity,
+        ))
+        self.assertEqual(events, ["controller"])
+
     def test_closes_in_reverse_order_and_deduplicates_shared_resources(self):
         events = []
         first = Resource("first", events)
