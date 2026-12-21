@@ -86,6 +86,8 @@ def build_parser() -> argparse.ArgumentParser:
     consent_commands.add_parser("status", help="Show current owner learning consent")
     consent_commands.add_parser("enable", help="Enable local task-feedback learning after confirmation")
     consent_commands.add_parser("disable", help="Revoke local learning consent and erase its local ledger")
+    reconcile = learning_commands.add_parser("reconcile", help="Replay bounded consent-eligible task outcomes")
+    reconcile.add_argument("--limit", type=int, default=100, help="Maximum task events to inspect (1-100)")
 
     auth = sub.add_parser("auth", help="Manage the local Yuki owner account")
     auth_commands = auth.add_subparsers(dest="auth_command", required=True)
@@ -253,6 +255,44 @@ def _run_learning_consent_command(args, *, config_loader, input_fn, output_fn) -
         return 0
     except Exception as exc:
         output_fn(f"Yuki learning consent operation failed ({type(exc).__name__}).")
+        return 4
+
+
+def _run_learning_reconciliation_command(args, *, config_loader, output_fn) -> int:
+    """Run one explicit, bounded local reconciliation pass without initializing a provider."""
+    try:
+        from automation.local_worker_runtime import LOCAL_OPERATOR_ACTOR
+        from automation.task_runtime import TaskRuntime
+        from automation.workflow_store import WorkflowRunStore
+        from learning.service import OwnerLearningService
+
+        config = config_loader()
+        workspace_value = config.get("workspace") if isinstance(config, dict) else None
+        if not isinstance(workspace_value, (str, Path)) or not str(workspace_value).strip():
+            raise ValueError("configured_workspace_required")
+        workspace = Path(workspace_value).expanduser()
+        workspace.mkdir(parents=True, exist_ok=True)
+        service = OwnerLearningService(workspace / "learning")
+        runtime = TaskRuntime(
+            WorkflowRunStore(str(workspace / "yuki_tasks.sqlite3")),
+            authorize=lambda actor, action, _task: (
+                actor == LOCAL_OPERATOR_ACTOR and action == "task:learning:reconcile"
+            ),
+            learning_service=service,
+            learning_owner_resolver=lambda _run: LOCAL_OPERATOR_ACTOR,
+        )
+        result = runtime.reconcile_learning_events(
+            actor_id=LOCAL_OPERATOR_ACTOR, limit=args.limit,
+        )
+        _write_json({
+            **result,
+            "owner_scope": "local_operator",
+            "consent": service.get_consent(LOCAL_OPERATOR_ACTOR),
+            "model_weight_updates": False,
+        }, output_fn)
+        return 0
+    except Exception as exc:
+        output_fn(f"Yuki learning reconciliation failed ({type(exc).__name__}).")
         return 4
 
 def _safe_ask(provider, prompt: str) -> tuple[str, int]:
@@ -450,6 +490,10 @@ def run_cli(
     if args.command == "learning" and args.learning_command == "consent":
         return _run_learning_consent_command(args, config_loader=config_loader,
             input_fn=input_fn, output_fn=output_fn)
+
+    if args.command == "learning" and args.learning_command == "reconcile":
+        return _run_learning_reconciliation_command(args, config_loader=config_loader,
+            output_fn=output_fn)
 
     if args.command == "chat":
         runtime = None
