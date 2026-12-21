@@ -103,6 +103,20 @@ class OwnerLearningServiceTests(unittest.TestCase):
         with self.assertRaises(LearningConsentError):
             store.get("alice")
 
+    def test_learning_consent_store_rejects_hard_linked_path(self):
+        import os
+        from learning.consent import LearningConsentError, LearningConsentStore
+
+        source = Path(self.temp.name) / "consent-source.json"
+        target = Path(self.temp.name) / "consent-linked.json"
+        source.write_text('{"schema_version":1,"owners":{}}', encoding="utf-8")
+        try:
+            os.link(source, target)
+        except (OSError, NotImplementedError):
+            self.skipTest("hard-link creation unavailable")
+        with self.assertRaisesRegex(LearningConsentError, "path_unsafe"):
+            LearningConsentStore(target).get("alice")
+
     def test_repeated_consent_revocation_retries_failed_signal_erasure(self):
         from unittest.mock import patch
         from learning.experience_store import ExperienceStore
