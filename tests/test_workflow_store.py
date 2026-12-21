@@ -152,8 +152,8 @@ class WorkflowRunStoreTests(unittest.TestCase):
         self.assertEqual(unchanged.version, claimed.version)
         self.assertEqual(unchanged.lease_owner, "worker-a")
         self.assertEqual(
-            [event.kind for event in self.store.list_task_events(claimed.run_id)],
-            ["task.created"],
+            self.store.list_task_events(claimed.run_id),
+            [],
         )
 
     def test_protected_workflow_cannot_be_claimed_without_approval(self):
