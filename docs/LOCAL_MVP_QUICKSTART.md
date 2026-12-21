@@ -70,6 +70,24 @@ Use the same virtual-environment Python interpreter for all subsequent commands.
 
 The canonical `main.py` launcher lazily dispatches to the selected surface. Application services stay in modular runtime/composition modules rather than being imported eagerly into the launcher.
 
+## Inspect Yuki's intelligence and specialist capabilities
+
+These commands inspect the capabilities already present in the repository; they do not claim AGI/ASI, start 100 autonomous models, or automatically grant execution permissions.
+
+```sh
+# Read-only provider/runtime and intelligence foundation status
+python main.py intelligence status
+python main.py intelligence benchmarks
+
+# List the bounded specialist capability profiles
+python main.py agents catalog list
+
+# Inspect the owner-controlled local learning setting
+python main.py learning consent status
+```
+
+Local learning is opt-in and defaults off. Enabling it requires interactive confirmation. Task feedback can be reconciled explicitly with `python main.py learning reconcile --limit 100`; this is a bounded maintenance operation, not an always-running learner. Conversation content is not silently added to training data and model weights are not updated by this feature.
+
 ## Memory and safety
 
 - Conversation tool execution is disabled by default in the local chat runtime.
