@@ -270,14 +270,19 @@ class EncryptedMemoryStore(MemoryStore):
             # The no-follow open plus fstat check binds validation to the file
             # descriptor actually read, rather than a prior path lookup.
             info = self.path.lstat()
-            if stat.S_ISLNK(info.st_mode):
-                raise RuntimeError("Encrypted memory file must not be a symbolic link.")
+            if not stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode) or info.st_nlink != 1:
+                raise RuntimeError("Encrypted memory file must be a single-link regular file.")
             flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
             descriptor = os.open(self.path, flags)
             try:
                 opened = os.fstat(descriptor)
-                if not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1:
-                    raise RuntimeError("Encrypted memory file must be a single-link regular file.")
+                if (
+                    not stat.S_ISREG(opened.st_mode)
+                    or opened.st_nlink != 1
+                    or opened.st_dev != info.st_dev
+                    or opened.st_ino != info.st_ino
+                ):
+                    raise RuntimeError("Encrypted memory file changed during open or is not a single-link regular file.")
                 if opened.st_size > EncryptedMemoryStore.MAX_FILE_BYTES:
                     raise RuntimeError("Encrypted memory file exceeds the 10 MB safety limit.")
                 chunks = []

@@ -128,6 +128,41 @@ class EncryptedMemoryTests(unittest.TestCase):
             )
         self.assertNotIn(("yuki-companion-memory", "profile:missing"), self.keyring.values)
 
+    def test_hard_linked_ciphertext_is_rejected(self):
+        self.store.add("do not expose linked memory")
+        alias = Path(self.temp.name) / "memory-alias.enc.json"
+        try:
+            os.link(self.path, alias)
+        except (OSError, NotImplementedError):
+            self.skipTest("hard links are unavailable")
+        with self.assertRaisesRegex(RuntimeError, "single-link regular file"):
+            self.store.list()
+
+    def test_ciphertext_replacement_between_lstat_and_open_is_rejected(self):
+        self.store.add("preserve the original ciphertext")
+        outside = Path(self.temp.name) / "outside.enc.json"
+        outside.write_text('{"version":1,"nonce":"AAAAAAAAAAAAAAAA","ciphertext":"AAAAAAAAAAAAAAAAAAAAAA=="}', encoding="utf-8")
+        original_open = os.open
+        replaced = False
+
+        def replace_before_open(path, flags, *args, **kwargs):
+            nonlocal replaced
+            if Path(path) == self.path and not replaced:
+                replaced = True
+                moved = self.path.with_suffix(".original")
+                self.path.rename(moved)
+                try:
+                    self.path.symlink_to(outside)
+                except OSError:
+                    moved.rename(self.path)
+                    raise
+            return original_open(path, flags, *args, **kwargs)
+
+        with patch("companion.secure_memory.os.open", side_effect=replace_before_open):
+            with self.assertRaises(RuntimeError):
+                self.store.list()
+        self.assertTrue(replaced)
+
     def test_invalid_keyring_backend_fails_closed(self):
         keyring = FakeKeyring()
         keyring.backend.priority = 0
