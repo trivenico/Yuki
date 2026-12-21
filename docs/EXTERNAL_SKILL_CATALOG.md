@@ -86,9 +86,15 @@ yuki skills external add OWNER/REPO --path skills/research/SKILL.md \\
 The resulting record remains quarantined and execution-disabled. Repository,
 path, commit, tree and blob provenance are independently checked against the
 GitHub API and Git object hash. The owner must still review security and license
-rights. Automated dependency-compatibility detection, a desktop management UI,
-remote sibling-resource acquisition/preview, private-repository support, and
-external skill execution remain unimplemented.
+rights. The CLI now exposes a read-only `compatibility` assessment for declared
+runtime requirements. It checks supported numeric Python/package version
+constraints, declared platforms and command availability without installing
+packages or executing commands. Unsupported version syntax and malformed
+metadata are reported as unknown. It does not infer undeclared dependencies,
+resolve transitive dependencies, validate native ABI/GPU/CUDA compatibility,
+or establish execution safety. A desktop management UI, remote
+sibling-resource acquisition/preview, private-repository support, and external
+skill execution remain unimplemented.
 
 ## Desktop integration
 
@@ -107,3 +113,26 @@ underlying catalog remains metadata-only. An enabled state is not an execution
 grant, and the desktop integration does not load imported code or register
 external handlers. The CLI and desktop intentionally use different owner
 namespaces even though both resolve storage under the same portable data root.
+
+
+## Declaring runtime requirements
+
+A skill may place a bounded `runtime_requirements` mapping inside its standard
+frontmatter `metadata` mapping. For example:
+
+```yaml
+metadata:
+  runtime_requirements:
+    python: ">=3.10,<3.13"
+    platforms: ["linux", "windows"]
+    packages:
+      requests: ">=2.20,<3"
+    commands: ["git"]
+```
+
+Run `yuki skills external compatibility SKILL_ID` to assess the declaration
+against the current local environment. The report is advisory and read-only;
+it does not alter quarantine/review/enable state. Numeric dotted versions and
+simple comparison clauses (`>=`, `<=`, `==`, `!=`, `>`, `<`) are supported.
+Unsupported PEP 440 syntax, missing declarations and malformed metadata are
+not guessed. A positive report is not approval to execute the skill.
