@@ -149,3 +149,17 @@ Consent schema version 2 adds an owner consent-generation counter. Existing vers
 ## Provider dispatch security correction — 21 December 2026
 
 The canonical `main` hybrid provider now fails closed for every cloud-allow-listed task. A task name or `YUKI_CLOUD_TASKS` entry is routing configuration, not owner approval. This change covers hybrid task routing; it does not disable an operator-selected primary cloud provider such as the default `provider: openai` configuration path. The integrated terminal checks this capability before prompting, and the provider rejects the call before invoking the cloud adapter. This deliberately disables legacy cloud inference until a trusted host injects a one-shot grant bound to the authenticated owner, unique execution ID, exact prompt digest, classification, provider destination, policy revision and expiry. Re-enablement also requires replay, retry, streaming, provider-switch, cancellation and audit-failure tests. See `docs/CLOUD_PROVIDER_ROUTING_GUARDRAIL.md`.
+
+
+## Cloud-consent integration gate — 21 December 2026
+
+The open cloud-consent work remains unmerged and must be treated as a coordinated security boundary, not as three independently shippable PRs:
+
+- PR #1594 contains the earlier hybrid routing policy and explicitly leaves trusted grant lifecycle/composition incomplete.
+- PR #1610 adds durable one-shot owner/task/classification/prompt/destination-bound grant storage and policy enforcement. Its current review still identifies a mismatch between caller-supplied task labels and persisted execution IDs, and the absence of an invocation-scoped authenticated human Principal in the actual generation envelope.
+- PR #1611 propagates construction-time gateway/Principal dependencies through provider composition, but the current execution composition still constructs a plain `ProviderAgentAdapter`; it does not prove that the one-shot grant reaches each real streaming and non-streaming provider invocation. A process-wide Principal is not a substitute for per-invocation owner identity.
+- Direct primary cloud-provider selection (for example `provider: openai`) must be covered by the same authorization boundary. Hybrid-only enforcement does not prove that all cloud egress is gated.
+
+**Release rule:** keep cloud export disabled wherever the trusted request-bound grant cannot be verified. Do not merge these drafts until the real conversation/agent execution path binds authenticated owner, unique persisted execution ID, classification, exact prompt digest, exact provider/model/endpoint destination, policy revision and expiry; consumes the grant once; and preserves that scope through streaming, retries, provider switching and cancellation. Audit failure must prevent dispatch. Add adversarial end-to-end tests for cross-owner/task use, prompt/destination changes, replay, retry, cancellation, streaming and audit failure. Interactive confirmation or an allowlist is not sufficient authorization.
+
+The exact `main` commit reviewed for this update is `27ba7d7136bb07386d6bf1e262e62f204efad22d`. Its push-triggered GitHub Actions run set is still in progress: dependency manifest audit, workflow-engine safety tests, execution-evidence staging, Phase 82/84/88/89/90/92/93 checks and specialist read-tool checks have reported success; the full quality-gates matrix, native desktop bundles and some specialist/runtime matrix jobs were still running at the time of review. This is not a full-suite pass or a production-readiness sign-off. Recheck exact-head CI before release.
