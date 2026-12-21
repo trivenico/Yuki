@@ -1,0 +1,224 @@
+"""Conservative, read-only compatibility assessment for untrusted skill metadata.
+
+This module never installs packages, launches commands, imports skill code, or
+changes catalog trust state. Unsupported version syntax is reported as unknown.
+"""
+from __future__ import annotations
+
+import importlib.metadata
+import platform
+import re
+import shutil
+import sys
+from typing import Any, Callable, Mapping
+
+_VERSION_RE = re.compile(r"^\\d+(?:\\.\\d+){0,5}$")
+_REQUIREMENT_RE = re.compile(r"^(>=|<=|==|!=|>|<)(\\d+(?:\\.\\d+){0,5})$")
+_PACKAGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+_COMMAND_RE = re.compile(r"^[A-Za-z0-9_.+-]{1,128}$")
+_PLATFORMS = {"linux", "windows", "macos"}
+
+
+def _version(value: str) -> tuple[int, ...] | None:
+    if not isinstance(value, str) or not _VERSION_RE.fullmatch(value):
+        return None
+    return tuple(int(part) for part in value.split("."))
+
+
+def _matches_spec(version_value: str, spec: str) -> tuple[bool | None, str]:
+    if not isinstance(spec, str) or not spec.strip() or len(spec) > 160:
+        return None, "unsupported_version_specifier"
+    actual = _version(version_value)
+    if actual is None:
+        return None, "installed_version_not_numeric"
+    clauses = [part.strip() for part in spec.split(",")]
+    if not clauses or len(clauses) > 8:
+        return None, "unsupported_version_specifier"
+    for clause in clauses:
+        match = _REQUIREMENT_RE.fullmatch(clause)
+        if not match:
+            return None, "unsupported_version_specifier"
+        operator, raw_expected = match.groups()
+        expected = _version(raw_expected)
+        if expected is None:
+            return None, "unsupported_version_specifier"
+        width = max(len(actual), len(expected))
+        left = actual + (0,) * (width - len(actual))
+        right = expected + (0,) * (width - len(expected))
+        valid = {
+            ">=": left >= right,
+            "<=": left <= right,
+            "==": left == right,
+            "!=": left != right,
+            ">": left > right,
+            "<": left < right,
+        }[operator]
+        if not valid:
+            return False, "version_outside_declared_range"
+    return True, "version_satisfies_declared_range"
+
+
+def _current_platform(system: str) -> str:
+    lowered = system.lower()
+    if lowered.startswith("win"):
+        return "windows"
+    if lowered in {"darwin", "macos"}:
+        return "macos"
+    if lowered.startswith("linux"):
+        return "linux"
+    return "unknown"
+
+
+def build_skill_compatibility_report(
+    metadata: Mapping[str, Any] | None,
+    *,
+    python_version: tuple[int, ...] | None = None,
+    system: str | None = None,
+    package_version: Callable[[str], str] | None = None,
+    command_exists: Callable[[str], bool] | None = None,
+) -> dict[str, Any]:
+    """Assess explicitly declared requirements without executing third-party code."""
+    source = metadata if isinstance(metadata, Mapping) else {}
+    requirements = source.get("runtime_requirements")
+    environment_python = python_version or tuple(sys.version_info[:3])
+    environment_platform = _current_platform(system or platform.system())
+    package_version = package_version or importlib.metadata.version
+    command_exists = command_exists or (lambda name: shutil.which(name) is not None)
+
+    report: dict[str, Any] = {
+        "schema_version": 1,
+        "mode": "read_only_metadata_assessment",
+        "execution_performed": False,
+        "dependency_installation_performed": False,
+        "environment": {
+            "python": ".".join(str(part) for part in environment_python),
+            "platform": environment_platform,
+        },
+        "checks": [],
+        "overall": "not_declared",
+        "limitations": [
+            "Only explicitly declared runtime_requirements are assessed.",
+            "Version comparison supports numeric dotted versions and simple comparison clauses only.",
+            "A compatible report does not establish that a skill is safe or authorized to execute.",
+        ],
+    }
+    if requirements is None:
+        report["summary"] = "No structured runtime requirements were declared."
+        return report
+    if not isinstance(requirements, Mapping):
+        report["overall"] = "unknown"
+        report["summary"] = "runtime_requirements must be a mapping."
+        return report
+
+    allowed = {"python", "platforms", "packages", "commands"}
+    unknown_fields = sorted(str(key) for key in requirements if key not in allowed)
+    if unknown_fields:
+        report["checks"].append({
+            "kind": "metadata",
+            "status": "unknown",
+            "detail": "Unsupported requirement fields: " + ", ".join(unknown_fields[:12]),
+        })
+
+    python_spec = requirements.get("python")
+    if python_spec is not None:
+        matched, detail = _matches_spec(".".join(map(str, environment_python)), python_spec)
+        report["checks"].append({
+            "kind": "python",
+            "declared": python_spec if isinstance(python_spec, str) else None,
+            "status": "compatible" if matched is True else "incompatible" if matched is False else "unknown",
+            "detail": detail,
+        })
+
+    platforms = requirements.get("platforms")
+    if platforms is not None:
+        if (not isinstance(platforms, list) or not platforms or len(platforms) > 8
+                or any(not isinstance(item, str) or item not in _PLATFORMS for item in platforms)):
+            report["checks"].append({
+                "kind": "platform",
+                "status": "unknown",
+                "detail": "Platform declaration is malformed or contains unsupported values.",
+            })
+        else:
+            supported = environment_platform in platforms
+            report["checks"].append({
+                "kind": "platform",
+                "declared": list(platforms),
+                "status": "compatible" if supported else "incompatible",
+                "detail": "Current platform is declared." if supported else "Current platform is not declared.",
+            })
+
+    packages = requirements.get("packages")
+    if packages is not None:
+        if not isinstance(packages, Mapping) or len(packages) > 32:
+            report["checks"].append({
+                "kind": "packages", "status": "unknown",
+                "detail": "Package requirements must be a mapping of names to version specifiers.",
+            })
+        else:
+            for name, spec in sorted(packages.items(), key=lambda item: str(item[0]).lower()):
+                if not isinstance(name, str) or not _PACKAGE_RE.fullmatch(name):
+                    report["checks"].append({
+                        "kind": "package", "name": str(name)[:128],
+                        "status": "unknown", "detail": "Invalid distribution name.",
+                    })
+                    continue
+                try:
+                    installed = package_version(name)
+                except importlib.metadata.PackageNotFoundError:
+                    report["checks"].append({
+                        "kind": "package", "name": name, "declared": spec,
+                        "status": "incompatible", "detail": "Required distribution is not installed.",
+                    })
+                    continue
+                except Exception:
+                    report["checks"].append({
+                        "kind": "package", "name": name, "declared": spec,
+                        "status": "unknown", "detail": "Installed distribution version could not be read.",
+                    })
+                    continue
+                matched, detail = _matches_spec(installed, spec)
+                report["checks"].append({
+                    "kind": "package", "name": name, "installed": installed,
+                    "declared": spec if isinstance(spec, str) else None,
+                    "status": "compatible" if matched is True else "incompatible" if matched is False else "unknown",
+                    "detail": detail,
+                })
+
+    commands = requirements.get("commands")
+    if commands is not None:
+        if not isinstance(commands, list) or len(commands) > 32:
+            report["checks"].append({
+                "kind": "commands", "status": "unknown",
+                "detail": "Command requirements must be a bounded list.",
+            })
+        else:
+            for name in commands:
+                if not isinstance(name, str) or not _COMMAND_RE.fullmatch(name):
+                    report["checks"].append({
+                        "kind": "command", "name": str(name)[:128],
+                        "status": "unknown", "detail": "Invalid command name.",
+                    })
+                    continue
+                present = bool(command_exists(name))
+                report["checks"].append({
+                    "kind": "command", "name": name,
+                    "status": "compatible" if present else "incompatible",
+                    "detail": "Command is available on PATH." if present else "Command is not available on PATH.",
+                })
+
+    statuses = [item["status"] for item in report["checks"]]
+    if "incompatible" in statuses:
+        report["overall"] = "incompatible"
+    elif "unknown" in statuses:
+        report["overall"] = "unknown"
+    elif statuses:
+        report["overall"] = "compatible"
+    else:
+        report["overall"] = "not_declared"
+    report["summary"] = {
+        "compatible": "All declared requirements passed the supported checks.",
+        "incompatible": "At least one declared requirement is not satisfied.",
+        "unknown": "Some requirement metadata could not be assessed safely.",
+        "not_declared": "No assessable runtime requirements were declared.",
+    }[report["overall"]]
+    return report
