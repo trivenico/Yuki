@@ -311,6 +311,30 @@ class YukiApplicationRuntimeTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "yuki_application_runtime_closed"):
                     accessor()
 
+    def test_application_runtime_passes_trusted_cloud_authorization_to_brain(self):
+        gateway, principal, revision = object(), object(), "policy-v1"
+        brain = Mock()
+        brain.provider = Mock()
+        brain.workers = Mock()
+        conversation = Mock()
+        with tempfile.TemporaryDirectory() as directory, patch(
+            "core.yuki_application_runtime.build_local_brain_application_runtime",
+            return_value=brain,
+        ) as build_brain, patch(
+            "core.yuki_application_runtime.build_conversation_application_runtime",
+            return_value=conversation,
+        ):
+            build_yuki_application_runtime(
+                {"workspace": directory, "max_agent_steps": 4},
+                cloud_authorization_gateway=gateway,
+                cloud_principal=principal,
+                cloud_policy_revision=revision,
+            )
+        kwargs = build_brain.call_args.kwargs
+        self.assertIs(kwargs["cloud_authorization_gateway"], gateway)
+        self.assertIs(kwargs["cloud_principal"], principal)
+        self.assertEqual(kwargs["cloud_policy_revision"], revision)
+
     def test_invalid_turn_bound_fails_before_brain_startup(self):
         with tempfile.TemporaryDirectory() as directory, patch(
             "core.yuki_application_runtime.build_local_brain_application_runtime"
