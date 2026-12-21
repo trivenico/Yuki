@@ -150,13 +150,9 @@ class EncryptedMemoryTests(unittest.TestCase):
             nonlocal replaced
             if Path(path) == self.path and not replaced:
                 replaced = True
-                moved = self.path.with_suffix(".original")
-                self.path.rename(moved)
-                try:
-                    self.path.symlink_to(outside)
-                except OSError:
-                    moved.rename(self.path)
-                    raise
+                # Replace the leaf with a different regular file after
+                # lstat but before open; descriptor identity must not drift.
+                os.replace(outside, self.path)
             return original_open(path, flags, *args, **kwargs)
 
         with patch("companion.secure_memory.os.open", side_effect=replace_before_open):
