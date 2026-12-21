@@ -14,6 +14,7 @@ from core.oauth_provider_registry import OAuthProviderPresentation, PreparedOAut
 from core.mcp_oauth_provider_bootstrap import PreparedOAuthProvider
 from types import SimpleNamespace
 from core.structured_tool_protocol import StructuredToolProtocol
+from core.resource_lifecycle import ResourceShutdownError
 
 
 class _NoApprovals:
@@ -206,6 +207,41 @@ class ConversationRuntimeTests(unittest.TestCase):
                     {"storage_backend": "sqlite", "workspace": directory},
                     auth_service=object(), agent_loop=_loop(),
                 )
+
+    def test_owned_resources_close_in_dependency_order_and_retry_failures(self):
+        events = []
+
+        class Resource:
+            def __init__(self, name, fail_once=False):
+                self.name = name
+                self.fail_once = fail_once
+
+            def close(self):
+                events.append(self.name)
+                if self.fail_once:
+                    self.fail_once = False
+                    raise OSError("temporary shutdown failure")
+
+        provider = Resource("provider")
+        manager = Resource("manager", fail_once=True)
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(
+                str(Path(directory) / "auth.sqlite"), password_iterations=100_000
+            )
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                owned_resources=(provider, manager),
+            )
+            with self.assertRaises(ResourceShutdownError):
+                runtime.close()
+            self.assertFalse(runtime._closed)
+            self.assertEqual(events, ["manager"])
+
+            runtime.close()
+            self.assertTrue(runtime._closed)
+            runtime.close()
+            self.assertEqual(events, ["manager", "manager", "provider"])
 
 
 if __name__ == "__main__":
