@@ -72,8 +72,11 @@ def build_conversation_application_runtime(
         return ConversationApplicationRuntime(
             conversations=conversations, store=store, owner_id=owner_id,
         )
-    except Exception:
-        close = getattr(store, "close", None)
-        if callable(close):
-            close()
+    except Exception as startup_error:
+        try:
+            ResourceLifecycle((store,)).close()
+        except Exception as cleanup_error:
+            # Preserve the startup failure as the primary exception while
+            # retaining the cleanup failure in its explicit exception chain.
+            raise startup_error from cleanup_error
         raise
