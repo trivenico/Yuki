@@ -343,6 +343,9 @@ class TaskRuntime:
             event_payload={
                 "state_version": expected_version + 1,
                 "learning_consent_epoch": consent_epoch,
+                "learning_owner_digest": (
+                    self.store._learning_owner_digest(owner_id) if owner_id is not None else None
+                ),
                 "learning_eligible": learning_eligible,
             },
         )
@@ -426,6 +429,7 @@ class TaskRuntime:
                 type(state_version) is not int or state_version < 1
                 or event.payload.get("learning_eligible") is not True
                 or type(consent_epoch) is not int or consent_epoch < 0
+                or event.payload.get("learning_owner_digest") != self.store._learning_owner_digest(actor)
             ):
                 skipped += 1
                 continue
