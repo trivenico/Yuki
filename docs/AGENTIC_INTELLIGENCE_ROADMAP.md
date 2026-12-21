@@ -122,7 +122,7 @@ Yuki does not currently possess AGI or ASI. It cannot be made to “evolve” sa
 
 ## Main-branch recovery note — 21 December 2026
 
-The owner-scoped learning service, consent and experience ledgers, preference ledger, and deterministic insight analysis have been selectively recovered into `main`. This is still an internal service layer: authenticated API/runtime composition, durable task-owner attribution, feedback UI, retention and cross-platform acceptance remain incomplete. See `docs/OWNER_SCOPED_LEARNING.md` and `docs/LEGACY_PR_INTEGRATION_BACKLOG.md` for current boundaries.
+The owner-scoped learning service, consent and experience ledgers, preference ledger, and deterministic insight analysis have been selectively recovered into `main`. Local task-runtime composition and explicit CLI consent controls are now present. Authenticated desktop/web API composition, feedback UI, broader retention workflows and cross-platform acceptance remain incomplete. See `docs/OWNER_SCOPED_LEARNING.md` and `docs/LEGACY_PR_INTEGRATION_BACKLOG.md` for current boundaries.
 
 
 ## Durable task-feedback reconciliation — 21 December 2026
@@ -132,3 +132,6 @@ The canonical `TaskRuntime` now exposes an explicitly authorized `reconcile_lear
 The SQLite workflow store keeps a separate cursor per owner using a domain-separated SHA-256 owner digest. Cursor advancement uses compare-and-swap and happens only after the entire page has been handled. The learning ledger's source-event idempotency makes replay safe if the process fails before cursor commit. Consent is checked again by `OwnerLearningService` at write time; a revoked or disabled owner signal is skipped rather than promoted.
 
 This is an on-demand maintenance API, not a background scheduler. A trusted host must explicitly authorize `task:learning:reconcile` for the owner and invoke it under a bounded supervisor. No owner enumeration, model-weight updates, or autonomous scheduling is introduced. Tests and exact-head CI must pass before treating this integration as accepted.
+
+
+Local owner consent can be inspected and changed through `python main.py learning consent status`, `python main.py learning consent enable`, and `python main.py learning consent disable`. Enabling and disabling require interactive confirmation. Local learning defaults off; model-training consent remains off and no model-weight updates are performed. Disabling local learning erases the local learning ledger through the owner service.
