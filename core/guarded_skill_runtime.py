@@ -214,20 +214,28 @@ def invoke_registered_skill(
     audit: Callable[[str, str], None] | None = None,
     max_result_chars: int = 2000,
     expected_skill: Any = None,
+    require_audit: bool = False,
 ) -> SkillInvocationResult:
     """Invoke one registry member after checking its risk and one-shot approval.
 
     When expected_skill is supplied, execute only that exact registered object;
     a registry replacement between permission approval and dispatch fails closed.
+    When require_audit is true, a durable execution_started receipt must be
+    returned by the audit sink before untrusted skill code is invoked.
     """
-    def record(status: str) -> None:
-        if audit is not None:
-            try:
-                # Never include arguments, results, or memory content in audit data.
-                audit("skill:invoke", status)
-            except Exception:
-                # Audit sink failure must not change authorization semantics.
-                pass
+    if type(require_audit) is not bool:
+        return SkillInvocationResult(
+            False, "Invalid audit policy.", str(skill_name)[:128], "invalid_audit_policy",
+        )
+
+    def record(status: str) -> Any:
+        if audit is None:
+            return None
+        try:
+            # Never include arguments, results, or memory content in audit data.
+            return audit("skill:invoke", status)
+        except Exception:
+            return False
 
     if not isinstance(skill_name, str) or not skill_name or len(skill_name) > 128:
         record("invalid_name")
@@ -278,6 +286,15 @@ def invoke_registered_skill(
     if not callable(execute):
         record("invalid_skill")
         return SkillInvocationResult(False, "Registered skill has no supported run()/execute() interface.", skill_name, "invalid_skill")
+
+    if require_audit:
+        # Consume approval first, then persist a start receipt before dispatch.
+        # A missing, failed, or non-durable audit acknowledgement blocks execution.
+        if audit is None or record("execution_started") is not True:
+            return SkillInvocationResult(
+                False, "Skill invocation blocked because required audit persistence failed.",
+                skill_name, "audit_unavailable",
+            )
 
     try:
         result = execute(argument)
