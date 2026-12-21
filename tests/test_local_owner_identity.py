@@ -63,7 +63,7 @@ class LocalOwnerIdentityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             target = root / "identity-target"
-            target.write_text("local-" + "a" * 32 + "\\n", encoding="ascii")
+            target.write_text("local-" + "a" * 32 + "\n", encoding="ascii")
             identity = root / "local-owner-id"
             try:
                 identity.symlink_to(target)
@@ -77,7 +77,7 @@ class LocalOwnerIdentityTests(unittest.TestCase):
             self.skipTest("POSIX permission bits are not authoritative on Windows")
         with tempfile.TemporaryDirectory() as directory:
             identity = Path(directory) / "local-owner-id"
-            identity.write_text("local-" + "b" * 32 + "\\n", encoding="ascii")
+            identity.write_text("local-" + "b" * 32 + "\n", encoding="ascii")
             identity.chmod(0o644)
             with self.assertRaisesRegex(RuntimeError, "permissions are too broad"):
                 load_or_create_local_owner_id(directory)
