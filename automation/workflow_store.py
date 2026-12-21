@@ -292,15 +292,6 @@ class WorkflowRunStore:
             raise ValueError("worker_id must be non-empty bounded text.")
         if type(lease_seconds) is not int or not 1 <= lease_seconds <= 3600:
             raise ValueError("lease_seconds must be an integer from 1 to 3600.")
-        if to_state in {"succeeded", "failed"} and expected_lease_owner is None:
-            raise WorkflowTransitionError("terminal worker outcomes require the current lease owner.")
-        if expected_lease_owner is not None and (
-            not isinstance(expected_lease_owner, str)
-            or not expected_lease_owner.strip()
-            or len(expected_lease_owner) > 200
-            or "\\x00" in expected_lease_owner
-        ):
-            raise ValueError("expected_lease_owner must be non-empty bounded text.")
         now_dt = datetime.now(timezone.utc)
         now = now_dt.isoformat()
         lease_expires = (now_dt + timedelta(seconds=lease_seconds)).isoformat()
@@ -451,6 +442,15 @@ class WorkflowRunStore:
             raise ValueError("expected_version must be a non-negative integer.")
         if type(lease_seconds) is not int or not 1 <= lease_seconds <= 3600:
             raise ValueError("lease_seconds must be an integer from 1 to 3600.")
+        if to_state in {"succeeded", "failed"} and expected_lease_owner is None:
+            raise WorkflowTransitionError("terminal worker outcomes require the current lease owner.")
+        if expected_lease_owner is not None and (
+            not isinstance(expected_lease_owner, str)
+            or not expected_lease_owner.strip()
+            or len(expected_lease_owner) > 200
+            or "\\x00" in expected_lease_owner
+        ):
+            raise ValueError("expected_lease_owner must be non-empty bounded text.")
         if error_code is not None and (
             not isinstance(error_code, str) or not error_code or len(error_code) > 100
             or any(ch not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-" for ch in error_code)
