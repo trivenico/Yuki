@@ -13,10 +13,11 @@ from providers.openai_compatible import OpenAICompatibleProvider
 def create_provider(config=None, *, environ=None):
     """Build the configured real provider without implicit fallback.
 
-    OpenAI is the default. Hybrid routing keeps general tasks local and only
-    routes explicitly allow-listed task names to cloud. API keys are read from
-    the process environment, never from YAML or committed files. The mock
-    adapter remains available only to tests that call this factory explicitly.
+    OpenAI is the default. Hybrid routing keeps inference local; task allow-lists
+    are not authorization and cloud dispatch remains disabled until a trusted,
+    execution-bound consent grant is enforced at the provider boundary. API keys
+    are read from the process environment, never from YAML or committed files.
+    The mock adapter remains available only to tests that call this factory explicitly.
     """
     cfg = dict(config or {})
     env = os.environ if environ is None else environ
