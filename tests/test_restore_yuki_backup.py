@@ -109,7 +109,7 @@ class YukiBackupRestoreTests(unittest.TestCase):
         from scripts.restore_yuki_backup import _fsync_directory as real_fsync_directory
 
         def fail_parent(directory):
-            if Path(directory) == self.destination.parent:
+            if Path(directory).resolve() == self.destination.parent.resolve():
                 raise OSError("simulated directory durability failure")
             return real_fsync_directory(Path(directory))
 
