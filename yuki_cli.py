@@ -33,6 +33,7 @@ def build_parser() -> argparse.ArgumentParser:
     ask.add_argument("prompt", help="Prompt text")
 
     sub.add_parser("chat", help="Start persistent local conversation chat")
+    sub.add_parser("web", help="Start the authenticated local web/API surface")
     skills = sub.add_parser("skills", help="Manage local and external skills")
     skill_commands = skills.add_subparsers(dest="skill_command", required=True)
     external = skill_commands.add_parser("external", help="Manage quarantined third-party skill metadata")
@@ -433,6 +434,21 @@ def run_cli(
     password_input: Callable[[str], str] | None = None,
 ) -> int:
     args = build_parser().parse_args(argv)
+
+    if args.command == "web":
+        try:
+            from scripts.run_web import main as run_web
+            return int(run_web() or 0)
+        except SystemExit as exc:
+            if type(exc.code) is int:
+                return exc.code
+            if exc.code:
+                output_fn(str(exc.code))
+                return 2
+            return 0
+        except Exception as exc:
+            output_fn(f"Yuki web server failed ({type(exc).__name__}).")
+            return 1
 
     if args.command == "device-agent":
         import os
