@@ -69,7 +69,7 @@ class AuthenticatedDesktopSkillCatalog:
         self._require_live()
         records = self._catalog.list(trust_state=trust_state)
         self._require_live()
-        return records
+        return [self._metadata(record) for record in records]
 
     def get(self, skill_id: str) -> dict[str, Any]:
         self._require_live()
