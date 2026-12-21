@@ -463,6 +463,11 @@ class WorkflowRunStore:
             current = self._row(row)
             if current.version != expected_version:
                 raise WorkflowConflict("workflow run version changed; reload before updating.")
+            if expected_lease_owner is not None:
+                if row["state"] != "running" or row["lease_owner"] != expected_lease_owner.strip():
+                    raise WorkflowTransitionError("only the current worker may commit a leased task.")
+                if not row["lease_expires_at"] or row["lease_expires_at"] < now:
+                    raise WorkflowConflict("expired workflow lease cannot commit a terminal state.")
             if to_state == "running" and self._requires_approval(current.definition):
                 if not (
                     row["approved_by"] and row["approved_at"]
@@ -652,8 +657,13 @@ class WorkflowRunStore:
         event_kind: str, actor_id: str, event_payload: dict[str, Any],
         result: dict[str, Any] | list[Any] | None = None,
         error_code: str | None = None,
+        expected_lease_owner: str | None = None,
     ) -> WorkflowRun:
-        """Commit a state transition and its audit event atomically."""
+        """Commit a state transition and its audit event atomically.
+
+        When expected_lease_owner is supplied, validate the active, unexpired
+        worker lease inside the same write transaction as the terminal commit.
+        """
         if to_state not in _STATES:
             raise ValueError("Unknown workflow state.")
         terminal_events = {
@@ -667,6 +677,13 @@ class WorkflowRunStore:
             raise ValueError("event_kind must match the resulting terminal state.")
         if type(expected_version) is not int or expected_version < 0:
             raise ValueError("expected_version must be a non-negative integer.")
+        if expected_lease_owner is not None and (
+            not isinstance(expected_lease_owner, str)
+            or not expected_lease_owner.strip()
+            or len(expected_lease_owner) > 200
+            or "\\x00" in expected_lease_owner
+        ):
+            raise ValueError("expected_lease_owner must be non-empty bounded text.")
         if error_code is not None and (
             not isinstance(error_code, str) or not error_code or len(error_code) > 100
             or any(ch not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-" for ch in error_code)
