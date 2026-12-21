@@ -165,6 +165,24 @@ class TaskRuntimeLearningIntegrationTests(unittest.TestCase):
         self.assertEqual(other_result["recorded"], 1)
         self.assertEqual(self.learning.summary("other-owner")["total"], 1)
 
+
+    def test_task_completed_without_consent_is_not_backfilled_after_reenable(self):
+        self.learning.set_consent(
+            "task-owner", local_learning=False, model_training=False, confirm=True,
+        )
+        task, claimed = self._claimed("consent-disabled-at-completion")
+        completed = self.runtime.complete(
+            actor_id="worker", task_id=task.task_id,
+            expected_version=claimed.version, worker_id="worker-a", result={},
+        )
+        self.assertEqual(completed.state, "succeeded")
+        self.learning.set_consent(
+            "task-owner", local_learning=True, model_training=False, confirm=True,
+        )
+        result = self.runtime.reconcile_learning_events(actor_id="task-owner")
+        self.assertEqual(result["recorded"], 0)
+        self.assertEqual(self.learning.summary("task-owner")["total"], 0)
+
     def test_reconciliation_requires_dedicated_maintenance_authorization(self):
         task, claimed = self._claimed("reconcile-auth")
         self.runtime.complete(
