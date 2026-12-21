@@ -199,8 +199,17 @@ class AgentExecutionSpec:
             raise ValueError("execution spec contains unsupported fields.")
         def tuple_field(name: str, default: tuple[str, ...]) -> tuple[str, ...]:
             raw = value.get(name, default)
-            if not isinstance(raw, (list, tuple)) or any(not isinstance(item, str) for item in raw):
-                raise ValueError(f"{name} must be an array of strings.")
+            limits = {
+                "capabilities": _MAX_CAPABILITIES,
+                "dependencies": _MAX_DEPENDENCIES,
+                "output_types": len(_ALLOWED_OUTPUTS),
+            }
+            if (
+                not isinstance(raw, (list, tuple))
+                or len(raw) > limits[name]
+                or any(not isinstance(item, str) for item in raw)
+            ):
+                raise ValueError(f"{name} must be a bounded array of strings.")
             return tuple(raw)
 
         budget_data = value.get("budget", {})
