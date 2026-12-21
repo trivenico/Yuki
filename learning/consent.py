@@ -58,7 +58,7 @@ class LearningConsentStore:
         except FileNotFoundError:
             return None
         except OSError as exc:
-            raise LearningConsentError("_path_unavailable") from exc
+            raise LearningConsentError("learning_consent_unavailable") from exc
         try:
             info = os.fstat(descriptor)
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
