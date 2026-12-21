@@ -547,7 +547,7 @@ class ControllerTests(unittest.TestCase):
         expected_root = (
             workspace / "external_skills" / "desktop-installed"
             / hashlib.sha256(
-                b"yuki-desktop-installed-skills:v1\\0"
+                b"yuki-desktop-installed-skills:v1\0"
                 + self.identity.actor_id.encode("utf-8")
             ).hexdigest()
         )
