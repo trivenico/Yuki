@@ -783,3 +783,18 @@ not yet reported. This does not complete issue #368: owner-aware CLI/desktop
 registry convergence, provenance-aware lifecycle operations, full runtime
 dependency detection, and Windows/Linux adversarial tests remain outstanding.
 PR #1521 remains open and draft; no merge, new PR, or branch deletion occurred.
+
+### Branch reconciliation refresh after skill parser recovery — 2026-12-21
+
+Current-main comparisons were refreshed after the two parser/test commits and the backlog update. These are inventory signals, not merge recommendations:
+
+| Branch | Ahead of main | Behind main | Decision |
+|---|---:|---:|---|
+| `feature/owner-managed-external-skill-lifecycle-cli` | 312 | 85 | Keep open/draft; selective parser bytes boundary is now recovered. Remaining owner-aware lifecycle and runtime work requires separate dependency review. |
+| `feat/wire-installed-skill-packs-into-runtime` | 4 | 991 | Inspect only the two-file registry/test delta; do not merge this stale branch. |
+| `phase/100-skill-dependency-compatibility` | 634 | 991 | Too divergent for bulk merge; inspect only current-compatible dependency detection and tests. |
+| `phase/101-isolated-skill-environments` | 642 | 991 | Too divergent; sandbox/environment contracts require current security review and trusted host evidence. |
+| `integration/conversation-erasure-knowledge-dec19` | 2,756 | 85 | Do not merge wholesale; extract only independently reviewed, missing capabilities. |
+| `brain/consent-gated-memory-conversation-integration` | 5 | 85 | Its narrow conversation-memory integration is already selectively recovered; recheck only for unique remaining deltas. |
+
+PR #1521 remains open and draft, head `d55149c03f11eee85e238a8d53df66e8019e1d7b`, based on `security/bind-builtin-trust-to-instance-identity`, not main. It has 6 changed files and 8 commits in its PR metadata. No branch was merged, deleted, force-updated or rebased.
