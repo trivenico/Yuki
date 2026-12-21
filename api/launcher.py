@@ -111,8 +111,11 @@ def main():
         ) from exc
 
     host = os.environ.get("YUKI_WEB_HOST", "127.0.0.1").strip()
-    if host not in {"127.0.0.1", "localhost", "::1"} and os.environ.get("YUKI_WEB_ALLOW_PUBLIC_BIND") != "true":
-        raise SystemExit("Public binding is disabled. Set YUKI_WEB_ALLOW_PUBLIC_BIND=true only behind a trusted TLS reverse proxy.")
+    if host not in {"127.0.0.1", "localhost", "::1"}:
+        raise SystemExit(
+            "This launcher supports loopback binding only. Public deployment requires "
+            "a separately reviewed reverse-proxy and rate-limited deployment entrypoint."
+        )
     port_raw = os.environ.get("YUKI_WEB_PORT", "8000")
     try:
         port = int(port_raw)
@@ -120,7 +123,13 @@ def main():
         raise SystemExit("YUKI_WEB_PORT must be an integer.") from exc
     if not 1 <= port <= 65535:
         raise SystemExit("YUKI_WEB_PORT must be between 1 and 65535.")
-    uvicorn.run(create_app(), host=host, port=port, lifespan="on")
+    runtime = create_app()
+    try:
+        uvicorn.run(runtime, host=host, port=port, lifespan="on")
+    finally:
+        # Uvicorn normally sends ASGI lifespan shutdown; this fallback also
+        # closes resources when bind/startup fails before lifespan is entered.
+        runtime.close()
     return 0
 
 
