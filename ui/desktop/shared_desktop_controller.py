@@ -232,8 +232,8 @@ class SharedDesktopControllerBridge:
     def review_external_skill(self, skill_id: str, **review: Any) -> Any:
         return self._skill_call("review", skill_id, **review)
 
-    def update_external_skill(self, source_file: str, **metadata: Any) -> Any:
-        return self._skill_call("update", source_file, **metadata)
+    def update_external_skill(self, **metadata: Any) -> Any:
+        return self._skill_call("update", **metadata)
 
     def remove_external_skill(self, skill_id: str, *, confirm: bool) -> Any:
         return self._skill_call("remove", skill_id, confirm=confirm)
