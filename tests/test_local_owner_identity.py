@@ -32,7 +32,7 @@ class LocalOwnerIdentityTests(unittest.TestCase):
     def test_invalid_existing_identity_fails_closed(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "local-owner-id"
-            path.write_text("not-an-owner-id\\n", encoding="ascii")
+            path.write_text("not-an-owner-id\n", encoding="ascii")
             if os.name == "posix":
                 path.chmod(0o600)
             with self.assertRaisesRegex(RuntimeError, "identity file is invalid"):
@@ -41,7 +41,7 @@ class LocalOwnerIdentityTests(unittest.TestCase):
     def test_rejects_oversized_owner_identity(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "local-owner-id"
-            path.write_text("local-" + "a" * 32 + "\\n" + "x" * 300, encoding="ascii")
+            path.write_text("local-" + "a" * 32 + "\n" + "x" * 300, encoding="ascii")
             if os.name == "posix":
                 path.chmod(0o600)
             with self.assertRaisesRegex(RuntimeError, "file is oversized"):
@@ -53,7 +53,7 @@ class LocalOwnerIdentityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             target = root / "target"
-            target.write_text("local-" + "a" * 32 + "\\n", encoding="ascii")
+            target.write_text("local-" + "a" * 32 + "\n", encoding="ascii")
             if os.name == "posix":
                 target.chmod(0o600)
             link = root / "local-owner-id"
@@ -68,7 +68,7 @@ class LocalOwnerIdentityTests(unittest.TestCase):
     def test_rejects_broad_file_permissions(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "local-owner-id"
-            path.write_text("local-" + "b" * 32 + "\\n", encoding="ascii")
+            path.write_text("local-" + "b" * 32 + "\n", encoding="ascii")
             path.chmod(0o644)
             with self.assertRaisesRegex(RuntimeError, "permissions are too broad"):
                 load_or_create_local_owner_id(directory)
@@ -78,7 +78,7 @@ class LocalOwnerIdentityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             identity = root / "local-owner-id"
-            identity.write_text("local-" + "c" * 32 + "\\n", encoding="ascii")
+            identity.write_text("local-" + "c" * 32 + "\n", encoding="ascii")
             identity.chmod(0o600)
             os.link(identity, root / "identity-alias")
             with self.assertRaisesRegex(RuntimeError, "must not have hard links"):
