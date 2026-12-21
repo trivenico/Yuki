@@ -61,13 +61,15 @@ def build_parser() -> argparse.ArgumentParser:
         "compatibility", help="Assess declared runtime requirements without executing or installing anything"
     )
     compatibility.add_argument("skill_id")
-    update = external_commands.add_parser("update", help="Replace a source version and return it to quarantine")
-    update.add_argument("source_file")
+    update = external_commands.add_parser(
+        "update", help="Update from a local file or a verified immutable GitHub SKILL.md and return it to quarantine"
+    )
+    update.add_argument("source_file", nargs="?", help="Local SKILL.md or skill-pack file; omit for a pinned GitHub update")
     update.add_argument("--id", required=True, dest="skill_id")
-    update.add_argument("--repository", required=True)
-    update.add_argument("--source-path", required=True)
-    update.add_argument("--commit", required=True)
-    update.add_argument("--license", default="UNKNOWN", dest="license_id")
+    update.add_argument("--repository", help="GitHub OWNER/REPO provenance")
+    update.add_argument("--source-path", dest="source_path", help="Exact repository path to SKILL.md")
+    update.add_argument("--commit", help="Full immutable 40-character Git commit SHA")
+    update.add_argument("--license", dest="license_id", help="License identifier confirmed by the owner")
     remove = external_commands.add_parser("remove", help="Remove imported instructions while retaining a provenance tombstone")
     remove.add_argument("skill_id")
     for command in ("review", "enable", "disable", "revoke"):
@@ -191,11 +193,35 @@ def _run_external_skill_command(args, *, config_loader, input_fn, output_fn) -> 
             confirm = input_fn(f"Replace the current source for {args.skill_id} and reset review to quarantine? [y/N] ")
             if not isinstance(confirm, str) or confirm.strip().lower() not in {"y", "yes"}:
                 return 2
-            record = catalog.update(
-                args.source_file, skill_id=args.skill_id, repository=args.repository,
-                source_path=args.source_path, commit=args.commit,
-                license_id=args.license_id, confirm=True, actor=owner,
-            )
+            if args.source_file:
+                if not all((args.repository, args.source_path, args.commit, args.license_id)):
+                    raise ValueError("local_skill_update_requires_repository_source_path_commit_and_license")
+                record = catalog.update(
+                    args.source_file, skill_id=args.skill_id, repository=args.repository,
+                    source_path=args.source_path, commit=args.commit,
+                    license_id=args.license_id, confirm=True, actor=owner,
+                )
+            else:
+                if not all((args.repository, args.source_path, args.commit)):
+                    raise ValueError("github_skill_update_requires_repository_source_path_and_commit")
+                from core.github_skill_importer import fetch_pinned_skill
+                import tempfile
+                repository_parts = args.repository.split("/")
+                if len(repository_parts) != 2:
+                    raise ValueError("repository_must_be_OWNER_REPO")
+                provenance, raw = fetch_pinned_skill(
+                    repository_parts[0], repository_parts[1], args.commit, args.source_path,
+                )
+                with tempfile.TemporaryDirectory(prefix="yuki-skill-update-") as temporary:
+                    source = Path(temporary) / "SKILL.md"
+                    source.write_bytes(raw)
+                    record = catalog.update(
+                        source, skill_id=args.skill_id,
+                        repository=provenance["repository"], source_path=provenance["path"],
+                        commit=provenance["commit"],
+                        license_id=args.license_id or provenance["pack"].get("license", "UNKNOWN"),
+                        confirm=True, actor=owner,
+                    )
         elif args.external_command == "remove":
             confirm = input_fn(f"Remove imported instructions for {args.skill_id}? Provenance will be retained. [y/N] ")
             if not isinstance(confirm, str) or confirm.strip().lower() not in {"y", "yes"}:
