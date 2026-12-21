@@ -1,5 +1,7 @@
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from ui.desktop.authenticated_skill_catalog import AuthenticatedDesktopSkillCatalog
 
@@ -38,7 +40,7 @@ class FakeCatalog:
         return {"skill_id": skill_id, "review": {"reviewer": kwargs["reviewer"]}}
 
     def update(self, source_file, **kwargs):
-        self.calls.append(("update", source_file, kwargs))
+        self.calls.append(("update", source_file, kwargs, Path(source_file).read_bytes()))
         return {"skill_id": kwargs["skill_id"], "trust_state": "quarantined", "instructions": "updated untrusted"}
     def remove(self, skill_id, **kwargs):
         self.calls.append(("remove", skill_id, kwargs))
@@ -107,16 +109,29 @@ class AuthenticatedDesktopSkillCatalogTests(unittest.TestCase):
 
 
     def test_update_and_remove_use_the_authenticated_actor_and_hide_instructions(self):
-        updated = self.facade.update(
-            "/tmp/SKILL.md", skill_id="example.skill", repository="example/skills",
-            source_path="skills/SKILL.md", commit="b" * 40, confirm=True,
-        )
+        verified = {
+            "repository": "example/skills", "path": "skills/SKILL.md",
+            "commit": "b" * 40, "blob_sha": "c" * 40,
+        }
+        with patch(
+            "ui.desktop.authenticated_skill_catalog.fetch_pinned_skill",
+            return_value=(verified, b"# Verified skill\\n"),
+        ) as fetch:
+            updated = self.facade.update(
+                skill_id="example.skill", repository="example/skills",
+                source_path="skills/SKILL.md", commit="b" * 40, confirm=True,
+            )
+        fetch.assert_called_once_with("example", "skills", "b" * 40, "skills/SKILL.md")
         removed = self.facade.remove("example.skill", confirm=True)
         self.assertNotIn("instructions", updated)
         self.assertNotIn("instructions", removed)
         update_call = next(call for call in self.created[0].calls if call[0] == "update")
         remove_call = next(call for call in self.created[0].calls if call[0] == "remove")
         self.assertEqual(update_call[2]["confirm"], True)
+        self.assertEqual(update_call[2]["repository"], verified["repository"])
+        self.assertEqual(update_call[2]["commit"], verified["commit"])
+        self.assertEqual(update_call[3], b"# Verified skill\\n")
+        self.assertFalse(Path(update_call[1]).exists())
         self.assertEqual(remove_call[2]["actor"], self.identity.actor_id)
 
     def test_expired_or_replaced_session_blocks_every_operation(self):
