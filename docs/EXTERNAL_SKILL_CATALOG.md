@@ -23,8 +23,10 @@ boundary.
 `stage -> quarantined -> reviewed -> enabled -> disabled/revoked`
 
 - Stage reads a bounded regular file through one open descriptor, rejects
-  symlinks and hard links, verifies immutable Git commit provenance, parses
-  safe Agent Skills metadata and records the SHA-256 digest.
+  symlinks and hard links, parses safe Agent Skills metadata and records the
+  SHA-256 digest. Repository, path and full Git commit SHA are currently
+  caller-supplied metadata; the commit format is validated, but the remote
+  repository and path are not fetched or independently verified yet.
 - Review requires explicit confirmation of both security and license review
   and a bounded rationale.
 - Enable changes catalog metadata only. It does not load, register, or execute
@@ -52,6 +54,14 @@ digest, persistent review state, exact registered instance, per-action
 approval, and an isolated execution boundary. Until that integration and
 adversarial platform tests are complete, imported external skills remain
 metadata-only and execution-disabled.
+
+## Import limitation
+
+The current CLI stages a local file. It does not yet implement
+`yuki skills add OWNER/REPO`, remote commit verification, repository path
+selection from GitHub, or automated dependency-compatibility detection. Do not
+treat the stored repository/commit fields as verified upstream provenance until
+that importer is implemented and its pinned-commit tests pass.
 
 ## Desktop integration
 
