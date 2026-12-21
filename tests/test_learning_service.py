@@ -166,6 +166,54 @@ class OwnerLearningServiceTests(unittest.TestCase):
         self.assertEqual(self.service.summary("bob")["total"], 1)
 
 
+
+    def test_consent_epoch_prevents_replaying_events_from_prior_consent_period(self):
+        self.service.set_consent(
+            "alice", local_learning=True, model_training=False, confirm=True,
+        )
+        first_epoch = self.service.consent_state_for_owner("alice")["consent_epoch"]
+        self.assertTrue(self.service.record_task_outcome(
+            "alice", "success", expected_consent_epoch=first_epoch,
+        ))
+        self.service.set_consent(
+            "alice", local_learning=False, model_training=False, confirm=True,
+        )
+        self.service.set_consent(
+            "alice", local_learning=True, model_training=False, confirm=True,
+        )
+        current_epoch = self.service.consent_state_for_owner("alice")["consent_epoch"]
+        self.assertGreater(current_epoch, first_epoch)
+        self.assertFalse(self.service.record_task_outcome(
+            "alice", "failure", source_event_id="old-task-event",
+            expected_consent_epoch=first_epoch,
+        ))
+        self.assertTrue(self.service.record_task_outcome(
+            "alice", "success", source_event_id="new-task-event",
+            expected_consent_epoch=current_epoch,
+        ))
+        self.assertEqual(self.service.summary("alice")["total"], 1)
+
+    def test_legacy_consent_file_migrates_with_initial_generation(self):
+        from learning.consent import LearningConsentStore
+
+        path = Path(self.temp.name) / "legacy-consent.json"
+        import hashlib
+        owner_key = hashlib.sha256(b"alice").hexdigest()
+        path.write_text(json.dumps({
+            "schema_version": 1,
+            "owners": {
+                owner_key: {"local_learning": True, "model_training": False},
+            },
+        }), encoding="utf-8")
+        store = LearningConsentStore(path)
+        self.assertEqual(store.get_state("alice"), (True, False, 0))
+        store.set(
+            "alice", local_learning=True, model_training=False, confirm=True,
+        )
+        persisted = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(persisted["schema_version"], 2)
+        self.assertEqual(persisted["owners"][owner_key]["consent_epoch"], 1)
+
     def test_user_feedback_replay_is_idempotent_and_conflicting_replay_is_rejected(self):
         from learning.experience_store import ExperienceStoreError
 
