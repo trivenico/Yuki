@@ -2174,6 +2174,18 @@ Version: {version}",
                     status_label=self.chat_status,
                 )
             self.setEnabled(False)
+            if self.controller is not None:
+                try:
+                    # Revoke account memory synchronously on the UI thread,
+                    # before the single-thread worker queue drains. This keeps
+                    # an in-flight provider request from retaining memory access
+                    # throughout the logout wait window.
+                    self.controller.revoke_memory()
+                except Exception as exc:
+                    self.login_status.setText(
+                        "Memory revocation could not yet be confirmed ("
+                        + type(exc).__name__ + "). Yuki will retry during sign-out."
+                    )
             self.login_status.setText(
                 "Yuki is finishing active work before signing out…"
             )
