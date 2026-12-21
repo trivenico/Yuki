@@ -704,6 +704,7 @@ def run() -> int:
             skills_layout.addWidget(self.skill_preview_view)
             self.skill_preview_state = None
             self._skill_preview_request_id = 0
+            self._skill_preview_busy = False
             for field in (
                 self.skill_repository_input, self.skill_commit_input, self.skill_path_input,
             ):
@@ -1373,6 +1374,10 @@ MIGRATION COMPLETE — verified manifest written to destination."
 
         def _clear_remote_skill_preview(self):
             self._skill_preview_request_id += 1
+            if self._skill_preview_busy:
+                self._skill_preview_busy = False
+                self.busy = False
+                self.skill_preview_button.setEnabled(True)
             self.skill_preview_state = None
             self.skill_install_button.setEnabled(False)
             self.skill_preview_view.clear()
@@ -1388,6 +1393,7 @@ MIGRATION COMPLETE — verified manifest written to destination."
                 return
             self._clear_remote_skill_preview()
             self.busy = True
+            self._skill_preview_busy = True
             self.skill_preview_button.setEnabled(False)
             self.skill_status.setText("Fetching the pinned Git tree and verifying every supported resource…")
             controller = self.controller
@@ -1406,12 +1412,10 @@ MIGRATION COMPLETE — verified manifest written to destination."
             self, result: Any, error: Any, request_id: int,
         ):
             if request_id != self._skill_preview_request_id:
-                self.busy = False
-                self.skill_preview_button.setEnabled(True)
-                self.skill_status.setText(
-                    "Preview inputs changed while fetching. Run the preview again."
-                )
+                # A newer input/session transition owns the UI state now.
+                # Never clear its busy flag or re-enable controls from this worker.
                 return
+            self._skill_preview_busy = False
             self.busy = False
             self.skill_preview_button.setEnabled(True)
             if error is not None:
@@ -1440,6 +1444,11 @@ MIGRATION COMPLETE — verified manifest written to destination."
                 "  " + resource.path + " · " + str(resource.size) + " bytes · " + resource.sha
                 for resource in preview.resources[:128]
             )
+            if len(preview.resources) > 128:
+                lines.append(
+                    "  … " + str(len(preview.resources) - 128)
+                    + " additional resources omitted from this preview display."
+                )
             lines.extend([
                 "",
                 "Every listed blob was verified against the pinned Git tree.",
