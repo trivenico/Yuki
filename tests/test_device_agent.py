@@ -71,6 +71,12 @@ class DeviceAgentServiceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid_sequence"):
             self.heartbeat(sequence=True)
 
+    def test_cpu_millicores_are_accepted_and_bounded(self):
+        result = self.heartbeat(capabilities={"cpu_millicores": 1500})
+        self.assertEqual(result.capabilities["cpu_millicores"], 1500)
+        with self.assertRaisesRegex(ValueError, "invalid_capabilities"):
+            self.heartbeat(sequence=2, capabilities={"cpu_millicores": 4_096_001})
+
     def test_gpu_metadata_is_bounded(self):
         with self.assertRaisesRegex(ValueError, "invalid_capabilities"):
             self.heartbeat(capabilities={"gpus": [{} for _ in range(9)]})
