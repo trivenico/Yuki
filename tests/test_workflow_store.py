@@ -116,6 +116,46 @@ class WorkflowRunStoreTests(unittest.TestCase):
                 claimed.run_id, worker_id="worker-a", expected_version=claimed.version
             )
 
+    def test_terminal_event_transition_requires_live_matching_lease_atomically(self):
+        queued = self.create(key="terminal-lease-fence")
+        approved = self.store.approve(
+            queued.run_id, actor_id="reviewer-1", session_id="session-1",
+            expected_version=queued.version,
+        )
+        claimed = self.store.claim_next(worker_id="worker-a")
+        self.assertEqual(claimed.run_id, approved.run_id)
+
+        with self.assertRaises(WorkflowTransitionError):
+            self.store.transition_with_event(
+                claimed.run_id, expected_version=claimed.version,
+                to_state="succeeded", event_kind="task.completed",
+                actor_id="worker-a", event_payload={"state_version": claimed.version + 1},
+                result={"ok": True}, expected_lease_owner="worker-b",
+            )
+
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE workflow_runs SET lease_expires_at=? WHERE run_id=?",
+                ((datetime.now(timezone.utc) - timedelta(seconds=2)).isoformat(), claimed.run_id),
+            )
+
+        with self.assertRaises(WorkflowConflict):
+            self.store.transition_with_event(
+                claimed.run_id, expected_version=claimed.version,
+                to_state="succeeded", event_kind="task.completed",
+                actor_id="worker-a", event_payload={"state_version": claimed.version + 1},
+                result={"ok": True}, expected_lease_owner="worker-a",
+            )
+
+        unchanged = self.store.get(claimed.run_id)
+        self.assertEqual(unchanged.state, "running")
+        self.assertEqual(unchanged.version, claimed.version)
+        self.assertEqual(unchanged.lease_owner, "worker-a")
+        self.assertEqual(
+            [event.kind for event in self.store.list_task_events(claimed.run_id)],
+            ["task.created"],
+        )
+
     def test_protected_workflow_cannot_be_claimed_without_approval(self):
         run = self.create(key="approval-required")
         self.assertIsNone(self.store.claim_next(worker_id="worker-a"))
