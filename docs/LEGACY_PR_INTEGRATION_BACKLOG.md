@@ -555,3 +555,22 @@ Files were pushed directly to `main` in commits:
 `181587f13056a71b65de322767d6bd9c5e62d286`.
 No local test suite was executed in this environment; the new commit's
 push-workflow query returned no workflow runs at the time of this check.
+
+
+## Follow-up: preference-ledger descriptor hardening — 2026-12-21
+
+The selectively recovered `learning.preference_store.PreferenceStore` previously
+checked the pathname with `lstat` and then called `Path.read_text`. A same-user
+pathname replacement between those operations could redirect the read after the
+check. The canonical-main implementation now opens the store once, applies
+`O_NOFOLLOW` on POSIX, validates the opened descriptor with `fstat` (regular
+single-link file and current-user ownership), restricts POSIX permissions through
+`fchmod` on that descriptor, and reads at most 2,000,000 bytes before decoding
+UTF-8. This prevents a pathname swap after open from redirecting the read on
+POSIX; the private parent directory remains a required boundary. Windows does
+not expose the same `O_NOFOLLOW` semantics through this implementation, so
+cross-platform reparse-point/ACL hardening remains a release requirement.
+
+Regression coverage now includes hard-link rejection and owner-only POSIX
+permissions. Tests have not been executed locally. GitHub Actions for the
+resulting `main` commit are queued/pending; no green result is claimed.
