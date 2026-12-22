@@ -1,11 +1,15 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
 
 from companion import DEFAULT_PERSONA, EmotionState
 from core.agent import YukiCoreAgent
+from core.approved_skill_runtime import ApprovedSkillRuntime
+from core.approved_skill_wiring import SkillApprovalStore
 from core.permissions import ApprovalRequest, PermissionGate
 from skills import FileSkill, SystemSkill, TimeSkill
+from skills.registry import SkillRegistry
 
 
 class CompanionSkillAgentTests(unittest.TestCase):
@@ -72,6 +76,73 @@ class CompanionSkillAgentTests(unittest.TestCase):
         self.assertIn(":sha256:", seen[0].action)
         self.assertNotIn("first-sensitive-argument", seen[0].action)
         self.assertNotIn("first-sensitive-argument", seen[0].reason)
+
+    def test_agent_uses_persistent_approved_runtime_when_configured(self):
+        class ReviewedTimeSkill(TimeSkill):
+            risk = "low"
+            requires_approval = False
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "time.skill.json").write_text(json.dumps({
+                "name": "time", "description": "Read the current time",
+                "risk": "low", "permissions": [], "entrypoint": "time.py",
+            }), encoding="utf-8")
+            registry = SkillRegistry([ReviewedTimeSkill()])
+            store = SkillApprovalStore(root / "approvals.sqlite3")
+            runtime = ApprovedSkillRuntime(registry, store)
+            candidate = runtime.discover(root)[0]
+            store.approve(candidate, approved_by="operator")
+            self.assertEqual(
+                runtime.wire_approved((candidate,), {"time": registry.get("time")}),
+                ("time",),
+            )
+            agent = YukiCoreAgent(
+                permission_gate=PermissionGate(lambda _: True),
+                registry=registry,
+                approved_skill_runtime=runtime,
+            )
+            result = agent.run_skill("time")
+            self.assertTrue(result.ok)
+            self.assertEqual(result.stage, "report")
+
+    def test_agent_runtime_mode_blocks_skills_without_persistent_review(self):
+        class TrackedTimeSkill(TimeSkill):
+            def __init__(self):
+                self.executed = False
+            def execute(self, argument=""):
+                self.executed = True
+                return super().execute(argument)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "time.skill.json").write_text(json.dumps({
+                "name": "time", "description": "Read the current time",
+                "risk": "low", "permissions": [], "entrypoint": "time.py",
+            }), encoding="utf-8")
+            skill = TrackedTimeSkill()
+            registry = SkillRegistry([skill])
+            runtime = ApprovedSkillRuntime(registry, SkillApprovalStore(root / "approvals.sqlite3"))
+            runtime.discover(root)
+            agent = YukiCoreAgent(
+                permission_gate=PermissionGate(lambda _: True),
+                registry=registry,
+                approved_skill_runtime=runtime,
+            )
+            result = agent.run_skill("time")
+            self.assertFalse(result.ok)
+            self.assertEqual(result.stage, "persistent_approval_required")
+            self.assertFalse(skill.executed)
+
+    def test_agent_rejects_approved_runtime_for_different_registry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            runtime = ApprovedSkillRuntime(
+                SkillRegistry([TimeSkill()]),
+                SkillApprovalStore(root / "approvals.sqlite3"),
+            )
+            with self.assertRaisesRegex(ValueError, "exact skill registry"):
+                YukiCoreAgent([TimeSkill()], approved_skill_runtime=runtime)
 
     def test_invalid_argument_is_rejected_before_permission_prompt(self):
         seen = []
