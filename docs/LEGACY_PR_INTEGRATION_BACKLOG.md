@@ -1099,3 +1099,36 @@ Selectively recovered security deltas from open draft PRs #1519 and #1523 direct
 - Issue #558's core heartbeat behavior is already represented on `main`; it remains open pending exact-head cross-platform acceptance and lifecycle edge-case verification.
 - Issue #562 remains open: spawned provider process isolation exists, but OS-enforced per-child memory limits, fleet-wide process admission, repeated startup/shutdown acceptance, and complete production composition remain outstanding.
 - The latest exact-head CI lookup for `4a8b6f4` had not yet returned workflow runs. No local test execution or production acceptance is claimed.
+
+
+### Mainline refresh and reservation-bound inference audit — 22 December 2026, 15:28 UTC
+
+**Repository state**
+- Canonical branch: `main`.
+- Observed main HEAD: `c355c89b9fd2994659b4f8b97a491cae0877666c` (`docs: record capability branch reconciliation scan`).
+- The recursive tree confirms the canonical `main.py` entrypoint and the modular `core/`, `automation/`, `api/`, `providers/`, `learning/`, `knowledge/`, `intelligence/`, `skills/`, `ui/`, and `tests/` areas remain present. Preserve lazy dispatch in `main.py`; do not move subsystem implementation into the launcher.
+- A branch search returned the first 100 branch names and a continuation cursor. This is a partial inventory, not an exhaustive review of every branch. Reservation-related branch names include the historical reservation-binding, lease-fencing, scheduler, pairing-lock, cancellation, and revocation lines; none was pushed, pulled, merged, deleted, or force-updated during this audit.
+- The open-PR search returned 100 recent records. Notable still-open capability families include #1087/#1088 reservation binding and recovery, #1595 consent-gated preference learning, #1606 owner erasure/runtime integration, and #1444/#1445 worker deployment. Their existence is not proof of compatibility or acceptance.
+
+**Exact-head workflow snapshot**
+- Push workflows for this HEAD: Yuki quality gates (pending), dependency manifest audit (pending), native desktop packages (in progress).
+- Completed successfully in the returned snapshot: execution evidence staging tests, Phase 82 capability contract gate, Phase 93 engineering workflow, workflow engine safety tests, durable workflow store tests, built-in authentication security tests, Phase 91 specialist read-tool integration, Phase 90 authorized task retries, Phase 84 specialist agent coordinator, Phase 85 specialist handler worker, Phase 89 supervised worker recovery, Phase 92 approved workspace changes, Phase 88 authorized read-only tools, and Phase 83 unified task runtime.
+- These completed jobs are useful evidence but do not substitute for the still-pending full quality gate, dependency audit, or desktop packaging. The full release gate is not green. The Actions API returned no job records for the overall quality-gate run at the time of this audit; do not infer individual test results from that empty response.
+- No local test execution is claimed.
+
+**Issue #576 — reservation-bound inference remains a release blocker**
+- Current `core/device_resource_reservations.py` contains a separate SQLite reservation ledger with capacity checks, idempotency, expiry, fencing, renewal/release and active-reservation callback locking.
+- Current `core/inference_jobs.py` still persists and fences job claims independently; its job schema and claim result do not bind a reservation ID and reservation fencing generation. The cipher integration is optional at the service constructor; production composition must continue to use the strict encrypted runtime factory and must not silently fall back to plaintext.
+- The local inference worker still lacks the complete reservation validator plus coordinated job-lease/reservation-lease heartbeat and dual-fence completion check. The launcher constructs reservation services separately rather than composing a complete reservation-bound inference saga.
+- Separate SQLite databases do not provide a cross-database atomic transaction. Do not add partial reservation columns or enable reservation-backed dispatch without a durable operation journal/outbox, idempotent compensation, fixed lock order, startup reconciliation, cancellation/completion/revocation fencing, and crash/race/restart tests.
+- PR #1087/#1088 remain source material only. Their reservation lifecycle must be reconciled with current mainline APIs and encryption/key-management requirements; do not cherry-pick the stack wholesale. Preserve the no-automatic-replay rule for uncertain provider work.
+- Issue #576 remains open. No PR was created, merged, or closed by this audit.
+
+**Next engineering sequence**
+1. Finish the operation-intent/journal contract and versioned migration before binding reservation identity to a job.
+2. Implement and test idempotent reserve/bind, cancel/release, complete/release, expiry, device revocation and restart reconciliation against the current two-database lock order.
+3. Add worker-side reservation validation, bounded dual heartbeat, and rejection of late results after either fence is lost.
+4. Run focused reservation/inference suites and full exact-head Linux/macOS/Windows CI before enabling the path.
+5. Continue reviewing the remaining PR/branch inventory by dependency family; prefer narrow recovery and keep all accepted changes directly on `main`.
+
+This audit records repository and workflow evidence only. It does not claim production readiness, complete historical branch coverage, or AGI/ASI capability.
