@@ -97,6 +97,69 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
                 lease_token=claimed.lease_token, result_text="too late",
             )
 
+    def test_live_claim_can_be_renewed_with_same_fencing_token(self):
+        from datetime import datetime, timedelta, timezone
+
+        class Clock:
+            def __init__(self):
+                self.value = datetime.now(timezone.utc)
+
+            def __call__(self):
+                return self.value
+
+        clock = Clock()
+        jobs = InferenceJobService(
+            self.database, self.pairing, lease_seconds=30, clock=clock
+        )
+        claimed = jobs.claim_next(self.device.token)
+        original_expiry = claimed.lease_expires_at
+        clock.value += timedelta(seconds=1)
+
+        renewed = jobs.renew_job_lease(
+            self.device.token, claimed.job_id, lease_token=claimed.lease_token
+        )
+        self.assertEqual(renewed.lease_token, claimed.lease_token)
+        self.assertGreater(renewed.lease_expires_at, original_expiry)
+
+    def test_expired_claim_cannot_be_renewed_or_resurrected(self):
+        from datetime import datetime, timedelta, timezone
+
+        class Clock:
+            def __init__(self):
+                self.value = datetime.now(timezone.utc)
+
+            def __call__(self):
+                return self.value
+
+        clock = Clock()
+        jobs = InferenceJobService(
+            self.database, self.pairing, lease_seconds=30, clock=clock
+        )
+        claimed = jobs.claim_next(self.device.token)
+        clock.value += timedelta(seconds=31)
+
+        with self.assertRaisesRegex(ValueError, "lease_expired_or_not_owned"):
+            jobs.renew_job_lease(
+                self.device.token, claimed.job_id, lease_token=claimed.lease_token
+            )
+        self.assertIsNone(jobs.claim_next(self.device.token))
+        expired = jobs.get_job("owner", claimed.job_id)
+        self.assertEqual(expired.status, "failed")
+        self.assertEqual(expired.error_code, "lease_expired")
+
+    def test_revoked_device_cannot_renew_claim(self):
+        from datetime import datetime, timezone
+
+        jobs = InferenceJobService(
+            self.database, self.pairing, clock=lambda: datetime.now(timezone.utc)
+        )
+        claimed = jobs.claim_next(self.device.token)
+        self.pairing.revoke_device("owner", self.device.device.device_id)
+        with self.assertRaisesRegex(PermissionError, "invalid_device_credential"):
+            jobs.renew_job_lease(
+                self.device.token, claimed.job_id, lease_token=claimed.lease_token
+            )
+
     def test_clock_must_remain_timezone_aware_after_initialization(self):
         from datetime import datetime, timezone
 
