@@ -20,7 +20,7 @@ from core.device_pairing import DevicePairingService
 from core.device_agent import DeviceAgentService
 from core.device_resource_reservations import DeviceResourceReservationService
 from core.income_opportunities import SQLiteIncomeOpportunityStore
-from core.inference_jobs import InferenceJobService
+from core.inference_runtime import build_inference_job_service
 from core.structured_tool_protocol import StructuredToolProtocol
 from core.resource_lifecycle import ResourceLifecycle
 from providers.agent_adapter import ProviderAgentAdapter
@@ -85,7 +85,7 @@ def create_app():
         )
         inference_database = workspace / "inference.sqlite3"
         device_pairing = DevicePairingService(inference_database)
-        inference_jobs = InferenceJobService(inference_database, device_pairing)
+        inference_jobs = build_inference_job_service(str(inference_database), device_pairing)
         resource_reservations = DeviceResourceReservationService(
             str(profile_root / "device-reservations.sqlite3"),
             auth, device_pairing,
