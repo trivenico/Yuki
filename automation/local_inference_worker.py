@@ -79,7 +79,11 @@ class LocalInferenceWorker:
         self.device_token = device_token
         self.providers = normalized
         self.max_output_bytes = max_output_bytes
-        self.provider_executor = provider_executor or IsolatedOllamaExecutor()
+        if provider_executor is None:
+            if any(type(provider) is not OllamaProvider for provider in normalized.values()):
+                raise TypeError("production_executor_requires_exact_OllamaProvider")
+            provider_executor = IsolatedOllamaExecutor()
+        self.provider_executor = provider_executor
         if not callable(getattr(self.provider_executor, "execute", None)):
             raise TypeError("provider_executor_must_expose_execute")
         # A worker instance owns at most one provider operation at a time.
