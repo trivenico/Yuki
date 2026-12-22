@@ -6,12 +6,18 @@ application-managed process. It creates no threads, subprocesses or listeners.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import threading
+import time
 from typing import Mapping, TYPE_CHECKING
 
 from providers.ollama import OllamaProvider
 
 if TYPE_CHECKING:
     from core.inference_jobs import InferenceJobService
+
+
+class _LeaseLost(RuntimeError):
+    """The worker can no longer prove ownership of its inference claim."""
 
 
 @dataclass(frozen=True)
@@ -30,6 +36,7 @@ class LocalInferenceWorker:
         providers: Mapping[str, OllamaProvider],
         *,
         max_output_bytes: int = 200_000,
+        heartbeat_interval: float | None = None,
     ):
         if not callable(getattr(jobs, "claim_next", None)) or not callable(
             getattr(jobs, "complete_job", None)
@@ -52,6 +59,16 @@ class LocalInferenceWorker:
             normalized[model_id] = provider
         if type(max_output_bytes) is not int or not 1 <= max_output_bytes <= 200_000:
             raise ValueError("invalid_max_output_bytes")
+        if not callable(getattr(jobs, "renew_job_lease", None)):
+            raise TypeError("jobs_must_provide_authenticated_lease_renewal")
+        if heartbeat_interval is None:
+            heartbeat_interval = min(10.0, jobs.lease_seconds / 3.0)
+        if (isinstance(heartbeat_interval, bool)
+                or not isinstance(heartbeat_interval, (int, float))
+                or heartbeat_interval <= 0
+                or heartbeat_interval >= jobs.lease_seconds / 2.0):
+            raise ValueError("heartbeat_interval_must_be_positive_and_below_half_lease")
+        self.heartbeat_interval = float(heartbeat_interval)
         self.jobs = jobs
         self.device_token = device_token
         self.providers = normalized
@@ -68,6 +85,57 @@ class LocalInferenceWorker:
             result_text=result_text,
             error_code=error_code,
         )
+
+    def _generate_with_heartbeat(self, job, provider):
+        """Renew the exact claim while a bounded provider request is active.
+
+        The provider enforces its own network timeout. The additional grace
+        deadline prevents a wedged provider implementation from extending a
+        job lease forever. A lost/late claim is never allowed to publish output.
+        """
+        lease_token = getattr(job, "lease_token", None)
+        if not isinstance(lease_token, str) or not 40 <= len(lease_token) <= 64:
+            raise PermissionError("missing_current_job_lease")
+
+        stop = threading.Event()
+        lost = threading.Event()
+        renewal_lock = threading.Lock()
+        deadline = time.monotonic() + float(provider.timeout) + 5.0
+
+        def renew():
+            while not stop.wait(self.heartbeat_interval):
+                with renewal_lock:
+                    if stop.is_set():
+                        return
+                    if time.monotonic() >= deadline:
+                        lost.set()
+                        return
+                    try:
+                        self.jobs.renew_job_lease(
+                            self.device_token, job.job_id, lease_token=lease_token
+                        )
+                    except Exception:
+                        lost.set()
+                        return
+
+        heartbeat = threading.Thread(
+            target=renew,
+            name="yuki-inference-lease-heartbeat",
+            daemon=True,
+        )
+        heartbeat.start()
+        try:
+            response = self._generate_with_heartbeat(job, provider)
+        finally:
+            # Serialize shutdown with a renewal already in progress. No
+            # heartbeat can extend the claim after this critical section.
+            with renewal_lock:
+                stop.set()
+            heartbeat.join(timeout=max(1.0, self.heartbeat_interval * 2.0))
+
+        if lost.is_set() or time.monotonic() >= deadline:
+            raise _LeaseLost("inference_lease_lost_or_deadline_exceeded")
+        return response
 
     def run_once(self) -> WorkerRun:
         job = self.jobs.claim_next(self.device_token)
@@ -97,6 +165,10 @@ class LocalInferenceWorker:
         except PermissionError:
             # Credential revocation is terminal for this worker process.
             raise
+        except _LeaseLost:
+            # Do not publish a result after renewal failed or the hard deadline
+            # elapsed. The lease expires naturally and is never auto-replayed.
+            return WorkerRun(True, job.job_id, "lease_lost", "lease_renewal_failed")
         except Exception:
             # Persist a stable code, never provider exception details or prompts.
             try:
