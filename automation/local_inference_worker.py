@@ -112,9 +112,15 @@ class LocalInferenceWorker:
                         lost.set()
                         return
                     try:
-                        self.jobs.renew_job_lease(
+                        renewed = self.jobs.renew_job_lease(
                             self.device_token, job.job_id, lease_token=lease_token
                         )
+                        if (
+                            getattr(renewed, "job_id", None) != job.job_id
+                            or getattr(renewed, "lease_token", None) != lease_token
+                        ):
+                            lost.set()
+                            return
                     except Exception:
                         lost.set()
                         return
