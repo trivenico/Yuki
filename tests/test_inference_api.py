@@ -317,6 +317,26 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
         )
         self.assertEqual((status, other_owner["devices"]), (200, []))
 
+    def test_device_history_includes_pairings_without_heartbeat(self):
+        from core.device_agent import DeviceAgentService
+        agent = DeviceAgentService(self.pairing.database_path, self.pairing)
+        self.app = AuthenticatedInferenceAPI(
+            _Downstream(), self.auth, self.pairing, self.jobs, device_agent=agent,
+        )
+        paired = self._pair_device()
+        status, history = self.request(
+            "GET", "/v1/devices/registry/history", token=self.owner_one.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(len(history["devices"]), 1)
+        record = history["devices"][0]
+        self.assertEqual(record["device_id"], paired["device"]["device_id"])
+        self.assertFalse(record["revoked"])
+        self.assertFalse(record["online"])
+        self.assertIsNone(record["sequence"])
+        self.assertIsNone(record["last_seen_at"])
+        self.assertEqual(record["capabilities"], {})
+
     def test_heartbeat_requires_device_bearer_and_registry_requires_owner_session(self):
         from core.device_agent import DeviceAgentService
         agent = DeviceAgentService(self.pairing.database_path, self.pairing)
