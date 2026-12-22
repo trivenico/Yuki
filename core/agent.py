@@ -111,7 +111,16 @@ class YukiCoreAgent:
             or risk in {"high", "critical"}
         )
         if self.approved_skill_runtime is not None:
-            if needs_guard_approval:
+            try:
+                persistently_managed = self.approved_skill_runtime.manages(name)
+            except Exception:
+                return AgentResponse(
+                    False,
+                    "Blocked: persistent skill authorization is unavailable.",
+                    name,
+                    stage="persistent_approval_unavailable",
+                )
+            if persistently_managed and needs_guard_approval:
                 try:
                     self.approved_skill_runtime.approve_invocation(name, argument)
                 except (ValueError, TypeError):
@@ -121,14 +130,15 @@ class YukiCoreAgent:
                         name,
                         stage="persistent_approval_required",
                     )
-            result = self.approved_skill_runtime.invoke(name, argument)
-            return AgentResponse(
-                result.ok,
-                result.message,
-                name,
-                result.data,
-                stage="report" if result.ok else result.status,
-            )
+            if persistently_managed:
+                result = self.approved_skill_runtime.invoke(name, argument)
+                return AgentResponse(
+                    result.ok,
+                    result.message,
+                    name,
+                    result.data,
+                    stage="report" if result.ok else result.status,
+                )
         if needs_guard_approval:
             self.invocation_approvals.approve(name, argument)
         result = invoke_registered_skill(
