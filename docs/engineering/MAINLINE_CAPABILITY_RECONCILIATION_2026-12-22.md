@@ -356,3 +356,31 @@ not have a completed exact-head CI result, and no complete CI pass is claimed.
    gateway contract are present on main; no allowlist or prompt boolean is
    sufficient authorization.
 4. Resolve branch protection and exact-head CI gates before release claims.
+
+## Live refresh — 2026-12-22 10:05 UTC+04 (main `90a2019dc3cc1b6b67425784caabde182497077f`)
+
+### Exact-head CI
+
+- Refreshed push-triggered workflow runs for `90a2019dc3cc1b6b67425784caabde182497077f`.
+- 15 focused workflows have completed successfully in this snapshot, including inference execution evidence, workflow safety, dependency audit, task runtime/retry, specialist coordination/worker, authentication security, approved workspace changes, and engineering workflow checks.
+- `Yuki quality gates` remains **pending**; `Native desktop packages` remains **in progress**. Therefore exact-head CI is incomplete. No full CI pass, local test run, clean-install verification, or production sign-off is claimed.
+
+### Reservation lifecycle: source contract and integration blockers
+
+- Mainline `core/device_resource_reservations.py` exposes authenticated `reserve()`, fenced `renew()`/`release()`, `with_active_reservation()`, bounded `expire_stale_reservations()`, and device-revocation invalidation. The ledger is a separate SQLite database from the inference/pairing database in the current launcher.
+- `with_active_reservation()` requires the caller to hold the pairing/jobs write fence first; it then acquires the reservation-ledger transaction. Preserve this global order: pairing/jobs DB → reservation ledger.
+- `core/inference_jobs.py` still has no reservation-operation journal, reservation ID/fencing binding, or reserve/cancel/complete/renew/reconcile saga. It correctly retains encrypted payload fields and the AAD contract `[1, job_id, owner_id, field_name]`; that contract must remain unchanged.
+- `core/inference_runtime.py` still builds the encrypted job service without a reservation-service dependency. `api/launcher.py` constructs the inference service before the reservation ledger and only injects the ledger into `DeviceAgentService`. `automation/local_inference_worker.py` renews only the job lease. A launcher-only wiring change would not make this safe.
+- PR #1088 is still open and unmerged; its current description reports 12 changed files, 3,929 additions and 161 deletions. It contains a substantial durable operation journal and recovery design for reserve/bind, cancellation, completion, synchronized lease renewal, expiry and revocation. It is based on the historical reservation-binding stack, not main. Treat it as source material and port only after reconciling the exact current source and tests; do not merge the stacked history wholesale.
+- PR #1606 remains an open, unmerged 272-file / 42,068-addition integration stack. Its description documents useful reservation, revocation, erasure, consent, heartbeat and storage work, but its size and non-main ancestry make it unsuitable for wholesale integration.
+- PR #1519 remains open and unmerged (7 files; 132 additions / 2 deletions). It proposes routing the common agent invocation boundary through persistent skill review while retaining first-party invocation approval. Mainline `core/agent.py` still uses the legacy `PermissionGate` and `OneShotSkillApprovals` directly; it does not inject `ApprovedSkillRuntime`. The PR is stacked on #1512, so it cannot be transplanted blindly. Audit CLI, desktop, web, specialist and task-worker execution paths before adopting it.
+
+### Branch inventory continuation
+
+- The reservation branch search returned 15 candidate branches on its first page and no additional results on the continuation page. The inference branch search returned 30 results with a continuation cursor; the wider branch audit is not complete.
+- Candidate reservation branches include `feat/inference-job-reservation-binding-20261121`, `feat/inference-reservation-lease-fencing-20261121`, `feat/reservation-pairing-lock-integration-20261121`, `fix/inference-cancel-releases-reservation-20261121`, and `fix/recoverable-resource-reservations`. Names alone do not establish mergeability or compatibility.
+- No PR was merged or closed, no branch was deleted, and no new PR was created in this refresh.
+
+### Next implementation gate
+
+Port the reservation saga as a compatibility-preserving change to mainline: durable intent before each cross-database mutation; exact owner/device/job/task/reservation/fencing checks; idempotent reserve/bind/cancel/complete/renew; startup and worker-poll reconciliation; revocation fencing; and crash/race tests for every commit boundary. Keep inference dispatch disabled unless the job and reservation are both live and bound to the same exact generation. Only then wire the same ledger instance through the encrypted inference factory, launcher and worker heartbeat. Preserve `main.py` as the lightweight canonical dispatcher rather than turning it into a monolith.
