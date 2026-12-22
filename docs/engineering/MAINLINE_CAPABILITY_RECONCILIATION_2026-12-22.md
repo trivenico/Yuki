@@ -115,3 +115,37 @@ evidence of success.
   memory, retrieval and strategy evaluation. Do not silently train foundation
   model weights or claim AGI/ASI as achieved capabilities.
 - No new PR, merge, branch deletion, or draft closure is implied by this audit.
+
+
+## Follow-up reservation factory comparison — current main vs legacy stacks
+
+A direct source comparison on 22 Dec 2026 found a more specific integration blocker:
+
+- Main `core/inference_runtime.py` still composes
+  `ChunkedInferencePayloadCipher(AESGCMCredentialCipher(...))` and calls
+  `InferenceJobService` without a reservation service.
+- Main `api/launcher.py` creates `inference_jobs` before constructing
+  `DeviceResourceReservationService`; the latter is currently injected into
+  `DeviceAgentService`, not the inference-job service.
+- Main `core/inference_jobs.py` currently has no reservation-service constructor
+  parameter, no reservation intent/outbox tables, and no reservation-aware
+  create/cancel/complete/renew/reconcile methods.
+- PR #1606's branch does contain a reservation-aware service and factory, but
+  its current `core/inference_runtime.py` replaces the mainline chunked payload
+  cipher wrapper with direct `AESGCMCredentialCipher` and a different
+  plaintext-size contract. Its base is
+  `fix/knowledge-runtime-protocol-contracts-dec19`, not `main`, and it is a
+  large draft stack. Copying its files wholesale would risk regressing the
+  mainline encrypted-storage contract.
+- PR #1088 is a 229-commit draft based on
+  `feat/inference-job-reservation-binding-20261121`, not `main`. Its extensive
+  reservation saga is useful design/test evidence, but it cannot be merged
+  directly into the current schema without a deliberate port.
+
+Therefore the next code change must be a compatibility-preserving port, not a
+launcher-only argument reorder. Required sequence: preserve the chunked cipher
+and AAD contract; add reservation binding and durable intent/outbox schema to
+the current job service; implement create/bind/reconcile/cancel/complete/renew
+with exact reservation fencing and the pairing/jobs DB → reservation ledger
+lock order; then compose the exact same ledger instance into the encrypted job
+factory and launcher. Add restart/crash/race tests before enabling dispatch.
