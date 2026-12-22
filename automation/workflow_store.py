@@ -131,6 +131,18 @@ class WorkflowRunStore:
                 "CREATE INDEX IF NOT EXISTS idx_workflow_runs_lease "
                 "ON workflow_runs(state, lease_expires_at)"
             )
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_workflow_runs_owner_state_created "
+                "ON workflow_runs(owner_id, state, created_at DESC)"
+            )
+            db.execute("""
+                CREATE TRIGGER IF NOT EXISTS workflow_runs_owner_immutable
+                BEFORE UPDATE OF owner_id ON workflow_runs
+                WHEN OLD.owner_id IS NOT NEW.owner_id
+                BEGIN
+                    SELECT RAISE(ABORT, 'workflow owner is immutable');
+                END
+            """)
             db.execute("""
                 CREATE TABLE IF NOT EXISTS task_events (
                     event_id INTEGER PRIMARY KEY AUTOINCREMENT,
