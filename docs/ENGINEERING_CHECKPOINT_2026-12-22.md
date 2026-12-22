@@ -75,3 +75,18 @@ AGI/ASI remain research ambitions, not demonstrated product capabilities. Measur
 ## Production release gate
 
 Do not call Yuki production-ready until exact-main CI is green, clean installation and upgrade are verified, supported-platform tests pass, authorization and owner-isolation tests pass, migrations and backup/restore/erasure drills are proven, observability and rollback are documented, and operational acceptance is signed off.
+
+## Follow-up reconciliation — 2026-12-22
+
+The subsequent mainline review confirms several previously open capability drafts are already represented by canonical implementations:
+
+- **100 specialist profiles:** `automation/specialist_catalog.py` defines 100 unique bounded profiles across research, coding, testing, and reporting. `tests/test_specialist_catalog.py` verifies catalog shape. These are task-routing profiles, not 100 resident autonomous model processes. PR #1492 was commented as superseded; no merge/close.
+- **Intelligence assessment:** `intelligence/status.py` and `intelligence/benchmark_catalog.py` define read-only status and evidence-oriented capability dimensions. They do not claim AGI/ASI. PR #1593 was commented as superseded; no merge/close.
+- **Production release gate:** `core/production_release_gate.py` and `tests/test_production_release_gate.py` keep every requirement unverified until independent evidence exists. PR #1591 was commented as superseded; no merge/close.
+- **SQLite sidecar privacy:** `core/sqlite_file_security.py` now rejects permissive or foreign-owned POSIX parent directories without changing caller-owned permissions. `tests/test_sqlite_file_security.py` covers rejection without chmod and private-directory sidecar containment. This is safer than the chmod approach in PR #1514; the PR was commented with the mainline implementation and left open.
+- **Specialist lease heartbeat:** `automation/specialist_worker.py` and `tests/test_specialist_worker.py` already cover long-handler renewal, bounded configuration, cancellation, and renewal failure. On commit `03a27539bedae88594a76fbd2edfc98980f15629`, the Phase 85 specialist handler worker, Phase 83 unified task runtime, Phase 84 specialist coordinator, and Phase 89 supervised worker recovery workflows completed successfully. The full `Yuki quality gates` run remained pending and native desktop packaging remained in progress. Issue #558 remains open for blocked-handler shutdown and complete composed-runtime/platform evidence.
+- **Request-bound cloud consent:** PRs #1610/#1611 remain a separate integration track. Mainline `HybridProvider` keeps cloud routing disabled until authenticated, one-shot, task-bound owner consent is enforced at provider dispatch. Do not enable cloud routing by copying only the consent store; the grant service, audit, provider destination binding, runtime composition, and end-to-end tests must land together.
+
+The mainline audit comments were added to PRs #1492, #1514, #1591, and #1593, and issue #558. No new PR was created, merged, or closed, and no branch was deleted. The canonical `main.py` remains a lightweight lazy dispatcher; runtime composition belongs in the domain/application runtime modules.
+
+The latest source commit at this checkpoint remains `03a27539bedae88594a76fbd2edfc98980f15629`. The CI snapshot is partial, not green. No local test suite or production acceptance run was performed.
