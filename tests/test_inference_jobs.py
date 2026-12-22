@@ -30,36 +30,45 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
             )
             db.commit()
 
-    def test_reclaim_rotates_secret_and_fences_stale_completion(self):
+    def test_expired_job_is_interrupted_and_never_automatically_replayed(self):
         first = self.jobs.claim_next(self.device.token)
         self.assertIsNotNone(first.lease_token)
-        self.assertNotIn("lease_token", first.public_dict())
-        self.assertNotIn(first.lease_token, repr(first))
-        self.assertIsNone(self.jobs.get_job("owner", self.job.job_id).lease_token)
-
-        with closing(sqlite3.connect(self.database)) as db:
-            stored = db.execute(
-                "SELECT lease_token_hash FROM inference_jobs WHERE job_id=?",
-                (self.job.job_id,),
-            ).fetchone()[0]
-        self.assertNotEqual(stored, first.lease_token)
         self._expire()
 
-        second = self.jobs.claim_next(self.device.token)
-        self.assertNotEqual(first.lease_token, second.lease_token)
+        # A subsequent poll must not reclaim uncertain in-flight work.
+        self.assertIsNone(self.jobs.claim_next(self.device.token))
+        interrupted = self.jobs.get_job("owner", self.job.job_id)
+        self.assertEqual(interrupted.status, "failed")
+        self.assertEqual(interrupted.error_code, "lease_expired")
+        self.assertIsNone(interrupted.lease_expires_at)
+        self.assertIsNone(interrupted.lease_token)
+
+        # The original worker is fenced after expiry and cannot publish late.
         with self.assertRaisesRegex(ValueError, "not_owned"):
             self.jobs.complete_job(
                 self.device.token, self.job.job_id,
-                lease_token=first.lease_token, result_text="stale",
+                lease_token=first.lease_token, result_text="late result",
             )
-        self.assertEqual(self.jobs.get_job("owner", self.job.job_id).status, "running")
+        persisted = self.jobs.get_job("owner", self.job.job_id)
+        self.assertEqual(persisted.status, "failed")
+        self.assertIsNone(persisted.result_text)
 
-        completed = self.jobs.complete_job(
-            self.device.token, self.job.job_id,
-            lease_token=second.lease_token, result_text="current",
+    def test_expired_job_does_not_block_a_distinct_queued_job(self):
+        first = self.jobs.claim_next(self.device.token)
+        self._expire()
+        replacement = self.jobs.create_job(
+            "owner", model_id="local/model",
+            device_id=self.device.device.device_id, input_text="new attempt",
         )
-        self.assertEqual(completed.status, "succeeded")
-        self.assertEqual(self.jobs.get_job("owner", self.job.job_id).result_text, "current")
+
+        claimed = self.jobs.claim_next(self.device.token)
+
+        self.assertEqual(claimed.job_id, replacement.job_id)
+        self.assertNotEqual(claimed.job_id, first.job_id)
+        self.assertEqual(
+            self.jobs.get_job("owner", first.job_id).error_code,
+            "lease_expired",
+        )
 
     def test_cancel_revokes_inflight_lease_token(self):
         claimed = self.jobs.claim_next(self.device.token)
