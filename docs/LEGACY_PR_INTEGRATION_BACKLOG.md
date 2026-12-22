@@ -1063,3 +1063,21 @@ Selectively recovered security deltas from open draft PRs #1519 and #1523 direct
 **Validation status**
 - The latest observed mainline push workflow snapshot for `aab9e6d` had 14 completed successful workflow runs and three pending runs (quality gates, capability contract gate, and native desktop packages). This is not a green full-suite result.
 - The new consent-race regression has been committed directly to `main`; its exact-head CI result must be checked separately. No local test execution is claimed.
+
+
+### Executable-plugin documentation correction and branch refresh — 22 December 2026
+
+- Updated the README plugin section to match the current security implementation: executable in-process Python plugin discovery is retired and fail-closed; `core/plugin_loader.py` is a compatibility shim and `SkillRegistry.defaults()` rejects enabled executable discovery. Installed skill packs are data-only and still pass through the ordinary approval boundary.
+- Removed obsolete setup instructions that told operators to enable plugin discovery or use a wildcard trust list. A future executable plugin host requires manifest-bound code identity, persistent per-invocation approval, isolated execution, and security acceptance tests.
+- Commit: `6fbccf011c39c7f9c140ec92c1c18eaf4bb107f0`.
+
+**Refreshed open-branch comparisons against `main`**
+- PR #1444 host worker process manager: branch is 356 commits ahead / 808 behind; 97 changed files. PR #1445 deployment composition: 361 ahead / 808 behind; 99 changed files. These are a dependent branch stack and must not be merged wholesale; recover narrow lifecycle contracts only after reconciling current activation, health, manifest, and process ownership APIs.
+- PR #1073 account-scoped desktop memory: 129 ahead / 849 behind; 18 changed files. Review security semantics against the current owner-memory service before any port.
+- PR #1595 preference learning and the #1606/#1608/#1610/#1611 conversation-erasure/cloud-consent stack are heavily divergent from current `main` (the compare API reports 300-file result caps for several of these). They are not safe bulk-merge candidates. Reconcile owner identity, consent, deletion fences, and trusted host composition as one coherent set of contracts.
+- Branch comparisons were read-only. No branches were pushed, pulled, deleted, or force-updated. No PR was created, merged, or closed.
+
+**Validation snapshot**
+- Latest observed push workflows for `6fbccf0`: most suites were queued or in progress; quality gates were pending, desktop packaging pending, and dependency audit / read-tool integration in progress. No full-green status is claimed.
+- The consent-race regression from `c683850` was committed directly to `main`, but its workflow attempt was cancelled by subsequent pushes before it completed. It still needs a non-cancelled exact-head run and an observed passing result.
+- No local test execution or production acceptance is claimed.
