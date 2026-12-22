@@ -131,3 +131,10 @@ Current `main` now requires the effective `cpu_millicores` value for placement. 
 Regression coverage updates the normal test fixture to include effective millicores and verifies that a legacy-only record cannot be selected. This remains a read-only placement decision; it does not reserve capacity or dispatch inference.
 
 Commits: `08e6333` (scheduler fix) and `673f5e6` (regression tests). Exact-head GitHub Actions was queued/pending when checked; no test pass is claimed. Issue #573 remains open pending CI and the wider scheduler/reservation acceptance criteria.
+## Device revocation/heartbeat race verification — 22 December 2026
+
+The current-main implementation addresses the check/use race by using the pairing database write transaction for both heartbeat authentication/state advancement and device revocation. DeviceAgentService.list_devices() joins against active pairing credentials, so revoked devices are excluded immediately even when their last heartbeat is recent. Revocation leaves the heartbeat row intact for audit rather than deleting history.
+
+A concurrency regression test races a sequence-advancing heartbeat against revocation, then verifies that every heartbeat attempted after revocation returns is rejected, the device is absent from active presence, and the historical heartbeat row remains. This supplements the existing post-revocation heartbeat rejection test.
+
+The test has been added to tests/test_device_agent.py; it has not yet been executed locally. Issue #565 remains open until exact-head CI confirms the race test and API-level revocation behavior is accepted. The active registry intentionally lists active devices only; revoked status is retained in the pairing database for audit, not exposed as an active device record.
