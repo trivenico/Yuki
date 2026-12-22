@@ -162,7 +162,8 @@ factory and launcher. Add restart/crash/race tests before enabling dispatch.
   the provider result and leaves the claim fenced to expire; it does not publish
   a late result or automatically replay the work.
 - Added regressions for successful heartbeat renewal with the exact same claim
-  token and for discarding output after renewal failure.
+  token, discarding output after renewal failure, and rejecting a renewal response
+  that identifies a different job/claim.
 - This renews only the job lease. It does **not** renew a resource reservation:
   main's inference job service is not yet reservation-bound. Issue #576 and the
   reservation saga remain open.
@@ -191,3 +192,6 @@ factory and launcher. Add restart/crash/race tests before enabling dispatch.
   first, then composing the exact same store instances into local worker and
   hosted runtime builders, then testing approval revocation, inactive-agent
   rejection, provider-switch consistency, stale health, and restart behavior.
+
+
+Latest worker heartbeat commits: `a66b03b`, `7b49e28`, `b93fca3`, `96f99a8`, `d556e93`, `611317d`. The test suite changes are committed but have not yet been independently executed in this environment; rely on exact-head CI only after it completes.
