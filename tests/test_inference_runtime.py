@@ -1,10 +1,12 @@
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from core.device_pairing import DevicePairingService
 from core.inference_runtime import build_inference_job_service
+from yuki_cli import run_cli
 
 
 class MemoryKeyProvider:
@@ -53,6 +55,36 @@ class InferenceRuntimeFactoryTests(unittest.TestCase):
         self.assertEqual(row[0], "")
         self.assertIsNotNone(row[1])
         self.assertEqual(job.input_text, "private runtime prompt")
+
+
+    def test_cli_key_initialization_is_explicit_and_reports_only_metadata(self):
+        output = []
+        with patch("core.oauth_os_key_provider.OSKeyringOAuthKeyProvider") as provider_type:
+            provider = provider_type.return_value
+            provider.current_key.return_value = ("key-id-only", b"secret-key-material")
+            provider.key_ids.return_value = ("key-id-only",)
+            result = run_cli(
+                ["security", "inference-keys", "initialize"],
+                output_fn=output.append,
+            )
+        self.assertEqual(result, 0)
+        provider.initialize.assert_called_once_with()
+        self.assertNotIn("secret-key-material", "".join(output))
+        self.assertIn("key-id-only", "".join(output))
+
+    def test_cli_key_status_does_not_initialize_missing_key_material(self):
+        output = []
+        with patch("core.oauth_os_key_provider.OSKeyringOAuthKeyProvider") as provider_type:
+            provider = provider_type.return_value
+            provider.current_key.return_value = ("key-id-only", b"secret-key-material")
+            provider.key_ids.return_value = ("key-id-only",)
+            result = run_cli(
+                ["security", "inference-keys", "status"],
+                output_fn=output.append,
+            )
+        self.assertEqual(result, 0)
+        provider.initialize.assert_not_called()
+        self.assertNotIn("secret-key-material", "".join(output))
 
     def test_factory_fails_closed_when_key_custody_is_unavailable(self):
         with self.assertRaisesRegex(RuntimeError, "keyring_unavailable"):
