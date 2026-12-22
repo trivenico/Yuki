@@ -10,6 +10,7 @@ from api.request_body import RequestBodyTooLarge, read_json_object
 from core.device_agent import DeviceAgentService, heartbeat_to_dict
 from core.device_pairing import DevicePairingError, DevicePairingService
 from core.inference_jobs import InferenceJobService
+from core.device_resource_reservations import CapacityUnavailable
 
 _MAX_BODY = 70_000
 _JOB_ID = re.compile(r"^[0-9a-f]{32}$")
@@ -157,6 +158,8 @@ class AuthenticatedInferenceAPI:
                     )
                 except PermissionError:
                     return await self._respond(send, 401, {"error": "invalid_device_credential"})
+                except CapacityUnavailable:
+                    return await self._respond(send, 409, {"error": "capacity_update_deferred"})
                 except ValueError:
                     return await self._respond(send, 409, {"error": "heartbeat_rejected"})
                 return await self._respond(send, 200, {"heartbeat": heartbeat_to_dict(heartbeat)})

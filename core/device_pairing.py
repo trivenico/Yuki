@@ -253,10 +253,15 @@ class DevicePairingService:
             """, (owner_id, device_id)).fetchone()
             if row is None:
                 raise DevicePairingError("Invalid or revoked paired device.")
-            state = db.execute("""
-                SELECT status,last_seen_at FROM device_agent_state
-                WHERE owner_id=? AND device_id=?
-            """, (owner_id, device_id)).fetchone()
+            try:
+                state = db.execute("""
+                    SELECT status,last_seen_at FROM device_agent_state
+                    WHERE owner_id=? AND device_id=?
+                """, (owner_id, device_id)).fetchone()
+            except sqlite3.OperationalError as exc:
+                if "no such table" in str(exc).lower():
+                    raise DevicePairingError("paired_device_offline_or_degraded") from None
+                raise
             if state is None or state["status"] == "degraded" or state["last_seen_at"] < cutoff:
                 raise DevicePairingError("paired_device_offline_or_degraded")
             return operation(self._device(row))

@@ -72,10 +72,15 @@ class DeviceAgentService:
             != Path(pairing.database_path).expanduser().resolve()
         ):
             raise ValueError("device_agent_and_pairing_must_share_database")
-        if reservation_service is not None and not callable(
-            getattr(reservation_service, "revoke_device_reservations", None)
+        if reservation_service is not None and not all(
+            callable(getattr(reservation_service, method, None))
+            for method in (
+                "_publish_capacity_for_device",
+                "_advance_capacity_sequence_for_device",
+                "revoke_device_reservations",
+            )
         ):
-            raise TypeError("reservation_service_must_support_device_revocation")
+            raise TypeError("reservation_service_must_support_capacity_and_revocation")
         self.pairing = pairing
         self.online_window_seconds = online_window_seconds
         self.reservation_service = reservation_service
