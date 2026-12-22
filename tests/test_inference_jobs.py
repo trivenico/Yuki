@@ -231,8 +231,13 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         )
 
         public = completed.public_dict()
+        self.assertEqual(set(public), {
+            "job_id", "owner_id", "model_id", "device_id", "status",
+            "error_code", "created_at", "updated_at", "lease_expires_at",
+        })
         self.assertNotIn("input_text", public)
         self.assertNotIn("result_text", public)
+        self.assertNotIn("lease_token", public)
         self.assertNotIn("private inference result", repr(public))
         self.assertEqual(completed.input_text, "hello")
         self.assertEqual(completed.result_text, "private inference result")
