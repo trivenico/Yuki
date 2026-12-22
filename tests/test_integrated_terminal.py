@@ -4,6 +4,34 @@ from integrated_terminal import _close_owned_provider
 
 
 class TerminalProviderLifecycleTests(unittest.TestCase):
+    def test_plain_text_is_forwarded_to_ai_without_tool_dispatch(self):
+        from integrated_terminal import _respond_to_plain_text
+
+        class FakeAI:
+            def __init__(self):
+                self.prompts = []
+
+            def ask(self, prompt):
+                self.prompts.append(prompt)
+                return "A conversational answer."
+
+        ai = FakeAI()
+        output = []
+        _respond_to_plain_text(ai, "Explain Python decorators", output.append)
+        self.assertEqual(ai.prompts, ["Explain Python decorators"])
+        self.assertEqual(output, ["Yuki > A conversational answer."])
+
+    def test_plain_text_empty_input_is_ignored(self):
+        from integrated_terminal import _respond_to_plain_text
+
+        class FakeAI:
+            def ask(self, _prompt):
+                raise AssertionError("empty input must not call the provider")
+
+        output = []
+        _respond_to_plain_text(FakeAI(), "  ", output.append)
+        self.assertEqual(output, [])
+
     def test_closes_owned_provider_once(self):
         class Provider:
             def __init__(self):
