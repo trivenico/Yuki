@@ -344,5 +344,76 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         self.assertEqual(completed.result_text, "private inference result")
 
 
+    def test_encrypted_input_and_result_use_cipher_columns_not_legacy_text_columns(self):
+        class TestCipher:
+            def encrypt(self, plaintext, *, associated_data):
+                return "test-key", associated_data + b"\\x00" + plaintext
+
+            def decrypt(self, key_id, ciphertext, *, associated_data):
+                prefix = associated_data + b"\\x00"
+                if key_id != "test-key" or not ciphertext.startswith(prefix):
+                    raise ValueError("associated_data_mismatch")
+                return ciphertext[len(prefix):]
+
+        jobs = InferenceJobService(self.database, self.pairing, cipher=TestCipher())
+        claimed = jobs.claim_next(self.device.token)
+        completed = jobs.complete_job(
+            self.device.token,
+            self.job.job_id,
+            lease_token=claimed.lease_token,
+            result_text="private result payload",
+        )
+
+        self.assertEqual(completed.input_text, "hello")
+        self.assertEqual(completed.result_text, "private result payload")
+        with closing(sqlite3.connect(self.database)) as db:
+            row = db.execute(
+                "SELECT input_text, input_key_id, input_ciphertext, "
+                "result_text, result_key_id, result_ciphertext "
+                "FROM inference_jobs WHERE job_id=?",
+                (self.job.job_id,),
+            ).fetchone()
+
+        self.assertEqual(row[0], "")
+        self.assertTrue(row[1])
+        self.assertTrue(row[2])
+        self.assertIsNone(row[3])
+        self.assertTrue(row[4])
+        self.assertTrue(row[5])
+
+    def test_encrypted_result_rejects_ciphertext_from_another_field(self):
+        class TestCipher:
+            def encrypt(self, plaintext, *, associated_data):
+                return "test-key", associated_data + b"\\x00" + plaintext
+
+            def decrypt(self, key_id, ciphertext, *, associated_data):
+                prefix = associated_data + b"\\x00"
+                if key_id != "test-key" or not ciphertext.startswith(prefix):
+                    raise ValueError("associated_data_mismatch")
+                return ciphertext[len(prefix):]
+
+        jobs = InferenceJobService(self.database, self.pairing, cipher=TestCipher())
+        claimed = jobs.claim_next(self.device.token)
+        jobs.complete_job(
+            self.device.token,
+            self.job.job_id,
+            lease_token=claimed.lease_token,
+            result_text="private result payload",
+        )
+        with closing(sqlite3.connect(self.database)) as db:
+            input_ciphertext = db.execute(
+                "SELECT input_ciphertext FROM inference_jobs WHERE job_id=?",
+                (self.job.job_id,),
+            ).fetchone()[0]
+            db.execute(
+                "UPDATE inference_jobs SET result_ciphertext=? WHERE job_id=?",
+                (input_ciphertext, self.job.job_id),
+            )
+            db.commit()
+
+        with self.assertRaisesRegex(ValueError, "associated_data_mismatch"):
+            jobs.get_job("owner", self.job.job_id)
+
+
 if __name__ == "__main__":
     unittest.main()
