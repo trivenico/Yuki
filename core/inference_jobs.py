@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 import hashlib, hmac, json, re, secrets, sqlite3, uuid
 from pathlib import Path
 from core.device_pairing import DevicePairingService
+from core.inference_payload_cipher import inference_reservation_operation_aad
 from core.sqlite_file_security import prepare_private_sqlite_path
 _MODEL=re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$")
 _DEVICE=re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
@@ -19,6 +20,35 @@ class InferenceJob:
    "job_id","owner_id","model_id","device_id","status","error_code",
    "created_at","updated_at","lease_expires_at","retry_of_job_id",
   )}
+
+@dataclass(frozen=True)
+class InferenceReservationOperation:
+ operation_id:str
+ owner_id:str
+ job_id:str
+ device_id:str
+ idempotency_key:str
+ operation_kind:str
+ memory_bytes:int
+ cpu_millicores:int
+ gpu_memory_bytes:int
+ state:str
+ reservation_id:str|None
+ fencing_token:int|None
+ reservation_secret:str|None=field(default=None,repr=False,compare=False)
+ completion_result:str|None=field(default=None,repr=False,compare=False)
+ target_status:str|None=None
+ error_code:str|None=None
+ created_at:str=""
+ updated_at:str=""
+ def public_dict(self):
+  return {name:getattr(self,name) for name in (
+   "operation_id","owner_id","job_id","device_id","idempotency_key",
+   "operation_kind","memory_bytes","cpu_millicores","gpu_memory_bytes",
+   "state","reservation_id","fencing_token","target_status","error_code",
+   "created_at","updated_at",
+  )}
+
 class InferenceJobService:
  def __init__(self,database_path,pairing,*,lease_seconds=120,max_jobs_per_owner=1000,clock=None,cipher=None):
   if not isinstance(pairing,DevicePairingService): raise TypeError("pairing must be a DevicePairingService")
@@ -238,6 +268,104 @@ class InferenceJobService:
     raise ValueError("job_completion_transition_rejected")
    updated=db.execute("SELECT * FROM inference_jobs WHERE job_id=?",(job_id,)).fetchone()
   return self._job(updated)
+ def _encrypt_reservation_operation_payload(self, operation_id, owner_id, job_id, operation_kind, field_name, value):
+  if self._cipher is None: raise RuntimeError("inference_payload_cipher_required")
+  if not isinstance(value,str): raise ValueError("invalid_reservation_operation_payload")
+  aad=inference_reservation_operation_aad(operation_id,owner_id,job_id,operation_kind,field_name)
+  key_id,ciphertext=self._cipher.encrypt(value.encode("utf-8"),associated_data=aad)
+  if not isinstance(key_id,str) or not key_id or len(key_id)>128 or not isinstance(ciphertext,bytes) or not ciphertext:
+   raise ValueError("invalid_encrypted_reservation_operation_payload")
+  return key_id,ciphertext
+ def _decrypt_reservation_operation_payload(self, row, field_name):
+  key_column="reservation_secret_key_id" if field_name=="reservation_secret" else "completion_result_key_id"
+  cipher_column="reservation_secret_ciphertext" if field_name=="reservation_secret" else "completion_result_ciphertext"
+  key_id=row[key_column]; ciphertext=row[cipher_column]
+  if key_id is None and ciphertext is None: return None
+  if self._cipher is None: raise RuntimeError("inference_payload_cipher_required")
+  if not isinstance(key_id,str) or not key_id or not isinstance(ciphertext,bytes) or not ciphertext:
+   raise RuntimeError("reservation_operation_ciphertext_metadata_inconsistent")
+  aad=inference_reservation_operation_aad(row["operation_id"],row["owner_id"],row["job_id"],row["operation_kind"],field_name)
+  plaintext=self._cipher.decrypt(key_id,ciphertext,associated_data=aad)
+  if not isinstance(plaintext,bytes): raise ValueError("invalid_decrypted_reservation_operation_payload")
+  try: return plaintext.decode("utf-8")
+  except UnicodeDecodeError: raise ValueError("invalid_decrypted_reservation_operation_payload") from None
+ def _reservation_operation_from_row(self,row):
+  secret=self._decrypt_reservation_operation_payload(row,"reservation_secret")
+  result=self._decrypt_reservation_operation_payload(row,"completion_result")
+  return InferenceReservationOperation(
+   operation_id=row["operation_id"],owner_id=row["owner_id"],job_id=row["job_id"],
+   device_id=row["device_id"],idempotency_key=row["idempotency_key"],
+   operation_kind=row["operation_kind"],memory_bytes=row["memory_bytes"],
+   cpu_millicores=row["cpu_millicores"],gpu_memory_bytes=row["gpu_memory_bytes"],
+   state=row["state"],reservation_id=row["reservation_id"],fencing_token=row["fencing_token"],
+   reservation_secret=secret,completion_result=result,target_status=row["target_status"],
+   error_code=row["error_code"],created_at=row["created_at"],updated_at=row["updated_at"],
+  )
+ def begin_reservation_operation(self,owner_id,job_id,*,device_id,idempotency_key,operation_kind,
+                                 memory_bytes=0,cpu_millicores=0,gpu_memory_bytes=0,
+                                 reservation_secret=None,completion_result=None,target_status=None,error_code=None):
+  """Persist an encrypted, idempotent operation intent in the jobs database.
+
+  Repeating an owner/idempotency key with identical immutable inputs returns
+  the original operation. Reusing it for different inputs is rejected.
+  This method records intent only; it never calls the reservation provider.
+  """
+  if self._cipher is None: raise RuntimeError("inference_payload_cipher_required")
+  if not isinstance(owner_id,str) or not owner_id.strip() or len(owner_id)>128: raise ValueError("invalid_owner")
+  if not isinstance(job_id,str) or not re.fullmatch(r"[0-9a-f]{32}",job_id): raise ValueError("invalid_job_id")
+  if not isinstance(device_id,str) or not _DEVICE.fullmatch(device_id): raise ValueError("invalid_device_id")
+  if not isinstance(idempotency_key,str) or not idempotency_key.strip() or len(idempotency_key)>128: raise ValueError("invalid_idempotency_key")
+  if operation_kind not in {"reserve","bind","renew","complete","cancel","release","reconcile"}: raise ValueError("invalid_reservation_operation_kind")
+  for name,value in (("memory_bytes",memory_bytes),("cpu_millicores",cpu_millicores),("gpu_memory_bytes",gpu_memory_bytes)):
+   if type(value)!=int or not 0<=value<=2**60: raise ValueError("invalid_"+name)
+  if reservation_secret is not None and (not isinstance(reservation_secret,str) or not reservation_secret or len(reservation_secret.encode("utf-8"))>4096): raise ValueError("invalid_reservation_secret")
+  if completion_result is not None and (not isinstance(completion_result,str) or len(completion_result.encode("utf-8"))>256000): raise ValueError("invalid_completion_result")
+  if target_status is not None and target_status not in {"succeeded","failed"}: raise ValueError("invalid_reservation_target_status")
+  if error_code is not None and (not isinstance(error_code,str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,63}",error_code)): raise ValueError("invalid_error_code")
+  stamp=_stamp(self._clock_now())
+  with self._connect() as db:
+   db.execute("BEGIN IMMEDIATE")
+   job=db.execute("SELECT owner_id,device_id FROM inference_jobs WHERE job_id=?",(job_id,)).fetchone()
+   if job is None or job["owner_id"]!=owner_id or job["device_id"]!=device_id: raise LookupError("reservation_operation_job_binding_not_found")
+   existing=db.execute("SELECT * FROM inference_reservation_operations WHERE owner_id=? AND idempotency_key=?",(owner_id,idempotency_key)).fetchone()
+   if existing is not None:
+    candidate=self._reservation_operation_from_row(existing)
+    same=(candidate.job_id==job_id and candidate.device_id==device_id and candidate.operation_kind==operation_kind
+      and candidate.memory_bytes==memory_bytes and candidate.cpu_millicores==cpu_millicores
+      and candidate.gpu_memory_bytes==gpu_memory_bytes and candidate.reservation_secret==reservation_secret
+      and candidate.completion_result==completion_result and candidate.target_status==target_status
+      and candidate.error_code==error_code)
+    if not same: raise ValueError("reservation_operation_idempotency_conflict")
+    return candidate
+   operation_id=uuid.uuid4().hex
+   secret_key=secret_cipher=result_key=result_cipher=None
+   if reservation_secret is not None:
+    secret_key,secret_cipher=self._encrypt_reservation_operation_payload(operation_id,owner_id,job_id,operation_kind,"reservation_secret",reservation_secret)
+   if completion_result is not None:
+    result_key,result_cipher=self._encrypt_reservation_operation_payload(operation_id,owner_id,job_id,operation_kind,"completion_result",completion_result)
+   db.execute("""INSERT INTO inference_reservation_operations(
+    operation_id,owner_id,job_id,device_id,idempotency_key,operation_kind,
+    memory_bytes,cpu_millicores,gpu_memory_bytes,state,reservation_id,fencing_token,
+    reservation_secret_key_id,reservation_secret_ciphertext,completion_result_key_id,
+    completion_result_ciphertext,target_status,error_code,lease_token_hash,created_at,updated_at
+   ) VALUES(?,?,?,?,?,?,?,?,?,'pending',NULL,NULL,?,?,?,?,?,?,NULL,?,?)""",
+   (operation_id,owner_id,job_id,device_id,idempotency_key,operation_kind,memory_bytes,cpu_millicores,
+    gpu_memory_bytes,secret_key,secret_cipher,result_key,result_cipher,target_status,error_code,stamp,stamp))
+   row=db.execute("SELECT * FROM inference_reservation_operations WHERE operation_id=?",(operation_id,)).fetchone()
+  return self._reservation_operation_from_row(row)
+ def get_reservation_operation(self,owner_id,operation_id):
+  if not isinstance(owner_id,str) or not owner_id.strip() or len(owner_id)>128: raise ValueError("invalid_owner")
+  if not isinstance(operation_id,str) or not re.fullmatch(r"[0-9a-f]{32}",operation_id): raise ValueError("invalid_reservation_operation_id")
+  with self._connect() as db:
+   row=db.execute("SELECT * FROM inference_reservation_operations WHERE owner_id=? AND operation_id=?",(owner_id,operation_id)).fetchone()
+  return self._reservation_operation_from_row(row) if row else None
+ def list_pending_reservation_operations(self,*,limit=50):
+  if type(limit)!=int or not 1<=limit<=100: raise ValueError("invalid_limit")
+  if self._cipher is None: raise RuntimeError("inference_payload_cipher_required")
+  with self._connect() as db:
+   rows=db.execute("SELECT * FROM inference_reservation_operations WHERE state='pending' ORDER BY created_at,operation_id LIMIT ?",(limit,)).fetchall()
+  return [self._reservation_operation_from_row(row) for row in rows]
+
  def retry_job(self,owner_id,job_id):
   """Create a new execution with explicit owner-scoped retry lineage.
 
