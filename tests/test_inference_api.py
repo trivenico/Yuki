@@ -365,7 +365,7 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
         )
         self.assertEqual(status, 200)
         self.assertEqual(len(history["devices"]), 100)
-        self.assertNotIn("dev_history_000", {
+        self.assertNotIn("dev_history_100", {
             record["device_id"] for record in history["devices"]
         })
 
