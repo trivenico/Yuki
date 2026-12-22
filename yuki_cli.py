@@ -96,6 +96,10 @@ def build_parser() -> argparse.ArgumentParser:
     catalog_commands = catalog.add_subparsers(dest="catalog_command", required=True)
     catalog_commands.add_parser("list", help="List all bounded specialist profiles")
     agent_commands.add_parser("readiness", help="Report evidence-backed capability readiness without executing agents")
+    spec = agent_commands.add_parser("spec", help="Validate declarative specialist execution specifications")
+    spec_commands = spec.add_subparsers(dest="agent_spec_command", required=True)
+    spec_validate = spec_commands.add_parser("validate", help="Validate a JSON execution-spec dependency graph")
+    spec_validate.add_argument("spec_file", help="Path to a JSON array containing 1-64 execution specs")
 
     brain = sub.add_parser("brain", help="Plan and inspect supervised specialist work")
     brain_commands = brain.add_subparsers(dest="brain_command", required=True)
@@ -649,6 +653,33 @@ def run_cli(
             return 0
         except Exception as exc:
             output_fn(f"Yuki capability readiness failed ({type(exc).__name__}).")
+            return 4
+
+    if args.command == "agents" and args.agent_command == "spec" and args.agent_spec_command == "validate":
+        try:
+            from automation.agent_execution_spec import (
+                AgentExecutionSpec,
+                validate_execution_graph,
+            )
+            spec_path = Path(args.spec_file).expanduser()
+            raw = spec_path.read_bytes()
+            if len(raw) > 64 * 1024:
+                raise ValueError("spec_file_too_large")
+            document = json.loads(raw.decode("utf-8"))
+            if not isinstance(document, list) or not 1 <= len(document) <= 64:
+                raise ValueError("spec_file_must_contain_1_to_64_specs")
+            specs = tuple(AgentExecutionSpec.from_dict(item) for item in document)
+            order = validate_execution_graph(specs)
+            _write_json({
+                "status": "valid",
+                "count": len(specs),
+                "execution_order": list(order),
+                "authorization_granted": False,
+                "execution_started": False,
+            }, output_fn)
+            return 0
+        except Exception as exc:
+            output_fn(f"Yuki execution specification validation failed ({type(exc).__name__}).")
             return 4
 
     if args.command == "agents" and args.agent_command == "catalog":
