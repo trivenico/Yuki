@@ -96,9 +96,10 @@ class TaskRuntime:
         if self.learning_service is None or self.learning_owner_resolver is None:
             return None, None, False
         try:
+            # The host-injected resolver is the authority for learning
+            # ownership. Task submitter/worker identity is deliberately separate:
+            # service actors may create or complete work on behalf of an owner.
             owner_id = self._actor(self.learning_owner_resolver(run))
-            if run.owner_id is None or owner_id != run.owner_id:
-                return None, None, False
             state = self.learning_service.consent_state_for_owner(owner_id)
             if not isinstance(state, dict):
                 return owner_id, None, False
