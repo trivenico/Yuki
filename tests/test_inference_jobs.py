@@ -70,6 +70,41 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
             "lease_expired",
         )
 
+    def test_injected_clock_deterministically_expires_lease(self):
+        from datetime import datetime, timedelta, timezone
+
+        class Clock:
+            def __init__(self):
+                self.value = datetime(2026, 12, 22, tzinfo=timezone.utc)
+
+            def __call__(self):
+                return self.value
+
+        clock = Clock()
+        jobs = InferenceJobService(
+            self.database, self.pairing, lease_seconds=30, clock=clock
+        )
+        claimed = jobs.claim_next(self.device.token)
+        clock.value += timedelta(seconds=31)
+
+        self.assertIsNone(jobs.claim_next(self.device.token))
+        expired = jobs.get_job("owner", self.job.job_id)
+        self.assertEqual(expired.status, "failed")
+        self.assertEqual(expired.error_code, "lease_expired")
+        with self.assertRaisesRegex(ValueError, "lease_expired_or_not_owned"):
+            jobs.complete_job(
+                self.device.token, self.job.job_id,
+                lease_token=claimed.lease_token, result_text="too late",
+            )
+
+    def test_naive_injected_clock_is_rejected(self):
+        from datetime import datetime
+
+        with self.assertRaisesRegex(ValueError, "clock_must_return_timezone_aware_datetime"):
+            InferenceJobService(
+                self.database, self.pairing, clock=lambda: datetime(2026, 12, 22)
+            )
+
     def test_cancel_revokes_inflight_lease_token(self):
         claimed = self.jobs.claim_next(self.device.token)
         self.assertTrue(self.jobs.cancel_job("owner", self.job.job_id))
