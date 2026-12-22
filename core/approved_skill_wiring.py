@@ -14,6 +14,7 @@ from typing import Any, Iterator
 from skills.metadata_discovery import (
     SkillCandidate, discover_skill_manifests, register_approved_skill,
 )
+from core.sqlite_file_security import prepare_private_sqlite_path
 
 
 class SkillWiringError(ValueError):
@@ -24,7 +25,7 @@ class SkillApprovalStore:
     """Small SQLite store for explicit manifest-digest approvals."""
 
     def __init__(self, database: str | Path):
-        self.database = str(database)
+        self.database = prepare_private_sqlite_path(database)
         with self._connect() as connection:
             connection.execute("""
                 CREATE TABLE IF NOT EXISTS skill_approvals (
