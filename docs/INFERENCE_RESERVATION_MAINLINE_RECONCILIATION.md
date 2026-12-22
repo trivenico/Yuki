@@ -205,3 +205,25 @@ Selective PR review this pass:
 - The live branch search still exposes many legacy and mainline candidate branches. Branch names alone do not establish that a branch is safe or needed; compare exact commits and tests before recovering code.
 
 Exact-head push workflow query for `43fc98001a0e4f5bb91b61ba3d471c9ef7f3a23b` returned 17 runs: 15 completed successfully, one pending (`Yuki quality gates`), and one in progress (`Native desktop packages`). This is not a complete CI pass. No local test execution was performed in this pass. Do not close #562 or claim production readiness until the bounded provider boundary, full test matrix, platform packaging, and release/security gates are verified.
+
+
+
+## 22 December 2026 — correction: provider process isolation is now present on main
+
+A fresh source audit supersedes the earlier synchronous-provider deadline finding above. Current `main` contains:
+
+- `providers/isolated_ollama.py`: `IsolatedOllamaExecutor` starts one allowlisted built-in Ollama operation in a fresh `multiprocessing` child using the `spawn` context. The parent supervises a monotonic deadline, bounded JSON IPC, cancellation, terminate/kill cleanup, and never gives the child a database handle, device credential, or lease token.
+- `automation/local_inference_worker.py`: the parent retains job-lease authority, renews the exact claim during readiness and generation, signals cancellation on lease loss, and refuses to commit late provider output.
+- `tests/test_isolated_ollama_execution.py`: focused tests cover normal child execution, a continuously trickling HTTP response, a provider that does not return, lease-loss cancellation, child cleanup, and rejection of provider subclasses that bypass the isolation boundary.
+- `docs/LOCAL_INFERENCE_PROCESS_ISOLATION.md` documents the design and limitations.
+
+Therefore the earlier statement that current provider calls remain synchronous in the worker and cannot be interrupted is stale: the production default now routes the built-in Ollama provider through a killable child process. Issue #562 should be assessed against this newer implementation, not the older synchronous-only description.
+
+Remaining #562 acceptance gaps are still real:
+- No OS-enforced per-child memory/RSS limit or fleet-wide process admission quota is established by this executor.
+- Explicit tests are still required for process-start failure, abnormal child exit, stale claims, and repeated worker/executor startup and shutdown.
+- The exact current-main macOS, Windows, and Ubuntu test matrix must pass.
+- Every production entrypoint must be verified to use trusted composition; the web launcher currently constructs encrypted inference jobs and a reservation service, but does not automatically start the local worker.
+- Reservation-aware execution remains gated until the separate durable reservation saga, exact reservation fencing, and synchronized job/reservation heartbeat are implemented.
+
+The process boundary is not a complete OS sandbox and does not by itself close #562. No inference replay is enabled after uncertain provider execution. No PR was created, merged, or closed by this correction.
