@@ -12,7 +12,7 @@ Every worker result is validated before counters or recovery state are changed:
 
 - An unclaimed result must be `idle` or `busy`, with no job ID or error code.
 - A claimed result must have a bounded, non-empty job ID and one terminal status: `succeeded`, `failed`, `lease_lost`, or `cancelled`.
-- Optional error codes must be bounded printable text.
+- Optional error codes must be bounded printable text. A `succeeded` outcome must not carry an error code; `failed` and `lease_lost` outcomes must carry one; `cancelled` may carry one when available.
 - Malformed, contradictory, or incomplete outcomes count as transient supervisor errors. Repeated malformed results cannot reset the consecutive-error shutdown threshold.
 
 A job result with `lease_lost` or `cancelled` is counted as a failed claim outcome; the supervisor never retries that job itself. Retry remains an explicit owner-authorized operation that creates a new job with lineage.
