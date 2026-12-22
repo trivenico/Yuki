@@ -158,14 +158,14 @@ class MemoryContextAdapter:
         if not self.enabled:
             return []
         entries = self.store.list(limit=200)
-        tokens = {token.casefold() for token in re.findall(r"[^\\W_]{2,}", query, flags=re.UNICODE)}
+        tokens = {token.casefold() for token in re.findall(r"[^\W_]{2,}", query, flags=re.UNICODE)}
         if not tokens:
             selected = entries[-limit:]
         else:
             ranked = []
             for index, entry in enumerate(entries):
                 text_tokens = {token.casefold() for token in re.findall(
-                    r"[^\\W_]{2,}", entry.get("text", ""), flags=re.UNICODE
+                    r"[^\W_]{2,}", entry.get("text", ""), flags=re.UNICODE
                 )}
                 overlap = len(tokens.intersection(text_tokens))
                 if overlap:
