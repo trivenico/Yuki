@@ -263,5 +263,33 @@ class IsolatedOllamaExecutorTests(unittest.TestCase):
         self.assertEqual(context.process.join_calls, [0])
 
 
+    def test_process_cleanup_escalates_from_terminate_to_kill(self):
+        class Process:
+            def __init__(self):
+                self.alive_checks = iter((True, True, True, False))
+                self.join_calls = []
+                self.terminated = False
+                self.killed = False
+
+            def is_alive(self):
+                return next(self.alive_checks)
+
+            def join(self, timeout):
+                self.join_calls.append(timeout)
+
+            def terminate(self):
+                self.terminated = True
+
+            def kill(self):
+                self.killed = True
+
+        process = Process()
+        IsolatedOllamaExecutor._stop_process(process)
+
+        self.assertTrue(process.terminated)
+        self.assertTrue(process.killed)
+        self.assertEqual(len(process.join_calls), 3)
+
+
 if __name__ == "__main__":
     unittest.main()
