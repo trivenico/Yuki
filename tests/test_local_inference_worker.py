@@ -102,6 +102,24 @@ class LocalWorkerTests(unittest.TestCase):
   self.assertEqual(persisted.status,"running")
   self.assertIsNone(persisted.result_text)
 
+ def test_lease_loss_takes_precedence_over_provider_error(self):
+  import time
+  class BrokenProvider(FakeOllamaProvider):
+   def __init__(self):
+    super().__init__(); self.timeout=1
+   def generate_chat(self,**kwargs):
+    time.sleep(0.2)
+    raise RuntimeError("provider failed after lease loss")
+  jobs=InferenceJobService(self.jobs.database_path,self.jobs.pairing,lease_seconds=30)
+  job=jobs.create_job("owner",model_id="local/model",device_id=self.device.device.device_id,input_text="hello")
+  jobs.renew_job_lease=lambda *args,**kwargs: (_ for _ in ()).throw(ValueError("lease lost"))
+  worker=LocalInferenceWorker(jobs,self.device.token,{"local/model":BrokenProvider()},heartbeat_interval=0.05)
+  result=worker.run_once()
+  self.assertEqual(result.status,"lease_lost")
+  persisted=jobs.get_job("owner",job.job_id)
+  self.assertEqual(persisted.status,"running")
+  self.assertIsNone(persisted.result_text)
+
  def test_worker_discards_result_when_lease_renewal_fails(self):
   import time
   class SlowProvider(FakeOllamaProvider):
