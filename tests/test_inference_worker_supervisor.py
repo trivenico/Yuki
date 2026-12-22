@@ -172,6 +172,50 @@ class InferenceWorkerSupervisorTests(unittest.TestCase):
                 self.assertEqual(stats.claimed, 0)
                 self.assertEqual(stats.stopped_reason, "consecutive_error_limit")
 
+    def test_rejects_contradictory_terminal_error_metadata(self):
+        invalid = [
+            SimpleNamespace(
+                claimed=True, job_id="job-1", status="succeeded",
+                error_code="unexpected_failure",
+            ),
+            SimpleNamespace(
+                claimed=True, job_id="job-2", status="failed",
+                error_code=None,
+            ),
+            SimpleNamespace(
+                claimed=True, job_id="job-3", status="lease_lost",
+                error_code=None,
+            ),
+        ]
+        for result in invalid:
+            with self.subTest(result=result):
+                worker = FakeWorker([result])
+                stats = InferenceWorkerSupervisor(
+                    worker,
+                    max_consecutive_errors=1,
+                    wait=lambda _: None,
+                ).run_forever()
+                self.assertEqual(stats.transient_errors, 1)
+                self.assertEqual(stats.claimed, 0)
+                self.assertEqual(stats.stopped_reason, "consecutive_error_limit")
+
+    def test_cancelled_outcome_allows_optional_error_metadata(self):
+        for error_code in (None, "owner_cancelled"):
+            with self.subTest(error_code=error_code):
+                stop = threading.Event()
+                worker = FakeWorker([
+                    SimpleNamespace(
+                        claimed=True, job_id="job-cancelled",
+                        status="cancelled", error_code=error_code,
+                    )
+                ])
+                stats = InferenceWorkerSupervisor(
+                    worker, stop_event=stop, wait=lambda _: stop.set()
+                ).run_forever()
+                self.assertEqual(stats.claimed, 1)
+                self.assertEqual(stats.failed, 1)
+                self.assertEqual(stats.transient_errors, 0)
+
     def test_rejects_non_finite_or_unbounded_configuration(self):
         for value in (float("nan"), float("inf"), True, 0.01, 61):
             with self.subTest(value=value), self.assertRaises(ValueError):
