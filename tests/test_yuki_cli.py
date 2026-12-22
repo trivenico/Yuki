@@ -64,6 +64,44 @@ class YukiCliTests(unittest.TestCase):
         self.assertEqual(args.command, "agents")
         self.assertEqual(args.agent_command, "readiness")
 
+    def test_agent_spec_validate_command_checks_dependency_order(self):
+        import tempfile
+        from pathlib import Path
+
+        document = [
+            {"spec_id": "report", "role": "reporter", "instructions": "Summarize.", "dependencies": ["research"]},
+            {"spec_id": "research", "role": "researcher", "instructions": "Collect evidence."},
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            spec_file = Path(directory) / "specs.json"
+            spec_file.write_text(json.dumps(document), encoding="utf-8")
+            output = []
+            code = run_cli(["agents", "spec", "validate", str(spec_file)], output_fn=output.append)
+        self.assertEqual(code, 0)
+        report = json.loads(output[0])
+        self.assertEqual(report["execution_order"], ["research", "report"])
+        self.assertFalse(report["authorization_granted"])
+        self.assertFalse(report["execution_started"])
+
+    def test_agent_spec_validate_rejects_invalid_graph(self):
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as directory:
+            spec_file = Path(directory) / "specs.json"
+            spec_file.write_text(json.dumps([
+                {"spec_id": "a", "role": "worker", "instructions": "A.", "dependencies": ["missing"]}
+            ]), encoding="utf-8")
+            output = []
+            code = run_cli(["agents", "spec", "validate", str(spec_file)], output_fn=output.append)
+        self.assertEqual(code, 4)
+        self.assertIn("ValueError", output[0])
+
+    def test_agent_spec_validate_parser(self):
+        args = build_parser().parse_args(["agents", "spec", "validate", "specs.json"])
+        self.assertEqual(args.agent_command, "spec")
+        self.assertEqual(args.agent_spec_command, "validate")
+
     def test_web_command_uses_authenticated_launcher(self):
         output = []
         with patch("api.launcher.main", return_value=None) as launcher:
