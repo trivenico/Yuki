@@ -84,10 +84,14 @@ class InferenceJobService:
   values.pop("lease_token_hash",None)
   input_key=values.pop("input_key_id",None); input_cipher=values.pop("input_ciphertext",None)
   result_key=values.pop("result_key_id",None); result_cipher=values.pop("result_ciphertext",None)
+  if self._cipher is not None and input_cipher is None and input_key is None:
+   raise RuntimeError("inference_input_storage_inconsistent")
   if input_cipher is not None or input_key is not None:
    if self._cipher is None: raise RuntimeError("inference_payload_cipher_required")
    if input_cipher is None or input_key is None or values["input_text"] != "": raise RuntimeError("inference_input_storage_inconsistent")
    values["input_text"]=self._decrypt_payload(values["job_id"],values["owner_id"],"input",input_key,input_cipher)
+  if self._cipher is not None and result_cipher is None and result_key is None and values["result_text"] is not None:
+   raise RuntimeError("inference_result_storage_inconsistent")
   if result_cipher is not None or result_key is not None:
    if self._cipher is None: raise RuntimeError("inference_payload_cipher_required")
    if result_cipher is None or result_key is None or values["result_text"] is not None: raise RuntimeError("inference_result_storage_inconsistent")
