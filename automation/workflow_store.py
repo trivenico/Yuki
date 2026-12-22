@@ -83,6 +83,7 @@ class WorkflowRun:
     approved_by: str | None
     approved_at: str | None
     approved_session_hash: str | None
+    owner_id: str | None = None
 
 
 class WorkflowRunStore:
@@ -98,6 +99,7 @@ class WorkflowRunStore:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS workflow_runs (
                     run_id TEXT PRIMARY KEY,
+                    owner_id TEXT,
                     idempotency_key TEXT NOT NULL UNIQUE,
                     request_digest TEXT NOT NULL,
                     workflow_name TEXT NOT NULL,
@@ -118,7 +120,7 @@ class WorkflowRunStore:
                 )
             """)
             columns = {row["name"] for row in db.execute("PRAGMA table_info(workflow_runs)")}
-            for column in ("approved_by", "approved_at", "approval_digest", "approved_session_hash"):
+            for column in ("approved_by", "approved_at", "approval_digest", "approved_session_hash", "owner_id"):
                 if column not in columns:
                     db.execute("ALTER TABLE workflow_runs ADD COLUMN " + column + " TEXT")
             db.execute(
@@ -211,9 +213,19 @@ class WorkflowRunStore:
             approved_by=row["approved_by"],
             approved_at=row["approved_at"],
             approved_session_hash=row["approved_session_hash"],
+            owner_id=row["owner_id"] if "owner_id" in row.keys() else None,
         )
 
-    def create(self, *, idempotency_key: str, workflow_name: str, definition: list[dict[str, Any]]) -> WorkflowRun:
+    def create(
+        self, *, idempotency_key: str, workflow_name: str,
+        definition: list[dict[str, Any]], owner_id: str | None = None,
+    ) -> WorkflowRun:
+        if owner_id is not None and (
+            not isinstance(owner_id, str) or not owner_id.strip()
+            or len(owner_id) > 256 or any(ord(ch) < 32 or ord(ch) == 127 for ch in owner_id)
+        ):
+            raise ValueError("owner_id must be non-empty bounded text.")
+        owner = owner_id.strip() if owner_id is not None else None
         if (
             not isinstance(idempotency_key, str)
             or not idempotency_key.strip()
@@ -239,14 +251,16 @@ class WorkflowRunStore:
             if existing:
                 if existing["request_digest"] != digest:
                     raise WorkflowConflict("idempotency key was already used for a different workflow.")
+                if existing["owner_id"] != owner:
+                    raise WorkflowConflict("idempotency key belongs to a different task owner.")
                 return self._row(existing)
             run_id = secrets.token_urlsafe(18)
             db.execute("""
                 INSERT INTO workflow_runs (
-                    run_id, idempotency_key, request_digest, workflow_name,
+                    run_id, owner_id, idempotency_key, request_digest, workflow_name,
                     definition_json, state, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, 'queued', ?, ?)
-            """, (run_id, key, digest, name, definition_json, now, now))
+                ) VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?)
+            """, (run_id, owner, key, digest, name, definition_json, now, now))
             return self._row(db.execute(
                 "SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)
             ).fetchone())
@@ -366,28 +380,52 @@ class WorkflowRunStore:
             ).fetchone()
             return self._row(renewed)
 
-    def get(self, run_id: str) -> WorkflowRun | None:
+    def get(self, run_id: str, *, owner_id: str | None = None) -> WorkflowRun | None:
         if not isinstance(run_id, str) or not run_id:
             raise ValueError("run_id must be non-empty text.")
+        if owner_id is not None and (
+            not isinstance(owner_id, str) or not owner_id.strip()
+            or len(owner_id) > 256 or any(ord(ch) < 32 or ord(ch) == 127 for ch in owner_id)
+        ):
+            raise ValueError("owner_id must be non-empty bounded text.")
         with self._connect() as db:
-            row = db.execute("SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)).fetchone()
+            if owner_id is None:
+                row = db.execute("SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)).fetchone()
+            else:
+                row = db.execute(
+                    "SELECT * FROM workflow_runs WHERE run_id=? AND owner_id=?",
+                    (run_id, owner_id.strip()),
+                ).fetchone()
             return self._row(row) if row else None
 
-    def list_runs(self, *, state: str | None = None, limit: int = 50) -> list[WorkflowRun]:
+    def list_runs(
+        self, *, state: str | None = None, limit: int = 50,
+        owner_id: str | None = None,
+    ) -> list[WorkflowRun]:
         if type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError("limit must be an integer from 1 to 100.")
         if state is not None and state not in _STATES:
             raise ValueError("Unknown workflow state.")
+        if owner_id is not None and (
+            not isinstance(owner_id, str) or not owner_id.strip()
+            or len(owner_id) > 256 or any(ord(ch) < 32 or ord(ch) == 127 for ch in owner_id)
+        ):
+            raise ValueError("owner_id must be non-empty bounded text.")
         with self._connect() as db:
-            if state is None:
-                rows = db.execute(
-                    "SELECT * FROM workflow_runs ORDER BY created_at DESC LIMIT ?", (limit,)
-                ).fetchall()
-            else:
-                rows = db.execute(
-                    "SELECT * FROM workflow_runs WHERE state=? ORDER BY created_at DESC LIMIT ?",
-                    (state, limit),
-                ).fetchall()
+            clauses = []
+            params: list[Any] = []
+            if state is not None:
+                clauses.append("state=?")
+                params.append(state)
+            if owner_id is not None:
+                clauses.append("owner_id=?")
+                params.append(owner_id.strip())
+            where = " WHERE " + " AND ".join(clauses) if clauses else ""
+            params.append(limit)
+            rows = db.execute(
+                "SELECT * FROM workflow_runs" + where + " ORDER BY created_at DESC LIMIT ?",
+                tuple(params),
+            ).fetchall()
             return [self._row(row) for row in rows]
 
     def list_queued_approved_by_session(
