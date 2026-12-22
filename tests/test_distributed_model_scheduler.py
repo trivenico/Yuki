@@ -118,6 +118,45 @@ class DistributedModelSchedulerTests(unittest.TestCase):
             self.scheduler.plan(requirements, [sufficient]).device_id
         )
 
+    def test_subcore_devices_are_rejected_for_one_full_core_workloads(self):
+        requirements = ModelRequirements(
+            "org/model", memory_bytes=1000, cpu_millicores=1000
+        )
+        devices = []
+        for device_id, capacity in (("quarter", 250), ("half", 500)):
+            record = device(device_id, ram=4000)
+            record["capabilities"]["cpu_millicores"] = capacity
+            devices.append(record)
+
+        result = self.scheduler.plan(requirements, devices)
+
+        self.assertIsNone(result.device_id)
+        self.assertEqual(
+            {item["device_id"]: item["reason"] for item in result.rejected},
+            {
+                "quarter": "insufficient_or_unknown_cpu",
+                "half": "insufficient_or_unknown_cpu",
+            },
+        )
+
+    def test_subcore_workloads_fit_only_within_reported_millicores(self):
+        records = []
+        for device_id, capacity in (("quarter", 250), ("half", 500)):
+            record = device(device_id, ram=4000)
+            record["capabilities"]["cpu_millicores"] = capacity
+            records.append(record)
+
+        quarter = self.scheduler.plan(
+            ModelRequirements("org/model", 1000, cpu_millicores=250),
+            records,
+        )
+        half = self.scheduler.plan(
+            ModelRequirements("org/model", 1000, cpu_millicores=500),
+            records,
+        )
+        self.assertEqual(quarter.device_id, "quarter")
+        self.assertEqual(half.device_id, "half")
+
     def test_decision_is_plan_only_and_serializable(self):
         result = self.scheduler.plan(
             ModelRequirements("org/model", 1000), [device("a")]
