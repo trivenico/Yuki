@@ -56,7 +56,7 @@ class InferenceJobService:
   if not isinstance(model_id,str) or not _MODEL.fullmatch(model_id): raise ValueError("invalid_model_id")
   if not isinstance(device_id,str) or not _DEVICE.fullmatch(device_id): raise ValueError("invalid_device_id")
   if not isinstance(input_text,str) or not input_text.strip() or len(input_text.encode())>64000: raise ValueError("invalid_input")
-  now=self.clock(); stamp=_stamp(now); jid=uuid.uuid4().hex
+  now=self._clock_now(); stamp=_stamp(now); jid=uuid.uuid4().hex
   with self._connect() as db:
    db.execute("BEGIN IMMEDIATE")
    if not self.pairing.owns_active_device_in_transaction(db, owner_id, device_id):
@@ -67,7 +67,7 @@ class InferenceJobService:
    row=db.execute("SELECT * FROM inference_jobs WHERE job_id=?",(jid,)).fetchone()
   return self._job(row)
  def claim_next(self,device_token):
-  now=self.clock(); stamp=_stamp(now); expiry=_stamp(now+timedelta(seconds=self.lease_seconds))
+  now=self._clock_now(); stamp=_stamp(now); expiry=_stamp(now+timedelta(seconds=self.lease_seconds))
   with self._connect() as db:
    db.execute("BEGIN IMMEDIATE")
    device=self.pairing.authenticate_device_in_transaction(db, device_token)
@@ -122,7 +122,7 @@ class InferenceJobService:
   if (result_text is None)==(error_code is None): raise ValueError("provide_exactly_one_result_or_error")
   if result_text is not None and (not isinstance(result_text,str) or len(result_text.encode())>256000): raise ValueError("invalid_result")
   if error_code is not None and (not isinstance(error_code,str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,63}",error_code)): raise ValueError("invalid_error_code")
-  stamp=_stamp(self.clock())
+  stamp=_stamp(self._clock_now())
   with self._connect() as db:
    db.execute("BEGIN IMMEDIATE")
    device=self.pairing.authenticate_device_in_transaction(db, device_token)
@@ -137,7 +137,7 @@ class InferenceJobService:
    updated=db.execute("SELECT * FROM inference_jobs WHERE job_id=?",(job_id,)).fetchone()
   return self._job(updated)
  def cancel_job(self,owner_id,job_id):
-  stamp=_stamp(self.clock())
+  stamp=_stamp(self._clock_now())
   with self._connect() as db:
    changed=db.execute("UPDATE inference_jobs SET status='cancelled',lease_expires_at=NULL,lease_token_hash=NULL,updated_at=? WHERE owner_id=? AND job_id=? AND status IN ('queued','running')",(stamp,owner_id,job_id)).rowcount
    return changed==1
