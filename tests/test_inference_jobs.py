@@ -820,7 +820,7 @@ if __name__ == "__main__":
         )
         recorded = jobs.record_reservation_operation_outcome(
             "owner", operation.operation_id, reservation_id="reservation-durable",
-            fencing_token=11, reservation_secret="provider-secret",
+            fencing_token=11, reservation_secret="provider-秘密",
         )
         replay = jobs.record_reservation_operation_outcome(
             "owner", operation.operation_id, reservation_id="reservation-durable",
@@ -829,7 +829,7 @@ if __name__ == "__main__":
         self.assertEqual(recorded.state, "pending")
         self.assertEqual(recorded.reservation_id, "reservation-durable")
         self.assertEqual(recorded.fencing_token, 11)
-        self.assertEqual(replay.reservation_secret, "provider-secret")
+        self.assertEqual(replay.reservation_secret, "provider-秘密")
         with closing(sqlite3.connect(self.database)) as db:
             row = db.execute(
                 "SELECT reservation_secret_key_id,reservation_secret_ciphertext "
@@ -837,7 +837,7 @@ if __name__ == "__main__":
                 (operation.operation_id,),
             ).fetchone()
         self.assertEqual(row[0], "reservation-test-key")
-        self.assertNotIn(b"provider-secret", row[1])
+        self.assertNotIn("provider-秘密".encode("utf-8"), row[1])
         with self.assertRaisesRegex(
             ValueError, "abandoned_reservation_operation_cannot_bind_outcome"
         ):
