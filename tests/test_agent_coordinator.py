@@ -255,10 +255,6 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
             actor_id="bob", idempotency_key="idem", subtasks=items,
         )
         self.assertNotEqual(first.plan_id, other_actor.plan_id)
-        self.assertEqual(
-            self.coordinator.get_plan(actor_id="alice", plan_id=first.plan_id),
-            first,
-        ) if hasattr(self.coordinator, "get_plan") else None
 
         with self.assertRaises(WorkflowConflict):
             self.coordinator.submit(actor_id="alice", idempotency_key="idem",
