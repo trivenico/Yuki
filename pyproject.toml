@@ -14,7 +14,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-web = ["uvicorn[standard]>=0.30,<1.0"]
+web = [
+  "uvicorn[standard]>=0.30,<1.0",
+  "cryptography>=42,<47",
+  "keyring>=25,<27",
+]
 production-storage = [
   "psycopg[binary]>=3.2.3,<4",
   "psycopg-pool>=3.2.4,<4",
