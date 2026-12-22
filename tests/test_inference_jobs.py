@@ -521,5 +521,78 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
             jobs.get_job("owner", self.job.job_id)
 
 
+    def test_cancellation_and_completion_race_has_one_terminal_winner(self):
+        claimed = self.jobs.claim_next(self.device.token)
+        barrier = Barrier(2)
+
+        def cancel():
+            barrier.wait(timeout=2)
+            return self.jobs.cancel_job("owner", self.job.job_id)
+
+        def complete():
+            barrier.wait(timeout=2)
+            try:
+                return self.jobs.complete_job(
+                    self.device.token,
+                    self.job.job_id,
+                    lease_token=claimed.lease_token,
+                    result_text="race result",
+                )
+            except ValueError:
+                return None
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            cancel_future = pool.submit(cancel)
+            complete_future = pool.submit(complete)
+            cancelled = cancel_future.result(timeout=5)
+            completed = complete_future.result(timeout=5)
+
+        persisted = self.jobs.get_job("owner", self.job.job_id)
+        self.assertIn(persisted.status, {"cancelled", "succeeded"})
+        self.assertIsNone(persisted.lease_expires_at)
+        self.assertIsNone(persisted.lease_token)
+        if persisted.status == "cancelled":
+            self.assertTrue(cancelled)
+            self.assertIsNone(completed)
+            self.assertIsNone(persisted.result_text)
+        else:
+            self.assertFalse(cancelled)
+            self.assertIsNotNone(completed)
+            self.assertEqual(persisted.result_text, "race result")
+
+    def test_cancellation_racing_with_lease_renewal_cannot_resurrect_claim(self):
+        claimed = self.jobs.claim_next(self.device.token)
+        barrier = Barrier(2)
+
+        def cancel():
+            barrier.wait(timeout=2)
+            return self.jobs.cancel_job("owner", self.job.job_id)
+
+        def renew():
+            barrier.wait(timeout=2)
+            try:
+                return self.jobs.renew_job_lease(
+                    self.device.token,
+                    self.job.job_id,
+                    lease_token=claimed.lease_token,
+                )
+            except ValueError:
+                return None
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            cancel_future = pool.submit(cancel)
+            renew_future = pool.submit(renew)
+            self.assertTrue(cancel_future.result(timeout=5))
+            renewed = renew_future.result(timeout=5)
+
+        persisted = self.jobs.get_job("owner", self.job.job_id)
+        self.assertEqual(persisted.status, "cancelled")
+        self.assertIsNone(persisted.lease_expires_at)
+        self.assertIsNone(persisted.lease_token)
+        if renewed is not None:
+            self.assertEqual(renewed.lease_token, claimed.lease_token)
+            self.assertNotEqual(renewed.status, "cancelled")
+
+
 if __name__ == "__main__":
     unittest.main()
