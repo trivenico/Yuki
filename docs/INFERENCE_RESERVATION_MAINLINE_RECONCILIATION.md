@@ -106,3 +106,15 @@ A fresh review of the current draft PR #1088 diff confirms that it has materiall
 - Preserve current key-provider startup failure behavior, legacy payload migration, lease-token hashing, and no-automatic-replay semantics.
 
 The PR's operation journal remains a strong candidate for selective recovery, but this plaintext journal field is a release-blocking issue. No part of the draft has been copied to `main` in this step.
+
+
+## 22 December current-main follow-up — worker lease heartbeat and exact-head CI
+
+Current main has advanced beyond the earlier checkpoint. The latest observed main commit is `27061bca5ab7d75c962e2c2040d0b738719021df` (`test(inference): cover lease renewal during provider readiness`), following `d887e13718f9156eb0a88e50d4dc97a9413a8a61` (`fix(inference): renew job lease during provider readiness checks`).
+
+- `automation/local_inference_worker.py` now uses the same bounded heartbeat lifecycle for provider availability checks and generation. Renewal is bound to the exact job ID and lease token; loss of renewal or deadline expiry prevents generation/result publication.
+- Regression coverage includes slow provider readiness successfully renewing the exact claim, and renewal loss preventing generation. The latter intentionally leaves uncertain work running until its lease expires; it is not automatically replayed.
+- The worker currently renews the inference-job lease only. It does **not** renew a device-resource reservation lease in lockstep because the encrypted mainline job service still has no reservation binding/journal. Do not enable reservation-backed dispatch until the dual-fence saga and synchronized heartbeat are integrated.
+- Exact-head push CI snapshot for `27061bca5ab7d75c962e2c2040d0b738719021df`: 17 workflow runs; 15 successful, 1 pending, 1 in progress. This is not a complete CI pass. Recheck after the remaining runs finish.
+- The latest PR #1088 review also confirms a plaintext `result_text TEXT` field in its proposed reservation-operation journal. This remains a release-blocking confidentiality regression against main's authenticated encrypted payload storage. Require ciphertext + key ID with operation/owner/job/field-bound AAD, tamper/missing-key tests, and explicit legacy-row handling before any journal port.
+- No PR was merged, closed, or created. No branch was deleted. Reservation-backed remote dispatch remains disabled.
