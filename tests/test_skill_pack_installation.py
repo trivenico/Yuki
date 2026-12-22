@@ -317,13 +317,13 @@ class SkillPackTests(unittest.TestCase):
         )
 
     def test_nested_upstream_metadata_has_a_finite_structural_budget(self):
-        nested = {"leaf": "value"}
+        nested = "value"
         for _ in range(4):
             nested = {"nested": nested}
         manifest = validate_skill_pack(self.manifest(upstream_metadata=nested))
         self.assertEqual(manifest["upstream_metadata"], nested)
 
-        too_deep = {"leaf": "value"}
+        too_deep = "value"
         for _ in range(5):
             too_deep = {"nested": too_deep}
         with self.assertRaisesRegex(ValueError, "structural budget"):
