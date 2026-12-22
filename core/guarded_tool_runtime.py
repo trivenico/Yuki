@@ -47,8 +47,10 @@ class GuardedToolRuntime:
         if self._audit is None:
             return not self._require_audit
         try:
-            self._audit("tool:" + name[:128], outcome)
-            return True
+            # Some durable audit sinks report persistence failure with an
+            # explicit False instead of raising. Treat that as failure in strict
+            # mode; preserve compatibility with legacy callbacks returning None.
+            return self._audit("tool:" + name[:128], outcome) is not False
         except Exception:
             return False
 
