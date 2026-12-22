@@ -65,6 +65,7 @@ class TaskRuntime:
         authorize: Callable[[str, str, str], bool] | None = None,
         learning_service: Any | None = None,
         learning_owner_resolver: Callable[[WorkflowRun], str] | None = None,
+        worker_service_actor_ids: tuple[str, ...] | frozenset[str] = (),
     ):
         if not isinstance(store, WorkflowRunStore):
             raise TypeError("store must be a WorkflowRunStore.")
@@ -78,6 +79,13 @@ class TaskRuntime:
             raise TypeError("learning service and trusted owner resolver must be supplied together.")
         if learning_owner_resolver is not None and not callable(learning_owner_resolver):
             raise TypeError("learning_owner_resolver must be callable.")
+        if isinstance(worker_service_actor_ids, str) or not isinstance(
+            worker_service_actor_ids, (tuple, frozenset)
+        ):
+            raise TypeError("worker_service_actor_ids must be a tuple or frozenset of actor IDs.")
+        self.worker_service_actor_ids = frozenset(
+            self._actor(actor_id) for actor_id in worker_service_actor_ids
+        )
         self.store = store
         self.authorize = authorize
         self.learning_service = learning_service
@@ -139,6 +147,14 @@ class TaskRuntime:
     def _owned_run(self, actor: str, task_id: str) -> WorkflowRun:
         run = self.store.get(task_id, owner_id=actor)
         if run is None:
+            raise KeyError("task not found.")
+        return run
+
+    def _owned_or_worker_run(self, actor: str, task_id: str) -> WorkflowRun:
+        run = self.store.get(task_id)
+        if run is None:
+            raise KeyError("task not found.")
+        if run.owner_id != actor and actor not in self.worker_service_actor_ids:
             raise KeyError("task not found.")
         return run
 
@@ -302,6 +318,7 @@ class TaskRuntime:
             raise ValueError("worker_id must be non-empty bounded text.")
         if type(expected_version) is not int or expected_version < 0:
             raise ValueError("expected_version must be a non-negative integer.")
+        self._owned_or_worker_run(actor, task_id)
         renewed = self.store.renew_lease(
             task_id, worker_id=worker_id.strip(),
             expected_version=expected_version, lease_seconds=lease_seconds,
@@ -335,9 +352,7 @@ class TaskRuntime:
         actor = self._actor(actor_id)
         if not self._allowed(actor, "task:complete", task_id):
             raise PermissionError("task completion is not authorized.")
-        run = self.store.get(task_id)
-        if run is None:
-            raise KeyError("task not found.")
+        run = self._owned_or_worker_run(actor, task_id)
         if not isinstance(worker_id, str) or run.state != "running" or run.lease_owner != worker_id:
             raise WorkflowTransitionError("only the current worker may complete a running task.")
         if not run.lease_expires_at or datetime.fromisoformat(run.lease_expires_at) < datetime.now(timezone.utc):
@@ -367,9 +382,7 @@ class TaskRuntime:
         actor = self._actor(actor_id)
         if not self._allowed(actor, "task:fail", task_id):
             raise PermissionError("task failure update is not authorized.")
-        run = self.store.get(task_id)
-        if run is None:
-            raise KeyError("task not found.")
+        run = self._owned_or_worker_run(actor, task_id)
         if run.state != "running" or run.lease_owner != worker_id:
             raise WorkflowTransitionError("only the current worker may fail a running task.")
         if not isinstance(error_code, str) or not _CODE.fullmatch(error_code):
