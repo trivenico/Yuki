@@ -368,8 +368,8 @@ class InferenceJobService:
    raise ValueError("invalid_owner")
   if not isinstance(operation_id,str) or not re.fullmatch(r"[0-9a-f]{32}",operation_id):
    raise ValueError("invalid_reservation_operation_id")
-  if expected_state!="pending": raise ValueError("invalid_expected_reservation_operation_state")
-  if state not in {"completed","abandoned"}: raise ValueError("invalid_reservation_operation_state")
+  if not isinstance(expected_state,str) or expected_state!="pending": raise ValueError("invalid_expected_reservation_operation_state")
+  if not isinstance(state,str) or state not in {"completed","abandoned"}: raise ValueError("invalid_reservation_operation_state")
   if reservation_id is not None and (not isinstance(reservation_id,str) or not reservation_id.strip() or len(reservation_id)>256):
    raise ValueError("invalid_reservation_id")
   if fencing_token is not None and (type(fencing_token)!=int or fencing_token<=0):
@@ -387,9 +387,11 @@ class InferenceJobService:
    if row is None: raise LookupError("reservation_operation_not_found")
    current=self._reservation_operation_from_row(row)
    if current.state==state:
-    same=(current.reservation_id==reservation_id and current.fencing_token==fencing_token
-      and current.completion_result==completion_result and current.target_status==target_status
-      and current.error_code==error_code)
+    same=(current.reservation_id==(reservation_id if reservation_id is not None else current.reservation_id)
+      and current.fencing_token==(fencing_token if fencing_token is not None else current.fencing_token)
+      and current.completion_result==(completion_result if completion_result is not None else current.completion_result)
+      and current.target_status==(target_status if target_status is not None else current.target_status)
+      and current.error_code==(error_code if error_code is not None else current.error_code))
     if same: return current
     raise ValueError("reservation_operation_terminal_conflict")
    if current.state!=expected_state:
