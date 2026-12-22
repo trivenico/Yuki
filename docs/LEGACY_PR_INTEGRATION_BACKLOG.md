@@ -998,3 +998,30 @@ The branch inventory also contains many additional architecture, brain, security
 5. Continue the CLI/desktop external-skill registry work only after defining separate per-owner namespaces and a provenance-preserving migration; do not flatten distinct owner identities into one shared directory.
 
 This is an inventory and risk decision, not a claim that the deferred branches are defective. Their unique capabilities remain candidates for selective recovery after their dependencies and tests are reconciled.
+
+
+## Mainline reconciliation refresh — 22 December 2026
+
+The refreshed canonical `main` contains several capabilities that still appear in open draft PRs, so those PRs are not a reason to re-import duplicate implementations:
+
+- PR #1492's bounded 100-profile specialist catalog is already represented by `automation/specialist_catalog.py` and its tests.
+- PR #1513's bounded execution-specification validator and CLI are already represented on `main`.
+- PR #1521's external-skill quarantine/catalogue and byte-based parsing path are present in `core/external_skill_catalog.py`, `core/skill_packs.py`, and `yuki_cli.py`.
+- Persistent skill invocation review is represented by `core/approved_skill_runtime.py` and `tests/test_persistent_skill_review_boundary.py`; review the remaining PR #1519/#1523 deltas rather than transplanting their dependency stacks.
+- PR #1591's conservative release evidence gate and PR #1593/#1589's model-independent intelligence assessment foundation are already represented by `core/production_release_gate.py`, `intelligence/status.py`, and `intelligence/benchmark_catalog.py`.
+- PR #1476/#1477's canonical-entrypoint objective is already met by the lightweight `main.py` dispatcher. It lazily dispatches web, desktop, terminal and CLI surfaces; domain composition remains in runtime modules.
+
+The following branches are materially divergent from current main and must not be merged wholesale:
+
+| Candidate branch | Ahead | Behind | Decision |
+| --- | ---: | ---: | --- |
+| `integration/100-specialist-local-brain` | 13 | 714 | Defer; old main/terminal/runtime changes overlap current launcher and catalog. |
+| `integration/approved-specialist-activation` | 392 | 720 | Defer; large activation/event-inbox/provider/memory stack needs dependency-by-dependency recovery. |
+| `feat/inference-job-reservation-binding-20261121` | 60 | 827 | Defer; recover only saga invariants against current job and reservation interfaces. |
+| `feature/device-agent-client` | 20 | 1,540 | Defer; heartbeat/client/scheduler work has already been selectively adapted to current main. |
+| `feat/host-worker-process-manager` | 356 | 788 | Defer; required activation, health and deployment modules are not present on main. |
+| `feat/specialist-worker-deployment-composition` | 361 | 788 | Defer; stacked on the process manager and still lacks a production host process adapter. |
+
+PR #1444 and #1445 remain open drafts on a dependency stack. Their process manager deliberately delegates OS isolation to a host adapter and is not itself a production sandbox; do not enable it until the activation/manifest/health stores and a real platform-specific adapter are integrated and tested. PR #1577, #1583, #1589 and #1593/#1595 are likewise not clean, independently mergeable mainline increments. PR #1088 remains a high-risk reservation recovery candidate: inspect and selectively port its durable saga contracts only after checking secret confidentiality, exact reservation-fence binding, migration/recovery semantics and no-replay behavior.
+
+No PR was created, merged, closed, or force-updated, and no branch was deleted. Narrow, compatible fixes continue to land directly on `main`.
