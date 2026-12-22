@@ -158,3 +158,24 @@ authoritative reconciliation result confirms absence. A timeout or lost
 response is an uncertain outcome, not proof of absence. The regression test
 covers rejection of an abandonment carrying reservation metadata and a
 provider-confirmed-absent abandonment with no binding.
+
+### Durable provider outcome binding — 2026-12-22
+
+The operation journal now exposes `record_reservation_operation_outcome()`
+for `reserve`, `bind`, and `renew` intents. After the provider returns a
+reservation ID and positive fencing token, the caller can persist that identity
+while the operation is still pending, before attempting the terminal journal
+acknowledgement. An optional provider reservation secret is stored only as
+authenticated ciphertext using the operation-specific AAD.
+
+The method is owner-scoped, transactional, and idempotent for an identical
+provider outcome. A conflicting reservation ID, fencing token, or secret is
+rejected. It does not call the provider, make retries, or prove that the
+provider action happened exactly once; the caller must use provider-side
+idempotency and reconciliation.
+
+Persisting the provider outcome before terminal acknowledgement makes a crash
+after the provider response recoverable from the shared jobs database. A
+pending operation with a bound reservation cannot be abandoned; it must be
+reconciled and compensated by releasing the exact reservation generation.
+This is still a journal primitive, not full cross-database saga orchestration.
