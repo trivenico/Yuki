@@ -286,6 +286,11 @@ class SpecialistTaskWorker:
         heartbeat.start()
 
         def stop_heartbeat_thread() -> bool:
+            if stop_heartbeat.is_set():
+                if heartbeat.is_alive():
+                    heartbeat_lost.set()
+                    return False
+                return not heartbeat_lost.is_set()
             stop_heartbeat.set()
             # A storage call can block independently of the handler. Never let
             # worker shutdown wait forever for a daemon heartbeat thread; if it
@@ -294,7 +299,7 @@ class SpecialistTaskWorker:
             if heartbeat.is_alive():
                 heartbeat_lost.set()
                 return False
-            return True
+            return not heartbeat_lost.is_set()
 
         try:
             if len(claimed.definition) != 1 or claimed.definition[0].get("action") != "emit":
