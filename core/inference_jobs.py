@@ -190,7 +190,9 @@ class InferenceJobService:
    if result_text is not None and self._cipher is not None:
     result_key,result_cipher=self._encrypt_payload(job_id,row["owner_id"],"result",result_text)
     stored_result=None
-   db.execute("UPDATE inference_jobs SET status=?,result_text=?,error_code=?,lease_expires_at=NULL,lease_token_hash=NULL,updated_at=?,result_key_id=?,result_ciphertext=? WHERE job_id=? AND status='running' AND lease_token_hash=?",(state,stored_result,error_code,stamp,result_key,result_cipher,job_id,supplied_hash))
+   changed=db.execute("UPDATE inference_jobs SET status=?,result_text=?,error_code=?,lease_expires_at=NULL,lease_token_hash=NULL,updated_at=?,result_key_id=?,result_ciphertext=? WHERE job_id=? AND status='running' AND lease_token_hash=?",(state,stored_result,error_code,stamp,result_key,result_cipher,job_id,supplied_hash)).rowcount
+   if changed != 1:
+    raise ValueError("job_completion_transition_rejected")
    updated=db.execute("SELECT * FROM inference_jobs WHERE job_id=?",(job_id,)).fetchone()
   return self._job(updated)
  def cancel_job(self,owner_id,job_id):

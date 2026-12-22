@@ -204,6 +204,28 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
             )
         self.assertEqual(self.jobs.get_job("owner", self.job.job_id).status, "running")
 
+    def test_completion_rejects_a_suppressed_database_transition(self):
+        claimed = self.jobs.claim_next(self.device.token)
+        with closing(sqlite3.connect(self.database)) as db:
+            db.execute(
+                """CREATE TRIGGER suppress_inference_job_completion
+                   BEFORE UPDATE OF status ON inference_jobs
+                   WHEN NEW.status IN ('succeeded', 'failed')
+                   BEGIN SELECT RAISE(IGNORE); END"""
+            )
+            db.commit()
+
+        with self.assertRaisesRegex(ValueError, "job_completion_transition_rejected"):
+            self.jobs.complete_job(
+                self.device.token, self.job.job_id,
+                lease_token=claimed.lease_token, result_text="must not be acknowledged",
+            )
+
+        persisted = self.jobs.get_job("owner", self.job.job_id)
+        self.assertEqual(persisted.status, "running")
+        self.assertIsNone(persisted.result_text)
+        self.assertIsNone(persisted.lease_token)
+
 
     def test_job_repr_redacts_prompt_and_result_payloads(self):
         claimed = self.jobs.claim_next(self.device.token)
