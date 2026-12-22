@@ -309,8 +309,8 @@ class DeviceResourceReservationService:
                 owner_id, device_id, task_id, memory_bytes=memory_bytes,
                 cpu_millicores=cpu_millicores, gpu_memory_bytes=gpu_memory_bytes,
                 idempotency_key=idempotency_key, reservation_secret=reservation_secret,
-                online_window_seconds=self.online_window_seconds,
-        ),
+            ),
+            online_window_seconds=self.online_window_seconds,
         )
 
     def _reserve_for_active_device(self, owner_id: str, device_id: str, task_id: str, *,
