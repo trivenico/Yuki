@@ -243,6 +243,34 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         self.assertEqual(completed.input_text, "hello")
         self.assertEqual(completed.result_text, "private inference result")
 
+
+    def test_expired_job_can_be_retried_as_a_new_auditable_job(self):
+        first = self.jobs.claim_next(self.device.token)
+        self._expire()
+        self.assertIsNone(self.jobs.claim_next(self.device.token))
+
+        original = self.jobs.get_job("owner", self.job.job_id)
+        self.assertEqual(original.status, "failed")
+        self.assertEqual(original.error_code, "lease_expired")
+
+        retry = self.jobs.retry_job("owner", self.job.job_id)
+
+        self.assertNotEqual(retry.job_id, self.job.job_id)
+        self.assertEqual(retry.retry_of_job_id, self.job.job_id)
+        self.assertEqual(retry.status, "queued")
+        self.assertEqual(retry.input_text, "hello")
+        self.assertIsNone(retry.result_text)
+        self.assertEqual(self.jobs.get_job("owner", self.job.job_id).status, "failed")
+        claimed_retry = self.jobs.claim_next(self.device.token)
+        self.assertEqual(claimed_retry.job_id, retry.job_id)
+        self.assertNotEqual(claimed_retry.lease_token, first.lease_token)
+
+    def test_retry_requires_owner_scope_and_terminal_failure(self):
+        with self.assertRaisesRegex(LookupError, "job_not_found"):
+            self.jobs.retry_job("another-owner", self.job.job_id)
+        with self.assertRaisesRegex(ValueError, "only_failed_jobs"):
+            self.jobs.retry_job("owner", self.job.job_id)
+
     def test_public_dict_redacts_prompt_and_result_payloads(self):
         claimed = self.jobs.claim_next(self.device.token)
         completed = self.jobs.complete_job(
@@ -256,6 +284,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         self.assertEqual(set(public), {
             "job_id", "owner_id", "model_id", "device_id", "status",
             "error_code", "created_at", "updated_at", "lease_expires_at",
+            "retry_of_job_id",
         })
         self.assertNotIn("input_text", public)
         self.assertNotIn("result_text", public)
