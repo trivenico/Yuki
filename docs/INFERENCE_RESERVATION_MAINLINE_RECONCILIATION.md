@@ -180,3 +180,10 @@ Current `main` is `57f57a97a0c2810f44d3e587cc1053c5e65a9c88`. The following comm
 The registry checks schema, declared model provenance, bounded metadata, root-contained artifact paths, and SHA-256 consistency. It does not authenticate publisher identity, load tensors, execute models, train weights, or connect itself to a runtime provider. Do not treat a valid hash as a signed release or an available Yuki model. Runtime integration requires a signed manifest/release trust root, explicit owner/operator installation, model format validation, resource limits, provider adapter, and benchmarked quality gates.
 
 Exact-head push workflow query for `57f57a97a0c2810f44d3e587cc1053c5e65a9c88` returned 17 runs at the latest check: 8 in progress, 8 queued, and 1 pending (`Yuki quality gates`). No completed result was available in that snapshot; the combined status endpoint returned no status entries. The model-registry tests have not yet been verified as passing. Production readiness remains unestablished.
+
+
+## 22 December correction — newest audit documentation commits
+
+The latest mainline commit after the model-registry recovery and audit refresh is `d921538449c2c8f230e82f57b24c08c9d5fc2b26`. The branch-comparison table immediately above was measured against `57f57a97a0c2810f44d3e587cc1053c5e65a9c88`; the two later commits are documentation-only and do not alter the compared implementation paths.
+
+A push-event query for `d921538449c2c8f230e82f57b24c08c9d5fc2b26` returned 17 workflows: 14 queued and 3 pending, with no completed result at query time. The combined status endpoint returned no entries. Treat CI as incomplete; recheck exact-head workflows after queueing settles.
