@@ -251,7 +251,15 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.assertEqual(first.plan_id, second.plan_id)
 
         # A caller-supplied idempotency key is not a cross-actor lookup handle.
-        other_actor = self.coordinator.submit(
+        # Use a coordinator policy that explicitly authorizes both actors;
+        # this test isolates idempotency scoping from authorization policy.
+        multi_actor = SpecialistAgentCoordinator(
+            self.runtime, self.db_path, (),
+            authorize=lambda actor, action, plan: (
+                actor in {"alice", "bob"} and action in {"agent:plan"}
+            ),
+        )
+        other_actor = multi_actor.submit(
             actor_id="bob", idempotency_key="idem", subtasks=items,
         )
         self.assertNotEqual(first.plan_id, other_actor.plan_id)
