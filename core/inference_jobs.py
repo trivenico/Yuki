@@ -86,9 +86,11 @@ class InferenceJobService:
   result_key=values.pop("result_key_id",None); result_cipher=values.pop("result_ciphertext",None)
   if input_cipher is not None or input_key is not None:
    if self._cipher is None: raise RuntimeError("inference_payload_cipher_required")
+   if input_cipher is None or input_key is None or values["input_text"] != "": raise RuntimeError("inference_input_storage_inconsistent")
    values["input_text"]=self._decrypt_payload(values["job_id"],values["owner_id"],"input",input_key,input_cipher)
   if result_cipher is not None or result_key is not None:
    if self._cipher is None: raise RuntimeError("inference_payload_cipher_required")
+   if result_cipher is None or result_key is None or values["result_text"] is not None: raise RuntimeError("inference_result_storage_inconsistent")
    values["result_text"]=self._decrypt_payload(values["job_id"],values["owner_id"],"result",result_key,result_cipher)
   values["lease_token"]=lease_token
   return InferenceJob(**values)
