@@ -200,3 +200,12 @@ The push workflow query returned 17 jobs/runs: 10 completed successfully, 6 in p
 Issue #562 remains open with its acceptance criteria unchanged. Current mainline proves lease heartbeat and late-result suppression, but not bounded return from a provider that blocks or continuously trickles data. No implementation was added that would pretend to solve this without a cancellable transport/process boundary.
 
 The canonical main.py remains a lazy dispatcher; no direct eager imports or all-modules wiring were added. Feature composition must stay in trusted runtime factories, preserving safe import and optional-dependency behavior.
+
+
+## Follow-up: Ollama transport branch technical review (22 Dec 2026)
+
+The candidate `fix/ollama-shared-firewall-transport` contains useful security primitives: DNS-pinned HTTPS connections, shared `NetworkFirewall` authorization, explicit host allow-lists, redirect rejection, and loopback-only HTTP transport for local Ollama. Its pinned HTTPS transport also applies a monotonic deadline and reduces the socket timeout to the remaining time before each response read.
+
+This candidate does **not** solve issue #562's hard wall-clock return bound. Socket timeouts are inactivity timeouts; a peer that continuously trickles bytes can keep a blocking read active beyond the overall deadline. The monotonic check executes only after that read returns. It also does not provide a killable, resource-capped execution boundary for a provider operation that never returns. The branch is 924 commits ahead and 1,352 behind main, so wholesale merge is rejected. Security primitives may be ported selectively after current-main compatibility and firewall regression review; the deadline claim must not be accepted without trickle/blocked-provider termination and cleanup tests.
+
+A corresponding technical review comment was added to issue #562. The issue remains open.
