@@ -221,6 +221,25 @@ class AuthenticatedReservationTests(unittest.TestCase):
         with self.assertRaises(ReservationConflict):
             self.reserve(memory_bytes=401)
 
+    def test_expired_idempotent_retry_persists_terminal_lease_state(self):
+        reservation = self.reserve()
+        self.clock.advance(31)
+
+        with self.assertRaisesRegex(
+            StaleReservation, "idempotent_reservation_is_no_longer_active"
+        ):
+            self.reserve()
+
+        db = sqlite3.connect(self.service.path)
+        try:
+            status = db.execute(
+                "SELECT status FROM resource_reservations WHERE reservation_id=?",
+                (reservation.reservation_id,),
+            ).fetchone()[0]
+        finally:
+            db.close()
+        self.assertEqual(status, "expired")
+
     def test_expiry_recovery_marks_only_bounded_expired_batch(self):
         first = self.reserve(task="expiry-a", key="expiry-a")
         second = self.reserve(task="expiry-b", key="expiry-b")
