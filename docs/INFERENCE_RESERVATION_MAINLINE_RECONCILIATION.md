@@ -130,3 +130,27 @@ A further source/test audit of issue #562 found an important distinction that mu
 - Current tests cover slow operations that eventually return, successful lease renewal, renewal loss, wrong-claim responses, and result rejection. They do not establish a hard upper bound for a continuously active/trickling response or a permanently blocked provider.
 - Do not claim issue #562 fully resolved or close it based only on the current heartbeat tests. The remaining implementation choice must provide a genuinely enforceable transport deadline/cancellation boundary without unbounded worker threads or unsafe thread termination. A bounded process/transport isolation design needs explicit lifecycle, resource caps, termination and cleanup tests before adoption.
 - Keep the existing no-auto-replay rule: if a provider operation becomes uncertain, its late result must never be committed under a lost/expired claim.
+
+
+## 22 December current-main composition and branch re-audit
+
+The latest repository commit search confirms current `main` is still `b416fe193ab6b91820dcc92a5a2321aa2c86f616`. The canonical `main.py` remains a lazy dispatcher for desktop, web/API, CLI, and the integrated terminal; runtime composition stays in domain/runtime modules.
+
+### Runtime wiring gap confirmed on main
+
+A source-level audit of `api/launcher.py`, `core/inference_runtime.py`, and `core/inference_jobs.py` confirms that the launcher constructs a `DeviceResourceReservationService` and injects it into `DeviceAgentService`, but calls `build_inference_job_service()` without that service. The factory currently accepts only the pairing service, lease duration, and owner job limit; `InferenceJobService` has no reservation binding/operation-journal contract. Therefore the launcher does not yet establish one shared reservation service across jobs, API, device-agent revocation, and worker execution. This is consistent with the reservation dispatch gate above; do not enable reservation-backed dispatch or infer that constructing the ledger completes integration.
+
+### Exact-head CI snapshot
+
+A fresh push-event query for `b416fe193ab6b91820dcc92a5a2321aa2c86f616` returned 17 workflow runs: 15 completed successfully, 1 pending, and 1 in progress at query time. This is not a completed CI pass. Re-query the exact SHA before any release or issue closure.
+
+### PR/branch recovery audit
+
+- PR #1088 remains draft and targets `feat/inference-job-reservation-binding-20261121`, not `main`; its branch is dependent on a divergent reservation stack. Its journal design is useful source material, but its plaintext completion-result journal field remains a confidentiality blocker against main's encrypted payload/AAD contract.
+- PR #1606 remains draft and targets `fix/knowledge-runtime-protocol-contracts-dec19`, not `main`. Its large integration stack must be mined by independently reviewed components, not merged wholesale.
+- PR #1498 remains draft and targets `cli/brain-command-surface`, not `main`; treat it as dependent runtime-composition source, not a direct mainline merge.
+- PR #1537 remains draft and targets `integration/host-worker-process-manager`, not `main`; its worker deployment composition depends on a prior worker-process stack.
+- PR #1513 is draft and directly targets `main`, but its branch is not merge-ready (GitHub reports mergeable=false). Review its bounded execution-spec additions against current task-runtime contracts and resolve conflicts selectively before any recovery.
+- PRs #1512/#1519 and #1577/#1583 also target intermediate branches. Their approval and Brain integration capabilities must be recovered in dependency order, preserving persistent approval, task-contract authorization, and bounded worker lifecycle.
+
+No PR was created, merged, or closed, and no branch was deleted in this audit. Branch comparisons are a triage signal only; a non-conflicting GitHub mergeability result is not a substitute for semantic/security review.
