@@ -393,6 +393,32 @@ class AuthenticatedReservationTests(unittest.TestCase):
         self.assertGreater(datetime.fromisoformat(expiry),
                            datetime.fromisoformat(reservation.expires_at))
 
+    def test_reservation_secret_cannot_be_used_by_a_different_owner(self):
+        reservation = self.reserve()
+        challenge = self.pairing.create_pairing_challenge(
+            self.other_session.user.user_id
+        )
+        other_device = self.pairing.pair_device(challenge.code, "Other owner's node")
+
+        with self.assertRaises(StaleReservation):
+            self.service.renew(
+                other_device.token, reservation.reservation_id, reservation.token,
+                fencing_token=reservation.fencing_token,
+            )
+        self.assertFalse(self.service.release(
+            other_device.token, reservation.reservation_id, reservation.token,
+            fencing_token=reservation.fencing_token,
+        ))
+        # The rightful paired device retains the original active lease.
+        expiry = self.service.renew(
+            self.device.token, reservation.reservation_id, reservation.token,
+            fencing_token=reservation.fencing_token,
+        )
+        self.assertGreater(
+            datetime.fromisoformat(expiry),
+            datetime.fromisoformat(reservation.expires_at),
+        )
+
     def test_renewal_requires_authenticated_paired_device(self):
         reservation = self.reserve()
         with self.assertRaises(PermissionError):
