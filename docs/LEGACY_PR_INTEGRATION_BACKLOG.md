@@ -1025,3 +1025,10 @@ The following branches are materially divergent from current main and must not b
 PR #1444 and #1445 remain open drafts on a dependency stack. Their process manager deliberately delegates OS isolation to a host adapter and is not itself a production sandbox; do not enable it until the activation/manifest/health stores and a real platform-specific adapter are integrated and tested. PR #1577, #1583, #1589 and #1593/#1595 are likewise not clean, independently mergeable mainline increments. PR #1088 remains a high-risk reservation recovery candidate: inspect and selectively port its durable saga contracts only after checking secret confidentiality, exact reservation-fence binding, migration/recovery semantics and no-replay behavior.
 
 No PR was created, merged, closed, or force-updated, and no branch was deleted. Narrow, compatible fixes continue to land directly on `main`.
+
+
+## Provider readiness redirect hardening — 22 December 2026
+
+The security change proposed in open draft PR #1526 is already present on canonical `main`: `core/readiness.py` uses a redirect-rejecting urllib opener for the loopback-only Ollama tags probe, rejects non-200 responses, bounds response size and timeout, and never follows a redirect to a remote/metadata endpoint. `providers/ollama.py` independently rejects redirects for model readiness and inference requests.
+
+A further end-to-end regression test was added directly to `tests/test_readiness.py` in commit `9291335`. It starts a local HTTP server that returns a redirect and asserts the readiness probe makes exactly one request to `/api/tags` and never requests the redirect target. This closes a test gap left by testing the redirect handler in isolation. PR #1526 remains an open draft on a dependent security branch; no merge or closure was performed. Exact-head CI is pending.
