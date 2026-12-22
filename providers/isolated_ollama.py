@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import multiprocessing
 import time
+import threading
 from typing import Any
 
 from providers.ollama import OllamaProvider
@@ -81,11 +82,15 @@ class IsolatedOllamaExecutor:
         if type(max_result_bytes) is not int or not 1 <= max_result_bytes <= _MAX_RESULT_BYTES:
             raise ValueError("invalid_provider_result_limit")
         self.max_result_bytes = max_result_bytes
-        self._lock = __import__("threading").Lock()
+        self._lock = threading.Lock()
         self._context = multiprocessing.get_context("spawn")
 
     @staticmethod
     def _stop_process(process) -> None:
+        if not process.is_alive():
+            process.join(0)
+            return
+        process.join(0.25)
         if process.is_alive():
             process.terminate()
             process.join(_TERMINATE_GRACE_SECONDS)
@@ -126,8 +131,10 @@ class IsolatedOllamaExecutor:
                 daemon=True,
             )
             started = time.monotonic()
+            process_started = False
             try:
                 process.start()
+                process_started = True
                 child_connection.close()
                 deadline = started + float(deadline_seconds)
                 payload = None
@@ -143,7 +150,7 @@ class IsolatedOllamaExecutor:
                         if parent_connection.poll():
                             continue
                         raise ProviderProcessError("provider_child_exited_without_result")
-                if payload is None:
+                if payload is None or time.monotonic() >= deadline:
                     raise ProviderDeadlineExceeded("provider_wall_clock_deadline_exceeded")
                 try:
                     envelope = json.loads(payload.decode("utf-8"))
@@ -157,5 +164,6 @@ class IsolatedOllamaExecutor:
             finally:
                 parent_connection.close()
                 child_connection.close()
-                self._stop_process(process)
-                process.close()
+                if process_started:
+                    self._stop_process(process)
+                    process.close()
