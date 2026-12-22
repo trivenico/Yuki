@@ -134,7 +134,7 @@ A further source/test audit of issue #562 found an important distinction that mu
 
 ## 22 December current-main composition and branch re-audit
 
-The latest repository commit search confirms current `main` is still `b416fe193ab6b91820dcc92a5a2321aa2c86f616`. The canonical `main.py` remains a lazy dispatcher for desktop, web/API, CLI, and the integrated terminal; runtime composition stays in domain/runtime modules.
+At the time this section was written, `main` was `b416fe193ab6b91820dcc92a5a2321aa2c86f616`; the current follow-up checkpoint is recorded below. The canonical `main.py` remains a lazy dispatcher for desktop, web/API, CLI, and the integrated terminal; runtime composition stays in domain/runtime modules.
 
 ### Runtime wiring gap confirmed on main
 
@@ -154,3 +154,15 @@ A fresh push-event query for `b416fe193ab6b91820dcc92a5a2321aa2c86f616` returned
 - PRs #1512/#1519 and #1577/#1583 also target intermediate branches. Their approval and Brain integration capabilities must be recovered in dependency order, preserving persistent approval, task-contract authorization, and bounded worker lifecycle.
 
 No PR was created, merged, or closed, and no branch was deleted in this audit. Branch comparisons are a triage signal only; a non-conflicting GitHub mergeability result is not a substitute for semantic/security review.
+
+
+## 22 December latest-main checkpoint — after capability audit commits
+
+The current mainline HEAD has advanced to `08a9dc51815bc038646de02966a2c57a3cdf9167` through two documentation-only audit commits:
+
+- `7add027b2272483e7e5bbc2b6131df57044414d5` — current launcher/reservation wiring and branch reconciliation.
+- `08a9dc51815bc038646de02966a2c57a3cdf9167` — refreshed legacy capability branch audit.
+
+The implementation files reviewed at this checkpoint still show the same deadline and reservation integration gaps: `LocalInferenceWorker._call_with_heartbeat` invokes the provider operation synchronously and checks the monotonic deadline only after it returns; `OllamaProvider` uses synchronous urllib requests; the job service does not bind reservation operations. No inference/runtime code was changed by the two audit commits.
+
+Exact-head push CI for `08a9dc51815bc038646de02966a2c57a3cdf9167` returned 17 runs: 16 completed successfully and the `Yuki quality gates` workflow remained pending. This is not a complete CI pass. The combined commit-status endpoint returned no status entries. Recheck the pending workflow and run the required full test matrix before release or closing related issues.
