@@ -71,3 +71,22 @@ The stack also contains cloud-consent, owner-erasure, storage-routing/health, sp
 ### Mainline guardrail
 
 The canonical `main.py` remains a lazy dispatcher. Runtime construction belongs in typed application/runtime modules; do not turn the entrypoint into a monolith. No PR was merged or created as part of this re-audit.
+
+
+## 22 December focused mainline correction — reservation expiry retry
+
+A focused audit of open issue #575 found that the core lost-response recovery contract was already implemented on `main`:
+
+- `reserve()` requires a caller-provided high-entropy reservation secret and stores only its SHA-256 hash.
+- A retry with the same owner, idempotency key, device/task/resource tuple, and secret returns the original active reservation ID and fencing token.
+- Changed request parameters or a different secret are rejected.
+- `tests/test_device_resource_reservations.py` already covers same-handle recovery, wrong-secret rejection, and secret non-persistence.
+
+The audit found one remaining terminal-state bug: `_reserve_for_active_device()` marked elapsed rows expired and then raised `StaleReservation` inside the SQLite transaction context. The context manager rolled back on that exception, restoring the elapsed reservation to `active` and potentially leaving capacity accounting inconsistent.
+
+Mainline correction:
+- Commit `36bbdc6183aadc45fa35ffdb9d459f67010550f7` explicitly persists the expired state before returning the stale-reservation error.
+- Commit `d7756241e295a346943f4587648e65126f0d4ffa` adds a regression test that retries an expired idempotency key and verifies the ledger row remains terminal.
+- Exact-head CI for the test commit must complete before issue #575 is closed. No local test pass is claimed here.
+
+This is a focused mainline fix; it does not complete the separate inference-job reservation saga in #1087/#1088. Those branches remain unsafe to merge wholesale because their job-service lineage does not preserve the current encrypted payload/AAD contract.
