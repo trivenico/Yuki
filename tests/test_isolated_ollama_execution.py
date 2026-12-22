@@ -1,5 +1,6 @@
 """Tests for the killable local Ollama provider execution boundary."""
 import json
+import multiprocessing
 import threading
 import time
 import unittest
@@ -98,6 +99,10 @@ class IsolatedOllamaExecutorTests(unittest.TestCase):
                 tools=[],
             )
         self.assertLess(time.monotonic() - started, 2.5)
+        self.assertFalse(any(
+            child.name == "yuki-ollama-provider" and child.is_alive()
+            for child in multiprocessing.active_children()
+        ))
 
     def test_provider_that_never_returns_is_terminated(self):
         _Handler.never_returns = True
@@ -111,6 +116,10 @@ class IsolatedOllamaExecutorTests(unittest.TestCase):
                 tools=[],
             )
         self.assertLess(time.monotonic() - started, 2.5)
+        self.assertFalse(any(
+            child.name == "yuki-ollama-provider" and child.is_alive()
+            for child in multiprocessing.active_children()
+        ))
 
     def test_lease_loss_cancels_provider_child_before_its_deadline(self):
         _Handler.never_returns = True
@@ -127,6 +136,10 @@ class IsolatedOllamaExecutorTests(unittest.TestCase):
                 cancel_event=cancelled,
             )
         self.assertLess(time.monotonic() - started, 2.5)
+        self.assertFalse(any(
+            child.name == "yuki-ollama-provider" and child.is_alive()
+            for child in multiprocessing.active_children()
+        ))
 
     def test_subclasses_are_not_silently_run_outside_the_process_boundary(self):
         class DerivedProvider(OllamaProvider):
