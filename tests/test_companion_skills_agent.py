@@ -88,13 +88,14 @@ class CompanionSkillAgentTests(unittest.TestCase):
                 "name": "time", "description": "Read the current time",
                 "risk": "low", "permissions": [], "entrypoint": "time.py",
             }), encoding="utf-8")
-            registry = SkillRegistry([ReviewedTimeSkill()])
+            registry = SkillRegistry()
+            skill = ReviewedTimeSkill()
             store = SkillApprovalStore(root / "approvals.sqlite3")
             runtime = ApprovedSkillRuntime(registry, store)
             candidate = runtime.discover(root)[0]
             store.approve(candidate, approved_by="operator")
             self.assertEqual(
-                runtime.wire_approved((candidate,), {"time": registry.get("time")}),
+                runtime.wire_approved((candidate,), {"time": skill}),
                 ("time",),
             )
             agent = YukiCoreAgent(
