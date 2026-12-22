@@ -8,7 +8,11 @@ from core.distributed_model_scheduler import (
 
 
 def device(device_id, *, online=True, status="idle", cpu=8, ram=16_000, gpu=0):
-    capabilities = {"cpu_cores": cpu, "ram_available_bytes": ram}
+    capabilities = {
+        "cpu_cores": cpu,
+        "cpu_millicores": cpu * 1000,
+        "ram_available_bytes": ram,
+    }
     if gpu:
         capabilities["gpus"] = [{"memory_available_bytes": gpu}]
     return {
@@ -66,6 +70,26 @@ class DistributedModelSchedulerTests(unittest.TestCase):
         )
         self.assertEqual(result.device_id, "b")
         self.assertEqual(result.rejected[0]["reason"], "not_in_allowlist")
+
+    def test_legacy_cpu_cores_without_effective_millicores_fail_closed(self):
+        legacy = {
+            "device_id": "legacy",
+            "online": True,
+            "status": "idle",
+            "capabilities": {
+                "cpu_cores": 8,
+                "ram_available_bytes": 16_000,
+            },
+        }
+        result = self.scheduler.plan(
+            ModelRequirements("org/model", memory_bytes=1000),
+            [legacy],
+        )
+        self.assertIsNone(result.device_id)
+        self.assertEqual(
+            result.rejected[0]["reason"],
+            "insufficient_or_unknown_cpu",
+        )
 
     def test_unknown_resources_fail_closed(self):
         result = self.scheduler.plan(
