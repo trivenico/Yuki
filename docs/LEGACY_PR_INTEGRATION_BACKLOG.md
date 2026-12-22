@@ -1032,3 +1032,17 @@ No PR was created, merged, closed, or force-updated, and no branch was deleted. 
 The security change proposed in open draft PR #1526 is already present on canonical `main`: `core/readiness.py` uses a redirect-rejecting urllib opener for the loopback-only Ollama tags probe, rejects non-200 responses, bounds response size and timeout, and never follows a redirect to a remote/metadata endpoint. `providers/ollama.py` independently rejects redirects for model readiness and inference requests.
 
 A further end-to-end regression test was added directly to `tests/test_readiness.py` in commit `9291335`. It starts a local HTTP server that returns a redirect and asserts the readiness probe makes exactly one request to `/api/tags` and never requests the redirect target. This closes a test gap left by testing the redirect handler in isolation. PR #1526 remains an open draft on a dependent security branch; no merge or closure was performed. Exact-head CI is pending.
+
+
+## Persistent skill execution-boundary hardening — 22 December 2026
+
+Selectively recovered security deltas from open draft PRs #1519 and #1523 directly onto canonical `main`; neither PR was merged or closed.
+
+- `core/approved_skill_runtime.py` now requires a fresh exact-argument one-shot approval at the invocation facade for every reviewed skill, including low-risk skills. The public approval is consumed before dispatch; a private ephemeral approval preserves the shared risk-aware dispatcher contract. Direct facade callers cannot bypass the explicit approval boundary.
+- `core/agent.py` persists the human approval into the reviewed runtime for every persistently managed invocation, rather than only skills whose metadata marks them high-risk.
+- `skills/registry.py` snapshots exact first-party skill objects at trusted construction time. Late registrations cannot inherit trust by reusing a trusted name. The no-runtime agent path rejects any object outside that snapshot.
+- `core/plugin_loader.py` is now a fail-closed compatibility shim. It never imports plugin modules in-process. Registry composition rejects enabled executable plugin discovery unless a future manifest-bound approval and isolated execution runtime is provided. Data-only installed packs remain discoverable but are not included in the trusted-instance snapshot.
+- Regression coverage was updated for mandatory one-shot invocation approval, late-registration blocking, plugin import refusal and exact built-in instance trust.
+- This remains an in-process authorization boundary, not a sandbox. First-party built-ins still execute in the Yuki process; a separate OS-enforced sandbox and a trusted isolated plugin host remain future requirements.
+- Commits: `56798f2`, `1e8d4cd`, `84d30ef`, `4c55c02`, `d1158f2`, `a721b26`, `9e3ead0`, `0ce19cb`.
+- Exact-head CI must complete before this change is treated as validated. No local test execution or production acceptance is claimed.
