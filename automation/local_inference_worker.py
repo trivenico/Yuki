@@ -104,4 +104,16 @@ class LocalInferenceWorker:
             except (LookupError, ValueError, PermissionError):
                 # A reclaimed, cancelled, expired or revoked claim is no longer ours.
                 pass
+            # Report the durable job state rather than claiming failure when an
+            # owner cancellation won the race with provider completion.
+            try:
+                current = self.jobs.get_job(job.owner_id, job.job_id)
+            except Exception:
+                current = None
+            if current is not None and current.status in {
+                "succeeded", "failed", "cancelled"
+            }:
+                return WorkerRun(
+                    True, job.job_id, current.status, current.error_code
+                )
             return WorkerRun(True, job.job_id, "failed", "inference_failed")
