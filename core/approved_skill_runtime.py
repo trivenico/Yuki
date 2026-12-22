@@ -194,11 +194,28 @@ class ApprovedSkillRuntime:
             )
             return SkillInvocationResult(False, message, skill_name, status)
 
+        # Persistent manifest review is necessary but not sufficient. Every
+        # invocation, including low-risk skills, requires a fresh one-shot
+        # approval bound to this exact argument. Consume it before dispatch.
+        if not self.invocation_approvals.consume(skill_name, argument):
+            if self.audit is not None:
+                try:
+                    self.audit("skill:invoke", "invocation_approval_required")
+                except Exception:
+                    pass
+            return SkillInvocationResult(
+                False, "Fresh explicit invocation approval is required.",
+                skill_name, "approval_required",
+            )
+        # The public approval has been consumed. Give the shared dispatcher a
+        # private ephemeral token so its risk-aware guard remains intact.
+        dispatch_approvals = OneShotSkillApprovals()
+        dispatch_approvals.approve(skill_name, argument)
         return invoke_registered_skill(
             self.registry,
             skill_name,
             argument,
-            approvals=self.invocation_approvals,
+            approvals=dispatch_approvals,
             audit=self.audit,
             expected_skill=self._approved_instances[skill_name][1],
             require_audit=self.require_audit,
