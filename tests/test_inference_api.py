@@ -1,5 +1,7 @@
 import asyncio
 import json
+import sqlite3
+from contextlib import closing
 import tempfile
 import unittest
 from pathlib import Path
@@ -27,6 +29,7 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
         self.auth.create_account("owner-two", "another-secure-password")
         self.owner_two = self.auth.authenticate("owner-two", "another-secure-password")
         database = root / "inference.sqlite"
+        self.database = database
         self.pairing = DevicePairingService(database)
         self.jobs = InferenceJobService(database, self.pairing)
         self.app = AuthenticatedInferenceAPI(_Downstream(), self.auth, self.pairing, self.jobs)
@@ -119,6 +122,43 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
         status, body = self.request("GET", "/v1/inference/jobs", token=self.owner_one.token)
         self.assertEqual(status, 200)
         self.assertNotIn("result_text", body["jobs"][0])
+
+    def test_owner_can_explicitly_retry_expired_job_with_new_lineage(self):
+        paired = self._pair_device()
+        device_id, device_token = paired["device"]["device_id"], paired["device_token"]
+        status, created = self.request("POST", "/v1/inference/jobs", {
+            "model_id": "local/model", "device_id": device_id, "input_text": "retry me",
+        }, self.owner_one.token)
+        self.assertEqual(status, 201)
+        original_id = created["job"]["job_id"]
+
+        status, claimed = self.request("POST", "/v1/inference/claim", {}, device_token)
+        self.assertEqual(status, 200)
+        with closing(sqlite3.connect(self.database)) as db:
+            db.execute(
+                "UPDATE inference_jobs SET lease_expires_at=? WHERE job_id=?",
+                ("2000-01-01T00:00:00+00:00", original_id),
+            )
+            db.commit()
+        status, empty = self.request("POST", "/v1/inference/claim", {}, device_token)
+        self.assertEqual((status, empty["job"]), (200, None))
+
+        status, denied = self.request(
+            "POST", f"/v1/inference/jobs/{original_id}/retry", {}, self.owner_two.token,
+        )
+        self.assertEqual((status, denied["error"]), (404, "not_found"))
+
+        status, retried = self.request(
+            "POST", f"/v1/inference/jobs/{original_id}/retry", {}, self.owner_one.token,
+        )
+        self.assertEqual(status, 201)
+        self.assertNotEqual(retried["job"]["job_id"], original_id)
+        self.assertEqual(retried["job"]["retry_of_job_id"], original_id)
+        self.assertEqual(retried["job"]["status"], "queued")
+        self.assertIsNone(retried["job"]["error_code"])
+        original = self.jobs.get_job(self.owner_one.user.user_id, original_id)
+        self.assertEqual(original.status, "failed")
+        self.assertEqual(original.error_code, "lease_expired")
 
     def test_worker_can_renew_only_its_live_claim(self):
         paired = self._pair_device()
