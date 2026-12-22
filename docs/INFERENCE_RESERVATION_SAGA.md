@@ -99,3 +99,32 @@ binding primitive only: it does not create a journal, perform persistence, or
 enable reservation dispatch. The journal must call it for every encrypt/decrypt
 and still enforce the exact current job/reservation fence before decryption or
 reconciliation.
+
+
+### Mainline journal schema foundation — 2026-12-22
+
+Mainline now creates a bounded `inference_reservation_operations` table in the
+same SQLite database as pairing and inference jobs. It records immutable owner,
+job, device, idempotency and operation identity; resource amounts; state;
+reservation/fencing metadata; key IDs and ciphertext for reservation secrets
+and completion results; and bounded terminal metadata.
+
+The schema intentionally has no plaintext `reservation_secret` or
+`result_text` columns. Key-ID/ciphertext pairs must be both present or both
+absent, operation kinds and states are constrained, IDs are bounded to the
+canonical 32-character lowercase hexadecimal form, and resource quantities
+are range-checked. The owner/idempotency tuple is unique. A state index supports
+bounded recovery scans.
+
+If an existing journal table contains legacy plaintext secret/result columns,
+startup fails closed with
+`plaintext_reservation_operation_journal_requires_explicit_migration`.
+An incompatible partial schema also fails closed; there is no silent data
+discard or implicit plaintext-to-ciphertext conversion because the historical
+operation AAD/key provenance is not yet established.
+
+This is a schema-only foundation. Reservation operation methods, ciphertext
+serialization, explicit migration tooling, saga reconciliation, shared service
+composition and dual-fence worker execution are not yet implemented. The
+reservation dispatch path remains disabled until those pieces and exact-head
+acceptance tests are complete.
