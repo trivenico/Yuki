@@ -121,3 +121,13 @@ A compatible subset of the historical device-client branch is now integrated on 
 The client has not yet been run on Windows/macOS/Linux in this work session. OS-level locking and cgroup behavior still require platform CI and real container validation. This is a heartbeat/metadata client only; it is not a remote execution agent.
 
 The old reservation branch is not ported yet. Its current implementation uses a separate SQLite file without `prepare_private_sqlite_path`, and it has cross-database device-revocation/capacity races that require a designed transaction/outbox boundary. No reservation or distributed inference capability is claimed.
+
+## Fractional CPU placement safety correction — 22 December 2026
+
+The scheduler previously treated a legacy `cpu_cores` value as an exact whole-core capacity whenever `cpu_millicores` was absent. That compatibility fallback could overstate effective capacity when a device process was constrained by a fractional cgroup/container quota.
+
+Current `main` now requires the effective `cpu_millicores` value for placement. Legacy-only snapshots are rejected with `insufficient_or_unknown_cpu` until the device reports a fresh effective-capacity heartbeat. The `cpu_cores` field remains accepted as descriptive compatibility metadata, but it is not used to authorize placement.
+
+Regression coverage updates the normal test fixture to include effective millicores and verifies that a legacy-only record cannot be selected. This remains a read-only placement decision; it does not reserve capacity or dispatch inference.
+
+Commits: `08e6333` (scheduler fix) and `673f5e6` (regression tests). Exact-head GitHub Actions was queued/pending when checked; no test pass is claimed. Issue #573 remains open pending CI and the wider scheduler/reservation acceptance criteria.
