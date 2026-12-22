@@ -128,6 +128,28 @@ class GuardedToolRuntimeTests(unittest.TestCase):
         self.assertEqual(self.calls, ["side-effect"])
         self.assertEqual(outcomes, ["dispatch_authorized", "completed"])
 
+    def test_strict_failure_audit_failure_reports_uncertain_side_effect(self):
+        outcomes = []
+        def audit(action, outcome):
+            outcomes.append(outcome)
+            if outcome == "failed":
+                raise OSError("audit unavailable")
+        def partially_failing_tool(argument):
+            self.calls.append(argument)
+            raise RuntimeError("side effect may already have happened")
+        runtime = GuardedToolRuntime(
+            {"echo": partially_failing_tool},
+            Policy(),
+            audit=audit,
+            require_audit=True,
+        )
+        self.assertIn(
+            "Inspect the operation before retrying",
+            runtime.invoke("echo", "partial-side-effect"),
+        )
+        self.assertEqual(self.calls, ["partial-side-effect"])
+        self.assertEqual(outcomes, ["dispatch_authorized", "failed"])
+
 
 if __name__ == "__main__":
     unittest.main()
