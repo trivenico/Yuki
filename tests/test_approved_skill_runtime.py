@@ -363,6 +363,12 @@ class ApprovedSkillRuntimeTests(unittest.TestCase):
         )
 
         forecast_candidate = self.runtime.discover(other_root)[0]
+        # Discovering a second root must not invalidate the first root's binding.
+        self.runtime.approve_invocation("weather", "sunny")
+        weather_result = self.runtime.invoke("weather", "sunny")
+        self.assertTrue(weather_result.ok)
+        self.assertEqual(weather_result.message, "done:sunny")
+
         self.store.approve(forecast_candidate, approved_by="operator")
         self.assertEqual(
             self.runtime.wire_approved((forecast_candidate,), {"forecast": forecast}),
