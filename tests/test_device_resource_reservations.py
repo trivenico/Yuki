@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from core.auth import BuiltInAuthService
+from core.device_agent import DeviceAgentService
 from core.device_pairing import DevicePairingService
 from core.device_resource_reservations import (
     CapacityUnavailable,
@@ -39,11 +40,16 @@ class AuthenticatedReservationTests(unittest.TestCase):
         self.pairing = DevicePairingService(root / "pairing.sqlite")
         challenge = self.pairing.create_pairing_challenge(self.session.user.user_id)
         self.device = self.pairing.pair_device(challenge.code, "Yuki test node")
+        self.agent = DeviceAgentService(self.pairing.database_path, self.pairing)
+        self.agent.heartbeat(
+            self.device.token, sequence=1, status="idle", capabilities={}
+        )
         self.clock = Clock()
         self.service = DeviceResourceReservationService(
             root / "reservations.sqlite", self.auth, self.pairing,
             lease_seconds=30, capacity_max_age_seconds=60, clock=self.clock,
         )
+        self.agent.reservation_service = self.service
         self.service.publish_capacity(
             self.device.token, memory_bytes=1000, cpu_millicores=1500, gpu_memory_bytes=500
         )
@@ -503,6 +509,17 @@ class AuthenticatedReservationTests(unittest.TestCase):
         self.assertTrue(revoked.is_set())
 
 
+    def test_device_revocation_invalidates_active_reservations(self):
+        reservation = self.reserve(task="revoke", key="revoke")
+        self.assertTrue(self.agent.revoke_device(
+            self.session.user.user_id, self.device.device.device_id
+        ))
+        with self.assertRaises(StaleReservation):
+            self.service.with_active_reservation(
+                reservation.owner_id, reservation.device_id, reservation.task_id,
+                reservation.reservation_id, reservation.fencing_token,
+                lambda row: row,
+            )
     def test_capacity_cannot_shrink_below_active_reservations(self):
         self.reserve(task="protected", key="protected", memory_bytes=400,
                      cpu_millicores=500, gpu_memory_bytes=100)

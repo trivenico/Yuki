@@ -57,6 +57,7 @@ class DeviceAgentService:
         pairing: DevicePairingService,
         *,
         online_window_seconds: int = 90,
+        reservation_service=None,
     ) -> None:
         if not isinstance(pairing, DevicePairingService):
             raise TypeError("pairing must be a DevicePairingService")
@@ -71,8 +72,13 @@ class DeviceAgentService:
             != Path(pairing.database_path).expanduser().resolve()
         ):
             raise ValueError("device_agent_and_pairing_must_share_database")
+        if reservation_service is not None and not callable(
+            getattr(reservation_service, "revoke_device_reservations", None)
+        ):
+            raise TypeError("reservation_service_must_support_device_revocation")
         self.pairing = pairing
         self.online_window_seconds = online_window_seconds
+        self.reservation_service = reservation_service
         with self._connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute(
@@ -249,8 +255,15 @@ class DeviceAgentService:
         ]
 
     def revoke_device(self, owner_id: str, device_id: str) -> bool:
-        """Revoke credentials; retain last heartbeat metadata for audit."""
-        return self.pairing.revoke_device(owner_id, device_id)
+        """Revoke credentials and invalidate resource leases before commit."""
+        callback = None
+        if self.reservation_service is not None:
+            callback = lambda: self.reservation_service.revoke_device_reservations(
+                owner_id, device_id
+            )
+        return self.pairing.revoke_device(
+            owner_id, device_id, before_commit=callback
+        )
 
 
 def heartbeat_to_dict(heartbeat: DeviceHeartbeat) -> dict[str, Any]:
