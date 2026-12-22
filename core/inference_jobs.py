@@ -14,7 +14,7 @@ def _stamp(v): return v.astimezone(timezone.utc).isoformat()
 class InferenceJob:
  job_id:str; owner_id:str; model_id:str; device_id:str; status:str; input_text:str|None=field(repr=False); result_text:str|None=field(repr=False); error_code:str|None; created_at:str; updated_at:str; lease_expires_at:str|None; lease_token:str|None=field(default=None, repr=False, compare=False)
  def public_dict(self):
-  d=asdict(self); d.pop("input_text"); d.pop("lease_token", None); return d
+  d=asdict(self); d.pop("input_text"); d.pop("result_text", None); d.pop("lease_token", None); return d
 class InferenceJobService:
  def __init__(self,database_path,pairing,*,lease_seconds=120,max_jobs_per_owner=1000,clock=None):
   if not isinstance(pairing,DevicePairingService): raise TypeError("pairing must be a DevicePairingService")
