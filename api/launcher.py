@@ -102,7 +102,8 @@ def create_app():
             config, auth_service=auth, agent_loop=agent_loop,
             provider_catalog=provider_manager.catalog,
             provider_selector=provider_manager.select,
-            device_pairing=device_pairing, inference_jobs=inference_jobs,\n            device_agent=device_agent,
+            device_pairing=device_pairing, inference_jobs=inference_jobs,
+            device_agent=device_agent,
             income_opportunities=income_opportunities,
             owned_resources=owned_resources,
         )
