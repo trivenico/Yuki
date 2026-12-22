@@ -90,6 +90,10 @@ class ApprovedSkillRuntimeTests(unittest.TestCase):
     def test_invocation_routes_through_guarded_runtime(self):
         self.store.approve(self.candidate, approved_by="operator")
         self.runtime.wire_approved((self.candidate,), {"weather": DemoSkill()})
+        blocked = self.runtime.invoke("weather", "sunny")
+        self.assertFalse(blocked.ok)
+        self.assertEqual(blocked.status, "approval_required")
+        self.runtime.approve_invocation("weather", "sunny")
         result = self.runtime.invoke("weather", "sunny")
         self.assertTrue(result.ok)
         self.assertEqual(result.message, "done:sunny")
