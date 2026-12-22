@@ -810,6 +810,61 @@ if __name__ == "__main__":
         self.assertEqual(row[0], "reservation-test-key")
         self.assertNotIn(b"provider receipt", row[1])
 
+    def test_provider_reservation_outcome_is_durable_while_operation_pending(self):
+        jobs = InferenceJobService(
+            self.database, self.pairing, cipher=self._reservation_test_cipher()
+        )
+        operation = jobs.begin_reservation_operation(
+            "owner", self.job.job_id, device_id=self.device.device.device_id,
+            idempotency_key="persist-provider-outcome", operation_kind="reserve",
+        )
+        recorded = jobs.record_reservation_operation_outcome(
+            "owner", operation.operation_id, reservation_id="reservation-durable",
+            fencing_token=11, reservation_secret="provider-secret",
+        )
+        replay = jobs.record_reservation_operation_outcome(
+            "owner", operation.operation_id, reservation_id="reservation-durable",
+            fencing_token=11, reservation_secret="provider-secret",
+        )
+        self.assertEqual(recorded.state, "pending")
+        self.assertEqual(recorded.reservation_id, "reservation-durable")
+        self.assertEqual(recorded.fencing_token, 11)
+        self.assertEqual(replay.reservation_secret, "provider-secret")
+        with closing(sqlite3.connect(self.database)) as db:
+            row = db.execute(
+                "SELECT reservation_secret_key_id,reservation_secret_ciphertext "
+                "FROM inference_reservation_operations WHERE operation_id=?",
+                (operation.operation_id,),
+            ).fetchone()
+        self.assertEqual(row[0], "reservation-test-key")
+        self.assertNotIn(b"provider-secret", row[1])
+        with self.assertRaisesRegex(
+            ValueError, "abandoned_reservation_operation_cannot_bind_outcome"
+        ):
+            jobs.transition_reservation_operation(
+                "owner", operation.operation_id, state="abandoned"
+            )
+
+    def test_provider_reservation_outcome_rejects_conflicting_replay(self):
+        jobs = InferenceJobService(
+            self.database, self.pairing, cipher=self._reservation_test_cipher()
+        )
+        operation = jobs.begin_reservation_operation(
+            "owner", self.job.job_id, device_id=self.device.device.device_id,
+            idempotency_key="conflicting-provider-outcome", operation_kind="reserve",
+        )
+        jobs.record_reservation_operation_outcome(
+            "owner", operation.operation_id, reservation_id="reservation-first",
+            fencing_token=12,
+        )
+        with self.assertRaisesRegex(
+            ValueError, "reservation_operation_provider_outcome_conflict"
+        ):
+            jobs.record_reservation_operation_outcome(
+                "owner", operation.operation_id, reservation_id="reservation-other",
+                fencing_token=13,
+            )
+
     def test_abandoned_reservation_operation_cannot_record_provider_outcome(self):
         jobs = InferenceJobService(
             self.database, self.pairing, cipher=self._reservation_test_cipher()
