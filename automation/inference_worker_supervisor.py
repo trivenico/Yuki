@@ -70,6 +70,39 @@ class InferenceWorkerSupervisor:
             raise TypeError("wait_must_be_callable")
         self.logger = logger if logger is not None else logging.getLogger(__name__)
 
+    @staticmethod
+    def _validate_result(result):
+        """Validate the complete worker outcome before changing counters."""
+        claimed = getattr(result, "claimed", None)
+        status = getattr(result, "status", None)
+        job_id = getattr(result, "job_id", None)
+        error_code = getattr(result, "error_code", None)
+
+        if not isinstance(claimed, bool):
+            raise TypeError("worker_returned_invalid_claim_state")
+        if error_code is not None and (
+            not isinstance(error_code, str)
+            or not error_code
+            or len(error_code) > 128
+            or any(ord(char) < 32 or ord(char) == 127 for char in error_code)
+        ):
+            raise TypeError("worker_returned_invalid_error_code")
+
+        if not claimed:
+            if status not in {"idle", "busy"} or job_id is not None or error_code is not None:
+                raise TypeError("worker_returned_invalid_unclaimed_outcome")
+            return False, status
+
+        if (
+            status not in {"succeeded", "failed", "lease_lost", "cancelled"}
+            or not isinstance(job_id, str)
+            or not job_id.strip()
+            or len(job_id) > 128
+            or any(ord(char) < 32 or ord(char) == 127 for char in job_id)
+        ):
+            raise TypeError("worker_returned_invalid_claimed_outcome")
+        return True, status
+
     def run_forever(self) -> InferenceSupervisorStats:
         claimed = succeeded = failed = idle = errors = consecutive = 0
         reason = "stop_requested"
@@ -77,25 +110,21 @@ class InferenceWorkerSupervisor:
         while not self.stop_event.is_set():
             try:
                 result = self.worker.run_once()
-                if not isinstance(getattr(result, "claimed", None), bool):
-                    raise TypeError("worker_returned_invalid_claim_state")
-                if not result.claimed:
-                    consecutive = 0
+                has_claim, status = self._validate_result(result)
+                # Only a fully validated result proves the previous iteration
+                # recovered. Malformed outcomes cannot evade the error limit.
+                consecutive = 0
+                if not has_claim:
                     idle += 1
                     self._wait(self.idle_interval)
                     continue
 
-                status = getattr(result, "status", None)
-                if status not in {"succeeded", "failed", "lease_lost", "cancelled"}:
-                    raise TypeError("worker_returned_invalid_status")
-                # Only a fully validated result proves the previous iteration
-                # recovered. Resetting before validation lets malformed results
-                # evade the consecutive-error shutdown threshold indefinitely.
-                consecutive = 0
                 claimed += 1
                 if status == "succeeded":
                     succeeded += 1
                 else:
+                    # lease_lost and cancelled are terminal claim outcomes.
+                    # Retrying requires a separate owner-authorized new job.
                     failed += 1
             except PermissionError:
                 reason = "device_authentication_failed"
