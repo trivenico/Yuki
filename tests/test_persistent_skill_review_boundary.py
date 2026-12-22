@@ -95,7 +95,10 @@ class PersistentReviewBoundaryTests(unittest.TestCase):
         }), encoding="utf-8")
         wired = self.runtime.wire_approved((self.candidate,), {"weather": self.skill})
         self.assertEqual(wired, ())
-        self.assertIsNone(self.registry.get("weather"))
+        self.assertIs(self.registry.get("weather"), self.skill)
+        blocked = self.runtime.invoke("weather", "run")
+        self.assertFalse(blocked.ok)
+        self.assertEqual(blocked.status, "persistent_approval_required")
         self.assertEqual(self.skill.calls, 0)
 
     def test_fabricated_candidate_is_not_accepted_as_discovery_evidence(self):
@@ -103,7 +106,10 @@ class PersistentReviewBoundaryTests(unittest.TestCase):
         forged = replace(self.candidate, description="caller-supplied candidate")
         wired = self.runtime.wire_approved((forged,), {"weather": self.skill})
         self.assertEqual(wired, ())
-        self.assertIsNone(self.registry.get("weather"))
+        self.assertIs(self.registry.get("weather"), self.skill)
+        blocked = self.runtime.invoke("weather", "run")
+        self.assertFalse(blocked.ok)
+        self.assertEqual(blocked.status, "persistent_approval_required")
 
     def test_only_persistently_reviewed_candidate_can_be_wired(self):
         self.store.approve(self.candidate, approved_by="operator")
