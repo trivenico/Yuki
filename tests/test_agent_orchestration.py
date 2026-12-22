@@ -28,7 +28,9 @@ class AgentOrchestrationTests(unittest.TestCase):
         result = AgentOrchestrator(registry, PermissionGate(approve)).execute(tasks)
         self.assertTrue(result.completed)
         self.assertEqual([item.task_id for item in result.executions], ["research", "summary"])
-        self.assertEqual(approvals, ["agent:researcher", "agent:reporter"])
+        self.assertEqual(len(approvals), 2)
+        self.assertIn("agent:researcher:task:research:sha256:", approvals[0])
+        self.assertIn("agent:reporter:task:summary:sha256:", approvals[1])
         self.assertEqual(result.executions[1].result, {"based_on": "checked"})
 
     def test_denial_stops_before_handler_execution(self):
@@ -131,6 +133,23 @@ class AgentOrchestrationTests(unittest.TestCase):
             approvals[0].reason.rsplit(" ", 1)[-1],
             approvals[1].reason.rsplit(" ", 1)[-1],
         )
+
+    def test_approval_callback_exception_fails_closed_before_handler(self):
+        calls = []
+
+        def broken_approver(request):
+            raise RuntimeError("approval service unavailable")
+
+        registry = AgentRegistry((
+            Agent("coder", ("coding",), lambda task, deps: calls.append("ran")),
+        ))
+        result = AgentOrchestrator(
+            registry, PermissionGate(broken_approver)
+        ).execute((
+            PlanTask("implementation", "Write code", ("coding",)),
+        ))
+        self.assertEqual(result.executions[0].status, "denied")
+        self.assertEqual(calls, [])
 
     def test_unapproved_summary_task_does_not_request_approval(self):
         approvals = []
