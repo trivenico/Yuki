@@ -6,6 +6,15 @@
 
 The loop provides bounded idle polling, capped exponential backoff, a maximum consecutive-error limit, and immediate termination after device authentication failure. Its aggregate counters contain no prompt, provider response, endpoint, or credential data. Exception messages are deliberately excluded from logs because adapter exceptions can carry sensitive values.
 
+## Worker outcome contract
+
+Every worker result is validated before counters or recovery state are changed:
+
+- An unclaimed result must be `idle` or `busy`, with no job ID or error code.
+- A claimed result must have a bounded, non-empty job ID and one terminal status: `succeeded`, `failed`, `lease_lost`, or `cancelled`.
+- Optional error codes must be bounded printable text.
+- Malformed, contradictory, or incomplete outcomes count as transient supervisor errors. Repeated malformed results cannot reset the consecutive-error shutdown threshold.
+
 A job result with `lease_lost` or `cancelled` is counted as a failed claim outcome; the supervisor never retries that job itself. Retry remains an explicit owner-authorized operation that creates a new job with lineage.
 
 ## Composition boundary
