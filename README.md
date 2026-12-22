@@ -141,8 +141,12 @@ Python 3.10+ and PyYAML:
 ```sh
 python -m pip install -r requirements.txt
 python -m unittest discover -s tests -v
-python yuki.py
+python main.py
 ```
+
+`python main.py` opens Yuki's interactive standby terminal. Enter ordinary text to chat with the configured provider; use `/help` to inspect available commands and `/quit` to exit. The explicit `python main.py standby` command opens the same surface. Tool and device actions remain separate guarded commands and still require their configured approvals; ordinary chat text never dispatches tools. No background worker, microphone listener, network scan, or autonomous task cycle starts merely because the terminal is open.
+
+The explicit CLI remains available for one-shot and management commands, for example `python main.py doctor`, `python main.py chat`, and `python main.py agents catalog list`.
 
 Optional dependencies are separate:
 
