@@ -148,14 +148,10 @@ class DistributedModelScheduler:
             elif status != "idle":
                 reason = "device_not_idle"
 
-            # Legacy fallback is valid only when the modern field is absent.
-            # An explicitly supplied but malformed value (including bool) must
-            # fail closed rather than being masked by a valid legacy capacity.
-            if "cpu_millicores" in caps:
-                cpu = self._resource(caps.get("cpu_millicores"))
-            else:
-                legacy_cores = self._resource(caps.get("cpu_cores"))
-                cpu = legacy_cores * 1000 if legacy_cores is not None else None
+            # Effective CPU capacity must come from runtime discovery in
+            # millicores. Legacy cpu_cores cannot reveal fractional cgroup or
+            # container quotas, so legacy-only snapshots are not schedulable.
+            cpu = self._resource(caps.get("cpu_millicores"))
             ram = self._resource(caps.get("memory_bytes"))
             if ram is None:
                 ram = self._resource(caps.get("ram_available_bytes"))
