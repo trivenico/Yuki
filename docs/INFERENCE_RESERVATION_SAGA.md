@@ -1,0 +1,85 @@
+# Inference ↔ resource-reservation lifecycle
+
+**Status:** integration contract; implementation is not yet complete.  
+**Canonical branch:** `main`  
+**Related work:** PR #1088 and issue #576.
+
+## Why this boundary exists
+
+The current inference-job service stores jobs in the pairing/jobs SQLite database. The resource reservation service stores capacity and reservation leases in a separate SQLite database. A transaction cannot atomically commit across these two stores. A direct call to `reserve()` from `claim_next()` would therefore create crash windows in which a reservation exists without a bound job, or a job is runnable without a live reservation.
+
+The current local worker renews only the job lease. Its constructor requires the job lease to exceed the provider timeout by 15 seconds; it does not renew a resource reservation while provider execution is in progress. The current `cancel_job()` revokes the job claim token but has no reservation-service binding. These are real lifecycle gaps, not reasons to weaken the existing encrypted-payload boundary.
+
+## Non-negotiable invariants
+
+1. Keep the current encrypted inference payload implementation and strict production factory. Do not replace `core/inference_jobs.py` wholesale with the historical PR implementation.
+2. No job may be dispatched until its reservation is durably bound to the job and its current fencing generation is validated.
+3. Job identity, owner, device, task identity, reservation ID, reservation fencing token, and operation ID must agree at every transition.
+4. A stale job lease or reservation fence must reject renewal, completion, cancellation compensation, and late provider results.
+5. A provider call must have a bounded wall-clock deadline. Heartbeat/renewal failure must cancel or interrupt work where possible; a late result is discarded even if the provider cannot be interrupted.
+6. Cancellation and terminal completion must enqueue idempotent reservation-release work in the same transaction that changes the job state. Release is retried from a durable outbox.
+7. Reservation credentials are secrets: persist only authenticated ciphertext (with job/owner/operation/field-bound AAD) or an equivalent host-secret reference. Never log, serialize publicly, or store plaintext credentials.
+8. Do not automatically replay an expired/uncertain provider attempt. Require an explicit owner-authorized new attempt.
+9. Device revocation invalidates reservations and job claims under the documented lock order: pairing/jobs database → reservation ledger.
+10. Recovery is repeatable and bounded. Reconciliation must never resurrect expired, revoked, cancelled, or superseded work.
+
+## Durable saga shape
+
+Add a job-database operation journal and outbox. Suggested logical records:
+
+- `inference_reservation_operations`: operation_id, job_id, owner_id, device_id, task_id, operation_kind, idempotency_key, state, reservation_id, reservation_fence, encrypted_secret_key_id, encrypted_secret, attempt_count, next_attempt_at, last_error_code, created_at, updated_at.
+- `inference_job_reservation_bindings`: job_id (unique), reservation_id (unique while active), reservation_fence, binding_generation, bound_at, released_at.
+- `inference_reservation_outbox`: outbox_id, operation_id, job_id, action, idempotency_key, state, attempt_count, next_attempt_at, created_at, updated_at.
+
+Use constrained state transitions (for example: intent → reserving → bound → releasing → released; terminal failure states are explicit). The exact schema must be migration-safe and protected by the existing private-SQLite setup.
+
+### Creation / reservation
+
+1. Validate owner, active device, model allowlist, resource request and owner quota.
+2. Create the queued job and a unique reservation operation intent in one jobs-database transaction.
+3. Derive a stable reservation idempotency key from the operation ID; generate a high-entropy reservation secret.
+4. Call the reservation service outside the jobs transaction. It already supports owner-authenticated reservation, idempotency keys, and monotonically increasing fencing tokens.
+5. Persist the returned reservation ID/fence and encrypted reservation secret, then mark the operation bound in a second jobs transaction.
+6. If the process crashes between steps 4 and 5, recovery retries the same idempotency key and same secret. It must not create a second reservation.
+7. If binding is impossible because the job was cancelled or revoked, enqueue compensating release and never dispatch the job.
+
+### Claim, heartbeat and completion
+
+- Claim only jobs with a current bound reservation.
+- Validate the reservation under `with_active_reservation(owner, device, task, reservation_id, fence, callback)` while holding the jobs/pairing transaction first. Never reverse the lock order.
+- Renew job and reservation leases as one guarded worker heartbeat cycle. If either renewal fails, mark the attempt lost, stop the provider where supported, and discard any later output.
+- Completion must validate both fences and persist the encrypted result plus a release outbox record atomically in the jobs database. Then release the reservation idempotently.
+- Cancellation must atomically revoke the job lease and enqueue release. A worker returning after cancellation cannot publish a result.
+- Device revocation must invalidate reservations before the pairing revocation transaction commits, and recovery must terminalize affected jobs.
+
+### Recovery
+
+A bounded startup/maintenance reconciler must:
+- resume pending reserve/bind operations using their original idempotency keys;
+- release reservations for cancelled/terminal jobs;
+- retry pending release outbox records;
+- expire stale reservations and terminalize jobs whose reservation fence is no longer active;
+- detect orphan reservations and unbound jobs;
+- record stable error codes and attempt counts without storing provider exception text or secrets.
+
+Do not infer that a provider stopped merely because a lease expired. Do not automatically replay an uncertain inference attempt.
+
+## Required test matrix before enabling the integration
+
+- crash after intent commit, after reservation creation, after binding, and after outbox creation;
+- same idempotency key/same secret retry; conflicting parameters or secret rejected;
+- cancellation racing reserve, claim, heartbeat, provider return, completion, and release;
+- device revocation racing every lifecycle transition;
+- job lease renewal succeeds but reservation renewal fails, and vice versa;
+- reservation expires during provider execution; late result rejected;
+- duplicate outbox delivery and repeated release;
+- process restart with each nonterminal journal state;
+- stale fencing generation cannot renew, complete, or release a newer reservation;
+- encrypted reservation secret AAD rejects cross-job, cross-owner, and cross-operation substitution;
+- lock-order and concurrent SQLite contention tests;
+- migration from existing encrypted and legacy plaintext job rows;
+- worker timeout/deadline tests and bounded reconciliation batch tests.
+
+## Rollout gate
+
+Keep reservation-aware inference disabled until the complete saga, recovery worker, race/crash tests, migration tests, and exact-head CI are green. The current mainline is not production-ready on this boundary. Preserve the existing non-reservation inference behavior only where policy explicitly permits it; never silently claim a reservation was acquired.
