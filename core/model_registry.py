@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 _ID = re.compile(r"^[a-z][a-z0-9_-]{1,63}$")
-_VERSION = re.compile(r"^[0-9]+\\.[0-9]+\\.[0-9]+(?:[-+][a-zA-Z0-9.-]+)?$")
+_VERSION = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][a-zA-Z0-9.-]+)?$")
 _SHA256 = re.compile(r"^[a-f0-9]{64}$")
 _ALLOWED_ORIGINS = frozenset({"random_init", "yuki_checkpoint"})
 _ALLOWED_FAMILIES = frozenset(
