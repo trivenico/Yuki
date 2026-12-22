@@ -177,3 +177,26 @@ No PR was merged or closed during this pass. No new PR was created.
 ### CI observation
 
 For commit `212147265ada834788862a02d13f6f7c36fbb0ee`, the observed push workflow set contained 17 runs: 11 completed successfully, 2 pending, 1 in progress, and 3 completed with non-success conclusions. The workflow set still had pending/in-progress work, so the commit was not fully CI-verified at observation time. The new evaluation regression test was confirmed present in the mainline file, but it was not independently run in this environment.
+
+
+## Latest follow-up — current branch divergence and CI snapshot
+
+A fresh main comparison against the prior audit checkpoint 8000c2b407b7208dc3e2f1056f7aa5387a5b377e reports identical refs (no unrecorded mainline commits at the time of comparison).
+
+| Candidate branch | Ahead of main | Behind main | Recovery decision |
+|---|---:|---:|---|
+| fix/agent-loop-preflight-deadline | 667 | 1,352 | Reject wholesale merge; very broad API/runtime/OAuth/tooling divergence. |
+| fix/ollama-shared-firewall-transport | 924 | 1,352 | Reject wholesale merge; inspect only a narrow transport primitive if its security and deadline tests can be isolated. |
+| fix/close-agent-streams-on-all-exits | 765 | 1,352 | Reject wholesale merge; stream cleanup candidate is entangled with broad runtime changes. |
+| feat/hybrid-memory-retrieval | 10 | 1,477 | Keep as design reference only; vault fails current private storage and erasure requirements. |
+| feat/inference-job-reservation-binding-20261121 | 60 | 713 | Keep as saga/fencing reference only; encrypted operation journal and dual-lease lifecycle are not satisfied. |
+
+The consent/erasure branch names previously referenced are not present under those exact names in the current branch search; the corresponding open PRs remain the authoritative review surfaces. Do not infer that missing branch names mean the PR work is merged.
+
+### Current Actions snapshot for 8000c2b407b7208dc3e2f1056f7aa5387a5b377e
+
+The push workflow query returned 17 jobs/runs: 8 completed successfully and 9 pending or in progress. The quality-gates workflow was pending. This is not a completed green CI result; no local test suite was run in this GitHub-only pass.
+
+Issue #562 remains open with its acceptance criteria unchanged. Current mainline proves lease heartbeat and late-result suppression, but not bounded return from a provider that blocks or continuously trickles data. No implementation was added that would pretend to solve this without a cancellable transport/process boundary.
+
+The canonical main.py remains a lazy dispatcher; no direct eager imports or all-modules wiring were added. Feature composition must stay in trusted runtime factories, preserving safe import and optional-dependency behavior.
