@@ -221,6 +221,22 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         self.assertEqual(completed.input_text, "hello")
         self.assertEqual(completed.result_text, "private inference result")
 
+    def test_public_dict_redacts_prompt_and_result_payloads(self):
+        claimed = self.jobs.claim_next(self.device.token)
+        completed = self.jobs.complete_job(
+            self.device.token,
+            self.job.job_id,
+            lease_token=claimed.lease_token,
+            result_text="private inference result",
+        )
+
+        public = completed.public_dict()
+        self.assertNotIn("input_text", public)
+        self.assertNotIn("result_text", public)
+        self.assertNotIn("private inference result", repr(public))
+        self.assertEqual(completed.input_text, "hello")
+        self.assertEqual(completed.result_text, "private inference result")
+
 
 if __name__ == "__main__":
     unittest.main()
