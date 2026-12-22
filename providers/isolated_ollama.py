@@ -25,6 +25,10 @@ class ProviderDeadlineExceeded(TimeoutError):
     """The provider child exceeded its monotonic wall-clock deadline."""
 
 
+class ProviderCancelled(RuntimeError):
+    """Lease loss or owner cancellation stopped the provider child."""
+
+
 class ProviderProcessError(RuntimeError):
     """The provider child failed or returned an invalid bounded response."""
 
@@ -107,7 +111,8 @@ class IsolatedOllamaExecutor:
     def execute(self, provider: OllamaProvider, operation: str, *,
                 deadline_seconds: float,
                 messages: list[dict[str, str]] | None = None,
-                tools: list[dict[str, Any]] | None = None):
+                tools: list[dict[str, Any]] | None = None,
+                cancel_event=None):
         if type(provider) is not OllamaProvider:
             raise TypeError("isolated_executor_requires_exact_OllamaProvider")
         if operation not in {"is_available", "generate_chat"}:
@@ -139,6 +144,8 @@ class IsolatedOllamaExecutor:
                 deadline = started + float(deadline_seconds)
                 payload = None
                 while time.monotonic() < deadline:
+                    if cancel_event is not None and cancel_event.is_set():
+                        raise ProviderCancelled("provider_operation_cancelled")
                     remaining = deadline - time.monotonic()
                     if parent_connection.poll(min(_POLL_INTERVAL_SECONDS, max(0.0, remaining))):
                         try:
@@ -150,6 +157,8 @@ class IsolatedOllamaExecutor:
                         if parent_connection.poll():
                             continue
                         raise ProviderProcessError("provider_child_exited_without_result")
+                if cancel_event is not None and cancel_event.is_set():
+                    raise ProviderCancelled("provider_operation_cancelled")
                 if payload is None or time.monotonic() >= deadline:
                     raise ProviderDeadlineExceeded("provider_wall_clock_deadline_exceeded")
                 try:
