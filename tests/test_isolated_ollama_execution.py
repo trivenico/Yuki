@@ -1,0 +1,111 @@
+"""Tests for the killable local Ollama provider execution boundary."""
+import json
+import threading
+import time
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from providers.isolated_ollama import (
+    IsolatedOllamaExecutor,
+    ProviderDeadlineExceeded,
+)
+from providers.ollama import OllamaProvider
+
+
+class _Handler(BaseHTTPRequestHandler):
+    trickle = False
+
+    def log_message(self, *_args):
+        return
+
+    def do_GET(self):
+        body = json.dumps({"models": [{"name": "test-model"}]}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        if type(self).trickle:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", "4096")
+            self.end_headers()
+            try:
+                for _ in range(4096):
+                    self.wfile.write(b"x")
+                    self.wfile.flush()
+                    time.sleep(0.04)
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass
+            return
+        body = json.dumps({"message": {"content": "isolated response"}}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+class IsolatedOllamaExecutorTests(unittest.TestCase):
+    def setUp(self):
+        _Handler.trickle = False
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+        self.server_thread = threading.Thread(
+            target=self.server.serve_forever, daemon=True
+        )
+        self.server_thread.start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.addCleanup(self.server_thread.join, 2)
+        self.provider = OllamaProvider(
+            base_url=f"http://127.0.0.1:{self.server.server_port}",
+            model="test-model",
+            timeout=10,
+        )
+        self.executor = IsolatedOllamaExecutor()
+
+    def test_spawned_child_executes_allowlisted_provider_operations(self):
+        self.assertTrue(self.executor.execute(
+            self.provider, "is_available", deadline_seconds=3
+        ))
+        result = self.executor.execute(
+            self.provider,
+            "generate_chat",
+            deadline_seconds=3,
+            messages=[{"role": "user", "content": "hello"}],
+            tools=[],
+        )
+        self.assertEqual(result["text"], "isolated response")
+
+    def test_trickling_provider_is_terminated_at_wall_clock_deadline(self):
+        _Handler.trickle = True
+        started = time.monotonic()
+        with self.assertRaises(ProviderDeadlineExceeded):
+            self.executor.execute(
+                self.provider,
+                "generate_chat",
+                deadline_seconds=0.5,
+                messages=[{"role": "user", "content": "hello"}],
+                tools=[],
+            )
+        self.assertLess(time.monotonic() - started, 2.5)
+
+    def test_subclasses_are_not_silently_run_outside_the_process_boundary(self):
+        class DerivedProvider(OllamaProvider):
+            pass
+        derived = DerivedProvider(
+            base_url=f"http://127.0.0.1:{self.server.server_port}",
+            model="test-model",
+            timeout=10,
+        )
+        with self.assertRaisesRegex(TypeError, "exact_OllamaProvider"):
+            self.executor.execute(
+                derived, "is_available", deadline_seconds=1
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
