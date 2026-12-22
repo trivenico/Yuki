@@ -65,16 +65,23 @@ class LocalWorkerTests(unittest.TestCase):
   jobs=InferenceJobService(self.jobs.database_path,self.jobs.pairing,lease_seconds=30)
   job=jobs.create_job("owner",model_id="local/model",device_id=self.device.device.device_id,input_text="hello")
   renewals=[]
+  claimed_tokens=[]
   original=jobs.renew_job_lease
+  original_claim=jobs.claim_next
+  def capture_claim(*args,**kwargs):
+   claimed=original_claim(*args,**kwargs)
+   if claimed is not None: claimed_tokens.append(claimed.lease_token)
+   return claimed
   def counted(*args,**kwargs):
    renewals.append((args,kwargs))
    return original(*args,**kwargs)
+  jobs.claim_next=capture_claim
   jobs.renew_job_lease=counted
   worker=LocalInferenceWorker(jobs,self.device.token,{"local/model":SlowProvider()},heartbeat_interval=0.05)
   result=worker.run_once()
   self.assertEqual(result.status,"succeeded")
   self.assertGreaterEqual(len(renewals),1)
-  self.assertTrue(all(call[1]["lease_token"] for call in renewals))
+  self.assertEqual({call[1]["lease_token"] for call in renewals},{claimed_tokens[0]})
 
  def test_worker_discards_result_when_lease_renewal_fails(self):
   import time
