@@ -7,10 +7,12 @@ from __future__ import annotations
 
 import hashlib
 import os
+import stat
 from pathlib import Path
 from typing import Any
 
 from companion.memory import MemoryConsentStore, MemoryStore
+from core.portable_paths import ensure_private_directory
 from core.json_file_store import file_lock
 
 
@@ -23,11 +25,18 @@ class OwnerMemoryService:
         requested = Path(root).expanduser()
         if requested.is_symlink():
             raise ValueError("owner_memory_root_must_not_be_symlink")
-        self.root = requested.resolve()
-        self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
-        if os.name == "posix":
-            self.root.chmod(0o700)
+        self.root = ensure_private_directory(requested)
+        self._assert_private_directory(self.root, "owner_memory_root_unsafe")
         self.consent = consent_store
+
+    @staticmethod
+    def _assert_private_directory(path: Path, error_code: str) -> None:
+        if path.is_symlink() or not path.is_dir():
+            raise RuntimeError(error_code)
+        if os.name == "posix":
+            info = path.stat()
+            if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077:
+                raise RuntimeError(error_code)
 
     @staticmethod
     def _user_id(user: Any) -> str:
@@ -44,11 +53,10 @@ class OwnerMemoryService:
         namespace = self.root / key
         if namespace.is_symlink():
             raise RuntimeError("owner_memory_namespace_unsafe")
-        namespace.mkdir(parents=True, exist_ok=True, mode=0o700)
-        if not namespace.is_dir():
+        namespace = ensure_private_directory(namespace)
+        self._assert_private_directory(namespace, "owner_memory_namespace_unsafe")
+        if namespace.parent != self.root:
             raise RuntimeError("owner_memory_namespace_unsafe")
-        if os.name == "posix":
-            namespace.chmod(0o700)
         database = namespace / "memory.json"
         if database.is_symlink():
             raise RuntimeError("owner_memory_file_unsafe")
@@ -57,7 +65,8 @@ class OwnerMemoryService:
             if not database.is_file() or info.st_nlink != 1:
                 raise RuntimeError("owner_memory_file_unsafe")
             if os.name == "posix":
-                database.chmod(0o600)
+                if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077:
+                    raise RuntimeError("owner_memory_file_permissions_unsafe")
         return MemoryStore(database)
 
     def status(self, user: Any) -> dict[str, bool]:
