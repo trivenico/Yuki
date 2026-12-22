@@ -10,6 +10,7 @@ from providers.isolated_ollama import (
     IsolatedOllamaExecutor,
     ProviderDeadlineExceeded,
     ProviderCancelled,
+    ProviderProcessError,
 )
 from providers.ollama import OllamaProvider
 
@@ -196,6 +197,70 @@ class IsolatedOllamaExecutorTests(unittest.TestCase):
         self.assertFalse(context.assert_duplex)
         self.assertTrue(context.parent.closed)
         self.assertTrue(context.child.closed)
+
+
+    def test_child_exit_without_result_fails_and_reaps_process(self):
+        from unittest.mock import patch
+
+        class Connection:
+            def __init__(self):
+                self.closed = False
+
+            def close(self):
+                self.closed = True
+
+            def poll(self, _timeout=0):
+                return False
+
+        class Process:
+            def __init__(self):
+                self.closed = False
+                self.join_calls = []
+
+            def start(self):
+                return None
+
+            def is_alive(self):
+                return False
+
+            def join(self, timeout):
+                self.join_calls.append(timeout)
+
+            def close(self):
+                self.closed = True
+
+        class Context:
+            def __init__(self):
+                self.parent = Connection()
+                self.child = Connection()
+                self.process = Process()
+
+            def Pipe(self, *, duplex):
+                self.assert_duplex = duplex
+                return self.parent, self.child
+
+            def Process(self, **_kwargs):
+                return self.process
+
+        context = Context()
+        with patch(
+            "providers.isolated_ollama.multiprocessing.get_context",
+            return_value=context,
+        ):
+            executor = IsolatedOllamaExecutor()
+
+        with self.assertRaisesRegex(
+            ProviderProcessError, "child_exited_without_result"
+        ):
+            executor.execute(
+                self.provider, "is_available", deadline_seconds=1
+            )
+
+        self.assertFalse(context.assert_duplex)
+        self.assertTrue(context.parent.closed)
+        self.assertTrue(context.child.closed)
+        self.assertTrue(context.process.closed)
+        self.assertEqual(context.process.join_calls, [0])
 
 
 if __name__ == "__main__":
