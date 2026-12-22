@@ -24,6 +24,36 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
             device_id=self.device.device.device_id, input_text="hello",
         )
 
+    def test_reservation_operation_journal_schema_stores_only_ciphertext_fields(self):
+        with closing(sqlite3.connect(self.database)) as db:
+            columns = {
+                row[1] for row in db.execute(
+                    "PRAGMA table_info(inference_reservation_operations)"
+                )
+            }
+
+        self.assertIn("reservation_secret_ciphertext", columns)
+        self.assertIn("completion_result_ciphertext", columns)
+        self.assertIn("reservation_secret_key_id", columns)
+        self.assertIn("completion_result_key_id", columns)
+        self.assertNotIn("reservation_secret", columns)
+        self.assertNotIn("result_text", columns)
+
+    def test_legacy_plaintext_reservation_journal_fails_closed(self):
+        database = Path(self.tmp.name) / "legacy-journal.sqlite"
+        pairing = DevicePairingService(database)
+        with closing(sqlite3.connect(database)) as db:
+            db.execute(
+                "CREATE TABLE inference_reservation_operations("
+                "operation_id TEXT PRIMARY KEY, result_text TEXT)"
+            )
+            db.commit()
+
+        with self.assertRaisesRegex(
+            RuntimeError, "plaintext_reservation_operation_journal_requires_explicit_migration"
+        ):
+            InferenceJobService(database, pairing)
+
     def _expire(self):
         with closing(sqlite3.connect(self.database)) as db:
             db.execute(
