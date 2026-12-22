@@ -88,6 +88,32 @@ class InferenceWorkerSupervisorTests(unittest.TestCase):
         self.assertEqual(stats.transient_errors, 1)
         self.assertEqual(stats.stopped_reason, "consecutive_error_limit")
 
+    def test_repeated_invalid_results_cannot_reset_error_limit(self):
+        class InvalidWorker:
+            def __init__(self):
+                self.calls = 0
+
+            def run_once(self):
+                self.calls += 1
+                return SimpleNamespace(claimed=True, status="unknown")
+
+        stop = threading.Event()
+        worker = InvalidWorker()
+        delays = []
+        stats = InferenceWorkerSupervisor(
+            worker,
+            stop_event=stop,
+            max_consecutive_errors=2,
+            error_backoff_initial=0.05,
+            error_backoff_max=0.1,
+            wait=delays.append,
+        ).run_forever()
+
+        self.assertEqual(stats.transient_errors, 2)
+        self.assertEqual(stats.stopped_reason, "consecutive_error_limit")
+        self.assertEqual(worker.calls, 2)
+        self.assertEqual(delays, [0.05])
+
     def test_rejects_non_finite_or_unbounded_configuration(self):
         for value in (float("nan"), float("inf"), True, 0.01, 61):
             with self.subTest(value=value), self.assertRaises(ValueError):
