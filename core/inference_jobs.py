@@ -39,6 +39,45 @@ class InferenceJobService:
    if "lease_token_hash" not in columns: db.execute("ALTER TABLE inference_jobs ADD COLUMN lease_token_hash TEXT")
    for name,kind in (("input_key_id","TEXT"),("input_ciphertext","BLOB"),("result_key_id","TEXT"),("result_ciphertext","BLOB"),("retry_of_job_id","TEXT")):
     if name not in columns: db.execute(f"ALTER TABLE inference_jobs ADD COLUMN {name} {kind}")
+   db.execute("""CREATE TABLE IF NOT EXISTS inference_reservation_operations(
+    operation_id TEXT PRIMARY KEY CHECK(length(operation_id)=32 AND operation_id NOT GLOB '*[^0-9a-f]*'),
+    owner_id TEXT NOT NULL,
+    job_id TEXT NOT NULL CHECK(length(job_id)=32 AND job_id NOT GLOB '*[^0-9a-f]*'),
+    device_id TEXT NOT NULL,
+    idempotency_key TEXT NOT NULL,
+    operation_kind TEXT NOT NULL CHECK(operation_kind IN ('reserve','bind','renew','complete','cancel','release','reconcile')),
+    memory_bytes INTEGER NOT NULL CHECK(memory_bytes BETWEEN 0 AND 1152921504606846976),
+    cpu_millicores INTEGER NOT NULL CHECK(cpu_millicores BETWEEN 0 AND 1152921504606846976),
+    gpu_memory_bytes INTEGER NOT NULL CHECK(gpu_memory_bytes BETWEEN 0 AND 1152921504606846976),
+    state TEXT NOT NULL CHECK(state IN ('pending','completed','abandoned')),
+    reservation_id TEXT,
+    fencing_token INTEGER CHECK(fencing_token IS NULL OR fencing_token > 0),
+    reservation_secret_key_id TEXT,
+    reservation_secret_ciphertext BLOB,
+    completion_result_key_id TEXT,
+    completion_result_ciphertext BLOB,
+    target_status TEXT CHECK(target_status IS NULL OR target_status IN ('succeeded','failed')),
+    error_code TEXT,
+    lease_token_hash TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(owner_id,idempotency_key),
+    CHECK((reservation_secret_key_id IS NULL) = (reservation_secret_ciphertext IS NULL)),
+    CHECK((completion_result_key_id IS NULL) = (completion_result_ciphertext IS NULL))
+   )""")
+   operation_columns={row[1] for row in db.execute("PRAGMA table_info(inference_reservation_operations)")}
+   if "result_text" in operation_columns or "reservation_secret" in operation_columns:
+    raise RuntimeError("plaintext_reservation_operation_journal_requires_explicit_migration")
+   required_operation_columns={
+    "operation_id","owner_id","job_id","device_id","idempotency_key","operation_kind",
+    "memory_bytes","cpu_millicores","gpu_memory_bytes","state","reservation_id",
+    "fencing_token","reservation_secret_key_id","reservation_secret_ciphertext",
+    "completion_result_key_id","completion_result_ciphertext","target_status",
+    "error_code","lease_token_hash","created_at","updated_at",
+   }
+   if not required_operation_columns.issubset(operation_columns):
+    raise RuntimeError("reservation_operation_journal_schema_incompatible")
+   db.execute("CREATE INDEX IF NOT EXISTS idx_reservation_operations_state ON inference_reservation_operations(state,updated_at)")
    db.execute("CREATE INDEX IF NOT EXISTS idx_jobs_owner ON inference_jobs(owner_id,created_at)")
    db.execute("CREATE INDEX IF NOT EXISTS idx_jobs_device_state ON inference_jobs(device_id,status,created_at)")
   if self._cipher is not None: self._migrate_plaintext_rows()
