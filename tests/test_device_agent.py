@@ -92,6 +92,34 @@ class DeviceAgentServiceTests(unittest.TestCase):
         self.assertIsNotNone(row, "revocation must retain heartbeat history for audit")
         self.assertIn(row["sequence"], (1, 2))
 
+    def test_repair_creates_new_identity_without_resurrecting_old_heartbeat(self):
+        old_device_id = self.credential.device.device_id
+        self.heartbeat(sequence=7)
+        self.assertTrue(self.agent.revoke_device("owner-a", old_device_id))
+
+        challenge = self.pairing.create_pairing_challenge("owner-a")
+        replacement = self.pairing.pair_device(challenge.code, "Yuki Desktop")
+        self.assertNotEqual(replacement.device.device_id, old_device_id)
+        self.assertEqual(self.agent.list_devices("owner-a"), [])
+
+        replacement_result = self.agent.heartbeat(
+            replacement.token,
+            sequence=1,
+            status="idle",
+            capabilities={"cpu_millicores": 1000, "ram_total_bytes": 4096,
+                          "ram_available_bytes": 2048, "gpus": []},
+        )
+        self.assertEqual(replacement_result.device_id, replacement.device.device_id)
+        devices = self.agent.list_devices("owner-a")
+        self.assertEqual([device.device_id for device in devices],
+                         [replacement.device.device_id])
+        with self.assertRaises(PermissionError):
+            self.agent.heartbeat(
+                self.credential.token, sequence=8, status="idle",
+                capabilities={"cpu_millicores": 1000, "ram_total_bytes": 4096,
+                              "ram_available_bytes": 2048, "gpus": []},
+            )
+
     def test_invalid_device_token_is_rejected(self):
         with self.assertRaises(PermissionError):
             self.agent.heartbeat("invalid-token", sequence=1, status="idle", capabilities={})
