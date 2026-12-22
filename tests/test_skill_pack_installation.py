@@ -311,6 +311,23 @@ class SkillPackTests(unittest.TestCase):
         self.assertEqual(manifest["source_format"], "agentskills-md")
         self.assertEqual(manifest["license"], "MIT")
         self.assertEqual(manifest["author"], "Upstream Example")
+        self.assertEqual(
+            manifest["upstream_metadata"]["hermes"]["tags"],
+            ["research", "citations"],
+        )
+
+    def test_nested_upstream_metadata_has_a_finite_structural_budget(self):
+        nested = {"leaf": "value"}
+        for _ in range(4):
+            nested = {"nested": nested}
+        manifest = validate_skill_pack(self.manifest(upstream_metadata=nested))
+        self.assertEqual(manifest["upstream_metadata"], nested)
+
+        too_deep = {"leaf": "value"}
+        for _ in range(5):
+            too_deep = {"nested": too_deep}
+        with self.assertRaisesRegex(ValueError, "structural budget"):
+            validate_skill_pack(self.manifest(upstream_metadata=too_deep))
 
     def test_agent_skills_metadata_cannot_downgrade_risk(self):
         source = self.root / "SKILL.md"
