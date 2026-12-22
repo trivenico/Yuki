@@ -14,6 +14,7 @@ from providers.ollama import OllamaProvider
 
 class _Handler(BaseHTTPRequestHandler):
     trickle = False
+    never_returns = False
 
     def log_message(self, *_args):
         return
@@ -28,8 +29,11 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        if type(self).never_returns:
+            time.sleep(10)
+            return
         if type(self).trickle:
-            self.send_response(200)
+            self.send_response(200
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", "4096")
             self.end_headers()
@@ -52,14 +56,15 @@ class _Handler(BaseHTTPRequestHandler):
 class IsolatedOllamaExecutorTests(unittest.TestCase):
     def setUp(self):
         _Handler.trickle = False
+        _Handler.never_returns = False
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
         self.server_thread = threading.Thread(
             target=self.server.serve_forever, daemon=True
         )
         self.server_thread.start()
         self.addCleanup(self.server.server_close)
-        self.addCleanup(self.server.shutdown)
         self.addCleanup(self.server_thread.join, 2)
+        self.addCleanup(self.server.shutdown)
         self.provider = OllamaProvider(
             base_url=f"http://127.0.0.1:{self.server.server_port}",
             model="test-model",
@@ -82,6 +87,19 @@ class IsolatedOllamaExecutorTests(unittest.TestCase):
 
     def test_trickling_provider_is_terminated_at_wall_clock_deadline(self):
         _Handler.trickle = True
+        started = time.monotonic()
+        with self.assertRaises(ProviderDeadlineExceeded):
+            self.executor.execute(
+                self.provider,
+                "generate_chat",
+                deadline_seconds=0.5,
+                messages=[{"role": "user", "content": "hello"}],
+                tools=[],
+            )
+        self.assertLess(time.monotonic() - started, 2.5)
+
+    def test_provider_that_never_returns_is_terminated(self):
+        _Handler.never_returns = True
         started = time.monotonic()
         with self.assertRaises(ProviderDeadlineExceeded):
             self.executor.execute(
