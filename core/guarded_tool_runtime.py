@@ -11,6 +11,7 @@ class GuardedToolRuntime:
         policy: Any,
         *,
         audit: Callable[[str, str], None] | None = None,
+        require_audit: bool = False,
         max_argument_chars: int = 20_000,
         max_result_chars: int = 4_000,
     ):
@@ -31,19 +32,27 @@ class GuardedToolRuntime:
             raise TypeError("policy must provide authorize_tool(name)")
         if audit is not None and not callable(audit):
             raise TypeError("audit must be callable when provided")
+        if not isinstance(require_audit, bool):
+            raise TypeError("require_audit must be a boolean")
+        if require_audit and audit is None:
+            raise ValueError("require_audit=True requires an audit callback")
         self._tools = dict(tools)
         self._policy = policy
         self._audit = audit
+        self._require_audit = require_audit
         self._max_argument_chars = max_argument_chars
         self._max_result_chars = max_result_chars
 
-    def _record(self, name: str, outcome: str) -> None:
-        if self._audit is not None:
-            try:
-                self._audit("tool:" + name[:128], outcome)
-            except Exception:
-                # Telemetry failure must not bypass or broaden authorization.
-                pass
+    def _record(self, name: str, outcome: str) -> bool:
+        if self._audit is None:
+            return not self._require_audit
+        try:
+            self._audit("tool:" + name[:128], outcome)
+            return True
+        except Exception:
+            # Best-effort telemetry is retained for legacy callers. Strict
+            # runtimes fail closed when the audit sink cannot record intent.
+            return False
 
     def invoke(self, name: str, argument: str = "") -> str:
         if not isinstance(name, str) or not name or len(name) > 128:
@@ -62,6 +71,8 @@ class GuardedToolRuntime:
         if not authorized:
             self._record(name, "denied")
             return "Tool blocked by Yuki's local security policy."
+        if self._require_audit and not self._record(name, "dispatch_authorized"):
+            return "Tool blocked because the required audit record could not be written."
         try:
             result = str(self._tools[name](argument))
         except Exception:
@@ -69,5 +80,8 @@ class GuardedToolRuntime:
             return "The tool failed. Check the input and try again."
         if len(result) > self._max_result_chars:
             result = result[: self._max_result_chars] + "… [truncated]"
-        self._record(name, "completed")
+        if not self._record(name, "completed") and self._require_audit:
+            # The handler may have performed a side effect. Do not invite an
+            # automatic retry when its final audit event could not be stored.
+            return "Tool outcome is uncertain because the required audit record could not be written. Inspect the operation before retrying."
         return result
