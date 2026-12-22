@@ -44,3 +44,30 @@ This is a source-recovery target, not a merge recommendation. Keep #1087/#1088 o
 - No remote inference dispatch, automatic retry, or deployment enablement from this work.
 - No replacement of the encrypted inference payload contract.
 - No claim of production readiness until the acceptance gates above pass.
+
+
+## 22 December integration-stack re-audit
+
+The current conversation-erasure integration stack (draft PR #1606, head `96eacbaa6c8d3a213689472cc05d0b3edcfd6700`) now contains substantially more reservation work than the earlier #1088-only audit:
+
+- Authenticated device heartbeat and monotonic sequence handling, durable capacity outbox, bounded restart reconciliation, and explicit ASGI lifecycle schedulers.
+- Reservation-backed inference API intake, local launcher composition, and exact shared-service checks across pairing, device agent, and reservation ledger.
+- A reservation operation journal/reconciler and cancellation handling adapted to the encrypted inference job model.
+- Cross-platform regression workflows covering device revocation, capacity publication, and reservation recovery.
+
+This is useful source material, but the exact comparison against current `main` is **diverged: 2,756 commits ahead and 572 behind**. It spans hundreds of paths, including core authorization, API runtime, provider routing, migrations, task runtime, conversation storage, and tests. GitHub's compare result therefore does not establish that its files are independently compatible with current main. Do not merge PR #1606 or its ancestors as a unit, and do not treat the branch's workflow results as evidence for main.
+
+### Safe recovery order
+
+1. Re-compare the branch's exact latest head against the current main SHA before each recovery batch; the PR's base branch is not main.
+2. Recover the reservation operation journal and reconciler first, as a focused change to the encrypted mainline `InferenceJobService`. Preserve AES-GCM/key-provider composition, AAD, legacy migration, lease-token hashing, public allowlists, and the existing no-replay rule.
+3. Bring over reservation-backed API intake only after the journal state machine and exact shared-service identity are in main. Keep remote dispatch disabled until then.
+4. Review heartbeat/capacity-outbox code independently, retaining monotonic replay protection, authenticated device ownership, revocation fencing, and the established pairing/jobs DB → agent DB → reservation ledger lock order.
+5. Wire local launcher schedulers only after lifecycle shutdown, restart recovery, and fail-closed behavior are tested on main. Construction must remain inert; production startup must be explicit and observable.
+6. Run focused tests plus the full exact-main CI matrix after every integration batch. Do not infer main readiness from a passing workflow on the divergent stack.
+
+The stack also contains cloud-consent, owner-erasure, storage-routing/health, specialist deployment, and learning changes. These remain separate security reviews; none should be activated merely because the reservation branch contains them. In particular, cloud inference must remain fail-closed until trusted owner approval, audited authorization, provider-destination binding, and end-to-end tests are composed on main.
+
+### Mainline guardrail
+
+The canonical `main.py` remains a lazy dispatcher. Runtime construction belongs in typed application/runtime modules; do not turn the entrypoint into a monolith. No PR was merged or created as part of this re-audit.
