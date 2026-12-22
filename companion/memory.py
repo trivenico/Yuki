@@ -7,6 +7,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import RLock
@@ -138,13 +139,17 @@ class MemoryConsentStore:
 class MemoryContextAdapter:
     """Consent-aware, bounded retrieval adapter for an owner memory store."""
 
-    def __init__(self, store: MemoryStore, *, enabled: bool | Callable[[], bool]):
+    def __init__(
+        self, store: MemoryStore, *, enabled: bool | Callable[[], bool],
+        lifecycle_path: str | Path | None = None,
+    ):
         if not isinstance(store, MemoryStore):
             raise TypeError("store must be a MemoryStore.")
         if type(enabled) is not bool and not callable(enabled):
             raise TypeError("enabled must be a bool or zero-argument callback.")
         self.store = store
         self._enabled = enabled
+        self.lifecycle_path = Path(lifecycle_path) if lifecycle_path is not None else None
 
     @property
     def enabled(self) -> bool:
