@@ -12,12 +12,12 @@ def _now(): return datetime.now(timezone.utc)
 def _stamp(v): return v.astimezone(timezone.utc).isoformat()
 @dataclass(frozen=True)
 class InferenceJob:
- job_id:str; owner_id:str; model_id:str; device_id:str; status:str; input_text:str|None=field(repr=False); result_text:str|None=field(repr=False); error_code:str|None; created_at:str; updated_at:str; lease_expires_at:str|None; lease_token:str|None=field(default=None, repr=False, compare=False)
+ job_id:str; owner_id:str; model_id:str; device_id:str; status:str; input_text:str|None=field(repr=False); result_text:str|None=field(repr=False); error_code:str|None; created_at:str; updated_at:str; lease_expires_at:str|None; retry_of_job_id:str|None=None; lease_token:str|None=field(default=None, repr=False, compare=False)
  def public_dict(self):
   """Return an explicit allowlist; new internal fields are private by default."""
   return {name:getattr(self,name) for name in (
    "job_id","owner_id","model_id","device_id","status","error_code",
-   "created_at","updated_at","lease_expires_at",
+   "created_at","updated_at","lease_expires_at","retry_of_job_id",
   )}
 class InferenceJobService:
  def __init__(self,database_path,pairing,*,lease_seconds=120,max_jobs_per_owner=1000,clock=None,cipher=None):
@@ -37,7 +37,7 @@ class InferenceJobService:
    db.execute("""CREATE TABLE IF NOT EXISTS inference_jobs(job_id TEXT PRIMARY KEY,owner_id TEXT NOT NULL,model_id TEXT NOT NULL,device_id TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN ('queued','running','succeeded','failed','cancelled')),input_text TEXT NOT NULL,result_text TEXT,error_code TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,lease_expires_at TEXT,lease_token_hash TEXT)""")
    columns={row[1] for row in db.execute("PRAGMA table_info(inference_jobs)")}
    if "lease_token_hash" not in columns: db.execute("ALTER TABLE inference_jobs ADD COLUMN lease_token_hash TEXT")
-   for name,kind in (("input_key_id","TEXT"),("input_ciphertext","BLOB"),("result_key_id","TEXT"),("result_ciphertext","BLOB")):
+   for name,kind in (("input_key_id","TEXT"),("input_ciphertext","BLOB"),("result_key_id","TEXT"),("result_ciphertext","BLOB"),("retry_of_job_id","TEXT")):
     if name not in columns: db.execute(f"ALTER TABLE inference_jobs ADD COLUMN {name} {kind}")
    db.execute("CREATE INDEX IF NOT EXISTS idx_jobs_owner ON inference_jobs(owner_id,created_at)")
    db.execute("CREATE INDEX IF NOT EXISTS idx_jobs_device_state ON inference_jobs(device_id,status,created_at)")
@@ -195,6 +195,39 @@ class InferenceJobService:
     raise ValueError("job_completion_transition_rejected")
    updated=db.execute("SELECT * FROM inference_jobs WHERE job_id=?",(job_id,)).fetchone()
   return self._job(updated)
+ def retry_job(self,owner_id,job_id):
+  """Create a new execution with explicit owner-scoped retry lineage.
+
+  owner_id must come from the authenticated owner context at the API boundary.
+  The original terminal job is immutable; this method never resets it to queued.
+  """
+  if not isinstance(owner_id,str) or not owner_id.strip() or len(owner_id)>128:
+   raise ValueError("invalid_owner")
+  if not isinstance(job_id,str) or not re.fullmatch(r"[0-9a-f]{32}",job_id):
+   raise ValueError("invalid_job_id")
+  stamp=_stamp(self._clock_now()); retry_id=uuid.uuid4().hex
+  with self._connect() as db:
+   db.execute("BEGIN IMMEDIATE")
+   source=db.execute("SELECT * FROM inference_jobs WHERE owner_id=? AND job_id=?",(owner_id,job_id)).fetchone()
+   if source is None: raise LookupError("job_not_found")
+   if source["status"]!="failed":
+    raise ValueError("only_failed_jobs_can_be_retried")
+   if not self.pairing.owns_active_device_in_transaction(db,owner_id,source["device_id"]):
+    raise PermissionError("device_not_owned_or_paired")
+   active=db.execute("SELECT COUNT(*) FROM inference_jobs WHERE owner_id=? AND status IN ('queued','running')",(owner_id,)).fetchone()[0]
+   if active>=self.max_jobs_per_owner: raise ValueError("owner_job_limit_reached")
+   original=self._job(source)
+   input_key=input_cipher=None
+   stored_input=original.input_text
+   if self._cipher is not None:
+    input_key,input_cipher=self._encrypt_payload(retry_id,owner_id,"input",original.input_text)
+    stored_input=""
+   db.execute(
+    "INSERT INTO inference_jobs(job_id,owner_id,model_id,device_id,status,input_text,result_text,error_code,created_at,updated_at,lease_expires_at,lease_token_hash,input_key_id,input_ciphertext,result_key_id,result_ciphertext,retry_of_job_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,NULL,?,?,NULL,NULL,?)",
+    (retry_id,owner_id,source["model_id"],source["device_id"],"queued",stored_input,None,None,stamp,stamp,None,input_key,input_cipher,job_id),
+   )
+   created=db.execute("SELECT * FROM inference_jobs WHERE job_id=?",(retry_id,)).fetchone()
+  return self._job(created)
  def cancel_job(self,owner_id,job_id):
   stamp=_stamp(self._clock_now())
   with self._connect() as db:
