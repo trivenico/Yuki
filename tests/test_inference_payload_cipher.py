@@ -89,5 +89,50 @@ class ChunkedInferencePayloadCipherTests(unittest.TestCase):
             self.cipher.decrypt(key_id, encrypted, associated_data=self.aad)
 
 
+    def test_reservation_operation_aad_is_domain_and_record_bound(self):
+        from core.inference_payload_cipher import inference_reservation_operation_aad
+
+        base = inference_reservation_operation_aad(
+            "a" * 32, "owner-1", "b" * 32, "complete", "completion_result"
+        )
+        self.assertEqual(
+            base,
+            inference_reservation_operation_aad(
+                "a" * 32, "owner-1", "b" * 32, "complete", "completion_result"
+            ),
+        )
+        variants = (
+            inference_reservation_operation_aad(
+                "c" * 32, "owner-1", "b" * 32, "complete", "completion_result"
+            ),
+            inference_reservation_operation_aad(
+                "a" * 32, "owner-2", "b" * 32, "complete", "completion_result"
+            ),
+            inference_reservation_operation_aad(
+                "a" * 32, "owner-1", "d" * 32, "complete", "completion_result"
+            ),
+            inference_reservation_operation_aad(
+                "a" * 32, "owner-1", "b" * 32, "cancel", "reservation_secret"
+            ),
+        )
+        self.assertEqual(len(set((base, *variants))), 5)
+        self.assertTrue(base.startswith(b'["yuki-inference-reservation-operation-v1",'))
+
+    def test_reservation_operation_aad_rejects_invalid_context(self):
+        from core.inference_payload_cipher import inference_reservation_operation_aad
+
+        invalid = (
+            ("not-an-id", "owner", "b" * 32, "complete", "completion_result"),
+            ("a" * 32, "owner", "not-a-job", "complete", "completion_result"),
+            ("a" * 32, "", "b" * 32, "complete", "completion_result"),
+            ("a" * 32, "owner", "b" * 32, "unknown", "completion_result"),
+            ("a" * 32, "owner", "b" * 32, "complete", "plaintext_result"),
+        )
+        for context in invalid:
+            with self.subTest(context=context):
+                with self.assertRaises(ValueError):
+                    inference_reservation_operation_aad(*context)
+
+
 if __name__ == "__main__":
     unittest.main()
