@@ -27,6 +27,25 @@ class FakeReport:
 
 
 class YukiCliTests(unittest.TestCase):
+    def test_production_release_gate_is_exposed_and_never_claims_ready(self):
+        output = []
+        code = run_cli(["release", "gate"], output_fn=output.append)
+        self.assertEqual(code, 3)
+        self.assertEqual(len(output), 1)
+        report = json.loads(output[0])
+        self.assertEqual(report["status"], "blocked")
+        self.assertFalse(report["production_ready"])
+        self.assertFalse(report["evidence_accepted"])
+        self.assertEqual(report["verified_count"], 0)
+        self.assertTrue(all(
+            item["status"] == "not_verified" for item in report["requirements"]
+        ))
+
+    def test_release_gate_command_is_exposed_in_cli_parser(self):
+        args = build_parser().parse_args(["release", "gate"])
+        self.assertEqual(args.command, "release")
+        self.assertEqual(args.release_command, "gate")
+
     def test_web_command_uses_authenticated_launcher(self):
         output = []
         with patch("api.launcher.main", return_value=None) as launcher:

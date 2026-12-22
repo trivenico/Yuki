@@ -23,6 +23,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="yuki", description="Yuki AI assistant")
     sub = parser.add_subparsers(dest="command", required=True)
 
+    release = sub.add_parser("release", help="Inspect conservative production release acceptance")
+    release_commands = release.add_subparsers(dest="release_command", required=True)
+    release_commands.add_parser("gate", help="Print unverified production release evidence requirements")
+
     doctor = sub.add_parser("doctor", help="Report local runtime and selected-provider setup readiness")
     doctor.add_argument("--strict", action="store_true", help="Return non-zero when provider setup is incomplete")
     sub.add_parser("setup", help="Choose a provider and save non-secret preferences")
@@ -524,6 +528,16 @@ def run_cli(
     password_input: Callable[[str], str] | None = None,
 ) -> int:
     args = build_parser().parse_args(argv)
+
+    if args.command == "release" and args.release_command == "gate":
+        try:
+            from core.production_release_gate import build_production_release_gate
+            _write_json(build_production_release_gate(), output_fn)
+            return 3
+        except Exception as exc:
+            output_fn(f"Yuki production release gate failed ({type(exc).__name__}).")
+            return 4
+
 
     if args.command == "web":
         try:
