@@ -36,7 +36,7 @@ class _Handler(BaseHTTPRequestHandler):
             time.sleep(10)
             return
         if type(self).trickle:
-            self.send_response(200
+            self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", "4096")
             self.end_headers()
