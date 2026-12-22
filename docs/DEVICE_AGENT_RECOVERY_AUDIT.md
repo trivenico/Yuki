@@ -138,3 +138,8 @@ The current-main implementation addresses the check/use race by using the pairin
 A concurrency regression test races a sequence-advancing heartbeat against revocation, then verifies that every heartbeat attempted after revocation returns is rejected, the device is absent from active presence, and the historical heartbeat row remains. This supplements the existing post-revocation heartbeat rejection test.
 
 The test has been added to tests/test_device_agent.py; it has not yet been executed locally. Issue #565 remains open until exact-head CI confirms the race test and API-level revocation behavior is accepted. The active registry intentionally lists active devices only; revoked status is retained in the pairing database for audit, not exposed as an active device record.
+
+## Re-pairing identity isolation regression — 22 December 2026
+
+Added a regression test proving that re-pairing the same owner/device display name creates a distinct device identity. The old heartbeat remains historical but does not reappear in the active-device listing; the replacement becomes visible only after its own heartbeat, and the revoked token remains unusable. This verifies identity isolation at the service layer. The HTTP/API revoked-status representation remains an explicit acceptance gap; active listing intentionally filters revoked devices rather than returning a revoked record.
+
