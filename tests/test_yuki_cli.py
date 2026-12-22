@@ -46,6 +46,24 @@ class YukiCliTests(unittest.TestCase):
         self.assertEqual(args.command, "release")
         self.assertEqual(args.release_command, "gate")
 
+    def test_agent_readiness_command_reports_catalog_without_claiming_execution(self):
+        output = []
+        code = run_cli(["agents", "readiness"], output_fn=output.append)
+        self.assertEqual(code, 0)
+        report = json.loads(output[0])
+        self.assertEqual(report["total"], 100)
+        self.assertEqual(report["counts"], {
+            "planned": 100, "registered": 0, "validated": 0,
+        })
+        self.assertEqual(report["executable_count"], 0)
+        self.assertEqual(report["evidence_source"], "none_supplied")
+        self.assertTrue(all(not item["executable"] for item in report["entries"]))
+
+    def test_agent_readiness_command_is_exposed_in_parser(self):
+        args = build_parser().parse_args(["agents", "readiness"])
+        self.assertEqual(args.command, "agents")
+        self.assertEqual(args.agent_command, "readiness")
+
     def test_web_command_uses_authenticated_launcher(self):
         output = []
         with patch("api.launcher.main", return_value=None) as launcher:
