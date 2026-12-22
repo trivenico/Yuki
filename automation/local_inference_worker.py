@@ -7,6 +7,7 @@ lease-heartbeat thread; it creates no subprocesses or listeners.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 import threading
 import time
 from typing import Mapping, TYPE_CHECKING
@@ -66,6 +67,7 @@ class LocalInferenceWorker:
             heartbeat_interval = min(10.0, jobs.lease_seconds / 3.0)
         if (isinstance(heartbeat_interval, bool)
                 or not isinstance(heartbeat_interval, (int, float))
+                or not math.isfinite(heartbeat_interval)
                 or heartbeat_interval <= 0
                 or heartbeat_interval >= jobs.lease_seconds / 2.0):
             raise ValueError("heartbeat_interval_must_be_positive_and_below_half_lease")
