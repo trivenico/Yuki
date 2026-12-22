@@ -22,8 +22,7 @@ class InferenceJobService:
   if type(max_jobs_per_owner)!=int or not 1<=max_jobs_per_owner<=100000: raise ValueError("invalid_max_jobs_per_owner")
   self.database_path=prepare_private_sqlite_path(database_path); self.pairing=pairing; self.lease_seconds=lease_seconds; self.max_jobs_per_owner=max_jobs_per_owner; self.clock=clock or _now
   if not callable(self.clock): raise TypeError("clock_must_be_callable")
-  initial_time=self.clock()
-  if not isinstance(initial_time,datetime) or initial_time.tzinfo is None or initial_time.utcoffset() is None: raise ValueError("clock_must_return_timezone_aware_datetime")
+  self._clock_now()
   if Path(self.database_path).resolve() != Path(pairing.database_path).expanduser().resolve():
    raise ValueError("inference_jobs_and_device_pairing_must_share_database")
   Path(self.database_path).parent.mkdir(parents=True,exist_ok=True)
@@ -34,6 +33,11 @@ class InferenceJobService:
    if "lease_token_hash" not in columns: db.execute("ALTER TABLE inference_jobs ADD COLUMN lease_token_hash TEXT")
    db.execute("CREATE INDEX IF NOT EXISTS idx_jobs_owner ON inference_jobs(owner_id,created_at)")
    db.execute("CREATE INDEX IF NOT EXISTS idx_jobs_device_state ON inference_jobs(device_id,status,created_at)")
+ def _clock_now(self):
+  value=self._clock_now()
+  if not isinstance(value,datetime) or value.tzinfo is None or value.utcoffset() is None:
+   raise ValueError("clock_must_return_timezone_aware_datetime")
+  return value
  def _connect(self):
   db=sqlite3.connect(self.database_path,timeout=5)
   db.row_factory=sqlite3.Row

@@ -97,6 +97,23 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
                 lease_token=claimed.lease_token, result_text="too late",
             )
 
+    def test_clock_must_remain_timezone_aware_after_initialization(self):
+        from datetime import datetime, timezone
+
+        class Clock:
+            value = datetime(2026, 12, 22, tzinfo=timezone.utc)
+
+            def __call__(self):
+                return self.value
+
+        clock = Clock()
+        jobs = InferenceJobService(
+            self.database, self.pairing, clock=clock
+        )
+        clock.value = datetime(2026, 12, 22)
+        with self.assertRaisesRegex(ValueError, "clock_must_return_timezone_aware_datetime"):
+            jobs.list_jobs("owner")
+
     def test_naive_injected_clock_is_rejected(self):
         from datetime import datetime
 
