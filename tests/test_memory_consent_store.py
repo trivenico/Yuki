@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import os
+import stat
 import tempfile
 import unittest
 from pathlib import Path
@@ -65,6 +67,19 @@ class OwnerMemoryServiceTests(unittest.TestCase):
             self.assertEqual(service.list(owner), [])
             with self.assertRaises(PermissionError):
                 service.remember(owner, "revoked write")
+
+    def test_existing_shared_directory_is_rejected_without_chmod(self):
+        if os.name != "posix":
+            self.skipTest("POSIX mode-bit assertion")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shared = root / "shared"
+            shared.mkdir(mode=0o755)
+            shared.chmod(0o755)
+            consent = MemoryConsentStore(root / "consent.json")
+            with self.assertRaises(RuntimeError):
+                OwnerMemoryService(shared, consent)
+            self.assertEqual(stat.S_IMODE(shared.stat().st_mode), 0o755)
 
     def test_context_adapter_rechecks_consent_after_construction(self):
         with tempfile.TemporaryDirectory() as directory:
