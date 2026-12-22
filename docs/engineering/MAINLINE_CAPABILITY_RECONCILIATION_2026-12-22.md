@@ -195,3 +195,25 @@ factory and launcher. Add restart/crash/race tests before enabling dispatch.
 
 
 Latest worker heartbeat commits: `a66b03b`, `7b49e28`, `b93fca3`, `96f99a8`, `d556e93`, `611317d`. The test suite changes are committed but have not yet been independently executed in this environment; rely on exact-head CI only after it completes.
+
+
+## Follow-up correction: heartbeat call-path regression — 22 Dec 2026
+
+A post-commit source audit found that an earlier edit had accidentally placed
+the provider call behind a recursive call to the heartbeat helper, while
+`run_once` still invoked the provider directly. The previous heartbeat
+implementation therefore was not correctly connected to the generation path.
+This was corrected on main:
+
+- `fb2416a` routes `run_once` through the heartbeat helper and calls the
+  provider exactly once inside that helper.
+- `cb730ac` makes lease loss take precedence over provider exceptions and
+  fences output if the heartbeat thread fails to stop within its bounded join.
+- `9fe1482` adds a regression where lease renewal fails while the provider
+  also raises; the expected outcome is `lease_lost`, not a terminal inference
+  failure or a published result.
+- Latest source verification confirms the helper contains the direct provider
+  call, `run_once` invokes the helper, and the test file contains 14 tests.
+
+The exact-head Actions runs for `9fe1482` were queued/pending at the time of
+this check. No test pass is claimed until those workflows complete.
