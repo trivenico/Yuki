@@ -73,6 +73,15 @@ class ApprovedSkillRuntimeTests(unittest.TestCase):
         self.runtime = ApprovedSkillRuntime(self.registry, self.store, audit=lambda a, s: self.events.append((a, s)))
         self.candidate = self.runtime.discover(self.root)[0]
 
+    def test_manages_exempts_only_explicit_trusted_builtins(self):
+        runtime = ApprovedSkillRuntime(
+            self.registry, self.store, trusted_builtin_names={"builtin"},
+        )
+        self.registry.register(DemoSkill())
+        self.assertTrue(runtime.manages("weather"))
+        self.assertFalse(runtime.manages("builtin"))
+        self.assertFalse(runtime.manages("missing"))
+
     def test_only_approved_matching_risk_instance_is_wired(self):
         self.assertEqual(self.runtime.wire_approved((self.candidate,), {"weather": DemoSkill()}), ())
         self.store.approve(self.candidate, approved_by="operator")
