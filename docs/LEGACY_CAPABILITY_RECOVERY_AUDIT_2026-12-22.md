@@ -195,7 +195,7 @@ The consent/erasure branch names previously referenced are not present under tho
 
 ### Current Actions snapshot for 8000c2b407b7208dc3e2f1056f7aa5387a5b377e
 
-The push workflow query returned 17 jobs/runs: 8 completed successfully and 9 pending or in progress. The quality-gates workflow was pending. This is not a completed green CI result; no local test suite was run in this GitHub-only pass.
+The push workflow query returned 17 jobs/runs: 10 completed successfully, 6 in progress, and 1 pending. The quality-gates workflow was pending. This is not a completed green CI result; no local test suite was run in this GitHub-only pass.
 
 Issue #562 remains open with its acceptance criteria unchanged. Current mainline proves lease heartbeat and late-result suppression, but not bounded return from a provider that blocks or continuously trickles data. No implementation was added that would pretend to solve this without a cancellable transport/process boundary.
 
