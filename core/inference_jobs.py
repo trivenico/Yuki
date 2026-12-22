@@ -380,6 +380,10 @@ class InferenceJobService:
    raise ValueError("invalid_reservation_target_status")
   if error_code is not None and (not isinstance(error_code,str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,63}",error_code)):
    raise ValueError("invalid_error_code")
+  if state=="abandoned" and any(value is not None for value in (
+   reservation_id,fencing_token,completion_result,target_status
+  )):
+   raise ValueError("abandoned_reservation_operation_cannot_bind_outcome")
   stamp=_stamp(self._clock_now())
   with self._connect() as db:
    db.execute("BEGIN IMMEDIATE")
@@ -396,6 +400,11 @@ class InferenceJobService:
     raise ValueError("reservation_operation_terminal_conflict")
    if current.state!=expected_state:
     raise ValueError("reservation_operation_state_conflict")
+   if state=="abandoned" and (
+    current.reservation_id is not None or current.fencing_token is not None
+    or current.completion_result is not None or current.target_status is not None
+   ):
+    raise ValueError("abandoned_reservation_operation_cannot_bind_outcome")
    if state=="completed" and current.operation_kind in {"reserve","bind","renew"}:
     final_reservation_id=reservation_id or current.reservation_id
     final_fence=fencing_token if fencing_token is not None else current.fencing_token
