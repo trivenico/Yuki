@@ -777,3 +777,90 @@ if __name__ == "__main__":
             db.commit()
         with self.assertRaisesRegex(ValueError, "associated_data_mismatch"):
             jobs.get_reservation_operation("owner", operation.operation_id)
+
+    def test_reservation_operation_terminal_transition_is_idempotent_and_fenced(self):
+        jobs = InferenceJobService(
+            self.database, self.pairing, cipher=self._reservation_test_cipher()
+        )
+        operation = jobs.begin_reservation_operation(
+            "owner", self.job.job_id, device_id=self.device.device.device_id,
+            idempotency_key="reserve-transition", operation_kind="reserve",
+        )
+        completed = jobs.transition_reservation_operation(
+            "owner", operation.operation_id, state="completed",
+            reservation_id="reservation-123", fencing_token=7,
+            completion_result="provider receipt",
+        )
+        replay = jobs.transition_reservation_operation(
+            "owner", operation.operation_id, state="completed",
+            reservation_id="reservation-123", fencing_token=7,
+            completion_result="provider receipt",
+        )
+        self.assertEqual(completed.state, "completed")
+        self.assertEqual(completed.fencing_token, 7)
+        self.assertEqual(replay.operation_id, operation.operation_id)
+        self.assertEqual(replay.completion_result, "provider receipt")
+        self.assertNotIn("provider receipt", repr(completed))
+        with closing(sqlite3.connect(self.database)) as db:
+            row = db.execute(
+                "SELECT completion_result_key_id,completion_result_ciphertext "
+                "FROM inference_reservation_operations WHERE operation_id=?",
+                (operation.operation_id,),
+            ).fetchone()
+        self.assertEqual(row[0], "reservation-test-key")
+        self.assertNotIn(b"provider receipt", row[1])
+
+    def test_reservation_operation_rejects_unfenced_reserve_completion(self):
+        jobs = InferenceJobService(
+            self.database, self.pairing, cipher=self._reservation_test_cipher()
+        )
+        operation = jobs.begin_reservation_operation(
+            "owner", self.job.job_id, device_id=self.device.device.device_id,
+            idempotency_key="reserve-needs-fence", operation_kind="reserve",
+        )
+        with self.assertRaisesRegex(ValueError, "reservation_operation_requires_fenced_reservation"):
+            jobs.transition_reservation_operation(
+                "owner", operation.operation_id, state="completed"
+            )
+        self.assertEqual(
+            jobs.get_reservation_operation("owner", operation.operation_id).state,
+            "pending",
+        )
+
+    def test_reservation_operation_rejects_conflicting_terminal_replay(self):
+        jobs = InferenceJobService(
+            self.database, self.pairing, cipher=self._reservation_test_cipher()
+        )
+        operation = jobs.begin_reservation_operation(
+            "owner", self.job.job_id, device_id=self.device.device.device_id,
+            idempotency_key="reserve-terminal-conflict", operation_kind="reserve",
+        )
+        jobs.transition_reservation_operation(
+            "owner", operation.operation_id, state="completed",
+            reservation_id="reservation-abc", fencing_token=3,
+        )
+        with self.assertRaisesRegex(ValueError, "reservation_operation_terminal_conflict"):
+            jobs.transition_reservation_operation(
+                "owner", operation.operation_id, state="completed",
+                reservation_id="reservation-xyz", fencing_token=3,
+            )
+
+    def test_reservation_operation_stale_state_and_wrong_owner_are_rejected(self):
+        jobs = InferenceJobService(
+            self.database, self.pairing, cipher=self._reservation_test_cipher()
+        )
+        operation = jobs.begin_reservation_operation(
+            "owner", self.job.job_id, device_id=self.device.device.device_id,
+            idempotency_key="reserve-stale-state", operation_kind="cancel",
+        )
+        with self.assertRaisesRegex(LookupError, "reservation_operation_not_found"):
+            jobs.transition_reservation_operation(
+                "other-owner", operation.operation_id, state="abandoned"
+            )
+        jobs.transition_reservation_operation(
+            "owner", operation.operation_id, state="abandoned"
+        )
+        with self.assertRaisesRegex(ValueError, "reservation_operation_state_conflict"):
+            jobs.transition_reservation_operation(
+                "owner", operation.operation_id, state="completed"
+            )
