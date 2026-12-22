@@ -284,6 +284,37 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         self.assertEqual(claimed_retry.job_id, retry.job_id)
         self.assertNotEqual(claimed_retry.lease_token, first.lease_token)
 
+    def test_encrypted_retry_rebinds_payload_to_new_job_identity(self):
+        class TestCipher:
+            def encrypt(self, plaintext, *, associated_data):
+                return "test-key", associated_data + b"\\x00" + plaintext
+
+            def decrypt(self, key_id, ciphertext, *, associated_data):
+                prefix = associated_data + b"\\x00"
+                if key_id != "test-key" or not ciphertext.startswith(prefix):
+                    raise ValueError("associated_data_mismatch")
+                return ciphertext[len(prefix):]
+
+        jobs = InferenceJobService(self.database, self.pairing, cipher=TestCipher())
+        first = jobs.claim_next(self.device.token)
+        self._expire()
+        self.assertIsNone(jobs.claim_next(self.device.token))
+
+        retry = jobs.retry_job("owner", self.job.job_id)
+        self.assertEqual(retry.input_text, "hello")
+        self.assertEqual(retry.retry_of_job_id, self.job.job_id)
+        with closing(sqlite3.connect(self.database)) as db:
+            original_ciphertext = db.execute(
+                "SELECT input_ciphertext FROM inference_jobs WHERE job_id=?",
+                (self.job.job_id,),
+            ).fetchone()[0]
+            retry_ciphertext = db.execute(
+                "SELECT input_ciphertext FROM inference_jobs WHERE job_id=?",
+                (retry.job_id,),
+            ).fetchone()[0]
+        self.assertNotEqual(original_ciphertext, retry_ciphertext)
+        self.assertNotEqual(first.job_id, retry.job_id)
+
     def test_retry_requires_owner_scope_and_terminal_failure(self):
         with self.assertRaisesRegex(LookupError, "job_not_found"):
             self.jobs.retry_job("another-owner", self.job.job_id)
