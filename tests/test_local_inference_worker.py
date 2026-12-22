@@ -15,12 +15,21 @@ class FakeOllamaProvider(OllamaProvider):
   if self.error: raise self.error
   return self.response
 
+class InlineProviderExecutor:
+ def execute(self, provider, operation, *, deadline_seconds, messages=None, tools=None):
+  if operation == "is_available":
+   return provider.is_available()
+  if operation == "generate_chat":
+   return provider.generate_chat(messages=messages or [], tools=tools or [], tool_choice="none")
+  raise ValueError("unsupported_provider_operation")
+
+
 class LocalWorkerTests(unittest.TestCase):
  def setUp(self):
   self.tmp=tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup); root=Path(self.tmp.name)
   pair=DevicePairingService(root/"yuki.sqlite"); challenge=pair.create_pairing_challenge("owner"); self.device=pair.pair_device(challenge.code,"worker")
   self.jobs=InferenceJobService(root/"yuki.sqlite",pair); self.provider=FakeOllamaProvider()
-  self.worker=LocalInferenceWorker(self.jobs,self.device.token,{"local/model":self.provider})
+  self.worker=LocalInferenceWorker(self.jobs,self.device.token,{"local/model":self.provider}, provider_executor=InlineProviderExecutor())
  def submit(self,model="local/model",text="hello"):
   return self.jobs.create_job("owner",model_id=model,device_id=self.device.device.device_id,input_text=text)
  def test_idle_without_jobs(self):
@@ -47,7 +56,7 @@ class LocalWorkerTests(unittest.TestCase):
    return original(*args,**kwargs)
   jobs.renew_job_lease=counted
   provider=SlowReadinessProvider()
-  worker=LocalInferenceWorker(jobs,self.device.token,{"local/model":provider},heartbeat_interval=0.05)
+  worker=LocalInferenceWorker(jobs,self.device.token,{"local/model":provider},heartbeat_interval=0.05, provider_executor=InlineProviderExecutor())
   result=worker.run_once()
   self.assertEqual(result.status,"succeeded")
   self.assertGreaterEqual(len(renewals),1)
@@ -65,7 +74,7 @@ class LocalWorkerTests(unittest.TestCase):
   job=jobs.create_job("owner",model_id="local/model",device_id=self.device.device.device_id,input_text="hello")
   jobs.renew_job_lease=lambda *args,**kwargs: (_ for _ in ()).throw(ValueError("lease lost"))
   provider=SlowReadinessProvider()
-  worker=LocalInferenceWorker(jobs,self.device.token,{"local/model":provider},heartbeat_interval=0.05)
+  worker=LocalInferenceWorker(jobs,self.device.token,{"local/model":provider},heartbeat_interval=0.05, provider_executor=InlineProviderExecutor())
   result=worker.run_once()
   self.assertEqual(result.status,"lease_lost")
   self.assertEqual(provider.calls,[])
@@ -84,7 +93,7 @@ class LocalWorkerTests(unittest.TestCase):
   result=self.worker.run_once(); self.assertEqual(result.error_code,"inference_failed")
   self.assertEqual(self.jobs.get_job("owner",job.job_id).error_code,"inference_failed")
  def test_output_is_bounded(self):
-  job=self.submit(); worker=LocalInferenceWorker(self.jobs,self.device.token,{"local/model":self.provider},max_output_bytes=3)
+  job=self.submit(); worker=LocalInferenceWorker(self.jobs,self.device.token,{"local/model":self.provider},max_output_bytes=3, provider_executor=InlineProviderExecutor())
   self.provider.response={"text":"too long"}
   self.assertEqual(worker.run_once().error_code,"output_too_large")
   self.assertEqual(self.jobs.get_job("owner",job.job_id).status,"failed")
@@ -92,14 +101,14 @@ class LocalWorkerTests(unittest.TestCase):
   class SlowProvider(FakeOllamaProvider):
    def __init__(self): super().__init__(); self.timeout=120
   with self.assertRaisesRegex(ValueError,"job_lease_must_exceed_provider_timeout_by_15_seconds"):
-   LocalInferenceWorker(self.jobs,self.device.token,{"local/model":SlowProvider()})
+   LocalInferenceWorker(self.jobs,self.device.token,{"local/model":SlowProvider()}, provider_executor=InlineProviderExecutor())
  def test_heartbeat_interval_rejects_nan(self):
   with self.assertRaises(ValueError):
-   LocalInferenceWorker(self.jobs,self.device.token,{"local/model":self.provider},heartbeat_interval=float("nan"))
+   LocalInferenceWorker(self.jobs,self.device.token,{"local/model":self.provider},heartbeat_interval=float("nan"), provider_executor=InlineProviderExecutor())
 
  def test_provider_mapping_validated(self):
-  with self.assertRaises(ValueError): LocalInferenceWorker(self.jobs,self.device.token,{})
-  with self.assertRaises(TypeError): LocalInferenceWorker(self.jobs,self.device.token,{"m":object()})
+  with self.assertRaises(ValueError): LocalInferenceWorker(self.jobs,self.device.token,{}, provider_executor=InlineProviderExecutor())
+  with self.assertRaises(TypeError): LocalInferenceWorker(self.jobs,self.device.token,{"m":object()}, provider_executor=InlineProviderExecutor())
 
  def test_long_inference_renews_exact_job_lease(self):
   import time
@@ -124,7 +133,7 @@ class LocalWorkerTests(unittest.TestCase):
    return original(*args,**kwargs)
   jobs.claim_next=capture_claim
   jobs.renew_job_lease=counted
-  worker=LocalInferenceWorker(jobs,self.device.token,{"local/model":SlowProvider()},heartbeat_interval=0.05)
+  worker=LocalInferenceWorker(jobs,self.device.token,{"local/model":SlowProvider()},heartbeat_interval=0.05, provider_executor=InlineProviderExecutor())
   result=worker.run_once()
   self.assertEqual(result.status,"succeeded")
   self.assertGreaterEqual(len(renewals),1)
@@ -142,7 +151,7 @@ class LocalWorkerTests(unittest.TestCase):
   jobs=InferenceJobService(self.jobs.database_path,self.jobs.pairing,lease_seconds=30)
   job=jobs.create_job("owner",model_id="local/model",device_id=self.device.device.device_id,input_text="hello")
   jobs.renew_job_lease=lambda *args,**kwargs: SimpleNamespace(job_id="f"*32,lease_token=kwargs["lease_token"])
-  worker=LocalInferenceWorker(jobs,self.device.token,{"local/model":SlowProvider()},heartbeat_interval=0.05)
+  worker=LocalInferenceWorker(jobs,self.device.token,{"local/model":SlowProvider()},heartbeat_interval=0.05, provider_executor=InlineProviderExecutor())
   result=worker.run_once()
   self.assertEqual(result.status,"lease_lost")
   persisted=jobs.get_job("owner",job.job_id)
@@ -160,7 +169,7 @@ class LocalWorkerTests(unittest.TestCase):
   jobs=InferenceJobService(self.jobs.database_path,self.jobs.pairing,lease_seconds=30)
   job=jobs.create_job("owner",model_id="local/model",device_id=self.device.device.device_id,input_text="hello")
   jobs.renew_job_lease=lambda *args,**kwargs: (_ for _ in ()).throw(ValueError("lease lost"))
-  worker=LocalInferenceWorker(jobs,self.device.token,{"local/model":BrokenProvider()},heartbeat_interval=0.05)
+  worker=LocalInferenceWorker(jobs,self.device.token,{"local/model":BrokenProvider()},heartbeat_interval=0.05, provider_executor=InlineProviderExecutor())
   result=worker.run_once()
   self.assertEqual(result.status,"lease_lost")
   persisted=jobs.get_job("owner",job.job_id)
@@ -178,7 +187,7 @@ class LocalWorkerTests(unittest.TestCase):
   jobs=InferenceJobService(self.jobs.database_path,self.jobs.pairing,lease_seconds=30)
   job=jobs.create_job("owner",model_id="local/model",device_id=self.device.device.device_id,input_text="hello")
   jobs.renew_job_lease=lambda *args,**kwargs: (_ for _ in ()).throw(ValueError("lease lost"))
-  worker=LocalInferenceWorker(jobs,self.device.token,{"local/model":SlowProvider()},heartbeat_interval=0.05)
+  worker=LocalInferenceWorker(jobs,self.device.token,{"local/model":SlowProvider()},heartbeat_interval=0.05, provider_executor=InlineProviderExecutor())
   result=worker.run_once()
   self.assertEqual(result.status,"lease_lost")
   persisted=jobs.get_job("owner",job.job_id)
@@ -235,7 +244,7 @@ class LocalWorkerTests(unittest.TestCase):
   provider=BlockingProvider()
   worker=LocalInferenceWorker(
    jobs,self.device.token,{"local/model":provider},heartbeat_interval=0.05
-  )
+  , provider_executor=InlineProviderExecutor())
   with ThreadPoolExecutor(max_workers=2) as pool:
    first=pool.submit(worker.run_once)
    self.assertTrue(entered.wait(1))
@@ -265,7 +274,7 @@ class LocalWorkerTests(unittest.TestCase):
    def generate_chat(self,**kwargs):
     time.sleep(0.2)
     return super().generate_chat(**kwargs)
-  worker=LocalInferenceWorker(jobs,self.device.token,{"local/model":SlowProvider()},heartbeat_interval=0.05)
+  worker=LocalInferenceWorker(jobs,self.device.token,{"local/model":SlowProvider()},heartbeat_interval=0.05, provider_executor=InlineProviderExecutor())
   with ThreadPoolExecutor(max_workers=1) as pool:
    future=pool.submit(worker.run_once)
    self.assertTrue(renewal_entered.wait(1))
