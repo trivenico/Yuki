@@ -104,16 +104,23 @@ class YukiCoreAgent:
         if not approved:
             return AgentResponse(False, "Not executed: explicit human approval was not granted.",
                                  name, stage="permission_denied")
+        risk = str(getattr(skill, "risk", "high")).lower()
+        needs_guard_approval = (
+            bool(getattr(skill, "requires_approval", True))
+            or risk not in {"low", "medium", "high", "critical"}
+            or risk in {"high", "critical"}
+        )
         if self.approved_skill_runtime is not None:
-            try:
-                self.approved_skill_runtime.approve_invocation(name, argument)
-            except (ValueError, TypeError):
-                return AgentResponse(
-                    False,
-                    "Not executed: current persistent skill review is required.",
-                    name,
-                    stage="persistent_approval_required",
-                )
+            if needs_guard_approval:
+                try:
+                    self.approved_skill_runtime.approve_invocation(name, argument)
+                except (ValueError, TypeError):
+                    return AgentResponse(
+                        False,
+                        "Not executed: current persistent skill review is required.",
+                        name,
+                        stage="persistent_approval_required",
+                    )
             result = self.approved_skill_runtime.invoke(name, argument)
             return AgentResponse(
                 result.ok,
@@ -122,12 +129,6 @@ class YukiCoreAgent:
                 result.data,
                 stage="report" if result.ok else result.status,
             )
-        risk = str(getattr(skill, "risk", "high")).lower()
-        needs_guard_approval = (
-            bool(getattr(skill, "requires_approval", True))
-            or risk not in {"low", "medium", "high", "critical"}
-            or risk in {"high", "critical"}
-        )
         if needs_guard_approval:
             self.invocation_approvals.approve(name, argument)
         result = invoke_registered_skill(
