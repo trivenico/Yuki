@@ -171,3 +171,35 @@ The native-only provider work is not yet consistent across every entry point. Th
 - Model/provider status must distinguish configured, installed, reachable and inference-verified.
 - External AI models remain optional adapters. Yuki owns its identity, data, policies, planning, task state and native workflows.
 - The repository remains not production-ready until the release gates in `docs/RELEASE_READINESS.md` are met.
+
+## 10. Mainline reconciliation update — 22 December 2026
+
+**Inspected main:** `d46a69e9a3f15d37430a0125921b2d939e8def68`.
+
+### Canonical entrypoint
+
+`main.py` remains a lightweight dispatcher for desktop, web/API, CLI and integrated terminal. This is the correct architecture: keep composition in runtime modules and do not move all application logic into the entrypoint. The remaining work is to verify that each surface receives the same authenticated owner and lifecycle services.
+
+### Workflow ownership gap
+
+The current `automation/task_runtime.py` authorizes actions through an injected callback, but the durable `automation/workflow_store.py` schema has no immutable `owner_id` column. The current task facade consequently creates records without a durable owner, and its list/get/event operations depend entirely on the authorization callback. This is insufficient as a storage-level cross-account isolation boundary when multiple authenticated owners share a store.
+
+The existing branch `feat/account-owned-workflow-records` was compared against this exact main head:
+
+- 29 commits ahead and 544 commits behind; GitHub reports the branch as diverged.
+- Its delta touches `automation/workflow_store.py`, `automation/task_runtime.py`, `automation/local_worker_runtime.py`, `companion/application.py`, `ui/desktop/controller.py`, and task/worker tests.
+- The branch adds an immutable owner field, owner-filtered reads/listing, and quarantine of legacy rows whose owner cannot be proven. These are useful recovery concepts.
+- The branch still needs a full call-site review before adoption: service-worker claims, session-approval revocation, learning event reconciliation, event pagination, task cancellation/retry, and all local/desktop/API construction paths must consistently use the same owner contract.
+- Its schema retains a globally unique idempotency key and rejects cross-owner reuse. This prevents disclosure but is not equivalent to per-owner idempotency namespaces; decide and document the intended API semantics before finalizing.
+- Do not infer owners for pre-existing rows from event actors, approval actors, or local operator labels. Keep unverifiable legacy rows quarantined until an explicit migration/recovery policy is approved.
+
+### Safe integration sequence
+
+1. Define the authenticated principal-to-owner mapping once in the canonical runtime; do not accept owner identity from untrusted request payloads.
+2. Add immutable owner identity to new task records and owner-scoped storage queries in a schema migration.
+3. Require owner checks for every user-facing get/list/event/approve/cancel/retry operation; keep worker service access on a separate explicit capability.
+4. Make idempotency semantics explicit and test same-key retries within one owner and collisions across owners.
+5. Test legacy unowned-row quarantine, multi-owner isolation, concurrent enqueue, lease claims, session revocation, event pagination and learning reconciliation.
+6. Wire CLI, desktop and API to the same owner contract without turning the local operator identity into a hosted-account identity.
+
+No branch was merged and no source-code change was made during this audit. This is a security-sensitive persistence migration and must be implemented with focused tests and exact-head CI, not by copying the divergent branch wholesale.
