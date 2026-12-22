@@ -35,6 +35,45 @@ class SkillPackTests(unittest.TestCase):
         value.update(overrides)
         return value
 
+    def test_registry_trust_snapshot_excludes_installed_skill_packs(self):
+        from unittest.mock import patch
+        from skills.registry import SkillRegistry
+
+        pack = InstalledSkillPack(self.manifest())
+        with patch(
+            "skills.registry.load_installed_skill_packs",
+            return_value=([pack], []),
+        ):
+            registry = SkillRegistry.defaults(self.root)
+
+        self.assertIsNotNone(registry.get("time"))
+        self.assertIn("time", registry.trusted_builtin_names)
+        self.assertIs(registry.get("taste_helper"), pack)
+        self.assertNotIn("taste_helper", registry.trusted_builtin_names)
+
+    def test_registry_trust_snapshot_excludes_discovered_plugins(self):
+        from unittest.mock import patch
+        from skills.registry import SkillRegistry
+
+        class DiscoveredPlugin:
+            name = "third_party_extension"
+            description = "Discovered extension"
+            risk = "high"
+            requires_approval = True
+
+            def execute(self, argument=""):
+                return argument
+
+        plugin = DiscoveredPlugin()
+        with patch("skills.registry.load_installed_skill_packs", return_value=([], [])), patch(
+            "skills.registry.PluginLoader"
+        ) as loader:
+            loader.return_value.discover.return_value = {"loaded": [plugin]}
+            registry = SkillRegistry.defaults(self.root, plugin_discovery_enabled=True)
+
+        self.assertIs(registry.get("third_party_extension"), plugin)
+        self.assertNotIn("third_party_extension", registry.trusted_builtin_names)
+
     def test_install_load_and_remove_round_trip(self):
         source = self.root / "pack.json"
         source.write_text(json.dumps(self.manifest()), encoding="utf-8")
