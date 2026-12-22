@@ -71,6 +71,10 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(result.result["specialist"], "code-review")
         self.assertEqual(result.result["output"], "reviewed: Propose a safe patch")
         self.assertEqual(result.result["execution"], "text-only")
+        self.assertFalse(any(
+            thread.name == "yuki-task-lease-renewal" and thread.is_alive()
+            for thread in __import__("threading").enumerate()
+        ))
         self.assertEqual(self.runtime.events(actor_id="worker-service", task_id=task_id)[-1].kind,
                          "task.completed")
 
@@ -237,6 +241,10 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(result.state, "failed")
         self.assertEqual(result.error_code, "specialist_handler_failed")
         self.assertNotIn("secret", str(result.result))
+        self.assertFalse(any(
+            thread.name == "yuki-task-lease-renewal" and thread.is_alive()
+            for thread in __import__("threading").enumerate()
+        ))
         self.assertEqual(self.runtime.events(actor_id="worker-service", task_id=task_id)[-1].kind,
                          "task.failed")
 
