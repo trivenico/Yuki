@@ -136,6 +136,25 @@ class CompanionSkillAgentTests(unittest.TestCase):
             self.assertEqual(result.stage, "persistent_approval_required")
             self.assertFalse(skill.executed)
 
+    def test_trusted_builtin_uses_normal_guarded_invocation_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            skill = TimeSkill()
+            registry = SkillRegistry([skill])
+            runtime = ApprovedSkillRuntime(
+                registry,
+                SkillApprovalStore(root / "approvals.sqlite3"),
+                trusted_builtin_names={"time"},
+            )
+            agent = YukiCoreAgent(
+                permission_gate=PermissionGate(lambda _: True),
+                registry=registry,
+                approved_skill_runtime=runtime,
+            )
+            result = agent.run_skill("time")
+            self.assertTrue(result.ok)
+            self.assertEqual(result.stage, "report")
+
     def test_agent_rejects_approved_runtime_for_different_registry(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
