@@ -66,6 +66,18 @@ class OwnerMemoryServiceTests(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 service.remember(owner, "revoked write")
 
+    def test_context_adapter_rechecks_consent_after_construction(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            service = OwnerMemoryService(root / "memory", MemoryConsentStore(root / "consent.json"))
+            owner = SimpleNamespace(user_id="owner-a")
+            service.set_enabled(owner, True)
+            service.remember(owner, "the preferred editor is vim", category="preference")
+            adapter = service.context_for_owner("owner-a")
+            self.assertEqual(len(adapter.context_entries(query="preferred editor")), 1)
+            service.set_enabled(owner, False)
+            self.assertEqual(adapter.context_entries(query="preferred editor"), [])
+
 
 if __name__ == "__main__":
     unittest.main()
