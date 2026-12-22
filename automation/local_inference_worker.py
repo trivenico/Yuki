@@ -89,21 +89,28 @@ class LocalInferenceWorker:
             error_code=error_code,
         )
 
-    def _generate_with_heartbeat(self, job, provider):
-        """Renew the exact claim while a bounded provider request is active.
+    def _call_with_heartbeat(self, job, operation, *, deadline_seconds: float):
+        """Run one provider operation while renewing the exact claim.
 
-        The provider enforces its own network timeout. The additional grace
-        deadline prevents a wedged provider implementation from extending a
-        job lease forever. A lost/late claim is never allowed to publish output.
+        Both provider readiness probes and generation can block on network or
+        model startup. They share the same fenced heartbeat lifecycle so neither
+        phase can silently outlive the job lease.
         """
         lease_token = getattr(job, "lease_token", None)
         if not isinstance(lease_token, str) or not 40 <= len(lease_token) <= 64:
             raise PermissionError("missing_current_job_lease")
+        if not callable(operation):
+            raise TypeError("provider_operation_must_be_callable")
+        if (isinstance(deadline_seconds, bool)
+                or not isinstance(deadline_seconds, (int, float))
+                or not math.isfinite(deadline_seconds)
+                or deadline_seconds <= 0):
+            raise ValueError("invalid_provider_operation_deadline")
 
         stop = threading.Event()
         lost = threading.Event()
         renewal_lock = threading.Lock()
-        deadline = time.monotonic() + float(provider.timeout) + 5.0
+        deadline = time.monotonic() + float(deadline_seconds)
 
         def renew():
             while not stop.wait(self.heartbeat_interval):
@@ -136,11 +143,7 @@ class LocalInferenceWorker:
         response = None
         provider_error = None
         try:
-            response = provider.generate_chat(
-                messages=[{"role": "user", "content": job.input_text}],
-                tools=[],
-                tool_choice="none",
-            )
+            response = operation()
         except Exception as exc:
             provider_error = exc
         finally:
@@ -158,6 +161,17 @@ class LocalInferenceWorker:
             raise provider_error
         return response
 
+    def _generate_with_heartbeat(self, job, provider):
+        return self._call_with_heartbeat(
+            job,
+            lambda: provider.generate_chat(
+                messages=[{"role": "user", "content": job.input_text}],
+                tools=[],
+                tool_choice="none",
+            ),
+            deadline_seconds=float(provider.timeout) + 5.0,
+        )
+
     def run_once(self) -> WorkerRun:
         job = self.jobs.claim_next(self.device_token)
         if job is None:
@@ -167,7 +181,12 @@ class LocalInferenceWorker:
             self._complete(job, error_code="model_not_allowlisted")
             return WorkerRun(True, job.job_id, "failed", "model_not_allowlisted")
         try:
-            if not provider.is_available():
+            available = self._call_with_heartbeat(
+                job,
+                provider.is_available,
+                deadline_seconds=float(provider.timeout) + 5.0,
+            )
+            if available is not True:
                 self._complete(job, error_code="model_unavailable")
                 return WorkerRun(True, job.job_id, "failed", "model_unavailable")
             response = self._generate_with_heartbeat(job, provider)
