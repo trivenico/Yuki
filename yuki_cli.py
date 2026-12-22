@@ -27,6 +27,13 @@ def build_parser() -> argparse.ArgumentParser:
     release_commands = release.add_subparsers(dest="release_command", required=True)
     release_commands.add_parser("gate", help="Print unverified production release evidence requirements")
 
+    security = sub.add_parser("security", help="Manage local security prerequisites")
+    security_commands = security.add_subparsers(dest="security_command", required=True)
+    inference_keys = security_commands.add_parser("inference-keys", help="Manage OS-keyring keys for encrypted inference storage")
+    key_commands = inference_keys.add_subparsers(dest="key_command", required=True)
+    key_commands.add_parser("initialize", help="Explicitly initialize inference encryption keys in the OS credential store")
+    key_commands.add_parser("status", help="Show non-secret inference key readiness metadata")
+
     doctor = sub.add_parser("doctor", help="Report local runtime and selected-provider setup readiness")
     doctor.add_argument("--strict", action="store_true", help="Return non-zero when provider setup is incomplete")
     sub.add_parser("setup", help="Choose a provider and save non-secret preferences")
@@ -538,6 +545,24 @@ def run_cli(
             output_fn(f"Yuki production release gate failed ({type(exc).__name__}).")
             return 4
 
+
+    if args.command == "security" and args.security_command == "inference-keys":
+        try:
+            from core.oauth_os_key_provider import OSKeyringOAuthKeyProvider
+            key_provider = OSKeyringOAuthKeyProvider(service_name="yuki")
+            if args.key_command == "initialize":
+                key_provider.initialize()
+            active_key_id, _ = key_provider.current_key()
+            _write_json({
+                "status": "ready",
+                "active_key_id": active_key_id,
+                "historical_key_count": len(key_provider.key_ids()),
+                "key_material_exposed": False,
+            }, output_fn)
+            return 0
+        except Exception as exc:
+            output_fn(f"Yuki inference key setup failed ({type(exc).__name__}).")
+            return 3
 
     if args.command == "web":
         try:
