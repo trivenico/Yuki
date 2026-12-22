@@ -16,7 +16,7 @@ class TaskRuntimeTests(unittest.TestCase):
                        "task:complete", "task:fail", "task:cancel", "task:retry", "task:list", "task:approve", "task:lease:renew"}
         self.runtime = TaskRuntime(
             self.store,
-            authorize=lambda actor, action, task: (actor == "alice" and action in self.grants) or (actor == "supervisor" and action == "task:recover"),
+            authorize=lambda actor, action, task: (actor in {"alice", "bob"} and action in self.grants) or (actor == "supervisor" and action == "task:recover"),
         )
         self.steps = [{"name": "review", "action": "emit", "argument": "inspect",
                        "requires_approval": False}]
@@ -27,6 +27,35 @@ class TaskRuntimeTests(unittest.TestCase):
 
     def claim(self, task):
         return self.store.claim_next(worker_id="worker-a")
+
+    def test_task_records_are_persistently_owner_scoped(self):
+        alice_task = self.runtime.enqueue(
+            actor_id="alice", idempotency_key="owner-shared-key",
+            name="same-task", steps=self.steps,
+        )
+        bob_task = self.runtime.enqueue(
+            actor_id="bob", idempotency_key="bob-private-key",
+            name="same-task", steps=self.steps,
+        )
+        self.assertEqual(self.store.get(alice_task.task_id).owner_id, "alice")
+        self.assertEqual(self.store.get(bob_task.task_id).owner_id, "bob")
+        self.assertEqual(
+            [task.task_id for task in self.runtime.list_tasks(actor_id="alice")],
+            [alice_task.task_id],
+        )
+        self.assertEqual(
+            [task.task_id for task in self.runtime.list_tasks(actor_id="bob")],
+            [bob_task.task_id],
+        )
+        with self.assertRaises(KeyError):
+            self.runtime.get(actor_id="alice", task_id=bob_task.task_id)
+        with self.assertRaises(KeyError):
+            self.runtime.events(actor_id="alice", task_id=bob_task.task_id)
+        with self.assertRaises(WorkflowConflict):
+            self.runtime.enqueue(
+                actor_id="bob", idempotency_key="owner-shared-key",
+                name="same-task", steps=self.steps,
+            )
 
     def test_enqueue_is_idempotent_and_event_is_persisted(self):
         first = self.create()
