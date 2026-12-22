@@ -245,4 +245,35 @@ class LocalWorkerTests(unittest.TestCase):
    release.set()
    self.assertEqual(first.result(timeout=3).status,"succeeded")
 
+ def test_blocked_lease_renewal_does_not_block_worker_shutdown(self):
+  import threading
+  import time
+  from concurrent.futures import ThreadPoolExecutor
+  renewal_entered=threading.Event()
+  release_renewal=threading.Event()
+  jobs=InferenceJobService(self.jobs.database_path,self.jobs.pairing,lease_seconds=30)
+  job=jobs.create_job("owner",model_id="local/model",device_id=self.device.device.device_id,input_text="hello")
+  original_renew=jobs.renew_job_lease
+  def blocked_renew(*args,**kwargs):
+   renewal_entered.set()
+   release_renewal.wait(5)
+   return original_renew(*args,**kwargs)
+  jobs.renew_job_lease=blocked_renew
+  class SlowProvider(FakeOllamaProvider):
+   def __init__(self):
+    super().__init__(); self.timeout=1
+   def generate_chat(self,**kwargs):
+    time.sleep(0.2)
+    return super().generate_chat(**kwargs)
+  worker=LocalInferenceWorker(jobs,self.device.token,{"local/model":SlowProvider()},heartbeat_interval=0.05)
+  with ThreadPoolExecutor(max_workers=1) as pool:
+   future=pool.submit(worker.run_once)
+   self.assertTrue(renewal_entered.wait(1))
+   result=future.result(timeout=2)
+  self.assertEqual(result.status,"lease_lost")
+  persisted=jobs.get_job("owner",job.job_id)
+  self.assertEqual(persisted.status,"running")
+  self.assertIsNone(persisted.result_text)
+  release_renewal.set()
+
 if __name__=="__main__": unittest.main()
