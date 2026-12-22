@@ -57,6 +57,26 @@ class TaskRuntimeTests(unittest.TestCase):
                 name="same-task", steps=self.steps,
             )
 
+    def test_owner_cannot_mutate_another_owners_leased_task(self):
+        bob_task = self.runtime.enqueue(
+            actor_id="bob", idempotency_key="bob-lease-owner",
+            name="bob-task", steps=self.steps,
+        )
+        claimed = self.store.claim_next(worker_id="worker-a")
+        self.assertEqual(claimed.run_id, bob_task.task_id)
+        with self.assertRaises(KeyError):
+            self.runtime.renew_lease(
+                actor_id="alice", task_id=bob_task.task_id,
+                worker_id="worker-a", expected_version=claimed.version,
+            )
+        with self.assertRaises(KeyError):
+            self.runtime.complete(
+                actor_id="alice", task_id=bob_task.task_id,
+                expected_version=claimed.version, worker_id="worker-a",
+                result={"unexpected": True},
+            )
+        self.assertEqual(self.store.get(bob_task.task_id).state, "running")
+
     def test_legacy_unowned_tasks_are_quarantined_and_owner_is_immutable(self):
         legacy = self.store.create(
             idempotency_key="legacy-unowned", workflow_name="legacy-task",
