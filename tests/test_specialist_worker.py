@@ -73,6 +73,19 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(self.runtime.events(actor_id="worker-service", task_id=task_id)[-1].kind,
                          "task.completed")
 
+    def test_worker_does_not_claim_unowned_legacy_workflow(self):
+        legacy = self.store.create(
+            idempotency_key="legacy-unowned-specialist",
+            workflow_name="agent-code-review-legacy",
+            definition=[{
+                "name": "review", "action": "emit",
+                "argument": "legacy request", "requires_approval": False,
+            }],
+        )
+        self.assertIsNone(self.worker({"code-review": lambda _: "must not run"}).run_once())
+        self.assertEqual(self.store.get(legacy.run_id).state, "queued")
+        self.assertIsNone(self.store.get(legacy.run_id).owner_id)
+
     def test_unapproved_task_is_not_claimed(self):
         task_id = self.create_task(approval=True)
         self.assertIsNone(self.worker({"code-review": lambda _: "should not run"}).run_once())
