@@ -27,6 +27,7 @@ class InferenceWorkerSupervisorTests(unittest.TestCase):
             SimpleNamespace(claimed=True, status="succeeded"),
             SimpleNamespace(claimed=True, status="failed"),
             SimpleNamespace(claimed=True, status="lease_lost"),
+            SimpleNamespace(claimed=True, status="cancelled"),
         ])
 
         def wait(_):
@@ -37,7 +38,7 @@ class InferenceWorkerSupervisorTests(unittest.TestCase):
         ).run_forever()
         self.assertEqual(
             (stats.claimed, stats.succeeded, stats.failed),
-            (3, 1, 2),
+            (4, 1, 3),
         )
         self.assertEqual(stats.stopped_reason, "stop_requested")
 
