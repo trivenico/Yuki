@@ -50,6 +50,10 @@ class LocalWorkerTests(unittest.TestCase):
    def __init__(self): super().__init__(); self.timeout=120
   with self.assertRaisesRegex(ValueError,"job_lease_must_exceed_provider_timeout_by_15_seconds"):
    LocalInferenceWorker(self.jobs,self.device.token,{"local/model":SlowProvider()})
+ def test_heartbeat_interval_rejects_nan(self):
+  with self.assertRaises(ValueError):
+   LocalInferenceWorker(self.jobs,self.device.token,{"local/model":self.provider},heartbeat_interval=float("nan"))
+
  def test_provider_mapping_validated(self):
   with self.assertRaises(ValueError): LocalInferenceWorker(self.jobs,self.device.token,{})
   with self.assertRaises(TypeError): LocalInferenceWorker(self.jobs,self.device.token,{"m":object()})
