@@ -58,6 +58,7 @@ from core.skill_packs import load_installed_skill_packs
 class SkillRegistry:
     def __init__(self, skills: Iterable[Skill] = ()):
         self._skills = {}
+        self._trusted_builtin_names = frozenset()
         self.skill_pack_load_errors = []
         for skill in skills:
             self.register(skill)
@@ -81,6 +82,11 @@ class SkillRegistry:
     def describe(self):
         return [{"name": s.name, "description": s.description, "risk": s.risk}
                 for s in sorted(self._skills.values(), key=lambda item: item.name)]
+
+    @property
+    def trusted_builtin_names(self):
+        """Immutable first-party defaults; packs and discovered plugins are excluded."""
+        return self._trusted_builtin_names
 
     def __len__(self):
         return len(self._skills)
@@ -108,6 +114,8 @@ class SkillRegistry:
             MessagingExpandedSkill(root), TieredAutonomySkill(root),
             RoleSkill(), GitHubPushSkill(allowed_roots=configured_github_roots), GitHubLifecycleSkill(allowed_roots=configured_github_roots), MCPPluginSkill(servers=mcp_servers), ConnectorManagementSkill(servers=mcp_servers),
         ))
+        # Snapshot trusted first-party skills before loading packs or plugins.
+        registry._trusted_builtin_names = frozenset(registry.names())
         # Installed packs contain bounded, data-only guidance. They are loaded from
         # the shared YUKI_HOME data root and remain subject to the normal skill
         # approval runtime; importing a pack never imports or executes its code.
