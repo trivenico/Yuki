@@ -66,4 +66,20 @@ class LocalWorkerTests(unittest.TestCase):
   self.assertEqual(persisted.status,"running")
   self.assertIsNone(persisted.result_text)
 
+
+ def test_owner_cancellation_during_generation_is_reported_as_cancelled(self):
+  job=self.submit()
+  original=self.provider.generate_chat
+  def cancel_then_generate(**kwargs):
+   self.jobs.cancel_job(job.owner_id,job.job_id)
+   return original(**kwargs)
+  self.provider.generate_chat=cancel_then_generate
+
+  result=self.worker.run_once()
+
+  self.assertEqual(result.status,"cancelled")
+  persisted=self.jobs.get_job(job.owner_id,job.job_id)
+  self.assertEqual(persisted.status,"cancelled")
+  self.assertIsNone(persisted.result_text)
+
 if __name__=="__main__": unittest.main()
