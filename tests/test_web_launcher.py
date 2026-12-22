@@ -131,7 +131,9 @@ class WebLauncherTests(unittest.TestCase):
                 "storage_backend": "sqlite", "provider": "openai",
             }), patch.object(
                 run_web, "desktop_data_root", return_value=profile
-            ), patch.object(run_web, "create_provider", return_value=provider):
+            ), patch.object(run_web, "create_provider", return_value=provider), patch.object(
+                run_web, "build_inference_job_service", side_effect=_build_test_inference_jobs
+            ):
                 app = run_web.create_app()
             try:
                 api = app.app
