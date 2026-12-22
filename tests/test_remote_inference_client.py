@@ -28,6 +28,30 @@ class RemoteClientTests(unittest.TestCase):
     def test_idle_claim(self):
         with patch("urllib.request.build_opener",return_value=FakeOpener(b'{"job":null}')):
             self.assertIsNone(self.client.claim_next())
+    def test_renew_sends_claim_token_and_validates_response(self):
+        job_id="a"*32
+        opener=FakeOpener(json.dumps({
+            "job_id":job_id,
+            "lease_expires_at":"2030-01-01T00:02:00+00:00",
+        }).encode())
+        with patch("urllib.request.build_opener",return_value=opener):
+            expiry=self.client.renew_job_lease(
+                "x"*32,job_id,lease_token="t"*43,
+            )
+        self.assertEqual(expiry,"2030-01-01T00:02:00+00:00")
+        self.assertEqual(
+            json.loads(opener.request.data),{"lease_token":"t"*43}
+        )
+        self.assertTrue(opener.request.full_url.endswith(
+            f"/v1/inference/worker/jobs/{job_id}/renew"
+        ))
+
+    def test_renew_rejects_mismatched_device_credential(self):
+        with self.assertRaisesRegex(PermissionError,"device_credential_mismatch"):
+            self.client.renew_job_lease(
+                "y"*32,"a"*32,lease_token="t"*43,
+            )
+
     def test_complete_sends_only_result(self):
         opener=FakeOpener(b'{"job":{"status":"succeeded"}}')
         with patch("urllib.request.build_opener",return_value=opener):
