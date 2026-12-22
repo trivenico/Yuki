@@ -79,3 +79,10 @@ The following branch comparisons were refreshed against current `main` (`b416fe1
 PR #1513 is a separate small candidate: three new modules for declarative execution specs and operational awareness, with no tests or runtime integration in its current diff. Its execution budgets describe requested constraints and do not themselves enforce runtime limits. Its awareness model correctly states that application-state summaries are not consciousness and must remain untrusted context. Add unit, authorization, data-provenance, and task-runtime integration coverage before selectively recovering it.
 
 No branch was merged or deleted, and no PR was created or closed. The ahead/behind counts are snapshots; repeat comparisons before any future cherry-pick because branch heads can move.
+
+
+## 22 December latest-main CI and implementation checkpoint
+
+The latest mainline HEAD after the preceding audit commits is `08a9dc51815bc038646de02966a2c57a3cdf9167`. Exact-head push CI returned 17 workflow runs: 16 success and 1 pending (`Yuki quality gates`). The combined status endpoint returned no entries. Treat CI as incomplete until that pending workflow completes successfully.
+
+No production code was changed in the two preceding commits; they update audit documentation only. Current worker/provider source still does not provide a hard wall-clock cancellation boundary, and the reservation journal is not integrated into the encrypted inference job service. Keep issue #562 open and keep reservation-backed dispatch disabled.
