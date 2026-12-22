@@ -92,5 +92,8 @@ class OwnerMemoryService:
         from companion.memory import MemoryContextAdapter
 
         identity = type("VerifiedOwner", (), {"user_id": owner_id})()
-        enabled = self.consent.is_enabled(self._user_id(identity))
-        return MemoryContextAdapter(self._store(identity), enabled=enabled)
+        owner_id = self._user_id(identity)
+        return MemoryContextAdapter(
+            self._store(identity),
+            enabled=lambda: self.consent.is_enabled(owner_id),
+        )
