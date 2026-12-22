@@ -166,3 +166,17 @@ The current mainline HEAD has advanced to `08a9dc51815bc038646de02966a2c57a3cdf9
 The implementation files reviewed at this checkpoint still show the same deadline and reservation integration gaps: `LocalInferenceWorker._call_with_heartbeat` invokes the provider operation synchronously and checks the monotonic deadline only after it returns; `OllamaProvider` uses synchronous urllib requests; the job service does not bind reservation operations. No inference/runtime code was changed by the two audit commits.
 
 Exact-head push CI for `08a9dc51815bc038646de02966a2c57a3cdf9167` returned 17 runs: 16 completed successfully and the `Yuki quality gates` workflow remained pending. This is not a complete CI pass. The combined commit-status endpoint returned no status entries. Recheck the pending workflow and run the required full test matrix before release or closing related issues.
+
+
+## 22 December latest-main checkpoint — model artifact registry recovery
+
+Current `main` is `57f57a97a0c2810f44d3e587cc1053c5e65a9c88`. The following commits selectively recovered a small, isolated first-party model artifact registry from the divergent `feat/first-party-yuki-model-registry` branch:
+
+- `15824138be7a50b4458ba47479ad697da6256dc2` — add `core/model_registry.py`.
+- `5a1a5794a974ca5ebe818d113e99987d621d966e` — add `tests/test_first_party_artifact_registry.py`.
+- `973ad013e8301b13560e73424a1298bc7dd147d9` — add `docs/FIRST_PARTY_MODEL_PROGRAM.md`.
+- `57f57a97a0c2810f44d3e587cc1053c5e65a9c88` — correct semantic-version validation in the manifest parser.
+
+The registry checks schema, declared model provenance, bounded metadata, root-contained artifact paths, and SHA-256 consistency. It does not authenticate publisher identity, load tensors, execute models, train weights, or connect itself to a runtime provider. Do not treat a valid hash as a signed release or an available Yuki model. Runtime integration requires a signed manifest/release trust root, explicit owner/operator installation, model format validation, resource limits, provider adapter, and benchmarked quality gates.
+
+Exact-head push workflow query for `57f57a97a0c2810f44d3e587cc1053c5e65a9c88` returned 17 runs at the latest check: 8 in progress, 8 queued, and 1 pending (`Yuki quality gates`). No completed result was available in that snapshot; the combined status endpoint returned no status entries. The model-registry tests have not yet been verified as passing. Production readiness remains unestablished.
