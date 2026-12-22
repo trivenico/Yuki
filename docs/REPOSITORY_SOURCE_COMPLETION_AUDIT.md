@@ -203,3 +203,19 @@ The existing branch `feat/account-owned-workflow-records` was compared against t
 6. Wire CLI, desktop and API to the same owner contract without turning the local operator identity into a hosted-account identity.
 
 No branch was merged and no source-code change was made during this audit. This is a security-sensitive persistence migration and must be implemented with focused tests and exact-head CI, not by copying the divergent branch wholesale.
+
+## 11. Durable workflow ownership implementation — 22 December 2026
+
+The following source changes were implemented directly on `main`:
+
+- `automation/workflow_store.py`: nullable `owner_id` migration, immutable-owner SQLite trigger, owner/state/creation index, owner-aware create/get/list operations, cross-owner idempotency collision rejection, and optional owner-required claims.
+- `automation/task_runtime.py`: new tasks persist the authenticated actor; user-facing task operations are owner-scoped; approval revocation and learning reconciliation are checked against persisted ownership; worker mutations require an explicit worker-service identity or task ownership.
+- `automation/specialist_worker.py`: specialist workers claim only tasks with a persisted owner, leaving unowned legacy rows out of this execution path.
+- `automation/local_worker_runtime.py`: explicitly grants the worker service actor lease renewal, which the specialist worker heartbeat requires.
+- `tests/test_task_runtime.py` and `tests/test_specialist_worker.py`: add cross-owner read/list/idempotency/mutation coverage, owner immutability, legacy-row quarantine, and specialist-worker legacy claim exclusion.
+
+Legacy rows migrate with `owner_id=NULL`; ownership is never inferred from event actors, approval actors, or process labels. The existing globally unique idempotency key remains global; cross-owner collisions return a conflict. A per-owner idempotency namespace requires a separate migration and API semantics decision.
+
+The specialist worker now calls `claim_next(require_owner=True)`; generic workflow callers retain the default behavior for compatibility. The store's unscoped read/list APIs remain internal compatibility surfaces and must not be exposed directly to untrusted API/UI callers.
+
+Exact current source head at this note: `39dada57427e32286f8d910e512e7d7a1801c0eb`. GitHub Actions jobs for task runtime, specialist worker, workflow store and full quality gates were queued/pending at inspection time; no test pass is claimed. The migration still requires exact-head CI, an existing-database upgrade test, cross-process concurrency and crash/disk-full/backup-restore acceptance, plus a full audit of API and desktop construction paths.
