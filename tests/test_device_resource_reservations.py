@@ -69,6 +69,12 @@ class AuthenticatedReservationTests(unittest.TestCase):
             **args,
         )
 
+    def test_reservation_ledger_must_not_share_pairing_database(self):
+        with self.assertRaisesRegex(ValueError, "must_be_separate_from_pairing_database"):
+            DeviceResourceReservationService(
+                self.pairing.database_path, self.auth, self.pairing,
+            )
+
     def test_capacity_source_sequence_rejects_out_of_order_updates(self):
         first_generation = self.service.publish_capacity(
             self.device.token, memory_bytes=900, cpu_millicores=1200,
