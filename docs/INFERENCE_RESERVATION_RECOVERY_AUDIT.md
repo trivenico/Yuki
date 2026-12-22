@@ -54,3 +54,15 @@ This is a partial success snapshot, not a full-green CI result or production acc
 ## Repository hygiene
 
 No new PR was created. No existing PR was merged or closed. No branch was deleted or force-updated. The feature remains a follow-up integration task on `main`; old PRs remain untouched pending safe reconciliation.
+
+
+## Additional branch scan
+
+A parallel comparison of selected capability branches against the audited `main` found:
+
+- `feat/main-provider-firewall-composition`: 898 commits ahead / 1,494 behind, with broad API/runtime/coordinator/browser changes. Too divergent for wholesale integration; compare individual security deltas against current provider and guarded-tool contracts.
+- `feat/provider-platform-mainline`: 8 commits ahead / 1,495 behind, touching provider registry/runtime tests, `yuki.py`, and `yuki_providers.py`. Its small patch surface is worth a focused compatibility review, but the branch is stale and must not replace current mainline provider composition.
+- `feat/evaluation-stack-mainline-integration`: 43 commits ahead / 1,497 behind, adding a persistent evaluation service, benchmark registry, API, and tests. Main already has an independent evaluation engine and benchmark catalog; compare those interfaces before selectively recovering any missing persistent evaluation evidence.
+- `feat/hey-yuki-training-pipeline-mainline`: 17 commits ahead / 1,473 behind, adding wake-word asset-manifest validation and a training-validation workflow. Treat as a candidate for a separate narrow review; do not enable model training or import its workflow without validating current consent, provenance, artifact-registry, and supply-chain controls.
+
+These branch counts are comparison snapshots, not proof that every commit is unique or useful. No branch was merged, pushed, rebased, or deleted.
