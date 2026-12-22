@@ -5,6 +5,7 @@ from typing import Iterable, Optional
 
 from companion import DEFAULT_PERSONA, EmotionState
 from core.permissions import PermissionGate
+from core.approved_skill_runtime import ApprovedSkillRuntime
 from core.guarded_skill_runtime import OneShotSkillApprovals, invoke_registered_skill
 from skills import FileSkill, Skill, SystemSkill, TimeSkill
 from skills.registry import SkillRegistry
@@ -25,7 +26,8 @@ class YukiCoreAgent:
 
     def __init__(self, skills: Optional[Iterable[Skill]] = None,
                  permission_gate: Optional[PermissionGate] = None,
-                 registry: Optional[SkillRegistry] = None):
+                 registry: Optional[SkillRegistry] = None,
+                 approved_skill_runtime: Optional[ApprovedSkillRuntime] = None):
         if registry is not None and skills is not None:
             raise ValueError("Pass either skills or registry, not both.")
         if registry is not None:
@@ -33,6 +35,9 @@ class YukiCoreAgent:
         else:
             available = list(skills) if skills is not None else [TimeSkill(), SystemSkill(), FileSkill()]
             self.registry = SkillRegistry(available)
+        if approved_skill_runtime is not None and approved_skill_runtime.registry is not self.registry:
+            raise ValueError("ApprovedSkillRuntime must use the agent's exact skill registry.")
+        self.approved_skill_runtime = approved_skill_runtime
         self.permission_gate = permission_gate or PermissionGate()
         self.invocation_approvals = OneShotSkillApprovals()
         self.persona = DEFAULT_PERSONA
@@ -99,6 +104,24 @@ class YukiCoreAgent:
         if not approved:
             return AgentResponse(False, "Not executed: explicit human approval was not granted.",
                                  name, stage="permission_denied")
+        if self.approved_skill_runtime is not None:
+            try:
+                self.approved_skill_runtime.approve_invocation(name, argument)
+            except (ValueError, TypeError):
+                return AgentResponse(
+                    False,
+                    "Not executed: current persistent skill review is required.",
+                    name,
+                    stage="persistent_approval_required",
+                )
+            result = self.approved_skill_runtime.invoke(name, argument)
+            return AgentResponse(
+                result.ok,
+                result.message,
+                name,
+                result.data,
+                stage="report" if result.ok else result.status,
+            )
         risk = str(getattr(skill, "risk", "high")).lower()
         needs_guard_approval = (
             bool(getattr(skill, "requires_approval", True))
