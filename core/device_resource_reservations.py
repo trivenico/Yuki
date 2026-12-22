@@ -183,7 +183,7 @@ class DeviceResourceReservationService:
             type(source_sequence) is not int or not 1 <= source_sequence <= 2**63 - 1
         ):
             raise ValueError("invalid_source_sequence")
-        observed = _stamp(self.clock())
+        observed = _stamp(self._clock_now())
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
             watermark = db.execute(
@@ -303,7 +303,7 @@ class DeviceResourceReservationService:
                                    gpu_memory_bytes: int, idempotency_key: str,
                                    reservation_secret: str) -> ResourceReservation:
         requested = (memory_bytes, cpu_millicores, gpu_memory_bytes)
-        now_dt = self.clock()
+        now_dt = self._clock_now()
         now_s = _stamp(now_dt)
         now_dt = now_dt.astimezone(timezone.utc)
         expires = _stamp(now_dt + timedelta(seconds=self.lease_seconds))
@@ -428,7 +428,7 @@ class DeviceResourceReservationService:
             raise ValueError("invalid_fencing_token")
         if not callable(operation):
             raise TypeError("operation_must_be_callable")
-        now = _stamp(self.clock())
+        now = _stamp(self._clock_now())
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
@@ -457,7 +457,7 @@ class DeviceResourceReservationService:
         """
         if type(limit) is not int or not 1 <= limit <= 10_000:
             raise ValueError("invalid_expiry_batch_limit")
-        now = _stamp(self.clock())
+        now = _stamp(self._clock_now())
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
             changed = db.execute(
@@ -513,7 +513,7 @@ class DeviceResourceReservationService:
             raise ValueError("invalid_reservation_token")
         if type(fencing_token) is not int or fencing_token < 1:
             raise ValueError("invalid_fencing_token")
-        now = _stamp(self.clock())
+        now = _stamp(self._clock_now())
         token_hash = hashlib.sha256(token.encode("ascii")).hexdigest()
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")

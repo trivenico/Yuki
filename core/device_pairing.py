@@ -247,18 +247,6 @@ class DevicePairingService:
             ).fetchall()
             return operation({row["device_id"] for row in rows})
 
-    def with_active_device_ids(self, owner_id: str,
-                               operation: Callable[[set[str]], object]):
-        """Run a device-presence snapshot callback under the revocation lock."""
-        owner_id = self._owner(owner_id)
-        with self._connect() as db:
-            db.execute("BEGIN IMMEDIATE")
-            rows = db.execute(
-                "SELECT device_id FROM paired_devices WHERE owner_id=? AND revoked_at IS NULL",
-                (owner_id,),
-            ).fetchall()
-            return operation({row["device_id"] for row in rows})
-
     def authenticate_device(self, token: str) -> PairedDevice | None:
         """Resolve a device token without returning its stored hash or owner secrets."""
         result = self.with_authenticated_device(token, lambda device: device)
