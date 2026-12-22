@@ -315,12 +315,12 @@ class InferenceJobService:
   if not isinstance(job_id,str) or not re.fullmatch(r"[0-9a-f]{32}",job_id): raise ValueError("invalid_job_id")
   if not isinstance(device_id,str) or not _DEVICE.fullmatch(device_id): raise ValueError("invalid_device_id")
   if not isinstance(idempotency_key,str) or not idempotency_key.strip() or len(idempotency_key)>128: raise ValueError("invalid_idempotency_key")
-  if operation_kind not in {"reserve","bind","renew","complete","cancel","release","reconcile"}: raise ValueError("invalid_reservation_operation_kind")
+  if not isinstance(operation_kind,str) or operation_kind not in {"reserve","bind","renew","complete","cancel","release","reconcile"}: raise ValueError("invalid_reservation_operation_kind")
   for name,value in (("memory_bytes",memory_bytes),("cpu_millicores",cpu_millicores),("gpu_memory_bytes",gpu_memory_bytes)):
    if type(value)!=int or not 0<=value<=2**60: raise ValueError("invalid_"+name)
   if reservation_secret is not None and (not isinstance(reservation_secret,str) or not reservation_secret or len(reservation_secret.encode("utf-8"))>4096): raise ValueError("invalid_reservation_secret")
   if completion_result is not None and (not isinstance(completion_result,str) or len(completion_result.encode("utf-8"))>256000): raise ValueError("invalid_completion_result")
-  if target_status is not None and target_status not in {"succeeded","failed"}: raise ValueError("invalid_reservation_target_status")
+  if target_status is not None and (not isinstance(target_status,str) or target_status not in {"succeeded","failed"}): raise ValueError("invalid_reservation_target_status")
   if error_code is not None and (not isinstance(error_code,str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,63}",error_code)): raise ValueError("invalid_error_code")
   stamp=_stamp(self._clock_now())
   with self._connect() as db:
