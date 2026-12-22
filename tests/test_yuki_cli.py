@@ -97,6 +97,36 @@ class YukiCliTests(unittest.TestCase):
         self.assertEqual(code, 4)
         self.assertIn("ValueError", output[0])
 
+    def test_agent_spec_validate_rejects_duplicate_json_keys(self):
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as directory:
+            spec_file = Path(directory) / "specs.json"
+            spec_file.write_text(
+                '[{"spec_id":"first","spec_id":"second","role":"worker","instructions":"Read only."}]',
+                encoding="utf-8",
+            )
+            output = []
+            code = run_cli(["agents", "spec", "validate", str(spec_file)], output_fn=output.append)
+        self.assertEqual(code, 4)
+        self.assertIn("ValueError", output[0])
+
+    def test_agent_spec_validate_rejects_non_finite_json_constants(self):
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as directory:
+            spec_file = Path(directory) / "specs.json"
+            spec_file.write_text(
+                '[{"spec_id":"safe","role":"worker","instructions":"Read only.","budget":{"max_tokens":NaN}}]',
+                encoding="utf-8",
+            )
+            output = []
+            code = run_cli(["agents", "spec", "validate", str(spec_file)], output_fn=output.append)
+        self.assertEqual(code, 4)
+        self.assertIn("ValueError", output[0])
+
     def test_agent_spec_validate_parser(self):
         args = build_parser().parse_args(["agents", "spec", "validate", "specs.json"])
         self.assertEqual(args.agent_command, "spec")
