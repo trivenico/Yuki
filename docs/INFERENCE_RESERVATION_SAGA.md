@@ -83,3 +83,19 @@ Do not infer that a provider stopped merely because a lease expired. Do not auto
 ## Rollout gate
 
 Keep reservation-aware inference disabled until the complete saga, recovery worker, race/crash tests, migration tests, and exact-head CI are green. The current mainline is not production-ready on this boundary. Preserve the existing non-reservation inference behavior only where policy explicitly permits it; never silently claim a reservation was acquired.
+
+
+### Encrypted operation-journal AAD contract
+
+The current cipher module now defines
+`inference_reservation_operation_aad(operation_id, owner_id, job_id, operation_kind, field_name)`.
+The canonical context is domain-separated with
+`yuki-inference-reservation-operation-v1` and binds all five record dimensions.
+The currently permitted operation kinds are `reserve`, `bind`, `renew`,
+`complete`, `cancel`, `release`, and `reconcile`; sensitive fields are
+`reservation_secret` and `completion_result`. Operation and job IDs must be
+32-character lowercase hexadecimal identifiers. This helper is a cryptographic
+binding primitive only: it does not create a journal, perform persistence, or
+enable reservation dispatch. The journal must call it for every encrypt/decrypt
+and still enforce the exact current job/reservation fence before decryption or
+reconciliation.
