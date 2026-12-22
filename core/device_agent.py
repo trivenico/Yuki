@@ -188,7 +188,9 @@ class DeviceAgentService:
             ):
                 raise ValueError("invalid_capabilities")
             safe_gpus.append(safe_gpu)
-        if gpus:
+        if "gpus" in value:
+            # Preserve an explicit empty inventory as zero GPU capacity;
+            # omission remains unknown and fences the previous snapshot.
             result["gpus"] = safe_gpus
         if len(json.dumps(result, separators=(",", ":"), allow_nan=False)) > 12_000:
             raise ValueError("invalid_capabilities")

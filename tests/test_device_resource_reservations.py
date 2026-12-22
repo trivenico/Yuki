@@ -521,6 +521,21 @@ class AuthenticatedReservationTests(unittest.TestCase):
 
 
 
+    def test_empty_gpu_inventory_publishes_zero_gpu_capacity(self):
+        self.agent.heartbeat(
+            self.device.token, sequence=2, status="idle",
+            capabilities={
+                "ram_available_bytes": 1000,
+                "cpu_millicores": 1500,
+                "gpus": [],
+            },
+        )
+        with self.assertRaises(CapacityUnavailable):
+            self.reserve(
+                task="requires-gpu", key="requires-gpu",
+                memory_bytes=100, cpu_millicores=100, gpu_memory_bytes=1,
+            )
+
     def test_heartbeat_without_capacity_fences_previous_snapshot(self):
         self.agent.heartbeat(
             self.device.token, sequence=2, status="idle", capabilities={}
