@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from companion.memory import MemoryConsentStore, MemoryStore
+from core.json_file_store import file_lock
 
 
 class OwnerMemoryService:
@@ -66,26 +67,34 @@ class OwnerMemoryService:
         if type(enabled) is not bool:
             raise ValueError("memory_consent_must_be_boolean")
         user_id = self._user_id(user)
-        self.consent.set_enabled(user_id, enabled)
+        store = self._store(user)
+        with file_lock(store.path.parent / ".lifecycle"):
+            self.consent.set_enabled(user_id, enabled)
         return {"enabled": enabled}
 
     def remember(self, user: Any, text: str, *, category: str = "note") -> dict:
         user_id = self._user_id(user)
-        if not self.consent.is_enabled(user_id):
-            raise PermissionError("memory_consent_required")
-        return self._store(user).add(text, category=category)
+        store = self._store(user)
+        with file_lock(store.path.parent / ".lifecycle"):
+            if not self.consent.is_enabled(user_id):
+                raise PermissionError("memory_consent_required")
+            return store.add(text, category=category)
 
     def list(self, user: Any, *, limit: int = 50) -> list[dict]:
         user_id = self._user_id(user)
-        if not self.consent.is_enabled(user_id):
-            return []
         if type(limit) is not int or not 1 <= limit <= 50:
             raise ValueError("memory_list_limit_invalid")
-        return self._store(user).list(limit=limit)
+        store = self._store(user)
+        with file_lock(store.path.parent / ".lifecycle"):
+            if not self.consent.is_enabled(user_id):
+                return []
+            return store.list(limit=limit)
 
     def forget(self, user: Any, memory_id: str) -> bool:
         # Explicit deletion remains available after consent is withdrawn.
-        return self._store(user).delete(memory_id)
+        store = self._store(user)
+        with file_lock(store.path.parent / ".lifecycle"):
+            return store.delete(memory_id)
 
     def context_for_owner(self, owner_id: str):
         """Return the existing consent-gated adapter for a verified owner ID."""
@@ -93,7 +102,9 @@ class OwnerMemoryService:
 
         identity = type("VerifiedOwner", (), {"user_id": owner_id})()
         owner_id = self._user_id(identity)
+        store = self._store(identity)
         return MemoryContextAdapter(
-            self._store(identity),
+            store,
             enabled=lambda: self.consent.is_enabled(owner_id),
+            lifecycle_path=store.path.parent / ".lifecycle",
         )
