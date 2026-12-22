@@ -128,3 +128,9 @@ serialization, explicit migration tooling, saga reconciliation, shared service
 composition and dual-fence worker execution are not yet implemented. The
 reservation dispatch path remains disabled until those pieces and exact-head
 acceptance tests are complete.
+
+### Encrypted operation-intent API foundation — 2026-12-22
+
+`InferenceJobService.begin_reservation_operation` now records an owner/job/device-bound pending intent in the same SQLite database as inference jobs. The operation's reservation secret and/or completion result are encrypted through the injected payload cipher with the operation AAD helper; only key IDs and ciphertext are persisted. Repeating an owner/idempotency key with the same immutable inputs returns the original operation, while changed inputs fail with `reservation_operation_idempotency_conflict`. Owner-scoped lookup and a bounded pending-operation scan are available for the next recovery layer.
+
+This is intentionally not yet a complete saga. The current API creates and reads immutable pending intents only; it does not call the reservation ledger, persist returned reservation IDs/fencing tokens, transition operation state, compensate/release reservations, reconcile crashes, or bind/renew worker leases. Production reservation dispatch remains disabled. Exact-head CI and the focused tests must pass before extending the lifecycle.
