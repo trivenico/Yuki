@@ -19,6 +19,7 @@ from core.sqlite_file_security import (
     SQLitePathSecurityError,
     prepare_private_sqlite_path,
 )
+from core.approved_skill_wiring import SkillApprovalStore
 
 
 class _TestCipher:
@@ -110,6 +111,23 @@ class SQLiteFileSecurityTests(unittest.TestCase):
         directory.mkdir()
         with self.assertRaises(SQLitePathSecurityError):
             prepare_private_sqlite_path(directory)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX permission semantics only")
+    def test_skill_approval_store_database_is_owner_only(self):
+        path = self.root / "skill-approvals.sqlite3"
+        SkillApprovalStore(path)
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX permission semantics only")
+    def test_skill_approval_store_refuses_permissive_parent(self):
+        parent = self.root / "shared-skill-state"
+        parent.mkdir(mode=0o700)
+        parent.chmod(0o755)
+        with self.assertRaisesRegex(
+            SQLitePathSecurityError, "database_parent_permissions_not_private"
+        ):
+            SkillApprovalStore(parent / "approvals.sqlite3")
+        self.assertFalse((parent / "approvals.sqlite3").exists())
 
     @unittest.skipUnless(os.name == "posix", "POSIX permission semantics only")
     def test_auth_database_is_owner_only(self):
