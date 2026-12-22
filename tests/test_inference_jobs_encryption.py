@@ -6,7 +6,7 @@ from pathlib import Path
 from core.device_pairing import DevicePairingService
 from core.inference_jobs import InferenceJobService
 from core.inference_payload_cipher import ChunkedInferencePayloadCipher
-from core.oauth_aead import AESGCMCredentialCipher
+from core.oauth_aead import AESGCMCredentialCipher, OAuthKeyUnavailable
 
 
 class KeyProvider:
@@ -116,7 +116,7 @@ class InferenceJobEncryptionTests(unittest.TestCase):
                 (bytes(changed), job.job_id),
             )
             db.commit()
-        with self.assertRaises(Exception):
+        with self.assertRaises(OAuthKeyUnavailable):
             jobs.get_job("owner", job.job_id)
 
 
