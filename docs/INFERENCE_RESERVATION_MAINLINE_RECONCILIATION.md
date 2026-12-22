@@ -187,3 +187,21 @@ Exact-head push workflow query for `57f57a97a0c2810f44d3e587cc1053c5e65a9c88` re
 The latest mainline commit after the model-registry recovery and audit refresh is `d921538449c2c8f230e82f57b24c08c9d5fc2b26`. The branch-comparison table immediately above was measured against `57f57a97a0c2810f44d3e587cc1053c5e65a9c88`; the two later commits are documentation-only and do not alter the compared implementation paths.
 
 A push-event query for `d921538449c2c8f230e82f57b24c08c9d5fc2b26` returned 17 workflows: 14 queued and 3 pending, with no completed result at query time. The combined status endpoint returned no entries. Treat CI as incomplete; recheck exact-head workflows after queueing settles.
+
+
+
+## 22 December 2026 — live mainline reconciliation (supersedes earlier checkpoints)
+
+The latest mainline checkpoint reviewed in this pass is `43fc98001a0e4f5bb91b61ba3d471c9ef7f3a23b`. `main.py` remains the lightweight canonical dispatcher: it lazily selects desktop, web/API, CLI, or guarded terminal surfaces. It does not eagerly import every subsystem, which is intentional for safe minimal imports and startup.
+
+The local inference worker has since gained a bounded heartbeat thread that renews the exact job claim during both provider readiness and generation. The earlier statement that the worker had no heartbeat is therefore obsolete. The hard-deadline issue remains open: Ollama operations are still synchronous urllib calls, and the worker cannot guarantee that `run_once()` returns by the monotonic deadline if the provider blocks or continuously trickles data. The worker rejects late results after the operation returns, but that is not cancellation or a hard execution bound. Issue #562 was updated to reflect this distinction and its remaining acceptance criteria.
+
+The reservation integration gap remains: PR #1088 is still draft and must not be wholesale merged. Its proposed journal contains plaintext result material and must be redesigned around the encrypted payload/AAD contract, durable operation intent, startup/poll reconciliation, exact owner/device/job/task/reservation/fence binding, and coordinated job/reservation lease renewal.
+
+Selective PR review this pass:
+- PR #1593 remains draft. Its test workflow change narrows the declared Python 3.10/3.11/3.12 matrix to Python 3.11 while introducing filename shards; a review comment requests restored supported-version evidence or an explicit support-policy decision, plus proof that every test module is included exactly once on each OS.
+- PRs #1512 and #1519 overlap on persistent skill-review enforcement. A review comment requests one authoritative invocation boundary and tests for stale manifests, registry replacement, revocation, concurrent one-shot approval consumption, and audit failure.
+- PR #1595, #1498, and #1606 are large, divergent integration stacks. Review them by dependency and security contract; do not wholesale merge.
+- The live branch search still exposes many legacy and mainline candidate branches. Branch names alone do not establish that a branch is safe or needed; compare exact commits and tests before recovering code.
+
+Exact-head push workflow query for `43fc98001a0e4f5bb91b61ba3d471c9ef7f3a23b` returned 17 runs: 15 completed successfully, one pending (`Yuki quality gates`), and one in progress (`Native desktop packages`). This is not a complete CI pass. No local test execution was performed in this pass. Do not close #562 or claim production readiness until the bounded provider boundary, full test matrix, platform packaging, and release/security gates are verified.
