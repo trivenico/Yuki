@@ -112,30 +112,28 @@ class LocalInferenceWorker:
 
         stop = threading.Event()
         lost = threading.Event()
-        renewal_lock = threading.Lock()
         deadline = time.monotonic() + float(deadline_seconds)
 
         def renew():
             while not stop.wait(self.heartbeat_interval):
-                with renewal_lock:
-                    if stop.is_set():
-                        return
-                    if time.monotonic() >= deadline:
+                if stop.is_set():
+                    return
+                if time.monotonic() >= deadline:
+                    lost.set()
+                    return
+                try:
+                    renewed = self.jobs.renew_job_lease(
+                        self.device_token, job.job_id, lease_token=lease_token
+                    )
+                    if (
+                        getattr(renewed, "job_id", None) != job.job_id
+                        or getattr(renewed, "lease_token", None) != lease_token
+                    ):
                         lost.set()
                         return
-                    try:
-                        renewed = self.jobs.renew_job_lease(
-                            self.device_token, job.job_id, lease_token=lease_token
-                        )
-                        if (
-                            getattr(renewed, "job_id", None) != job.job_id
-                            or getattr(renewed, "lease_token", None) != lease_token
-                        ):
-                            lost.set()
-                            return
-                    except Exception:
-                        lost.set()
-                        return
+                except Exception:
+                    lost.set()
+                    return
 
         heartbeat = threading.Thread(
             target=renew,
@@ -150,10 +148,11 @@ class LocalInferenceWorker:
         except Exception as exc:
             provider_error = exc
         finally:
-            # Serialize shutdown with a renewal already in progress. No
-            # heartbeat can extend the claim after this critical section.
-            with renewal_lock:
-                stop.set()
+            # Never wait on a lock held across the storage renewal call: a
+            # blocked database/filesystem operation must not make shutdown
+            # itself unbounded. An in-flight renewal is fenced by the exact
+            # claim token; its late completion cannot publish provider output.
+            stop.set()
             heartbeat.join(timeout=max(1.0, self.heartbeat_interval * 2.0))
             if heartbeat.is_alive():
                 lost.set()
