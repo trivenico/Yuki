@@ -8,6 +8,8 @@ rotation during an encryption operation remains decryptable.
 """
 from __future__ import annotations
 
+import json
+import re
 import struct
 from typing import Protocol
 
@@ -143,3 +145,57 @@ class ChunkedInferencePayloadCipher:
         if len(plaintext) != total:
             raise PayloadCipherError("invalid_inference_payload_length")
         return bytes(plaintext)
+
+
+_OPERATION_ID = __import__("re").compile(r"^[0-9a-f]{32}$")
+_JOB_ID = __import__("re").compile(r"^[0-9a-f]{32}$")
+_RESERVATION_OPERATION_KINDS = frozenset({
+    "reserve", "bind", "renew", "complete", "cancel", "release", "reconcile",
+})
+_RESERVATION_OPERATION_FIELDS = frozenset({
+    "reservation_secret", "completion_result",
+})
+
+
+def inference_reservation_operation_aad(
+    operation_id: str,
+    owner_id: str,
+    job_id: str,
+    operation_kind: str,
+    field_name: str,
+) -> bytes:
+    """Build domain-separated AAD for sensitive reservation-journal payloads.
+
+    This binds ciphertext to one immutable operation, owner, job, operation
+    type, and field. It is deliberately distinct from inference-job payload
+    AAD so a ciphertext cannot be substituted between the two storage domains.
+    """
+    import json
+    if not isinstance(operation_id, str) or not _OPERATION_ID.fullmatch(operation_id):
+        raise ValueError("invalid_reservation_operation_id")
+    if not isinstance(job_id, str) or not _JOB_ID.fullmatch(job_id):
+        raise ValueError("invalid_reservation_job_id")
+    if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 128:
+        raise ValueError("invalid_reservation_owner_id")
+    if operation_kind not in _RESERVATION_OPERATION_KINDS:
+        raise ValueError("invalid_reservation_operation_kind")
+    if field_name not in _RESERVATION_OPERATION_FIELDS:
+        raise ValueError("invalid_reservation_operation_field")
+    values = (owner_id, operation_kind, field_name)
+    if any(not isinstance(value, str) for value in values):
+        raise ValueError("invalid_reservation_operation_context")
+    encoded = json.dumps(
+        [
+            "yuki-inference-reservation-operation-v1",
+            operation_id,
+            owner_id,
+            job_id,
+            operation_kind,
+            field_name,
+        ],
+        ensure_ascii=True,
+        separators=(",", ":"),
+    ).encode("ascii")
+    if len(encoded) > 4000:
+        raise ValueError("reservation_operation_aad_too_large")
+    return encoded
