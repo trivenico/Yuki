@@ -384,3 +384,20 @@ not have a completed exact-head CI result, and no complete CI pass is claimed.
 ### Next implementation gate
 
 Port the reservation saga as a compatibility-preserving change to mainline: durable intent before each cross-database mutation; exact owner/device/job/task/reservation/fencing checks; idempotent reserve/bind/cancel/complete/renew; startup and worker-poll reconciliation; revocation fencing; and crash/race tests for every commit boundary. Keep inference dispatch disabled unless the job and reservation are both live and bound to the same exact generation. Only then wire the same ledger instance through the encrypted inference factory, launcher and worker heartbeat. Preserve `main.py` as the lightweight canonical dispatcher rather than turning it into a monolith.
+
+## Follow-up recovery — 2026-12-22 (task approval binding)
+
+- Selectively recovered the security change proposed by PR #1473 directly onto `main`; no PR merge was performed.
+- `core/agent_orchestration.py` now binds each approval action to a SHA-256 fingerprint of the agent and exact task contract (task ID, description, required capabilities, dependencies and approval flag). The raw task description is not copied into the approval reason.
+- `tests/test_agent_orchestration.py` adds a regression proving distinct task contracts receive distinct approval actions and that private task descriptions do not appear in approval reasons.
+- `docs/AGENT_ORCHESTRATION.md` now reflects the task-scoped approval and the existing bounded/detached JSON result validator.
+- Commits: `ca68eef059ce4d8f8a446f9ac125858e1bf4d242`, `e170232c04ce2ec6ee20294d0d8ad47f3e27d058`, `f5659a84fd1898ae717e24067f7d5a79c3e22f1d`.
+- Exact-head CI for `f5659a84fd1898ae717e24067f7d5a79c3e22f1d` was still pending/queued when checked. No local test execution is claimed.
+
+## Additional PR/branch reconciliation
+
+- PR #1174's actor-scoped idempotency fix is already present in mainline `automation/agent_coordinator.py`; its branch is substantially behind main and its quality-gates run previously failed. No cherry-pick or merge is needed. The PR's own description correctly notes that actor-scoped idempotency alone does not provide complete tenant isolation.
+- PR #1514 proposes chmod of an existing owned parent directory to 0700. Mainline `core/sqlite_file_security.py` has a stricter policy: it refuses a pre-existing parent with group/other permissions rather than changing permissions on a directory that may be shared by other application data. The PR's core security goal (protect SQLite WAL/SHM sidecars) is already enforced by requiring an owned private parent. Do not port the chmod behavior; add focused tests for the refusal policy if missing.
+- PRs #1538–#1545 form a strict stack: #1538 → #1539 → #1540 → #1541 → #1542 → #1543 → #1544 → #1545. #1538's bounded result validator and orchestration code already exist on main, but #1539 onward depend on a non-main activation/deployment base. Do not merge #1545 or any later stack member directly into main.
+- Reservation branch first page again lists 15 candidates; a continuation cursor remains. Candidate branch names do not prove compatibility. The durable reservation saga in PR #1088 remains the source to reconcile, not a wholesale merge target.
+- No PR was merged or closed and no branch was deleted.
