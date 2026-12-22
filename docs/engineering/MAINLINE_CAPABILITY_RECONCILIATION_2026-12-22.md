@@ -76,19 +76,21 @@ production acceptance.
 
 ## Current verified mainline CI snapshot
 
-For commit `3a53e84854669c23edcd879ab640db4be5e2357e`, the latest fetched push
-workflow snapshot showed:
-- Completed success: dependency manifest audit, workflow engine safety tests,
-  execution evidence staging tests, Phase 88 authorized read-only tools, and
-  Phase 93 engineering workflow.
-- In progress: specialist read-tool integration, authorized task retries,
-  native desktop packages, specialist coordinator, supervised worker recovery,
-  and unified task runtime.
-- Pending: Yuki quality gates, durable workflow store, built-in authentication,
-  approved workspace changes, and capability contract gate.
+For commit `3a53e84854669c23edcd879ab640db4be5e2357e`, a later push-workflow
+refresh showed 11 completed focused successes: dependency manifest audit,
+workflow engine safety, execution evidence staging, Phase 88 read-only tools,
+Phase 90 task retries, Phase 91 specialist read-tool integration, Phase 83 task
+runtime, Phase 84 specialist coordinator, Phase 85 specialist handler worker,
+Phase 89 supervised worker recovery, and Phase 93 engineering workflow.
+Native desktop packages remained in progress. Five runs were cancelled:
+Yuki quality gates, durable workflow store, built-in authentication, approved
+workspace changes, and Phase 82 capability contract gate.
 
-This is not a full CI pass. The latest strict-audit commits must be tested on
-their exact heads; empty combined-status responses are not evidence of success.
+This is not a full CI pass. In particular, Yuki quality gates did not complete
+successfully on this source commit. The documentation-only reconciliation
+commit does not itself have a workflow run. The latest strict-audit commits
+must be tested on their exact heads; empty combined-status responses are not
+evidence of success.
 
 ## Next safe sequence
 
