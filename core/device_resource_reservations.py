@@ -87,6 +87,8 @@ class DeviceResourceReservationService:
         if type(online_window_seconds) is not int or not 15 <= online_window_seconds <= 3600:
             raise ValueError("invalid_online_window_seconds")
         self.path = prepare_private_sqlite_path(database_path)
+        if Path(self.path).resolve() == Path(pairing_service.database_path).resolve():
+            raise ValueError("reservation_database_must_be_separate_from_pairing_database")
         self.auth_service = auth_service
         self.pairing_service = pairing_service
         self.lease_seconds = lease_seconds
@@ -134,6 +136,14 @@ class DeviceResourceReservationService:
                     "ALTER TABLE resource_capacity ADD COLUMN source_sequence INTEGER NOT NULL DEFAULT 0"
                 )
 
+    def _with_authenticated_device(self, token, operation):
+        result = self.pairing_service.with_authenticated_device(
+            token, lambda device: (True, operation(device))
+        )
+        if result is None:
+            raise PermissionError("invalid_device_credential")
+        return result[1]
+
     def _clock_now(self):
         value = self.clock()
         if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
@@ -166,7 +176,7 @@ class DeviceResourceReservationService:
                          cpu_millicores: int, gpu_memory_bytes: int = 0,
                          source_sequence: int | None = None) -> int:
         """Publish capacity while serialized against paired-device revocation."""
-        return self.pairing_service.with_authenticated_device(
+        return self._with_authenticated_device(
             device_token,
             lambda device: self._publish_capacity_for_device(
                 device, memory_bytes=memory_bytes, cpu_millicores=cpu_millicores,
