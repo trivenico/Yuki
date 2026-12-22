@@ -86,3 +86,27 @@ No branch was merged or deleted, and no PR was created or closed. The ahead/behi
 The latest mainline HEAD after the preceding audit commits is `08a9dc51815bc038646de02966a2c57a3cdf9167`. Exact-head push CI returned 17 workflow runs: 16 success and 1 pending (`Yuki quality gates`). The combined status endpoint returned no entries. Treat CI as incomplete until that pending workflow completes successfully.
 
 No production code was changed in the two preceding commits; they update audit documentation only. Current worker/provider source still does not provide a hard wall-clock cancellation boundary, and the reservation journal is not integrated into the encrypted inference job service. Keep issue #562 open and keep reservation-backed dispatch disabled.
+
+
+## 22 December additional branch reconciliation — inference, memory, and evaluation
+
+These branch comparisons were refreshed against current `main` (`57f57a97a0c2810f44d3e587cc1053c5e65a9c88`):
+
+| Branch | Ahead | Behind | Changed files | Decision |
+|---|---:|---:|---:|---|
+| `feat/inference-job-reservation-binding-20261121` | 60 | 700 | 12 | Reservation saga source only; encrypted journal and current mainline lock/fence contracts need port review. |
+| `feat/inference-lease-renewal-after-no-replay-20261121` | 12 | 700 | 6 | Compare claim/retry semantics with current job lease implementation; no wholesale merge. |
+| `feat/inference-lease-renewal-main-20261121` | 8 | 700 | 4 | Older overlapping lease implementation; superseded candidates must be checked against main tests. |
+| `feat/inference-reservation-lease-fencing-20261121` | 46 | 700 | 12 | Reservation fencing source; dependent and divergent. |
+| `feat/local-inference-worker-v2` | 7 | 1,391 | 5 | Worker supervisor and lifecycle source; review bounded process cleanup and no-replay behavior. |
+| `feat/heartbeat-resource-capacity-sync` | 36 | 1,413 | 14 | Capacity/heartbeat synchronization source; large dependent integration. |
+| `feat/guarded-tool-execution-fencing` | 22 | 1,342 | 11 | Conversation generation/tool fencing source; compare with current conversation cancellation and authorization contracts. |
+| `feat/isolated-agent-worker` | 32 | 593 | 11 | Isolated execution threat-model and orchestration source; inspect current sandbox and task boundaries. |
+| `feat/durable-agent-task-journal` | 4 | 1,460 | 3 | Small journal candidate; current durable workflow store may supersede it. |
+| `feat/hybrid-memory-retrieval` | 10 | 1,464 | 7 | Hybrid lexical/embedding retrieval candidate; main lacks these exact paths. ACL-before-embedding and owner scoping are promising, but persistent storage/SQLite hardening and memory erasure integration must be reviewed before porting. |
+| `feat/first-party-yuki-model-registry` | 4 | 1,339 | 3 | Selectively recovered as `core/model_registry.py`, its tests, and provenance/runtime documentation. The registry is not yet connected to model loading and does not verify publisher signatures. |
+| `feat/independent-agent-evaluation` | 3 | 1,464 | 3 | Independent review/quorum engine candidate; requires private SQLite path/sidecar security and integration with authenticated specialist identities before porting. |
+
+PR #1593 (intelligence assessment/ASI research catalog) and PR #1595 (consent-gated owner preference learning) remain draft and target an intermediate integration base, not `main`; both were reported non-mergeable in the latest PR fetch. The mainline already contains model-independent intelligence status/benchmark foundations and more advanced consent-aware learning components. Recover only demonstrably missing tests, evaluation definitions, or documentation; do not replace the more advanced mainline learning service with the older PR implementation.
+
+No PR was created, merged, or closed, and no branch was deleted. All branch counts are point-in-time comparisons; rerun before any future selective port.
