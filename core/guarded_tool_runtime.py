@@ -50,9 +50,13 @@ class GuardedToolRuntime:
             self._audit("tool:" + name[:128], outcome)
             return True
         except Exception:
-            # Best-effort telemetry is retained for legacy callers. Strict
-            # runtimes fail closed when the audit sink cannot record intent.
             return False
+
+    def _uncertain_audit_failure(self) -> str:
+        return (
+            "Tool outcome is uncertain because the required audit record could not "
+            "be written. Inspect the operation before retrying."
+        )
 
     def invoke(self, name: str, argument: str = "") -> str:
         if not isinstance(name, str) or not name or len(name) > 128:
@@ -76,12 +80,11 @@ class GuardedToolRuntime:
         try:
             result = str(self._tools[name](argument))
         except Exception:
-            self._record(name, "failed")
+            if not self._record(name, "failed") and self._require_audit:
+                return self._uncertain_audit_failure()
             return "The tool failed. Check the input and try again."
         if len(result) > self._max_result_chars:
             result = result[: self._max_result_chars] + "… [truncated]"
         if not self._record(name, "completed") and self._require_audit:
-            # The handler may have performed a side effect. Do not invite an
-            # automatic retry when its final audit event could not be stored.
-            return "Tool outcome is uncertain because the required audit record could not be written. Inspect the operation before retrying."
+            return self._uncertain_audit_failure()
         return result
