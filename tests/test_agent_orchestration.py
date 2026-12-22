@@ -221,5 +221,13 @@ class AgentOrchestrationTests(unittest.TestCase):
             self.assertEqual(result.executions[0].status, "failed")
 
 
+    def test_rejects_large_mapping_before_expanding_traversal_stack(self):
+        from core.agent_results import validate_agent_result
+
+        invalid = {str(index): index for index in range(100_000)}
+        with self.assertRaisesRegex(ValueError, "too many values"):
+            validate_agent_result(invalid)
+
+
 if __name__ == "__main__":
     unittest.main()
