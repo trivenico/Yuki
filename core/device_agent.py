@@ -364,6 +364,50 @@ class DeviceAgentService:
             for row in rows
         ]
 
+    def list_device_history(self, owner_id: str) -> list[dict[str, Any]]:
+        """Return bounded, owner-scoped device history without credentials.
+
+        Unlike list_devices(), this includes revoked pairings and devices that
+        have never sent a heartbeat. Historical records are never online.
+        """
+        if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 128:
+            raise ValueError("invalid_owner")
+        cutoff = _stamp(_now() - timedelta(seconds=self.online_window_seconds))
+        with self._connect() as db:
+            rows = db.execute(
+                """
+                SELECT device.device_id,device.name,device.created_at,device.revoked_at,
+                       state.status,state.sequence,state.reported_at,state.last_seen_at,
+                       state.capabilities_json
+                FROM paired_devices AS device
+                LEFT JOIN device_agent_state AS state
+                  ON state.device_id=device.device_id AND state.owner_id=device.owner_id
+                WHERE device.owner_id=?
+                ORDER BY COALESCE(state.last_seen_at,device.created_at) DESC,
+                         device.device_id LIMIT 100
+                """,
+                (owner_id,),
+            ).fetchall()
+        history = []
+        for row in rows:
+            revoked = row["revoked_at"] is not None
+            last_seen = row["last_seen_at"]
+            history.append({
+                "device_id": row["device_id"],
+                "name": row["name"],
+                "created_at": row["created_at"],
+                "revoked": revoked,
+                "revoked_at": row["revoked_at"],
+                "status": row["status"],
+                "sequence": row["sequence"],
+                "reported_at": row["reported_at"],
+                "last_seen_at": last_seen,
+                "capabilities": json.loads(row["capabilities_json"])
+                    if row["capabilities_json"] is not None else {},
+                "online": bool(not revoked and last_seen is not None and last_seen >= cutoff),
+            })
+        return history
+
     def revoke_device(self, owner_id: str, device_id: str) -> bool:
         """Revoke credentials and invalidate resource leases before commit."""
         callback = None
