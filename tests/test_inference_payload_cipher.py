@@ -127,6 +127,8 @@ class ChunkedInferencePayloadCipherTests(unittest.TestCase):
             ("a" * 32, "", "b" * 32, "complete", "completion_result"),
             ("a" * 32, "owner", "b" * 32, "unknown", "completion_result"),
             ("a" * 32, "owner", "b" * 32, "complete", "plaintext_result"),
+            ("a" * 32, "owner", "b" * 32, [], "completion_result"),
+            ("a" * 32, "owner", "b" * 32, "complete", []),
         )
         for context in invalid:
             with self.subTest(context=context):
