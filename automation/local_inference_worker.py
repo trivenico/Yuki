@@ -13,6 +13,7 @@ import time
 from typing import Mapping, TYPE_CHECKING
 
 from providers.ollama import OllamaProvider
+from providers.isolated_ollama import IsolatedOllamaExecutor
 
 if TYPE_CHECKING:
     from core.inference_jobs import InferenceJobService
@@ -39,6 +40,7 @@ class LocalInferenceWorker:
         *,
         max_output_bytes: int = 200_000,
         heartbeat_interval: float | None = None,
+        provider_executor=None,
     ):
         if not callable(getattr(jobs, "claim_next", None)) or not callable(
             getattr(jobs, "complete_job", None)
@@ -76,6 +78,9 @@ class LocalInferenceWorker:
         self.device_token = device_token
         self.providers = normalized
         self.max_output_bytes = max_output_bytes
+        self.provider_executor = provider_executor or IsolatedOllamaExecutor()
+        if not callable(getattr(self.provider_executor, "execute", None)):
+            raise TypeError("provider_executor_must_expose_execute")
         # A worker instance owns at most one provider operation at a time.
         # Fleet-wide limits remain the supervisor/deployment responsibility.
         self._run_lock = threading.Lock()
@@ -92,7 +97,10 @@ class LocalInferenceWorker:
             error_code=error_code,
         )
 
-    def _call_with_heartbeat(self, job, operation, *, deadline_seconds: float):
+    def _call_with_heartbeat(
+        self, job, provider, operation_name, *, deadline_seconds: float,
+        messages=None, tools=None,
+    ):
         """Run one provider operation while renewing the exact claim.
 
         Both provider readiness probes and generation can block on network or
@@ -102,8 +110,8 @@ class LocalInferenceWorker:
         lease_token = getattr(job, "lease_token", None)
         if not isinstance(lease_token, str) or not 40 <= len(lease_token) <= 64:
             raise PermissionError("missing_current_job_lease")
-        if not callable(operation):
-            raise TypeError("provider_operation_must_be_callable")
+        if operation_name not in {"is_available", "generate_chat"}:
+            raise ValueError("unsupported_provider_operation")
         if (isinstance(deadline_seconds, bool)
                 or not isinstance(deadline_seconds, (int, float))
                 or not math.isfinite(deadline_seconds)
@@ -144,7 +152,10 @@ class LocalInferenceWorker:
         response = None
         provider_error = None
         try:
-            response = operation()
+            response = self.provider_executor.execute(
+                provider, operation_name, deadline_seconds=deadline_seconds,
+                messages=messages, tools=tools,
+            )
         except Exception as exc:
             provider_error = exc
         finally:
@@ -165,12 +176,9 @@ class LocalInferenceWorker:
 
     def _generate_with_heartbeat(self, job, provider):
         return self._call_with_heartbeat(
-            job,
-            lambda: provider.generate_chat(
-                messages=[{"role": "user", "content": job.input_text}],
-                tools=[],
-                tool_choice="none",
-            ),
+            job, provider, "generate_chat",
+            messages=[{"role": "user", "content": job.input_text}],
+            tools=[],
             deadline_seconds=float(provider.timeout) + 5.0,
         )
 
@@ -193,8 +201,7 @@ class LocalInferenceWorker:
             return WorkerRun(True, job.job_id, "failed", "model_not_allowlisted")
         try:
             available = self._call_with_heartbeat(
-                job,
-                provider.is_available,
+                job, provider, "is_available",
                 deadline_seconds=float(provider.timeout) + 5.0,
             )
             if available is not True:
