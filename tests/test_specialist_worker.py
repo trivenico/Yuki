@@ -158,6 +158,37 @@ class SpecialistWorkerTests(unittest.TestCase):
         events = self.runtime.events(actor_id="worker-service", task_id=task_id)
         self.assertEqual(events[-1].kind, "task.cancelled")
 
+    def test_blocked_lease_renewal_has_bounded_shutdown_and_cannot_complete(self):
+        attempted = Event()
+        release = Event()
+        original_renew = self.runtime.renew_lease
+
+        def blocked_renewal(**kwargs):
+            attempted.set()
+            release.wait(timeout=5)
+            return original_renew(**kwargs)
+
+        self.runtime.renew_lease = blocked_renewal
+        try:
+            worker = SpecialistTaskWorker(
+                self.runtime, worker_id="blocked-renewal-worker",
+                service_actor_id="worker-service",
+                handlers={"code-review": lambda _: (attempted.wait(timeout=5) or "finished")},
+                lease_seconds=2, lease_renew_interval=0.05,
+                heartbeat_join_timeout=0.1,
+            )
+            task_id = self.create_task()
+            started = __import__("time").monotonic()
+            with self.assertRaisesRegex(RuntimeError, "lease renewal"):
+                worker.run_once()
+            self.assertLess(__import__("time").monotonic() - started, 1.0)
+            current = self.store.get(task_id)
+            self.assertEqual(current.state, "running")
+            self.assertEqual(current.lease_owner, "blocked-renewal-worker")
+        finally:
+            release.set()
+            self.runtime.renew_lease = original_renew
+
     def test_lease_renewal_error_does_not_mark_owned_task_failed(self):
         attempted = Event()
         original_renew = self.runtime.renew_lease
