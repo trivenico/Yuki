@@ -276,6 +276,47 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
         status, body = self.request("GET", "/v1/devices/registry", token=self.owner_two.token)
         self.assertEqual((status, body["devices"]), (200, []))
 
+    def test_revoked_device_history_is_owner_scoped_and_non_secret(self):
+        from core.device_agent import DeviceAgentService
+        agent = DeviceAgentService(self.pairing.database_path, self.pairing)
+        self.app = AuthenticatedInferenceAPI(
+            _Downstream(), self.auth, self.pairing, self.jobs, device_agent=agent,
+        )
+        paired = self._pair_device()
+        device_id = paired["device"]["device_id"]
+        status, heartbeat = self.request("POST", "/v1/devices/heartbeat", {
+            "sequence": 1, "status": "idle", "capabilities": {},
+        }, paired["device_token"])
+        self.assertEqual(status, 200)
+
+        status, revoked = self.request(
+            "DELETE", f"/v1/devices/{device_id}", token=self.owner_one.token,
+        )
+        self.assertEqual((status, revoked["revoked"]), (200, True))
+
+        status, active = self.request(
+            "GET", "/v1/devices/registry", token=self.owner_one.token,
+        )
+        self.assertEqual((status, active["devices"]), (200, []))
+        status, history = self.request(
+            "GET", "/v1/devices/registry/history", token=self.owner_one.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(len(history["devices"]), 1)
+        record = history["devices"][0]
+        self.assertEqual(record["device_id"], device_id)
+        self.assertTrue(record["revoked"])
+        self.assertIsNotNone(record["revoked_at"])
+        self.assertFalse(record["online"])
+        self.assertEqual(record["sequence"], 1)
+        self.assertNotIn("token", record)
+        self.assertNotIn("token_hash", record)
+
+        status, other_owner = self.request(
+            "GET", "/v1/devices/registry/history", token=self.owner_two.token,
+        )
+        self.assertEqual((status, other_owner["devices"]), (200, []))
+
     def test_heartbeat_requires_device_bearer_and_registry_requires_owner_session(self):
         from core.device_agent import DeviceAgentService
         agent = DeviceAgentService(self.pairing.database_path, self.pairing)
