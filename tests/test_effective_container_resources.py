@@ -24,6 +24,17 @@ class EffectiveContainerResourceTests(unittest.TestCase):
         self.assertEqual(total, 2 * 1024**3)
         self.assertEqual(available, 2 * 1024**3 - 512 * 1024**2)
 
+    def test_zero_cgroup_usage_is_valid_and_preserves_full_available_budget(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "memory.max").write_text(str(2 * 1024**3))
+            (root / "memory.current").write_text("0")
+            total, available = _effective_linux_memory(
+                16 * 1024**3, 12 * 1024**3, paths={"v2": root}
+            )
+        self.assertEqual(total, 2 * 1024**3)
+        self.assertEqual(available, 2 * 1024**3)
+
     def test_unknown_cgroup_usage_fails_closed(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
