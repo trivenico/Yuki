@@ -99,3 +99,21 @@ jobs:
         run: python -m pip check
       - name: Launch the native Qt runtime without a display server
         run: python -m ui.desktop.launch --smoke-test
+
+  isolated-provider-macos:
+    name: Isolated provider process tests / macOS
+    timeout-minutes: 15
+    runs-on: macos-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Install core dependencies
+        run: python -m pip install --requirement requirements.txt
+      - name: Verify killable provider execution on macOS
+        run: |
+          python -m unittest discover -s tests -p "test_isolated_ollama_execution.py" -v
+          python -m unittest discover -s tests -p "test_local_inference_worker.py" -v
