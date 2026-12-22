@@ -101,6 +101,15 @@ class InferenceWorkerSupervisor:
             or any(ord(char) < 32 or ord(char) == 127 for char in job_id)
         ):
             raise TypeError("worker_returned_invalid_claimed_outcome")
+
+        # A terminal status and its error metadata must agree. A success cannot
+        # carry a failure code; failed and lease-lost claims must explain their
+        # terminal failure with a bounded, already-validated code. Cancellation
+        # may be initiated by the owner with or without a provider error code.
+        if status == "succeeded" and error_code is not None:
+            raise TypeError("worker_returned_success_with_error_code")
+        if status in {"failed", "lease_lost"} and error_code is None:
+            raise TypeError("worker_returned_failure_without_error_code")
         return True, status
 
     def run_forever(self) -> InferenceSupervisorStats:
