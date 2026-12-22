@@ -217,3 +217,35 @@ This was corrected on main:
 
 The exact-head Actions runs for `9fe1482` were queued/pending at the time of
 this check. No test pass is claimed until those workflows complete.
+
+
+## Follow-up source and branch audit — current Actions snapshot
+
+A second review of the live main source and focused branch inventory confirms:
+
+- `core/agent.py` still does not accept or call `ApprovedSkillRuntime`. The
+  current mainline `core/approved_skill_runtime.py` is a guarded facade, but
+  its presence alone does not establish universal enforcement. PR #1519's
+  proposed agent-boundary wiring is stacked on
+  `security/require-persistent-skill-approval`, not directly on main. It
+  should be recovered only after the active CLI/web/desktop/worker skill
+  execution paths are mapped and covered by authorization tests.
+- Main's task runtime and experience store already contain consent-generation
+  capture, reconciliation, and schema-v2 structured learning signals. PR #1388
+  is stacked on PR #1380's separate learning branch; do not replace the current
+  main schema with its older ledger integration.
+- The branch inventory exposes several reservation lifecycle candidates
+  (`feat/inference-job-reservation-binding-20261121`,
+  `feat/inference-reservation-lease-fencing-20261121`,
+  `feat/reservation-pairing-lock-integration-20261121`,
+  `fix/inference-cancel-releases-reservation-20261121`) and separate learning
+  and erasure branches. They are candidate source material, not proof of
+  mergeability or production readiness.
+- No PR or branch state was changed during this audit.
+
+Actions snapshot for documentation head `bbfd59f`: 11 focused workflows have
+completed successfully; specialist handler worker, supervised worker recovery,
+and native desktop packages are still running; Yuki quality gates remain
+queued. Earlier runs attached to code head `9fe1482` were cancelled when newer
+pushes superseded them. Therefore the new inference heartbeat tests still do
+not have a completed exact-head CI result, and no complete CI pass is claimed.
