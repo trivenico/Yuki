@@ -68,7 +68,8 @@ class DeviceResourceReservationService:
                  capacity_max_age_seconds: int = 60, clock=None,
                  max_active_reservations_per_owner: int = 64,
                  max_active_reservations_per_device: int = 16,
-                 capacity_safety_margin_ratio: float = 0.05):
+                 capacity_safety_margin_ratio: float = 0.05,
+                 online_window_seconds: int = 90):
         if not isinstance(auth_service, BuiltInAuthService):
             raise TypeError("auth_service_must_be_BuiltInAuthService")
         if not isinstance(pairing_service, DevicePairingService):
@@ -83,6 +84,8 @@ class DeviceResourceReservationService:
             raise ValueError("invalid_device_reservation_limit")
         if isinstance(capacity_safety_margin_ratio, bool) or not isinstance(capacity_safety_margin_ratio, (int, float)) or not 0 <= capacity_safety_margin_ratio <= 0.5:
             raise ValueError("invalid_capacity_safety_margin_ratio")
+        if type(online_window_seconds) is not int or not 15 <= online_window_seconds <= 3600:
+            raise ValueError("invalid_online_window_seconds")
         self.path = prepare_private_sqlite_path(database_path)
         self.auth_service = auth_service
         self.pairing_service = pairing_service
@@ -92,6 +95,7 @@ class DeviceResourceReservationService:
         self.max_active_reservations_per_owner = max_active_reservations_per_owner
         self.max_active_reservations_per_device = max_active_reservations_per_device
         self.capacity_safety_margin_ratio = float(capacity_safety_margin_ratio)
+        self.online_window_seconds = online_window_seconds
         self._clock_now()
         Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         with self._db() as db:
@@ -289,13 +293,14 @@ class DeviceResourceReservationService:
         if (not isinstance(reservation_secret, str) or not 32 <= len(reservation_secret) <= 256
                 or not reservation_secret.isascii()):
             raise ValueError("invalid_reservation_secret")
-        return self.pairing_service.with_active_device(
+        return self.pairing_service.with_online_device(
             owner_id, device_id,
             lambda _device: self._reserve_for_active_device(
                 owner_id, device_id, task_id, memory_bytes=memory_bytes,
                 cpu_millicores=cpu_millicores, gpu_memory_bytes=gpu_memory_bytes,
                 idempotency_key=idempotency_key, reservation_secret=reservation_secret,
-            ),
+                online_window_seconds=self.online_window_seconds,
+        ),
         )
 
     def _reserve_for_active_device(self, owner_id: str, device_id: str, task_id: str, *,

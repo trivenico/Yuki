@@ -235,6 +235,31 @@ class DevicePairingService:
                 raise DevicePairingError("Invalid or revoked paired device.")
             return operation(self._device(row))
 
+    def with_online_device(self, owner_id: str, device_id: str,
+                           operation: Callable[[PairedDevice], object], *,
+                           online_window_seconds: int = 90):
+        """Run an owner-scoped operation only for a recently heartbeating device."""
+        owner_id = self._owner(owner_id)
+        if not isinstance(device_id, str) or not 1 <= len(device_id) <= 128:
+            raise ValueError("invalid_device_id")
+        if type(online_window_seconds) is not int or not 15 <= online_window_seconds <= 3600:
+            raise ValueError("invalid_online_window_seconds")
+        cutoff = _stamp(_now() - timedelta(seconds=online_window_seconds))
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("""
+                SELECT * FROM paired_devices
+                WHERE owner_id=? AND device_id=? AND revoked_at IS NULL
+            """, (owner_id, device_id)).fetchone()
+            if row is None:
+                raise DevicePairingError("Invalid or revoked paired device.")
+            state = db.execute("""
+                SELECT status,last_seen_at FROM device_agent_state
+                WHERE owner_id=? AND device_id=?
+            """, (owner_id, device_id)).fetchone()
+            if state is None or state["status"] == "degraded" or state["last_seen_at"] < cutoff:
+                raise DevicePairingError("paired_device_offline_or_degraded")
+            return operation(self._device(row))
     def with_active_device_ids(self, owner_id: str,
                                operation: Callable[[set[str]], object]):
         """Run a device-presence snapshot callback under the revocation lock."""
