@@ -51,7 +51,6 @@ from skills.github_push import GitHubPushSkill
 from skills.mcp_plugin import MCPPluginSkill
 from skills.github_lifecycle import GitHubLifecycleSkill
 from skills.connector_management import ConnectorManagementSkill
-from core.plugin_loader import PluginLoader
 from core.skill_packs import load_installed_skill_packs
 
 
@@ -62,6 +61,9 @@ class SkillRegistry:
         self.skill_pack_load_errors = []
         for skill in skills:
             self.register(skill)
+        # Constructor-time objects are the only implicit first-party trust set.
+        # Later registrations never inherit trust from a reused skill name.
+        self._trusted_builtin_instances = dict(self._skills)
 
     def register(self, skill):
         name = getattr(skill, "name", None)
@@ -87,6 +89,11 @@ class SkillRegistry:
     def trusted_builtin_names(self):
         """Immutable first-party defaults; packs and discovered plugins are excluded."""
         return self._trusted_builtin_names
+
+    @property
+    def trusted_builtin_instances(self):
+        """Exact constructor-time first-party objects; late registrations are excluded."""
+        return dict(self._trusted_builtin_instances)
 
     def __len__(self):
         return len(self._skills)
@@ -114,8 +121,11 @@ class SkillRegistry:
             MessagingExpandedSkill(root), TieredAutonomySkill(root),
             RoleSkill(), GitHubPushSkill(allowed_roots=configured_github_roots), GitHubLifecycleSkill(allowed_roots=configured_github_roots), MCPPluginSkill(servers=mcp_servers), ConnectorManagementSkill(servers=mcp_servers),
         ))
-        # Snapshot trusted first-party skills before loading packs or plugins.
+        # Snapshot exact trusted first-party objects before loading packs.
         registry._trusted_builtin_names = frozenset(registry.names())
+        registry._trusted_builtin_instances = {
+            name: registry.get(name) for name in registry.names()
+        }
         # Installed packs contain bounded, data-only guidance. They are loaded from
         # the shared YUKI_HOME data root and remain subject to the normal skill
         # approval runtime; importing a pack never imports or executes its code.
@@ -129,13 +139,12 @@ class SkillRegistry:
                     "file": skill.name,
                     "error": f"skill pack could not be registered ({type(exc).__name__})",
                 })
-        if plugin_discovery_enabled:
-            loader = PluginLoader(enabled=True, trusted_modules=trusted_plugin_modules)
-            discovered = loader.discover()
-            for skill in discovered["loaded"]:
-                if skill.name not in registry._skills:
-                    try:
-                        registry.register(skill)
-                    except (ValueError, TypeError):
-                        continue
+        if plugin_discovery_enabled and (
+            trusted_plugin_modules is None or bool(trusted_plugin_modules)
+        ):
+            # Importing a Python module executes it with Yuki's privileges.
+            # The legacy loader has no manifest-bound approval or isolation.
+            raise ValueError(
+                "plugin_discovery_requires_persistent_approval_and_isolation"
+            )
         return registry
