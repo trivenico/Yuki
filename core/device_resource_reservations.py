@@ -339,6 +339,17 @@ class DeviceResourceReservationService:
                 if not hmac.compare_digest(old["token_hash"], token_hash):
                     raise ReservationConflict("reservation_secret_mismatch")
                 if old["status"] != "active" or old["expires_at"] <= now_s:
+                    if old["expires_at"] <= now_s:
+                        # Commit expiry before raising: the surrounding context
+                        # manager rolls back on exceptions, which would otherwise
+                        # restore this elapsed lease to active and strand capacity.
+                        db.execute(
+                            """UPDATE resource_reservations SET status='expired'
+                               WHERE reservation_id=? AND owner_id=? AND status='active'
+                                 AND expires_at<=?""",
+                            (old["reservation_id"], owner_id, now_s),
+                        )
+                        db.commit()
                     raise StaleReservation("idempotent_reservation_is_no_longer_active")
                 return ResourceReservation(
                     old["reservation_id"], old["owner_id"], old["device_id"], old["task_id"],
