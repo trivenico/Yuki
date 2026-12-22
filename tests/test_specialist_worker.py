@@ -243,7 +243,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertNotIn("secret", str(result.result))
         self.assertFalse(any(
             thread.name == "yuki-task-lease-renewal" and thread.is_alive()
-            for thread in __import__("threading").enumerate()
+            for thread in enumerate_threads()
         ))
         self.assertEqual(self.runtime.events(actor_id="worker-service", task_id=task_id)[-1].kind,
                          "task.failed")
