@@ -76,6 +76,9 @@ class LocalInferenceWorker:
         self.device_token = device_token
         self.providers = normalized
         self.max_output_bytes = max_output_bytes
+        # A worker instance owns at most one provider operation at a time.
+        # Fleet-wide limits remain the supervisor/deployment responsibility.
+        self._run_lock = threading.Lock()
 
     def _complete(self, job, *, result_text=None, error_code=None):
         lease_token = getattr(job, "lease_token", None)
@@ -173,6 +176,15 @@ class LocalInferenceWorker:
         )
 
     def run_once(self) -> WorkerRun:
+        """Claim and execute at most one job concurrently per worker instance."""
+        if not self._run_lock.acquire(blocking=False):
+            return WorkerRun(False, None, "busy")
+        try:
+            return self._run_once_locked()
+        finally:
+            self._run_lock.release()
+
+    def _run_once_locked(self) -> WorkerRun:
         job = self.jobs.claim_next(self.device_token)
         if job is None:
             return WorkerRun(False, None, "idle")
