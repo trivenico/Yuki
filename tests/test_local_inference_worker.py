@@ -53,6 +53,47 @@ class LocalWorkerTests(unittest.TestCase):
  def test_provider_mapping_validated(self):
   with self.assertRaises(ValueError): LocalInferenceWorker(self.jobs,self.device.token,{})
   with self.assertRaises(TypeError): LocalInferenceWorker(self.jobs,self.device.token,{"m":object()})
+
+ def test_long_inference_renews_exact_job_lease(self):
+  import time
+  class SlowProvider(FakeOllamaProvider):
+   def __init__(self):
+    super().__init__(); self.timeout=1
+   def generate_chat(self,**kwargs):
+    time.sleep(0.25)
+    return super().generate_chat(**kwargs)
+  jobs=InferenceJobService(self.jobs.database_path,self.jobs.pairing,lease_seconds=30)
+  job=jobs.create_job("owner",model_id="local/model",device_id=self.device.device.device_id,input_text="hello")
+  renewals=[]
+  original=jobs.renew_job_lease
+  def counted(*args,**kwargs):
+   renewals.append((args,kwargs))
+   return original(*args,**kwargs)
+  jobs.renew_job_lease=counted
+  worker=LocalInferenceWorker(jobs,self.device.token,{"local/model":SlowProvider()},heartbeat_interval=0.05)
+  result=worker.run_once()
+  self.assertEqual(result.status,"succeeded")
+  self.assertGreaterEqual(len(renewals),1)
+  self.assertTrue(all(call[1]["lease_token"] for call in renewals))
+
+ def test_worker_discards_result_when_lease_renewal_fails(self):
+  import time
+  class SlowProvider(FakeOllamaProvider):
+   def __init__(self):
+    super().__init__(); self.timeout=1
+   def generate_chat(self,**kwargs):
+    time.sleep(0.2)
+    return super().generate_chat(**kwargs)
+  jobs=InferenceJobService(self.jobs.database_path,self.jobs.pairing,lease_seconds=30)
+  job=jobs.create_job("owner",model_id="local/model",device_id=self.device.device.device_id,input_text="hello")
+  jobs.renew_job_lease=lambda *args,**kwargs: (_ for _ in ()).throw(ValueError("lease lost"))
+  worker=LocalInferenceWorker(jobs,self.device.token,{"local/model":SlowProvider()},heartbeat_interval=0.05)
+  result=worker.run_once()
+  self.assertEqual(result.status,"lease_lost")
+  persisted=jobs.get_job("owner",job.job_id)
+  self.assertEqual(persisted.status,"running")
+  self.assertIsNone(persisted.result_text)
+
  def test_revocation_during_generation_prevents_completion(self):
   job=self.submit()
   original=self.provider.generate_chat
