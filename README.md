@@ -325,3 +325,16 @@ A profile does not gain permissions from its name or capability label. Tool
 access remains governed by the existing task authorization and approval
 boundaries; the profiles currently specialize prompts and routing rather than
 providing 100 independent models or isolated execution environments.
+
+
+### Encrypted inference storage prerequisite
+
+The authenticated web runtime requires an initialized OS credential store for inference prompt/result encryption. Run these commands as the same OS account that will launch Yuki:
+
+```sh
+python main.py security inference-keys initialize
+python main.py security inference-keys status
+python main.py web
+```
+
+Yuki stores key material in the platform credential store and does not print it. On Linux, a working Secret Service session is required. The web launcher fails closed if key custody is unavailable; it does not fall back to plaintext inference storage. See [inference payload encryption](docs/INFERENCE_PAYLOAD_ENCRYPTION.md) for migration and recovery boundaries.
