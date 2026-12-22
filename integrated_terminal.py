@@ -75,6 +75,7 @@ def print_help():
   /recovery run NAME | REASON     Request approval for a recovery handler
   /skills                        List registered skills
   /ask PROMPT                    Ask the configured AI provider (no tools executed)
+  TEXT                           Natural-language chat; never invokes tools by itself
   /task GOAL                      Bounded model-guided task; approve each skill call
   /ask-cloud TASK | PROMPT       Explicitly send an allow-listed task prompt to cloud
   /skill NAME [ARG]              Request one registered skill
@@ -110,6 +111,13 @@ def print_help():
 No model-directed tool execution or autonomous project editing is enabled. AI answers do not execute tools.
 """)
 
+
+
+def _respond_to_plain_text(ai, prompt: str, output_fn=print) -> None:
+    """Answer ordinary chat input without interpreting it as a tool request."""
+    if not isinstance(prompt, str) or not prompt.strip():
+        return
+    output_fn("Yuki > " + ai.ask(prompt))
 
 
 def _close_owned_provider(provider, output_fn=print):
@@ -603,7 +611,9 @@ def main():
             except RuntimeError as exc:
                 print(f"Yuki > Dashboard unavailable: {exc}")
         else:
-            print("Yuki > No live LLM is connected yet. Use /help for supported commands.")
+            # Plain text is conversational input only. Tool execution remains
+            # available exclusively through explicit, separately guarded commands.
+            _respond_to_plain_text(ai, command)
 
 
 if __name__ == "__main__":
