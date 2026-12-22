@@ -131,21 +131,29 @@ class LocalInferenceWorker:
             daemon=True,
         )
         heartbeat.start()
+        response = None
+        provider_error = None
         try:
             response = provider.generate_chat(
                 messages=[{"role": "user", "content": job.input_text}],
                 tools=[],
                 tool_choice="none",
             )
+        except Exception as exc:
+            provider_error = exc
         finally:
             # Serialize shutdown with a renewal already in progress. No
             # heartbeat can extend the claim after this critical section.
             with renewal_lock:
                 stop.set()
             heartbeat.join(timeout=max(1.0, self.heartbeat_interval * 2.0))
+            if heartbeat.is_alive():
+                lost.set()
 
         if lost.is_set() or time.monotonic() >= deadline:
             raise _LeaseLost("inference_lease_lost_or_deadline_exceeded")
+        if provider_error is not None:
+            raise provider_error
         return response
 
     def run_once(self) -> WorkerRun:
