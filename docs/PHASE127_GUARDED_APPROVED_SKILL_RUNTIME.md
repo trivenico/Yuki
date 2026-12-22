@@ -39,3 +39,16 @@ facade alone does not prove a repository-wide single execution boundary.
 python -m unittest tests.test_approved_skill_wiring tests.test_approved_skill_runtime -v
 python -m unittest discover -s tests -v
 ```
+
+## Agent-boundary integration
+
+`YukiCoreAgent` now accepts an optional `approved_skill_runtime`. When supplied,
+the agent requires that runtime to share the exact same registry object, obtains
+a fresh exact-argument invocation approval only after the normal human approval
+gate succeeds, and invokes through `ApprovedSkillRuntime`. It never falls back
+to direct registry execution in this mode: missing, revoked, stale or mismatched
+persistent review blocks execution. Existing deployments without this optional
+runtime retain their prior behavior, so production bootstrap must explicitly
+construct and inject the reviewed runtime before claiming repository-wide
+persistent skill enforcement. Planner, specialist-worker and other execution
+surfaces still require separate integration.
