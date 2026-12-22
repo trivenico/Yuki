@@ -14,6 +14,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Dispatch CLI, authenticated web/API, desktop, or guarded terminal."""
     arguments = list(sys.argv[1:] if argv is None else argv)
 
+    if arguments and arguments[0] in {"standby", "terminal"}:
+        if len(arguments) != 1:
+            print("The standby command does not accept additional arguments.", file=sys.stderr)
+            return 2
+        from integrated_terminal import main as run_integrated_terminal
+
+        run_integrated_terminal()
+        return 0
+
     if arguments and arguments[0] == "desktop":
         if len(arguments) != 1:
             print("The desktop command does not accept additional arguments.", file=sys.stderr)
