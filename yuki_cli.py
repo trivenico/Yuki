@@ -665,7 +665,22 @@ def run_cli(
             raw = spec_path.read_bytes()
             if len(raw) > 64 * 1024:
                 raise ValueError("spec_file_too_large")
-            document = json.loads(raw.decode("utf-8"))
+            def reject_duplicate_keys(pairs):
+                parsed = {}
+                for key, value in pairs:
+                    if key in parsed:
+                        raise ValueError("duplicate_json_object_key")
+                    parsed[key] = value
+                return parsed
+
+            def reject_non_finite_constant(_value):
+                raise ValueError("non_finite_json_number")
+
+            document = json.loads(
+                raw.decode("utf-8"),
+                object_pairs_hook=reject_duplicate_keys,
+                parse_constant=reject_non_finite_constant,
+            )
             if not isinstance(document, list) or not 1 <= len(document) <= 64:
                 raise ValueError("spec_file_must_contain_1_to_64_specs")
             specs = tuple(AgentExecutionSpec.from_dict(item) for item in document)
