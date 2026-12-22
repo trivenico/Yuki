@@ -85,6 +85,7 @@ def build_local_worker_runtime(
         authorize=authorize,
         learning_service=learning_service,
         learning_owner_resolver=lambda _run: LOCAL_OPERATOR_ACTOR,
+        worker_service_actor_ids=(WORKER_SERVICE_ACTOR,),
     )
     role_names = ("research", "coding", "testing", "reporting")
     base_agents = [
