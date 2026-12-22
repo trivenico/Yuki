@@ -89,6 +89,8 @@ class TaskRuntime:
             return None, None, False
         try:
             owner_id = self._actor(self.learning_owner_resolver(run))
+            if run.owner_id is None or owner_id != run.owner_id:
+                return None, None, False
             state = self.learning_service.consent_state_for_owner(owner_id)
             if not isinstance(state, dict):
                 return owner_id, None, False
@@ -424,7 +426,7 @@ class TaskRuntime:
                 resolved_owner = self._actor(self.learning_owner_resolver(run))
             except Exception:
                 raise RuntimeError("learning_owner_resolution_failed") from None
-            if resolved_owner != actor:
+            if resolved_owner != actor or resolved_owner != run.owner_id:
                 continue
             if event.kind not in {"task.completed", "task.failed"}:
                 skipped += 1
