@@ -338,5 +338,61 @@ class ApprovedSkillRuntimeTests(unittest.TestCase):
         self.assertEqual(approvals.consume("weather", "safe-input"), False)
 
 
+    def test_multiple_discovery_roots_keep_independent_approved_skills(self):
+        other_root = self.root / "additional"
+        other_root.mkdir()
+        (other_root / "forecast.skill.json").write_text(json.dumps({
+            "name": "forecast", "description": "Forecast lookup",
+            "risk": "low", "permissions": [], "entrypoint": "forecast.py",
+        }), encoding="utf-8")
+
+        class ForecastSkill:
+            name = "forecast"
+            risk = "low"
+            requires_approval = False
+
+            def execute(self, argument=""):
+                return type("Result", (), {"ok": True, "message": "forecast:" + argument})()
+
+        weather = DemoSkill()
+        forecast = ForecastSkill()
+        self.store.approve(self.candidate, approved_by="operator")
+        self.assertEqual(
+            self.runtime.wire_approved((self.candidate,), {"weather": weather}),
+            ("weather",),
+        )
+
+        forecast_candidate = self.runtime.discover(other_root)[0]
+        self.store.approve(forecast_candidate, approved_by="operator")
+        self.assertEqual(
+            self.runtime.wire_approved((forecast_candidate,), {"forecast": forecast}),
+            ("forecast",),
+        )
+
+        # Refreshing one root must not discard the other root's trusted binding.
+        self.assertEqual(self.runtime.discover(self.root), (self.candidate,))
+        self.runtime.approve_invocation("forecast", "tomorrow")
+        result = self.runtime.invoke("forecast", "tomorrow")
+        self.assertTrue(result.ok)
+        self.assertEqual(result.message, "forecast:tomorrow")
+
+    def test_identical_candidate_from_two_roots_is_rejected_as_ambiguous(self):
+        other_root = self.root / "duplicate"
+        other_root.mkdir()
+        source = self.root / "weather.skill.json"
+        (other_root / "weather.skill.json").write_bytes(source.read_bytes())
+
+        duplicate_candidate = self.runtime.discover(other_root)[0]
+        self.assertEqual(duplicate_candidate, self.candidate)
+        self.store.approve(self.candidate, approved_by="operator")
+        # Equal frozen candidate values still belong to two distinct roots.
+        self.assertEqual(
+            self.runtime.wire_approved((duplicate_candidate,), {"weather": DemoSkill()}),
+            (),
+        )
+        self.assertIsNone(self.registry.get("weather"))
+
+
+
 if __name__ == "__main__":
     unittest.main()
