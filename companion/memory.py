@@ -6,9 +6,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import RLock
+from typing import Callable
 from uuid import uuid4
 
 from core.json_file_store import atomic_write_json, file_lock
@@ -131,3 +133,45 @@ class MemoryConsentStore:
                 raise RuntimeError("memory_consent_owner_capacity_reached")
             consent[key] = enabled
             atomic_write_json(self.path, consent)
+
+
+class MemoryContextAdapter:
+    """Consent-aware, bounded retrieval adapter for an owner memory store."""
+
+    def __init__(self, store: MemoryStore, *, enabled: bool | Callable[[], bool]):
+        if not isinstance(store, MemoryStore):
+            raise TypeError("store must be a MemoryStore.")
+        if type(enabled) is not bool and not callable(enabled):
+            raise TypeError("enabled must be a bool or zero-argument callback.")
+        self.store = store
+        self._enabled = enabled
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self._enabled() if callable(self._enabled) else self._enabled)
+
+    def context_entries(self, *, query: str = "", limit: int = 10) -> list[dict]:
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 10:
+            raise ValueError("context limit must be between 1 and 10.")
+        if not isinstance(query, str) or len(query) > MemoryStore.MAX_TEXT:
+            raise ValueError("memory retrieval query must be a string up to 4000 characters.")
+        if not self.enabled:
+            return []
+        entries = self.store.list(limit=200)
+        tokens = {token.casefold() for token in re.findall(r"[^\\W_]{2,}", query, flags=re.UNICODE)}
+        if not tokens:
+            selected = entries[-limit:]
+        else:
+            ranked = []
+            for index, entry in enumerate(entries):
+                text_tokens = {token.casefold() for token in re.findall(
+                    r"[^\\W_]{2,}", entry.get("text", ""), flags=re.UNICODE
+                )}
+                overlap = len(tokens.intersection(text_tokens))
+                if overlap:
+                    ranked.append((overlap, index, entry))
+            ranked.sort(key=lambda item: (item[0], item[1]), reverse=True)
+            selected = [entry for _, _, entry in ranked[:limit]]
+        # Re-check revocation after disk I/O so a concurrent disable does not
+        # return context that was selected using a stale consent snapshot.
+        return selected if self.enabled else []
