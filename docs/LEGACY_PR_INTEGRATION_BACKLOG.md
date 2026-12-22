@@ -1081,3 +1081,21 @@ Selectively recovered security deltas from open draft PRs #1519 and #1523 direct
 - Latest observed push workflows for `6fbccf0`: most suites were queued or in progress; quality gates were pending, desktop packaging pending, and dependency audit / read-tool integration in progress. No full-green status is claimed.
 - The consent-race regression from `c683850` was committed directly to `main`, but its workflow attempt was cancelled by subsequent pushes before it completed. It still needs a non-cancelled exact-head run and an observed passing result.
 - No local test execution or production acceptance is claimed.
+
+
+### Specialist heartbeat lifecycle test and worker deployment branch audit — 22 December 2026
+
+- Added terminal-path assertions in `tests/test_specialist_worker.py` proving the named lease-renewal heartbeat thread is no longer alive after both successful task completion and redacted handler failure.
+- The existing worker suite already covers long-running lease renewal, cancellation fencing, blocked renewal with bounded join, renewal outage without false terminal failure, and redacted handler failure. The new assertions close a specific cleanup-observation gap; they do not replace OS-level process supervision.
+- Commits: `3daa36f`, `5389220`, `4a8b6f4`.
+
+**PR #1444 / #1445 selective recovery decision**
+- Refreshed PR #1444 host-worker branch against `main`: 356 commits ahead / 809 behind. Its 4-file patch introduces `automation/worker_process_manager.py`, but it assumes `AgentActivationRegistry`, activation-bound `SpecialistTaskWorker` construction, `WorkerSupervisor.run_forever`, and health-store supervisor composition that are not present in the current mainline APIs.
+- The proposed manager delegates process creation to a host adapter and explicitly does not provide OS isolation itself. Its tests use a fake in-process adapter; these tests cannot establish production process isolation. Do not port this module as a completed deployment feature.
+- PR #1445 remains a dependent deployment-composition branch. Recover only after the activation, manifest, health, worker authorization, and host-owned process lifecycle contracts are implemented and tested together against current mainline interfaces.
+- No PR was created, merged, closed, or force-updated; no branches were deleted.
+
+**Issue and validation status**
+- Issue #558's core heartbeat behavior is already represented on `main`; it remains open pending exact-head cross-platform acceptance and lifecycle edge-case verification.
+- Issue #562 remains open: spawned provider process isolation exists, but OS-enforced per-child memory limits, fleet-wide process admission, repeated startup/shutdown acceptance, and complete production composition remain outstanding.
+- The latest exact-head CI lookup for `4a8b6f4` had not yet returned workflow runs. No local test execution or production acceptance is claimed.
