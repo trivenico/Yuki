@@ -425,3 +425,35 @@ class ConversationStoreTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_delete_conversation_blocks_expired_lease_until_recovery_removes_it(self):
+        from unittest.mock import patch
+
+        conversation_id = self.conversation["conversation_id"]
+        with patch("core.conversation_store.time.time", return_value=100.0):
+            self.store.acquire_generation_lease(
+                owner_id=self.owner,
+                conversation_id=conversation_id,
+                lease_token="expired-worker-lease",
+                ttl_seconds=5,
+            )
+
+        # An expired timestamp is not proof that the old worker has stopped.
+        # Deletion remains fenced until supervised recovery removes the row.
+        with patch("core.conversation_store.time.time", return_value=106.0):
+            with self.assertRaisesRegex(ConversationConflict, "generation_active"):
+                self.store.delete_conversation(
+                    owner_id=self.owner, conversation_id=conversation_id,
+                )
+            self.assertIsNotNone(self.store.get_conversation(
+                owner_id=self.owner, conversation_id=conversation_id,
+            ))
+            self.assertTrue(self.store.release_generation_lease(
+                owner_id=self.owner,
+                conversation_id=conversation_id,
+                lease_token="expired-worker-lease",
+            ))
+            self.assertTrue(self.store.delete_conversation(
+                owner_id=self.owner, conversation_id=conversation_id,
+            ))
