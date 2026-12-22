@@ -68,6 +68,9 @@ def validate_agent_result(
             continue
         if current_type not in (dict, list):
             raise ValueError("Agent result contains an unsupported value type.")
+        # Reject hostile container fan-out before allocating a traversal stack.
+        if len(current) > max_nodes - nodes:
+            raise ValueError("Agent result contains too many values.")
 
         identity = id(current)
         if identity in active:
