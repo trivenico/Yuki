@@ -214,4 +214,35 @@ class LocalWorkerTests(unittest.TestCase):
   self.assertEqual(persisted.status,"cancelled")
   self.assertIsNone(persisted.result_text)
 
+ def test_concurrent_run_once_is_bounded_per_worker_instance(self):
+  import threading
+  from concurrent.futures import ThreadPoolExecutor
+
+  entered=threading.Event()
+  release=threading.Event()
+  class BlockingProvider(FakeOllamaProvider):
+   def __init__(self):
+    super().__init__(); self.timeout=1
+   def generate_chat(self,**kwargs):
+    entered.set()
+    if not release.wait(2):
+     raise RuntimeError("test provider release timed out")
+    return super().generate_chat(**kwargs)
+
+  jobs=InferenceJobService(self.jobs.database_path,self.jobs.pairing,lease_seconds=30)
+  self.submit()
+  self.submit()
+  provider=BlockingProvider()
+  worker=LocalInferenceWorker(
+   jobs,self.device.token,{"local/model":provider},heartbeat_interval=0.05
+  )
+  with ThreadPoolExecutor(max_workers=2) as pool:
+   first=pool.submit(worker.run_once)
+   self.assertTrue(entered.wait(1))
+   second=worker.run_once()
+   self.assertEqual(second.status,"busy")
+   self.assertFalse(second.claimed)
+   release.set()
+   self.assertEqual(first.result(timeout=3).status,"succeeded")
+
 if __name__=="__main__": unittest.main()
