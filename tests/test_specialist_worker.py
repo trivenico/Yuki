@@ -163,12 +163,16 @@ class SpecialistWorkerTests(unittest.TestCase):
 
         attempted = Event()
         release = Event()
+        renewal_finished = Event()
         original_renew = self.runtime.renew_lease
 
         def blocked_renewal(**kwargs):
             attempted.set()
-            release.wait(timeout=5)
-            return original_renew(**kwargs)
+            try:
+                release.wait(timeout=5)
+                return original_renew(**kwargs)
+            finally:
+                renewal_finished.set()
 
         self.runtime.renew_lease = blocked_renewal
         try:
@@ -189,6 +193,12 @@ class SpecialistWorkerTests(unittest.TestCase):
             self.assertEqual(current.lease_owner, "blocked-renewal-worker")
         finally:
             release.set()
+            # The production timeout intentionally does not kill a Python
+            # thread blocked in storage. Let the test double finish before
+            # TemporaryDirectory tears down its SQLite database (Windows
+            # refuses to unlink an open database file).
+            if not renewal_finished.wait(timeout=2):
+                self.fail("blocked renewal thread did not exit after release")
             self.runtime.renew_lease = original_renew
 
     def test_lease_renewal_error_does_not_mark_owned_task_failed(self):
