@@ -249,6 +249,17 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         first = self.coordinator.submit(actor_id="alice", idempotency_key="idem", subtasks=items)
         second = self.coordinator.submit(actor_id="alice", idempotency_key="idem", subtasks=items)
         self.assertEqual(first.plan_id, second.plan_id)
+
+        # A caller-supplied idempotency key is not a cross-actor lookup handle.
+        other_actor = self.coordinator.submit(
+            actor_id="bob", idempotency_key="idem", subtasks=items,
+        )
+        self.assertNotEqual(first.plan_id, other_actor.plan_id)
+        self.assertEqual(
+            self.coordinator.get_plan(actor_id="alice", plan_id=first.plan_id),
+            first,
+        ) if hasattr(self.coordinator, "get_plan") else None
+
         with self.assertRaises(WorkflowConflict):
             self.coordinator.submit(actor_id="alice", idempotency_key="idem",
                                     subtasks=[SubtaskSpec("a", "different", ("research",))])
