@@ -155,5 +155,48 @@ class IsolatedOllamaExecutorTests(unittest.TestCase):
             )
 
 
+    def test_process_start_failure_closes_both_ipc_endpoints(self):
+        from unittest.mock import patch
+
+        class Connection:
+            def __init__(self):
+                self.closed = False
+
+            def close(self):
+                self.closed = True
+
+        class Process:
+            def start(self):
+                raise OSError("spawn unavailable")
+
+        class Context:
+            def __init__(self):
+                self.parent = Connection()
+                self.child = Connection()
+
+            def Pipe(self, *, duplex):
+                self.assert_duplex = duplex
+                return self.parent, self.child
+
+            def Process(self, **_kwargs):
+                return Process()
+
+        context = Context()
+        with patch(
+            "providers.isolated_ollama.multiprocessing.get_context",
+            return_value=context,
+        ):
+            executor = IsolatedOllamaExecutor()
+
+        with self.assertRaisesRegex(OSError, "spawn unavailable"):
+            executor.execute(
+                self.provider, "is_available", deadline_seconds=1
+            )
+
+        self.assertFalse(context.assert_duplex)
+        self.assertTrue(context.parent.closed)
+        self.assertTrue(context.child.closed)
+
+
 if __name__ == "__main__":
     unittest.main()
