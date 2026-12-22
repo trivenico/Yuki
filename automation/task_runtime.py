@@ -435,14 +435,17 @@ class TaskRuntime:
         for event in events:
             last_event_id = event.event_id
             run = self.store.get(event.task_id)
-            if run is None or run.owner_id != actor:
+            if run is None:
                 skipped += 1
                 continue
+            # The task submitter/worker actor is not necessarily the owner of
+            # the learning record. Only the host-injected resolver may map a
+            # persisted task to its owner; never infer ownership from actor_id.
             try:
                 resolved_owner = self._actor(self.learning_owner_resolver(run))
             except Exception:
                 raise RuntimeError("learning_owner_resolution_failed") from None
-            if resolved_owner != actor or resolved_owner != run.owner_id:
+            if resolved_owner != actor:
                 continue
             if event.kind not in {"task.completed", "task.failed"}:
                 skipped += 1
