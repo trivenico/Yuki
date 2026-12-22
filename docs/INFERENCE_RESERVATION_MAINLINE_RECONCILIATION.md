@@ -318,3 +318,50 @@ The branch search returned 100 names and a continuation cursor. This is not a co
 ### Decision
 
 Do not port the #1087/#1088 job-service implementation in this batch. The safe next code change must first introduce an encrypted operation-journal primitive with explicit schema/migration behavior and deterministic tests; only then can reservation binding and coordinated lifecycle transitions be composed. Keep issue #576 open and reservation-backed dispatch disabled until that complete path passes exact-main CI and crash/restart/race acceptance.
+
+
+## 22 December 2026 — mainline encryption, race tests, and #1088 port boundary
+
+### Exact source state
+
+Verified `main` at `5eee72a2aa684ebee9ff03f181b857d34eb2cea5`.
+
+- `core/inference_payload_cipher.py` implements a bounded chunked authenticated envelope over the existing AEAD primitive. Each chunk uses authenticated associated data that includes the caller-provided job/owner/field binding plus envelope length/count/index. It supports up to 256,000 plaintext bytes and validates framing, lengths, chunk key IDs and trailing data.
+- `core/inference_jobs.py` uses the cipher when injected and migrates legacy plaintext input/result rows transactionally. It fails closed on inconsistent encrypted metadata and exposes only an allowlisted public job dictionary.
+- `core/inference_runtime.py` builds the strict production service with an already initialized OS keyring provider. It does not silently initialize replacement keys or fall back to plaintext.
+- `api/launcher.py` uses that strict builder for web composition.
+- Compatibility/test construction of `InferenceJobService` still permits `cipher=None`; production composition must continue to use the strict factory. Do not describe the constructor itself as encryption-mandatory.
+- `automation/local_inference_worker.py` renews the job lease during bounded provider execution, but it does not renew or validate a resource reservation.
+
+### Cancellation race regression coverage
+
+Commit `ff1a91d79f93e559182204e1e3735e92b53cc495` adds two tests in `tests/test_inference_jobs.py`:
+- cancellation versus completion: only one terminal transition may win, terminal lease state must be cleared, and a cancelled job cannot persist late output;
+- cancellation versus renewal: the final durable state remains cancelled and has no live lease.
+
+These tests are committed but must not be called passing until the exact-head workflow completes successfully. No local execution was available.
+
+### PR #1087/#1088 exact current comparison
+
+Against the current main head:
+- #1087 branch `feat/inference-job-reservation-binding-20261121`: 60 commits ahead / 860 behind; diverged.
+- #1088 branch `fix/inference-cancel-releases-reservation-20261121`: 289 commits ahead / 860 behind; diverged.
+
+The #1088 patch has a durable operation table and recovery logic, but the journal stores `result_text` as plaintext. Its job-service code also predates the current mainline cipher integration and would overwrite/revert current encryption behavior if copied wholesale. Therefore, the branch is a design reference only.
+
+Required adaptation before port:
+1. Journal completion payloads must be encrypted with the existing payload cipher (or a dedicated operation-journal cipher) and domain-separated AAD binding operation ID, owner ID, job ID, operation type and result field.
+2. Persist key/format metadata and define fail-closed migration for any legacy plaintext journal rows; no implicit downgrade.
+3. Ensure the journal's operation identity and idempotency key cannot be rebound across owner/device/job/resource tuples.
+4. Keep a single documented lock order between the job DB and reservation ledger. Do not hold a job SQLite transaction while performing network/provider work.
+5. Preserve exact reservation owner/device/task/fence checks on every bind, renew, complete, cancel, release and recovery path.
+6. Make reconciliation idempotent across every crash point, with explicit deferred state when a fence changes; never replay an uncertain provider call.
+7. Add dual heartbeat and late-result fencing before enabling reservation-backed dispatch.
+
+### Exact-head CI snapshot
+
+For `5eee72a`, the latest queried workflow snapshot showed successful completion for dependency manifest audit, workflow engine safety, durable workflow store, execution evidence staging, Phase 82/83/84/85/88/90/91/92/93 and built-in authentication security. Native desktop packages were still running; the overall Yuki quality-gate workflow was pending. This is not a full-green release result. No local tests were run.
+
+### Canonical entrypoint and repository policy
+
+`main.py` was rechecked at this head and remains the lightweight lazy dispatcher for terminal, desktop, web and CLI surfaces. It should stay a composition entrypoint, not absorb domain implementations. Branch protection remains disabled. No PR was created, merged or closed; no branch was deleted. Branch enumeration remains paginated and is not claimed exhaustive.
