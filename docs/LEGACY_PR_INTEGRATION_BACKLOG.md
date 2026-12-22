@@ -5,6 +5,25 @@
 
 This is a review of the currently visible open-PR backlog and selected older PR chains. GitHub search returns at most 100 results per query; this document records the major capability clusters reviewed, not a claim that every historical PR has been exhaustively code-reviewed.
 
+## Mainline reconciliation update — 2026-12-22
+
+**Verified main head:** `db79ebb1ac5d6e50eb01b9d936236a784cbf63df`. This is a new audit snapshot, not a claim that all branches have been code-reviewed.
+
+- The current canonical launcher is `main.py`, a small standard-library dispatcher. Keep it as the single command entrypoint while composing features in modular runtimes; do not move application logic into it.
+- The current mainline inference store has chunked authenticated encryption, key IDs, owner/job/field-bound AAD, transactional plaintext migration, and strict OS-keyring runtime construction. The production web launcher uses that encrypted factory.
+- The current web runtime still constructs `InferenceJobService` without a reservation-service binding. The local inference worker performs bounded synchronous provider calls and renews only the job lease contract; it has no reservation-aware heartbeat. Resource reservations and inference jobs therefore do not yet share a durable lifecycle.
+- PR #1088 (`fix/inference-cancel-releases-reservation-20261121`) is 289 commits ahead / 629 behind main at its current head, with merge base `e808d18b16eef1ce6c6f60233c407a79cb369e36`. Its inference-jobs file lacks the encrypted payload integration on main. Do not merge or copy the file wholesale. Selectively port the operation journal, reserve/bind idempotency, cancellation/completion reconciliation, device-revocation journal and race tests while retaining mainline encryption.
+- PR #1087 is also on a divergent historical base. Treat its reservation binding as an invariant source, not a merge candidate.
+- PR #1591's production-release and broad runtime lineage is heavily divergent (1374 ahead / 522 behind main in the comparison checked on this date); do not merge its entire stack. Its conservative release-gate idea has already been selectively recovered in main.
+- PR #1592 remains a candidate for selective skill-proposal lifecycle recovery. Main already enforces persistent manifest-digest approval, trusted-instance identity, one-shot invocation approval and review rechecks. Do not replace the current runtime with the historical branch wholesale.
+- PR #1519's historical branch includes many capabilities already represented in main; the active persistent review boundary has dedicated tests in `tests/test_persistent_skill_review_boundary.py`.
+- PR #1492's 100 specialist profiles are a bounded routing catalog, not 100 permanently running autonomous agents. Main's launcher remains modular and canonical.
+- Exact-head Actions for this main commit: 16 successful workflows, 0 completed failures, and 1 pending quality-gates workflow. This is not a complete quality-gate pass.
+- Branch page 1 was re-inventoried, but this is not a diff audit of every branch. Keep branch merges and deletions review-gated.
+- No PR was created, merged or closed in this reconciliation pass.
+
+**Next integration gate:** implement a durable reservation-operation journal in the encrypted inference mainline; bind claim/renew/complete/cancel/revoke to both job and reservation fencing; provide bounded worker heartbeat and late-result rejection; add restart/race/crash tests; then verify all runtime entrypoints and exact-head CI.
+
 ## Latest recovery update — 2026-12-14
 
 - Active working branch: `integration/approval-bound-sandbox-execution-foundation`, PR #1585, stacked on PR #1584 / #1583 and the digest-bound sandbox evidence branch. Keep the chain bottom-up; do not merge the top PR independently.
