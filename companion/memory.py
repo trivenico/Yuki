@@ -4,6 +4,7 @@ Memory is opt-in at the call site. No network, embeddings, or model training occ
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -74,3 +75,59 @@ class MemoryStore:
             entries = self._load()
             self._save([])
             return len(entries)
+
+
+class MemoryConsentStore:
+    """Persist per-owner memory consent with fail-closed, cross-process updates.
+
+    Only SHA-256 owner identifiers are written to disk. Missing entries are
+    disabled. This store controls permission to add memories; disabling consent
+    does not imply deletion of previously saved entries.
+    """
+
+    MAX_OWNERS = 10000
+
+    def __init__(self, path: str | Path):
+        requested = Path(path).expanduser()
+        if requested.is_symlink():
+            raise ValueError("memory_consent_path_must_not_be_symlink")
+        self.path = requested.resolve()
+        self._lock = RLock()
+
+    @staticmethod
+    def _owner_key(owner_id: str) -> str:
+        if (not isinstance(owner_id, str) or not owner_id.strip()
+                or len(owner_id) > 256
+                or any(ord(char) < 32 or ord(char) == 127 for char in owner_id)):
+            raise ValueError("memory_consent_owner_invalid")
+        return hashlib.sha256(owner_id.strip().encode("utf-8")).hexdigest()
+
+    def _load(self) -> dict[str, bool]:
+        try:
+            raw = json.loads(self.path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {}
+        except (OSError, json.JSONDecodeError) as exc:
+            raise RuntimeError("Memory consent file is unreadable; no data was overwritten.") from exc
+        if (not isinstance(raw, dict) or len(raw) > self.MAX_OWNERS
+                or any(not isinstance(key, str) or len(key) != 64
+                       or any(char not in "0123456789abcdef" for char in key)
+                       or type(value) is not bool for key, value in raw.items())):
+            raise RuntimeError("Memory consent file has an invalid structure.")
+        return raw
+
+    def is_enabled(self, owner_id: str) -> bool:
+        key = self._owner_key(owner_id)
+        with self._lock, file_lock(self.path):
+            return self._load().get(key, False)
+
+    def set_enabled(self, owner_id: str, enabled: bool) -> None:
+        if type(enabled) is not bool:
+            raise ValueError("memory_consent_must_be_boolean")
+        key = self._owner_key(owner_id)
+        with self._lock, file_lock(self.path):
+            consent = self._load()
+            if key not in consent and len(consent) >= self.MAX_OWNERS:
+                raise RuntimeError("memory_consent_owner_capacity_reached")
+            consent[key] = enabled
+            atomic_write_json(self.path, consent)
