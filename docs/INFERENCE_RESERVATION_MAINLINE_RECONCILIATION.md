@@ -227,3 +227,32 @@ Remaining #562 acceptance gaps are still real:
 - Reservation-aware execution remains gated until the separate durable reservation saga, exact reservation fencing, and synchronized job/reservation heartbeat are implemented.
 
 The process boundary is not a complete OS sandbox and does not by itself close #562. No inference replay is enabled after uncertain provider execution. No PR was created, merged, or closed by this correction.
+
+
+## 22 December 2026 — mainline checkpoint after encrypted-payload regression tests
+
+The current mainline HEAD at the start of this checkpoint was `72a1fa74243fa3b97f4be2f069a73b67838f3d3c` (`test(inference): verify encrypted payload storage and field binding`). That commit added two focused tests in `tests/test_inference_jobs.py`:
+
+- encrypted input and result values are stored in the cipher columns, with legacy plaintext result/input columns cleared;
+- ciphertext from the input field cannot be substituted into the result field because authenticated associated data is field-bound.
+
+The existing `tests/test_inference_payload_cipher.py` already exercises real AES-GCM-backed chunk authentication, modified-ciphertext rejection, AAD mismatch, missing historical keys, truncated/trailing envelopes, and maximum payload bounds. Keep the journal-specific tests separate from this payload-cipher contract.
+
+### Exact-head CI snapshot
+
+The push-event check-run query for `72a1fa74243fa3b97f4be2f069a73b67838f3d3c` returned 28 checks: 25 completed successfully and 3 still in progress at query time; no failures were reported in that snapshot. The remaining jobs included Windows specialist-worker coverage and unsigned desktop packaging on Ubuntu/Windows. This is not a completed CI pass. Re-query this exact SHA before treating the workflow set as green.
+
+### Current branch recovery comparison
+
+Against the exact main HEAD above:
+
+- `integration/host-worker-process-manager`: 423 commits ahead and 691 behind; GitHub reports the histories as diverged.
+- `integration/specialist-worker-deployment-composition`: 579 commits ahead and 691 behind; GitHub reports the histories as diverged.
+
+Both branches contain broad cross-cutting changes across API/runtime, activation, catalog, health, event inbox, process management, memory, skills, device workflows, and `main.py`. They are not safe to merge wholesale. Recover only small dependency-closed units after checking current main implementations, authorization contracts, tests, and exact file patches. In particular, the presence of a worker process manager on a branch does not establish that its activation/manifest/health prerequisites are satisfied on main.
+
+### Reservation PR #1088
+
+PR #1088 remains a draft against `feat/inference-job-reservation-binding-20261121`, not main. Its reservation saga contains valuable reserve/bind/cancel/complete/renew/revocation recovery and concurrency test work, but its current journal stores raw completion output in a plaintext `result_text` column. That is incompatible with main's encrypted input/result storage and field-bound AAD. Do not cherry-pick its inference-job implementation wholesale. A safe port must encrypt the journal completion payload with key ID and authenticated AAD bound to operation ID, owner ID, job ID, and the completion-result field; it must define fail-closed handling for legacy plaintext journal rows and test at-rest absence, tampering, wrong AAD, and unavailable historical keys.
+
+No PR was created, merged, or closed, and no branch was deleted in this checkpoint. The repository's main branch protection remains disabled. No local checkout was available for local test execution. Production readiness remains unestablished.
