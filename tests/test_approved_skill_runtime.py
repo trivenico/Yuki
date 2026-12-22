@@ -82,6 +82,17 @@ class ApprovedSkillRuntimeTests(unittest.TestCase):
         self.assertFalse(runtime.manages("builtin"))
         self.assertFalse(runtime.manages("missing"))
 
+    def test_builtin_name_does_not_exempt_replacement_instance(self):
+        original = DemoSkill()
+        self.registry.register(original)
+        self.registry.trusted_builtin_instances = {"weather": original}
+        runtime = ApprovedSkillRuntime(
+            self.registry, self.store, trusted_builtin_names={"weather"},
+        )
+        self.assertFalse(runtime.manages("weather"))
+        self.registry.items["weather"] = DemoSkill()
+        self.assertTrue(runtime.manages("weather"))
+
     def test_only_approved_matching_risk_instance_is_wired(self):
         self.assertEqual(self.runtime.wire_approved((self.candidate,), {"weather": DemoSkill()}), ())
         self.store.approve(self.candidate, approved_by="operator")
