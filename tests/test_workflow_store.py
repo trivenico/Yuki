@@ -1,3 +1,4 @@
+import sqlite3
 import tempfile
 import threading
 import unittest
@@ -22,6 +23,63 @@ class WorkflowRunStoreTests(unittest.TestCase):
         return self.store.create(
             idempotency_key=key, workflow_name="release-check", definition=self.definition
         )
+
+    def test_existing_database_migrates_legacy_rows_as_unowned(self):
+        path = Path(self.tmp.name) / "legacy-workflows.sqlite3"
+        with sqlite3.connect(path) as db:
+            db.execute("""
+                CREATE TABLE workflow_runs (
+                    run_id TEXT PRIMARY KEY,
+                    idempotency_key TEXT NOT NULL UNIQUE,
+                    request_digest TEXT NOT NULL,
+                    workflow_name TEXT NOT NULL,
+                    definition_json TEXT NOT NULL,
+                    state TEXT NOT NULL,
+                    result_json TEXT,
+                    error_code TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    version INTEGER NOT NULL DEFAULT 0,
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    lease_owner TEXT,
+                    lease_expires_at TEXT,
+                    approved_by TEXT,
+                    approved_at TEXT,
+                    approval_digest TEXT,
+                    approved_session_hash TEXT
+                )
+            """)
+            db.execute("""
+                INSERT INTO workflow_runs (
+                    run_id, idempotency_key, request_digest, workflow_name,
+                    definition_json, state, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                "legacy-run", "legacy-key", "legacy-digest", "legacy-workflow",
+                "[]", "queued", "2026-01-01T00:00:00+00:00",
+                "2026-01-01T00:00:00+00:00",
+            ))
+
+        migrated = WorkflowRunStore(str(path))
+        legacy = migrated.get("legacy-run")
+        self.assertIsNotNone(legacy)
+        self.assertIsNone(legacy.owner_id)
+        self.assertIsNone(migrated.get("legacy-run", owner_id="alice"))
+        self.assertEqual(migrated.list_runs(owner_id="alice"), [])
+        self.assertEqual([run.run_id for run in migrated.list_runs()], ["legacy-run"])
+
+        owned = migrated.create(
+            idempotency_key="new-owner-key", workflow_name="new-workflow",
+            definition=self.definition, owner_id="alice",
+        )
+        self.assertEqual(owned.owner_id, "alice")
+        with migrated._connect() as db:
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute(
+                    "UPDATE workflow_runs SET owner_id='bob' WHERE run_id=?",
+                    (owned.run_id,),
+                )
+        self.assertEqual(migrated.get(owned.run_id).owner_id, "alice")
 
     def test_create_and_idempotent_retry(self):
         first = self.create()
