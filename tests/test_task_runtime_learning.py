@@ -198,6 +198,33 @@ class TaskRuntimeLearningIntegrationTests(unittest.TestCase):
         with self.assertRaisesRegex(TypeError, "supplied together"):
             TaskRuntime(self.workflow_store, learning_service=self.learning)
 
+    def test_consent_revocation_between_commit_and_learning_write_is_fenced(self):
+        task, claimed = self._claimed("consent-race")
+        original_record = self.learning.record_task_outcome
+
+        def revoke_before_record(*args, **kwargs):
+            self.learning.set_consent(
+                "task-owner", local_learning=False, model_training=False, confirm=True,
+            )
+            return original_record(*args, **kwargs)
+
+        with patch.object(
+            self.learning, "record_task_outcome", side_effect=revoke_before_record,
+        ):
+            completed = self.runtime.complete(
+                actor_id="worker", task_id=task.task_id,
+                expected_version=claimed.version, worker_id="worker-a", result={},
+            )
+
+        self.assertEqual(completed.state, "succeeded")
+        self.assertEqual(self.learning.summary("task-owner")["total"], 0)
+        self.learning.set_consent(
+            "task-owner", local_learning=True, model_training=False, confirm=True,
+        )
+        reconciled = self.runtime.reconcile_learning_events(actor_id="task-owner")
+        self.assertEqual(reconciled["recorded"], 0)
+        self.assertEqual(self.learning.summary("task-owner")["total"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()
