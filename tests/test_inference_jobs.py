@@ -810,6 +810,33 @@ if __name__ == "__main__":
         self.assertEqual(row[0], "reservation-test-key")
         self.assertNotIn(b"provider receipt", row[1])
 
+    def test_abandoned_reservation_operation_cannot_record_provider_outcome(self):
+        jobs = InferenceJobService(
+            self.database, self.pairing, cipher=self._reservation_test_cipher()
+        )
+        operation = jobs.begin_reservation_operation(
+            "owner", self.job.job_id, device_id=self.device.device.device_id,
+            idempotency_key="abandon-with-provider-outcome", operation_kind="reserve",
+        )
+        with self.assertRaisesRegex(
+            ValueError, "abandoned_reservation_operation_cannot_bind_outcome"
+        ):
+            jobs.transition_reservation_operation(
+                "owner", operation.operation_id, state="abandoned",
+                reservation_id="reservation-uncertain", fencing_token=9,
+            )
+        self.assertEqual(
+            jobs.get_reservation_operation("owner", operation.operation_id).state,
+            "pending",
+        )
+        abandoned = jobs.transition_reservation_operation(
+            "owner", operation.operation_id, state="abandoned",
+            error_code="provider_confirmed_absent",
+        )
+        self.assertEqual(abandoned.state, "abandoned")
+        self.assertIsNone(abandoned.reservation_id)
+        self.assertIsNone(abandoned.fencing_token)
+
     def test_reservation_operation_rejects_unfenced_reserve_completion(self):
         jobs = InferenceJobService(
             self.database, self.pairing, cipher=self._reservation_test_cipher()
