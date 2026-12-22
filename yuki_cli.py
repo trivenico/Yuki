@@ -95,6 +95,7 @@ def build_parser() -> argparse.ArgumentParser:
     catalog = agent_commands.add_parser("catalog", help="Inspect the built-in specialist catalog")
     catalog_commands = catalog.add_subparsers(dest="catalog_command", required=True)
     catalog_commands.add_parser("list", help="List all bounded specialist profiles")
+    agent_commands.add_parser("readiness", help="Report evidence-backed capability readiness without executing agents")
 
     brain = sub.add_parser("brain", help="Plan and inspect supervised specialist work")
     brain_commands = brain.add_subparsers(dest="brain_command", required=True)
@@ -623,6 +624,31 @@ def run_cli(
             return 0
         except Exception as exc:
             output_fn(f"Yuki intelligence benchmark catalog failed ({type(exc).__name__}).")
+            return 4
+
+    if args.command == "agents" and args.agent_command == "readiness":
+        try:
+            from automation.capability_readiness import build_capability_readiness_report
+            report = build_capability_readiness_report()
+            _write_json({
+                "total": report["total"],
+                "counts": report["counts"],
+                "executable_count": report["executable_count"],
+                "evidence_source": "none_supplied",
+                "entries": [
+                    {
+                        "capability_id": item.capability_id,
+                        "catalog_status": item.catalog_status,
+                        "readiness": item.readiness,
+                        "executable": item.executable,
+                        "reasons": list(item.reasons),
+                    }
+                    for item in report["entries"]
+                ],
+            }, output_fn)
+            return 0
+        except Exception as exc:
+            output_fn(f"Yuki capability readiness failed ({type(exc).__name__}).")
             return 4
 
     if args.command == "agents" and args.agent_command == "catalog":
