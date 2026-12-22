@@ -271,15 +271,20 @@ class AgentEvaluationEngine:
         elif counts["revise"]:
             status = "revision_required"
         elif counts["approve"] >= self.required_reviews:
-            status = (
-                "approved"
-                if all(
-                    score >= self.minimum_score
-                    for review in reviews
-                    for score in review.scores.values()
+            rubric_sets = {frozenset(review.scores) for review in reviews}
+            if len(rubric_sets) != 1:
+                # A quorum cannot approve on incomparable scoring dimensions.
+                status = "disagreement"
+            else:
+                status = (
+                    "approved"
+                    if all(
+                        score >= self.minimum_score
+                        for review in reviews
+                        for score in review.scores.values()
+                    )
+                    else "revision_required"
                 )
-                else "revision_required"
-            )
         else:
             status = "disagreement"
 
