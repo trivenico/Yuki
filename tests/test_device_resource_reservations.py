@@ -509,6 +509,23 @@ class AuthenticatedReservationTests(unittest.TestCase):
         self.assertTrue(revoked.is_set())
 
 
+
+    def test_offline_device_cannot_receive_new_reservation(self):
+        with sqlite3.connect(self.pairing.database_path) as db:
+            db.execute(
+                "UPDATE device_agent_state SET last_seen_at=? WHERE device_id=?",
+                ("2000-01-01T00:00:00+00:00", self.device.device.device_id),
+            )
+        with self.assertRaisesRegex(PermissionError, "paired_device_offline_or_degraded"):
+            self.reserve(task="offline", key="offline")
+
+    def test_degraded_device_cannot_receive_new_reservation(self):
+        self.agent.heartbeat(
+            self.device.token, sequence=2, status="degraded", capabilities={}
+        )
+        with self.assertRaisesRegex(PermissionError, "paired_device_offline_or_degraded"):
+            self.reserve(task="degraded", key="degraded")
+
     def test_device_revocation_invalidates_active_reservations(self):
         reservation = self.reserve(task="revoke", key="revoke")
         self.assertTrue(self.agent.revoke_device(
