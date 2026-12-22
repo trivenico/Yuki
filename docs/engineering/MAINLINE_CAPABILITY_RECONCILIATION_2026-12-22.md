@@ -168,3 +168,26 @@ factory and launcher. Add restart/crash/race tests before enabling dispatch.
   reservation saga remain open.
 - Exact-head CI for the worker change has not yet returned any workflow runs;
   no local test execution or passing CI is claimed.
+
+
+## Specialist activation / health integration review — 22 Dec 2026
+
+- Main contains `automation/local_worker_runtime.py` and
+  `core/local_brain_application_runtime.py`, but the reviewed mainline paths
+  do not yet contain `automation/agent_activation.py`,
+  `automation/agent_health.py`, `automation/provider_health.py`, or
+  `automation/hosted_specialist_runtime.py`.
+- PR #1583 is a small five-file integration candidate that wires an approved
+  activation registry and shared agent/provider health stores into local and
+  hosted specialist runtimes. However, its base is
+  `integration/event-inbox-on-bounded-desktop-runtime`, not `main`, and its
+  patch depends on the absent modules above. It cannot be applied as a
+  self-contained five-file patch.
+- PR #1577 is the preceding canonical-launcher/hosted-Brain composition stack
+  (27 commits, 14 files) and currently reports non-mergeable. PR #1498 remains a
+  953-commit shared-runtime stack on a non-main base. Do not import these stacks
+  wholesale.
+- Safe recovery requires porting and reviewing the activation/health stores
+  first, then composing the exact same store instances into local worker and
+  hosted runtime builders, then testing approval revocation, inactive-agent
+  rejection, provider-switch consistency, stale health, and restart behavior.
