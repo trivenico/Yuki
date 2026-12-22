@@ -142,3 +142,19 @@ This is intentionally not yet a complete saga. The current API creates and reads
 Concurrent finalization is serialized by SQLite `BEGIN IMMEDIATE` and guarded by a conditional `UPDATE ... WHERE state='pending'`. Identical terminal outcomes can be replayed safely; competing outcomes cannot both commit, and the losing caller receives a terminal-conflict error. Regression tests cover both identical concurrent replay and conflicting concurrent completion. This protects journal state only; it does not make a separate reservation-ledger mutation atomic.
 
 The transition is a journal persistence primitive, not a provider transaction. The caller must still use provider-side idempotency and fencing, handle the crash window between provider mutation and journal outcome persistence, and reconcile uncertain operations without blindly replaying side effects. This API does not yet perform reservation-ledger mutations, bind job claims to reservation generations, renew both leases, or enable reservation-backed dispatch.
+
+### Abandonment safety invariant — 2026-12-22
+
+The journal now rejects an `abandoned` transition if the caller supplies a
+reservation ID, fencing token, completion result, or target job status. It
+also rejects abandonment when any of those provider-outcome fields are already
+persisted on the pending operation. An operation with a known or potentially
+bound reservation must instead be reconciled and, where applicable, released
+through an idempotent compensating operation.
+
+The journal cannot independently prove that a provider created no resource.
+Callers may abandon only after provider-side idempotency lookup or an
+authoritative reconciliation result confirms absence. A timeout or lost
+response is an uncertain outcome, not proof of absence. The regression test
+covers rejection of an abandonment carrying reservation metadata and a
+provider-confirmed-absent abandonment with no binding.
