@@ -864,3 +864,64 @@ if __name__ == "__main__":
             jobs.transition_reservation_operation(
                 "owner", operation.operation_id, state="completed"
             )
+
+    def test_concurrent_identical_reservation_terminal_transitions_are_idempotent(self):
+        jobs = InferenceJobService(
+            self.database, self.pairing, cipher=self._reservation_test_cipher()
+        )
+        operation = jobs.begin_reservation_operation(
+            "owner", self.job.job_id, device_id=self.device.device.device_id,
+            idempotency_key="reserve-concurrent-terminal", operation_kind="reserve",
+        )
+        barrier = Barrier(2)
+
+        def finish():
+            barrier.wait(timeout=5)
+            return jobs.transition_reservation_operation(
+                "owner", operation.operation_id, state="completed",
+                reservation_id="reservation-concurrent", fencing_token=11,
+                completion_result="same provider receipt",
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda _: finish(), range(2)))
+
+        self.assertEqual([item.state for item in results], ["completed", "completed"])
+        self.assertEqual(
+            {item.reservation_id for item in results}, {"reservation-concurrent"}
+        )
+        self.assertEqual({item.fencing_token for item in results}, {11})
+        persisted = jobs.get_reservation_operation("owner", operation.operation_id)
+        self.assertEqual(persisted.state, "completed")
+        self.assertEqual(persisted.completion_result, "same provider receipt")
+
+    def test_concurrent_conflicting_reservation_terminal_transitions_cannot_both_commit(self):
+        jobs = InferenceJobService(
+            self.database, self.pairing, cipher=self._reservation_test_cipher()
+        )
+        operation = jobs.begin_reservation_operation(
+            "owner", self.job.job_id, device_id=self.device.device.device_id,
+            idempotency_key="reserve-conflicting-terminal", operation_kind="reserve",
+        )
+        barrier = Barrier(2)
+
+        def finish(reservation_id):
+            barrier.wait(timeout=5)
+            try:
+                return jobs.transition_reservation_operation(
+                    "owner", operation.operation_id, state="completed",
+                    reservation_id=reservation_id, fencing_token=13,
+                ).reservation_id
+            except ValueError as exc:
+                return str(exc)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(finish, ("reservation-left", "reservation-right")))
+
+        self.assertEqual(
+            sum(item in {"reservation-left", "reservation-right"} for item in results), 1
+        )
+        self.assertEqual(results.count("reservation_operation_terminal_conflict"), 1)
+        persisted = jobs.get_reservation_operation("owner", operation.operation_id)
+        self.assertIn(persisted.reservation_id, {"reservation-left", "reservation-right"})
+        self.assertEqual(persisted.state, "completed")
