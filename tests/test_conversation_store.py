@@ -85,6 +85,80 @@ class ConversationStoreTests(unittest.TestCase):
         self.assertEqual([m["sequence"] for m in latest], [4, 5])
         self.assertEqual([m["sequence"] for m in after], [4, 5])
 
+
+    def test_delete_conversation_cascades_history_after_generation_lease_release(self):
+        conversation_id = self.conversation["conversation_id"]
+        self.store.append_message(
+            owner_id=self.owner, conversation_id=conversation_id,
+            role="user", content="private history", idempotency_key="delete-user",
+            expected_version=0, generation_request_id="delete-generation",
+        )
+        self.store.acquire_generation_lease(
+            owner_id=self.owner, conversation_id=conversation_id,
+            lease_token="active-delete-lease",
+        )
+        with self.assertRaisesRegex(ConversationConflict, "generation_active"):
+            self.store.delete_conversation(owner_id=self.owner, conversation_id=conversation_id)
+        self.assertTrue(self.store.release_generation_lease(
+            owner_id=self.owner, conversation_id=conversation_id,
+            lease_token="active-delete-lease",
+        ))
+        self.assertTrue(self.store.finish_generation(
+            owner_id=self.owner, conversation_id=conversation_id,
+            request_id="delete-generation", status="cancelled",
+        ))
+        self.assertTrue(self.store.delete_conversation(
+            owner_id=self.owner, conversation_id=conversation_id,
+        ))
+        with self.assertRaises(ConversationNotFound):
+            self.store.get_conversation(owner_id=self.owner, conversation_id=conversation_id)
+        with self.assertRaises(ConversationNotFound):
+            self.store.list_messages(owner_id=self.owner, conversation_id=conversation_id)
+        self.assertEqual(self.store.list_interrupted_generations(
+            owner_id=self.owner, conversation_id=conversation_id,
+        ), [])
+
+    def test_delete_conversation_blocks_running_generation_without_lease_row(self):
+        conversation_id = self.conversation["conversation_id"]
+        self.store.append_message(
+            owner_id=self.owner, conversation_id=conversation_id,
+            role="user", content="pending generation", idempotency_key="pending-generation",
+            expected_version=0, generation_request_id="pending-generation",
+        )
+        with self.assertRaisesRegex(ConversationConflict, "generation_active"):
+            self.store.delete_conversation(owner_id=self.owner, conversation_id=conversation_id)
+        self.assertIsNotNone(self.store.get_conversation(
+            owner_id=self.owner, conversation_id=conversation_id,
+        ))
+
+    def test_delete_conversation_blocks_mismatched_lease_owner(self):
+        conversation_id = self.conversation["conversation_id"]
+        self.store.acquire_generation_lease(
+            owner_id=self.owner, conversation_id=conversation_id,
+            lease_token="integrity-check-lease",
+        )
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE conversation_generation_leases SET owner_id=? WHERE conversation_id=?",
+                (self.other_owner, conversation_id),
+            )
+        with self.assertRaisesRegex(ConversationConflict, "generation_active"):
+            self.store.delete_conversation(owner_id=self.owner, conversation_id=conversation_id)
+
+    def test_delete_conversation_is_owner_scoped(self):
+        conversation_id = self.conversation["conversation_id"]
+        with self.assertRaises(ConversationNotFound):
+            self.store.delete_conversation(
+                owner_id=self.other_owner, conversation_id=conversation_id,
+            )
+        self.assertIsNotNone(self.store.get_conversation(
+            owner_id=self.owner, conversation_id=conversation_id,
+        ))
+
+    def test_delete_conversation_rejects_blank_identifier(self):
+        with self.assertRaises(ValueError):
+            self.store.delete_conversation(owner_id=self.owner, conversation_id="  ")
+
     def test_archive_hides_from_default_list_and_prevents_writes(self):
         self.store.archive_conversation(
             owner_id=self.owner, conversation_id=self.conversation["conversation_id"]
