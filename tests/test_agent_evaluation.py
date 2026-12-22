@@ -70,6 +70,13 @@ class AgentEvaluationEngineTests(unittest.TestCase):
         result = self.engine.consensus(actor_id="supervisor", subject_id="change-42")
         self.assertEqual(result.status, "revision_required")
 
+
+    def test_incomparable_rubrics_cannot_reach_approval(self):
+        self.submit("security", scores={"correctness": 5, "security": 5})
+        self.submit("qa", scores={"correctness": 5, "performance": 5})
+        result = self.engine.consensus(actor_id="supervisor", subject_id="change-42")
+        self.assertEqual(result.status, "disagreement")
+
     def test_same_reviewer_cannot_supply_second_independent_vote(self):
         self.submit("security")
         with self.assertRaises(EvaluationConflict):
