@@ -233,7 +233,7 @@ class AuthenticatedInferenceAPI:
                     "jobs": [self._job_summary(job) for job in jobs],
                 })
 
-            match = re.fullmatch(r"/v1/inference/jobs/([0-9a-f]{32})(/cancel)?", path)
+            match = re.fullmatch(r"/v1/inference/jobs/([0-9a-f]{32})(/(?:cancel|retry))?", path)
             if match and method == "GET" and not match.group(2):
                 job = await asyncio.to_thread(self.jobs.get_job, user.user_id, match.group(1))
                 return await self._respond(send, 200 if job else 404,
@@ -244,6 +244,21 @@ class AuthenticatedInferenceAPI:
                 )
                 return await self._respond(send, 200 if cancelled else 404,
                                            {"cancelled": True} if cancelled else {"error": "not_found"})
+            if match and method == "POST" and match.group(2) == "/retry":
+                payload = await self._body(receive)
+                if payload:
+                    return await self._respond(send, 400, {"error": "invalid_request"})
+                try:
+                    retry = await asyncio.to_thread(
+                        self.jobs.retry_job, user.user_id, match.group(1)
+                    )
+                except LookupError:
+                    return await self._respond(send, 404, {"error": "not_found"})
+                except PermissionError:
+                    return await self._respond(send, 409, {"error": "device_unavailable"})
+                except ValueError:
+                    return await self._respond(send, 409, {"error": "retry_not_allowed"})
+                return await self._respond(send, 201, {"job": retry.public_dict()})
             return await self._respond(send, 404, {"error": "not_found"})
         except RequestBodyTooLarge:
             return await self._respond(send, 413, {"error": "request_body_too_large"})
