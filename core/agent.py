@@ -89,6 +89,15 @@ class YukiCoreAgent:
         skill = self.registry.get(name)
         if skill is None:
             return AgentResponse(False, "Blocked: that skill is not registered.", name, stage="blocked")
+        if self.approved_skill_runtime is None:
+            trusted_instances = getattr(self.registry, "trusted_builtin_instances", {})
+            if not isinstance(trusted_instances, dict) or trusted_instances.get(name) is not skill:
+                return AgentResponse(
+                    False,
+                    "Blocked: persistent skill authorization is unavailable for this skill.",
+                    name,
+                    stage="persistent_approval_unavailable",
+                )
         # Strict policy: request fresh approval for every skill invocation. This is
         # intentionally stricter than per-skill defaults so model output cannot
         # invoke a state-changing or external capability without human confirmation.
@@ -120,8 +129,10 @@ class YukiCoreAgent:
                     name,
                     stage="persistent_approval_unavailable",
                 )
-            if persistently_managed and needs_guard_approval:
+            if persistently_managed:
                 try:
+                    # PermissionGate above is the human approval. Persist a
+                    # second, exact-argument one-shot token for the runtime.
                     self.approved_skill_runtime.approve_invocation(name, argument)
                 except (ValueError, TypeError):
                     return AgentResponse(
