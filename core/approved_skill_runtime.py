@@ -36,27 +36,57 @@ class ApprovedSkillRuntime:
         self.audit = audit
         self.require_audit = require_audit
         self.wiring = ApprovedSkillWiringService(registry, approval_store)
-        self._discovery_root: Path | None = None
-        self._approved_instances: dict[str, tuple[SkillCandidate, Any]] = {}
+        # Track each candidate against the exact root that produced it. A
+        # runtime may safely manage multiple independent skill roots.
+        self._discovery_roots: dict[SkillCandidate, Path] = {}
+        self._approved_instances: dict[str, tuple[SkillCandidate, Any, Path]] = {}
 
     def discover(self, root):
-        """Remember the discovery boundary and return metadata-only candidates."""
-        self._discovery_root = Path(root).resolve()
-        self._approved_instances.clear()
-        return self.wiring.discover(self._discovery_root)
+        """Remember one discovery boundary without invalidating other roots."""
+        root_path = Path(root).expanduser().resolve()
+        # Re-discovery replaces only this root's snapshot. Previously approved
+        # instances from this root must be re-wired against the new manifest.
+        self._discovery_roots = {
+            candidate: candidate_root
+            for candidate, candidate_root in self._discovery_roots.items()
+            if candidate_root != root_path
+        }
+        self._approved_instances = {
+            name: tracked
+            for name, tracked in self._approved_instances.items()
+            if tracked[2] != root_path
+        }
+        candidates = self.wiring.discover(root_path)
+        for candidate in candidates:
+            self._discovery_roots[candidate] = root_path
+        return candidates
 
     def wire_approved(self, candidates: tuple[SkillCandidate, ...], trusted_instances: dict[str, Any]) -> tuple[str, ...]:
-        # A caller cannot substitute a candidate from another discovery root.
-        if self._discovery_root is None:
-            return ()
-        try:
-            current = {item.name: item for item in discover_skill_manifests(self._discovery_root)}
-        except Exception:
-            return ()
+        # Resolve every candidate to the root that discovered it. If multiple
+        # roots claim the same skill name, fail closed rather than choosing one.
+        roots_by_name: dict[str, set[Path]] = {}
+        for discovered, root in self._discovery_roots.items():
+            roots_by_name.setdefault(discovered.name, set()).add(root)
+        current_by_root: dict[Path, dict[str, SkillCandidate] | None] = {}
         eligible = []
         instances: dict[str, Any] = {}
+        roots_for_eligible: dict[str, Path] = {}
         for candidate in candidates:
-            if not isinstance(candidate, SkillCandidate) or current.get(candidate.name) != candidate:
+            if not isinstance(candidate, SkillCandidate):
+                continue
+            root = self._discovery_roots.get(candidate)
+            if root is None or len(roots_by_name.get(candidate.name, ())) != 1:
+                continue
+            if root not in current_by_root:
+                try:
+                    current_by_root[root] = {
+                        item.name: item
+                        for item in discover_skill_manifests(root)
+                    }
+                except Exception:
+                    current_by_root[root] = None
+            current = current_by_root[root]
+            if current is None or current.get(candidate.name) != candidate:
                 continue
             instance = trusted_instances.get(candidate.name)
             if instance is None or getattr(instance, "name", None) != candidate.name:
@@ -66,24 +96,26 @@ class ApprovedSkillRuntime:
                 continue
             eligible.append(candidate)
             instances[candidate.name] = instance
+            roots_for_eligible[candidate.name] = root
 
         wired = self.wiring.wire_approved(tuple(eligible), instances)
         for name in wired:
-            candidate = current[name]
+            root = roots_for_eligible[name]
+            candidate = current_by_root[root][name]
             instance = instances[name]
             if self.registry.get(name) is instance and self.approval_store.is_approved(candidate):
-                self._approved_instances[name] = (candidate, instance)
+                self._approved_instances[name] = (candidate, instance, root)
         return tuple(name for name in wired if name in self._approved_instances)
 
     def _current_approved_instance(self, skill_name: str) -> tuple[SkillCandidate, Any] | None:
         tracked = self._approved_instances.get(skill_name)
-        if tracked is None or self._discovery_root is None:
+        if tracked is None:
             return None
-        candidate, instance = tracked
+        candidate, instance, root = tracked
         try:
             current = {
                 item.name: item
-                for item in discover_skill_manifests(self._discovery_root)
+                for item in discover_skill_manifests(root)
             }.get(skill_name)
         except Exception:
             return None
