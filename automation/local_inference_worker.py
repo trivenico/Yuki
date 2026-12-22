@@ -1,8 +1,9 @@
 """Bounded local Ollama worker for authenticated, lease-fenced inference jobs.
 
 The worker is deliberately pull-based: callers invoke run_once from an
-application-managed process. During a provider call it creates one bounded
-lease-heartbeat thread; it creates no subprocesses or listeners.
+application-managed process. The parent retains lease authority while a
+spawned, killable child performs each provider operation; one bounded
+lease-heartbeat thread renews the exact claim token.
 """
 from __future__ import annotations
 
