@@ -209,3 +209,12 @@ The candidate `fix/ollama-shared-firewall-transport` contains useful security pr
 This candidate does **not** solve issue #562's hard wall-clock return bound. Socket timeouts are inactivity timeouts; a peer that continuously trickles bytes can keep a blocking read active beyond the overall deadline. The monotonic check executes only after that read returns. It also does not provide a killable, resource-capped execution boundary for a provider operation that never returns. The branch is 924 commits ahead and 1,352 behind main, so wholesale merge is rejected. Security primitives may be ported selectively after current-main compatibility and firewall regression review; the deadline claim must not be accepted without trickle/blocked-provider termination and cleanup tests.
 
 A corresponding technical review comment was added to issue #562. The issue remains open.
+
+
+## Follow-up: owner memory and erasure lifecycle reconciliation (22 Dec 2026)
+
+A targeted review of current `main` confirms that `learning.service.OwnerLearningService` already serializes consent transitions and learning writes with a per-owner `.lifecycle` lock, maintains a consent epoch, revokes before deleting learning/preference ledgers, and rejects stale task events when the caller supplies the captured epoch.
+
+The separate companion-memory path is not yet governed by that same lifecycle. `core/owner_memory_service.py` checks consent and then writes to its own `MemoryStore`; `set_enabled(..., False)` only changes the consent flag and does not erase existing entries. There is no shared per-owner lifecycle lock around the consent check and `remember()` write, so concurrent revocation can race with a write. `OwnerLearningService.delete_owner()` erases its learning/preference stores but does not coordinate the separate companion memory namespace, encrypted-memory keyring entries, or backup/export artifacts.
+
+A focused review comment was added to PR #1606 requesting one owner-scoped erasure authority, epoch fencing at every write boundary, revoke-before-cleanup, retry/restart reconciliation, and explicit handling of encrypted keys and backup artifacts. PR #1606 remains open; no merge was performed. Account erasure must not be represented as complete until every registered store and artifact reaches a verified terminal state.
