@@ -120,6 +120,40 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertNotIn("result_text", body["jobs"][0])
 
+    def test_worker_can_renew_only_its_live_claim(self):
+        paired = self._pair_device()
+        device_id, device_token = paired["device"]["device_id"], paired["device_token"]
+        status, body = self.request("POST", "/v1/inference/jobs", {
+            "model_id": "local/model", "device_id": device_id, "input_text": "long task",
+        }, self.owner_one.token)
+        self.assertEqual(status, 201)
+        job_id = body["job"]["job_id"]
+
+        status, body = self.request("POST", "/v1/inference/claim", {}, device_token)
+        self.assertEqual(status, 200)
+        lease_token = body["job"]["lease_token"]
+
+        status, renewed = self.request(
+            "POST", f"/v1/inference/worker/jobs/{job_id}/renew",
+            {"lease_token": lease_token}, device_token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(renewed["job_id"], job_id)
+        self.assertTrue(renewed["lease_expires_at"])
+
+        status, rejected = self.request(
+            "POST", f"/v1/inference/worker/jobs/{job_id}/renew",
+            {"lease_token": "z" * 43}, device_token,
+        )
+        self.assertEqual((status, rejected["error"]), (409, "lease_rejected"))
+
+    def test_worker_lease_renewal_requires_device_authentication(self):
+        status, body = self.request(
+            "POST", "/v1/inference/worker/jobs/" + "a" * 32 + "/renew",
+            {"lease_token": "x" * 43},
+        )
+        self.assertEqual((status, body["error"]), (401, "device_authentication_required"))
+
     def test_revoked_device_cannot_claim_jobs_and_owner_cannot_revoke_another_device(self):
         paired = self._pair_device()
         device_id, device_token = paired["device"]["device_id"], paired["device_token"]
