@@ -106,6 +106,7 @@ class CompanionSkillAgentTests(unittest.TestCase):
             result = agent.run_skill("time")
             self.assertTrue(result.ok)
             self.assertEqual(result.stage, "report")
+            self.assertFalse(runtime.invocation_approvals.consume("time", ""))
 
     def test_agent_runtime_mode_blocks_skills_without_persistent_review(self):
         class TrackedTimeSkill(TimeSkill):
