@@ -353,6 +353,71 @@ class InferenceJobService:
     gpu_memory_bytes,secret_key,secret_cipher,result_key,result_cipher,target_status,error_code,stamp,stamp))
    row=db.execute("SELECT * FROM inference_reservation_operations WHERE operation_id=?",(operation_id,)).fetchone()
   return self._reservation_operation_from_row(row)
+ def record_reservation_operation_outcome(self,owner_id,operation_id,*,reservation_id,
+                                                fencing_token,reservation_secret=None):
+  """Persist a provider reservation identity while the operation remains pending.
+
+  This closes the crash window between a successful provider reserve/bind/renew
+  and the later terminal journal acknowledgement. The provider call must use
+  its own idempotency key; this method never invokes or retries that call.
+  """
+  if self._cipher is None: raise RuntimeError("inference_payload_cipher_required")
+  if not isinstance(owner_id,str) or not owner_id.strip() or len(owner_id)>128:
+   raise ValueError("invalid_owner")
+  if not isinstance(operation_id,str) or not re.fullmatch(r"[0-9a-f]{32}",operation_id):
+   raise ValueError("invalid_reservation_operation_id")
+  if not isinstance(reservation_id,str) or not reservation_id.strip() or len(reservation_id)>256:
+   raise ValueError("invalid_reservation_id")
+  if type(fencing_token)!=int or fencing_token<=0:
+   raise ValueError("invalid_reservation_fencing_token")
+  if reservation_secret is not None and (
+   not isinstance(reservation_secret,str) or not reservation_secret
+   or len(reservation_secret.encode("utf-8"))>4096
+  ):
+   raise ValueError("invalid_reservation_secret")
+  stamp=_stamp(self._clock_now())
+  with self._connect() as db:
+   db.execute("BEGIN IMMEDIATE")
+   row=db.execute(
+    "SELECT * FROM inference_reservation_operations WHERE owner_id=? AND operation_id=?",
+    (owner_id,operation_id)
+   ).fetchone()
+   if row is None: raise LookupError("reservation_operation_not_found")
+   current=self._reservation_operation_from_row(row)
+   if current.operation_kind not in {"reserve","bind","renew"}:
+    raise ValueError("reservation_operation_kind_cannot_bind_provider_reservation")
+   if current.state!="pending":
+    raise ValueError("reservation_operation_state_conflict")
+   if current.reservation_id is not None and (
+    current.reservation_id!=reservation_id or current.fencing_token!=fencing_token
+   ):
+    raise ValueError("reservation_operation_provider_outcome_conflict")
+   if current.reservation_id is None and current.fencing_token is not None:
+    raise RuntimeError("reservation_operation_provider_outcome_inconsistent")
+   if reservation_secret is not None and current.reservation_secret is not None:
+    if not hmac.compare_digest(current.reservation_secret,reservation_secret):
+     raise ValueError("reservation_operation_provider_secret_conflict")
+   secret_key=secret_cipher=None
+   if reservation_secret is not None and current.reservation_secret is None:
+    secret_key,secret_cipher=self._encrypt_reservation_operation_payload(
+     operation_id,owner_id,current.job_id,current.operation_kind,"reservation_secret",reservation_secret
+    )
+   changed=db.execute("""UPDATE inference_reservation_operations
+    SET reservation_id=?,fencing_token=?,
+        reservation_secret_key_id=COALESCE(?,reservation_secret_key_id),
+        reservation_secret_ciphertext=COALESCE(?,reservation_secret_ciphertext),
+        updated_at=?
+    WHERE owner_id=? AND operation_id=? AND state='pending'
+      AND (reservation_id IS NULL OR (reservation_id=? AND fencing_token=?))""",
+    (reservation_id,fencing_token,secret_key,secret_cipher,stamp,owner_id,operation_id,
+     reservation_id,fencing_token)).rowcount
+   if changed!=1: raise ValueError("reservation_operation_provider_outcome_conflict")
+   updated=db.execute(
+    "SELECT * FROM inference_reservation_operations WHERE owner_id=? AND operation_id=?",
+    (owner_id,operation_id)
+   ).fetchone()
+  return self._reservation_operation_from_row(updated)
+
  def transition_reservation_operation(self,owner_id,operation_id,*,state,expected_state="pending",
                                       reservation_id=None,fencing_token=None,
                                       completion_result=None,target_status=None,error_code=None):
