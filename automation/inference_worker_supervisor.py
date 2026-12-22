@@ -86,7 +86,7 @@ class InferenceWorkerSupervisor:
                     continue
 
                 status = getattr(result, "status", None)
-                if status not in {"succeeded", "failed", "lease_lost"}:
+                if status not in {"succeeded", "failed", "lease_lost", "cancelled"}:
                     raise TypeError("worker_returned_invalid_status")
                 claimed += 1
                 if status == "succeeded":
