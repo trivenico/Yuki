@@ -735,3 +735,45 @@ if __name__ == "__main__":
         self.assertEqual(len(jobs.list_pending_reservation_operations(limit=2)), 2)
         with self.assertRaisesRegex(ValueError, "invalid_limit"):
             jobs.list_pending_reservation_operations(limit=101)
+
+    def test_completion_result_is_encrypted_and_redacted_in_operation_journal(self):
+        jobs = InferenceJobService(
+            self.database, self.pairing, cipher=self._reservation_test_cipher()
+        )
+        operation = jobs.begin_reservation_operation(
+            "owner", self.job.job_id, device_id=self.device.device.device_id,
+            idempotency_key="complete-job-result", operation_kind="complete",
+            completion_result="private completion payload", target_status="succeeded",
+        )
+        self.assertEqual(operation.completion_result, "private completion payload")
+        self.assertNotIn("private completion payload", repr(operation))
+        with closing(sqlite3.connect(self.database)) as db:
+            row = db.execute(
+                "SELECT completion_result_key_id,completion_result_ciphertext "
+                "FROM inference_reservation_operations WHERE operation_id=?",
+                (operation.operation_id,),
+            ).fetchone()
+        self.assertEqual(row[0], "reservation-test-key")
+        self.assertNotIn(b"private completion payload", row[1])
+
+    def test_reservation_secret_and_completion_result_cannot_swap_ciphertext_fields(self):
+        jobs = InferenceJobService(
+            self.database, self.pairing, cipher=self._reservation_test_cipher()
+        )
+        operation = jobs.begin_reservation_operation(
+            "owner", self.job.job_id, device_id=self.device.device.device_id,
+            idempotency_key="both-sensitive-fields", operation_kind="complete",
+            reservation_secret="secret-field", completion_result="result-field",
+        )
+        with closing(sqlite3.connect(self.database)) as db:
+            secret_cipher = db.execute(
+                "SELECT reservation_secret_ciphertext FROM inference_reservation_operations "
+                "WHERE operation_id=?", (operation.operation_id,)
+            ).fetchone()[0]
+            db.execute(
+                "UPDATE inference_reservation_operations SET completion_result_ciphertext=? "
+                "WHERE operation_id=?", (secret_cipher, operation.operation_id)
+            )
+            db.commit()
+        with self.assertRaisesRegex(ValueError, "associated_data_mismatch"):
+            jobs.get_reservation_operation("owner", operation.operation_id)
