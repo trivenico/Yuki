@@ -415,5 +415,57 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
             jobs.get_job("owner", self.job.job_id)
 
 
+    def test_partial_encrypted_input_metadata_fails_closed(self):
+        class TestCipher:
+            def encrypt(self, plaintext, *, associated_data):
+                return "test-key", associated_data + b"\\x00" + plaintext
+
+            def decrypt(self, key_id, ciphertext, *, associated_data):
+                prefix = associated_data + b"\\x00"
+                if key_id != "test-key" or not ciphertext.startswith(prefix):
+                    raise ValueError("associated_data_mismatch")
+                return ciphertext[len(prefix):]
+
+        jobs = InferenceJobService(self.database, self.pairing, cipher=TestCipher())
+        with closing(sqlite3.connect(self.database)) as db:
+            db.execute(
+                "UPDATE inference_jobs SET input_text='', input_ciphertext=? WHERE job_id=?",
+                (b"incomplete-ciphertext", self.job.job_id),
+            )
+            db.commit()
+
+        with self.assertRaisesRegex(ValueError, "inference_input_storage_inconsistent"):
+            jobs.get_job("owner", self.job.job_id)
+
+    def test_encrypted_result_rejects_legacy_plaintext_residue(self):
+        class TestCipher:
+            def encrypt(self, plaintext, *, associated_data):
+                return "test-key", associated_data + b"\\x00" + plaintext
+
+            def decrypt(self, key_id, ciphertext, *, associated_data):
+                prefix = associated_data + b"\\x00"
+                if key_id != "test-key" or not ciphertext.startswith(prefix):
+                    raise ValueError("associated_data_mismatch")
+                return ciphertext[len(prefix):]
+
+        jobs = InferenceJobService(self.database, self.pairing, cipher=TestCipher())
+        claimed = jobs.claim_next(self.device.token)
+        jobs.complete_job(
+            self.device.token,
+            self.job.job_id,
+            lease_token=claimed.lease_token,
+            result_text="private result payload",
+        )
+        with closing(sqlite3.connect(self.database)) as db:
+            db.execute(
+                "UPDATE inference_jobs SET result_text=? WHERE job_id=?",
+                ("plaintext residue", self.job.job_id),
+            )
+            db.commit()
+
+        with self.assertRaisesRegex(ValueError, "inference_result_storage_inconsistent"):
+            jobs.get_job("owner", self.job.job_id)
+
+
 if __name__ == "__main__":
     unittest.main()
