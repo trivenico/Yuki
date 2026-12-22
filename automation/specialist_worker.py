@@ -157,6 +157,7 @@ class SpecialistTaskWorker:
         handlers: Mapping[str, Callable[[str], str]],
         lease_seconds: int = 60,
         lease_renew_interval: float = 20.0,
+        heartbeat_join_timeout: float = 5.0,
     ):
         if not isinstance(runtime, TaskRuntime):
             raise TypeError("runtime must be a TaskRuntime.")
@@ -182,9 +183,16 @@ class SpecialistTaskWorker:
                 or not isinstance(lease_renew_interval, (int, float))
                 or not 0 < lease_renew_interval < lease_seconds / 2):
             raise ValueError("lease_renew_interval must be positive and less than half the lease.")
+        if (
+            isinstance(heartbeat_join_timeout, bool)
+            or not isinstance(heartbeat_join_timeout, (int, float))
+            or not 0.05 <= heartbeat_join_timeout <= 30.0
+        ):
+            raise ValueError("heartbeat_join_timeout must be between 0.05 and 30 seconds.")
         self.handlers = validated
         self.lease_seconds = lease_seconds
         self.lease_renew_interval = float(lease_renew_interval)
+        self.heartbeat_join_timeout = float(heartbeat_join_timeout)
 
     def run_concurrently(
         self, *, max_workers: int = 4, max_tasks: int = 20,
@@ -215,6 +223,7 @@ class SpecialistTaskWorker:
                 service_actor_id=self.service_actor_id, handlers=self.handlers,
                 lease_seconds=self.lease_seconds,
                 lease_renew_interval=self.lease_renew_interval,
+                heartbeat_join_timeout=self.heartbeat_join_timeout,
             )
             while permits.acquire(blocking=False):
                 result = worker.run_once()
@@ -276,9 +285,16 @@ class SpecialistTaskWorker:
         )
         heartbeat.start()
 
-        def stop_heartbeat_thread() -> None:
+        def stop_heartbeat_thread() -> bool:
             stop_heartbeat.set()
-            heartbeat.join()
+            # A storage call can block independently of the handler. Never let
+            # worker shutdown wait forever for a daemon heartbeat thread; if it
+            # cannot stop within the configured bound, fence off task completion.
+            heartbeat.join(timeout=self.heartbeat_join_timeout)
+            if heartbeat.is_alive():
+                heartbeat_lost.set()
+                return False
+            return True
 
         try:
             if len(claimed.definition) != 1 or claimed.definition[0].get("action") != "emit":
