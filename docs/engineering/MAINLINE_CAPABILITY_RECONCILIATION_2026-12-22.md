@@ -249,3 +249,31 @@ and native desktop packages are still running; Yuki quality gates remain
 queued. Earlier runs attached to code head `9fe1482` were cancelled when newer
 pushes superseded them. Therefore the new inference heartbeat tests still do
 not have a completed exact-head CI result, and no complete CI pass is claimed.
+
+
+## Latest heartbeat hardening and Actions refresh — 2026-12-22
+
+- `a1601f5` adds `math.isfinite` validation for configured heartbeat
+  intervals. This closes the NaN comparison hole: NaN is neither <= 0 nor
+  >= the lease bound, so range checks alone would accept it.
+- `a5c5cf7` adds `test_heartbeat_interval_rejects_nan`. The current
+  `tests/test_local_inference_worker.py` contains 15 test methods (source
+  count); no local test execution is claimed.
+- Exact-head Actions for `a5c5cf7`: 15 focused workflows have completed
+  successfully, including authentication, dependency audit, workflow safety,
+  durable workflow store, execution evidence, specialist worker, supervised
+  recovery, authorized task retry/read tools, and Phases 82–93. Native desktop
+  packages remain in progress and Yuki quality gates remain pending. This is
+  not a complete CI pass or release certification.
+- PR #1088's reservation patch adds a durable
+  `inference_reservation_operations` journal and lifecycle methods to the
+  inference-job service, plus extensive API/job tests. Its base remains
+  `feat/inference-job-reservation-binding-20261121`, not main. PR #1606 carries
+  a broader, different reservation/erasure/consent integration stack. Neither
+  is safe to merge wholesale: porting must reconcile their schema migrations,
+  transaction callbacks, lock order, ciphertext/AAD compatibility, cancellation
+  races, revocation fencing, and startup recovery against current main.
+- PR #1598's account-erasure work is a 64-file stacked draft based on
+  `integration/approval-bound-sandbox-execution-foundation`; PRs #1610 and
+  #1611 are stacked on the #1606 conversation-erasure branch. They remain
+  candidates for staged compatibility review, not merge-ready mainline changes.
