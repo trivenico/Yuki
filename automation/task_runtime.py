@@ -287,7 +287,7 @@ class TaskRuntime:
         actor = self._actor(actor_id)
         if not self._allowed(actor, "task:read", task_id):
             raise PermissionError("task event read is not authorized.")
-        self._owned_run(actor, task_id)
+        self._owned_or_worker_run(actor, task_id)
         return self.store.list_task_events(
             task_id, after_sequence=after_sequence, limit=limit,
         )
