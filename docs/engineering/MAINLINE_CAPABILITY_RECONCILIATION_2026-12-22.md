@@ -277,3 +277,82 @@ not have a completed exact-head CI result, and no complete CI pass is claimed.
   `integration/approval-bound-sandbox-execution-foundation`; PRs #1610 and
   #1611 are stacked on the #1606 conversation-erasure branch. They remain
   candidates for staged compatibility review, not merge-ready mainline changes.
+
+
+## Live repository refresh — 2026-12-22 (main `e30848b`)
+
+### Runtime integration findings
+
+- The canonical `main.py` dispatcher is still lightweight and routes terminal,
+  CLI, web and desktop entrypoints. Keep it as the one launch point; do not
+  collapse domain services into this file.
+- Mainline `core/inference_jobs.py` currently has no reservation columns,
+  reservation-operation journal, reservation binding methods, or injected
+  reservation service. `core/inference_runtime.py` builds encrypted job
+  storage without a reservation dependency. `api/launcher.py` creates the
+  inference-job service before the reservation ledger and does not compose the
+  two. Consequently the mainline API currently does not provide the complete
+  reservation-bound inference lifecycle represented by the old reservation
+  PR stack.
+- Mainline `core/device_resource_reservations.py` already provides a fenced
+  ledger and callback-based active-reservation transitions. The missing work
+  is the durable cross-database saga in the job service and its API/worker/
+  launcher composition, not another standalone reservation implementation.
+- Preserve the existing encrypted payload contract in
+  `core/inference_jobs.py`: `ChunkedInferencePayloadCipher` wraps
+  `AESGCMCredentialCipher`, and associated data is bound to
+  `[1, job_id, owner_id, field_name]`. A reservation port must not change
+  ciphertext or AAD semantics.
+- PR #1088 currently changes 12 files (3,929 additions / 161 deletions), has
+  229 commits, and is based on
+  `feat/inference-job-reservation-binding-20261121`, not main. Its latest
+  patch contains a durable operation journal, reserve/bind/cancel/complete/
+  renew/expiry recovery, revocation integration, and extensive race/crash
+  tests. It is valuable source material, but the stacked history and schema/
+  lifecycle dependencies make a wholesale merge unsafe. Port the saga in
+  reviewable mainline slices and preserve lock order: pairing/jobs database
+  before reservation ledger.
+- PR #1606 remains a much larger draft (272 files, 42,068 additions, 971
+  deletions; 1,064 commits) based on another non-main integration branch.
+  It is not a safe integration unit.
+- PR #1610 adds the classified cloud-consent store/routing foundation;
+  PR #1611 adds 10-file provider/runtime dependency composition (202
+  additions / 13 deletions, 15 commits). #1611 is based on the non-main
+  #1610 integration branch, which itself is part of the wider integration
+  stack. Do not port #1611's composition in isolation: first verify and port
+  the request-bound grant, policy, digest and gateway contracts from #1610.
+- PR #1519 still needs a full active-surface audit before its approved-skill
+  wiring is ported. A change limited to the legacy agent is insufficient
+  unless CLI, web, desktop, hosted specialists and task workers all enforce
+  the same persistent review and one-shot invocation approval.
+
+### GitHub and CI state
+
+- Repository default branch is `main`; the repository connection has push
+  permission. Main is currently reported as unprotected, with required status
+  checks disabled. This is a production-governance gap: configure branch
+  protection/rules and required CI before treating main as a release branch.
+- The branch search returned its first 100 results and a continuation cursor;
+  this is not a complete audit of every remote branch. Continue pagination
+  before retiring or consolidating branches. No branch was deleted or merged.
+- Exact push-triggered Actions for `e30848b198fc4d87a9efe493408642bff309eb24`: 16 of 17 workflows are
+  completed successfully; `Yuki quality gates` remains pending. Native
+  desktop packages have completed successfully. This is not a full CI pass.
+- No local test execution, clean-install verification, security sign-off,
+  or production deployment was performed as part of this refresh.
+
+### Safe next implementation sequence
+
+1. Port the reservation saga from #1088 against current main's schema and
+   encryption contract, beginning with journal/schema and unit-level
+   transaction tests; do not expose reservation-bound dispatch until binding,
+   cancellation, completion, renewal, revocation and restart recovery are
+   covered.
+2. Wire one reservation-service instance through the strict encrypted
+   inference factory and API launcher only after the service contract is
+   complete; keep the local worker fail-closed when a reservation is absent
+   or stale.
+3. Integrate #1610/#1611 cloud authorization only after the grant store and
+   gateway contract are present on main; no allowlist or prompt boolean is
+   sufficient authorization.
+4. Resolve branch protection and exact-head CI gates before release claims.
