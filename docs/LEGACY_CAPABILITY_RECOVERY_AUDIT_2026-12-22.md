@@ -110,3 +110,8 @@ These branch comparisons were refreshed against current `main` (`57f57a97a0c2810
 PR #1593 (intelligence assessment/ASI research catalog) and PR #1595 (consent-gated owner preference learning) remain draft and target an intermediate integration base, not `main`; both were reported non-mergeable in the latest PR fetch. The mainline already contains model-independent intelligence status/benchmark foundations and more advanced consent-aware learning components. Recover only demonstrably missing tests, evaluation definitions, or documentation; do not replace the more advanced mainline learning service with the older PR implementation.
 
 No PR was created, merged, or closed, and no branch was deleted. All branch counts are point-in-time comparisons; rerun before any future selective port.
+
+
+## 22 December correction — current mainline HEAD
+
+Current main is `d921538449c2c8f230e82f57b24c08c9d5fc2b26`. The branch comparison counts in the preceding section were measured against `57f57a97a0c2810f44d3e587cc1053c5e65a9c88`; the two later commits changed only audit documentation. A push-event query for current HEAD returned 17 workflows (14 queued, 3 pending, none completed at query time). No combined status entries were reported. Do not interpret this as a passing CI result.
