@@ -147,6 +147,36 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
         )
         self.assertEqual((status, rejected["error"]), (409, "lease_rejected"))
 
+    def test_worker_completion_rejects_malformed_lease_tokens_and_error_codes(self):
+        paired = self._pair_device()
+        device_id, device_token = paired["device"]["device_id"], paired["device_token"]
+        status, body = self.request("POST", "/v1/inference/jobs", {
+            "model_id": "local/model", "device_id": device_id, "input_text": "validate payload",
+        }, self.owner_one.token)
+        self.assertEqual(status, 201)
+        job_id = body["job"]["job_id"]
+        status, claimed = self.request("POST", "/v1/inference/claim", {}, device_token)
+        self.assertEqual(status, 200)
+        lease_token = claimed["job"]["lease_token"]
+
+        status, body = self.request(
+            "POST", f"/v1/inference/jobs/{job_id}/complete",
+            {"lease_token": [], "result_text": "invalid token"}, device_token,
+        )
+        self.assertEqual((status, body["error"]), (400, "invalid_request"))
+
+        status, body = self.request(
+            "POST", f"/v1/inference/jobs/{job_id}/complete",
+            {"lease_token": lease_token, "error_code": "Invalid-Code"}, device_token,
+        )
+        self.assertEqual((status, body["error"]), (400, "invalid_request"))
+
+        status, body = self.request(
+            "POST", f"/v1/inference/jobs/{job_id}/complete",
+            {"lease_token": lease_token, "result_text": "valid completion"}, device_token,
+        )
+        self.assertEqual((status, body["job"]["status"]), (200, "succeeded"))
+
     def test_worker_lease_renewal_requires_device_authentication(self):
         status, body = self.request(
             "POST", "/v1/inference/worker/jobs/" + "a" * 32 + "/renew",
