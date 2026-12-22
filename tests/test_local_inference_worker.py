@@ -29,6 +29,49 @@ class LocalWorkerTests(unittest.TestCase):
   job=self.submit(); result=self.worker.run_once()
   self.assertEqual(result.status,"succeeded"); self.assertEqual(self.jobs.get_job("owner",job.job_id).result_text,"local answer")
   self.assertEqual(self.provider.calls,[{"messages":[{"role":"user","content":"hello"}],"tools":[],"tool_choice":"none"}])
+
+ def test_slow_provider_readiness_renews_exact_job_lease(self):
+  import time
+  class SlowReadinessProvider(FakeOllamaProvider):
+   def __init__(self):
+    super().__init__(); self.timeout=1
+   def is_available(self):
+    time.sleep(0.2)
+    return True
+  jobs=InferenceJobService(self.jobs.database_path,self.jobs.pairing,lease_seconds=30)
+  job=jobs.create_job("owner",model_id="local/model",device_id=self.device.device.device_id,input_text="hello")
+  renewals=[]
+  original=jobs.renew_job_lease
+  def counted(*args,**kwargs):
+   renewals.append(kwargs["lease_token"])
+   return original(*args,**kwargs)
+  jobs.renew_job_lease=counted
+  provider=SlowReadinessProvider()
+  worker=LocalInferenceWorker(jobs,self.device.token,{"local/model":provider},heartbeat_interval=0.05)
+  result=worker.run_once()
+  self.assertEqual(result.status,"succeeded")
+  self.assertGreaterEqual(len(renewals),1)
+  self.assertEqual(len(set(renewals)),1)
+
+ def test_readiness_lease_loss_prevents_generation(self):
+  import time
+  class SlowReadinessProvider(FakeOllamaProvider):
+   def __init__(self):
+    super().__init__(); self.timeout=1
+   def is_available(self):
+    time.sleep(0.2)
+    return True
+  jobs=InferenceJobService(self.jobs.database_path,self.jobs.pairing,lease_seconds=30)
+  job=jobs.create_job("owner",model_id="local/model",device_id=self.device.device.device_id,input_text="hello")
+  jobs.renew_job_lease=lambda *args,**kwargs: (_ for _ in ()).throw(ValueError("lease lost"))
+  provider=SlowReadinessProvider()
+  worker=LocalInferenceWorker(jobs,self.device.token,{"local/model":provider},heartbeat_interval=0.05)
+  result=worker.run_once()
+  self.assertEqual(result.status,"lease_lost")
+  self.assertEqual(provider.calls,[])
+  persisted=jobs.get_job("owner",job.job_id)
+  self.assertEqual(persisted.status,"running")
+  self.assertIsNone(persisted.result_text)
  def test_unlisted_model_fails_without_provider_call(self):
   job=self.submit("untrusted/model"); result=self.worker.run_once()
   self.assertEqual(result.error_code,"model_not_allowlisted"); self.assertEqual(self.provider.calls,[])
