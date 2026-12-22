@@ -147,3 +147,33 @@ Decision: keep the retrieval approach as a design reference, but do not copy the
 The selectively recovered `automation/agent_evaluation.py` now rejects an approval quorum when reviewers score different rubric dimensions. Without this, a quorum could compare incomplete, incomparable scoring schemes and still approve. Regression coverage and the documented policy were updated. The engine remains unconnected to deployment authority and has not been claimed as semantically independent or production release approval.
 
 No PR was created, merged, or closed, and no branch was deleted. The very large divergent inference branches remain reference sources only.
+
+
+## 22 December engineering checkpoint — inference deadlines and outstanding integration
+
+### Hard inference deadline remains open
+
+A fresh mainline inspection confirms the exact remaining #562 defect:
+- `LocalInferenceWorker._call_with_heartbeat()` starts a daemon heartbeat thread and invokes the provider operation synchronously on the calling thread.
+- The monotonic deadline is checked only after the operation returns. Lease renewal stops at the deadline, and late results are not published, but `run_once()` itself can remain blocked.
+- `OllamaProvider` uses synchronous `urllib` reads. The configured timeout is a socket-operation/inactivity timeout, not a guaranteed total wall-clock deadline. A continuously trickling response can therefore keep the operation alive beyond the intended deadline.
+- Existing worker tests cover heartbeat renewal, lease loss, stale claims, cancellation races and result suppression, but do not prove a permanently blocked or continuously trickling provider can be terminated with bounded cleanup.
+
+No speculative thread-kill or unbounded helper-thread workaround was added. A safe fix requires a genuinely cancellable transport or a bounded isolated execution boundary with explicit process lifecycle, IPC/response caps, concurrency limits, cleanup tests on supported operating systems, and strict no-replay behavior for uncertain provider completion. Issue #562 remains open.
+
+### Current integration PRs remain separate review tracks
+
+The following drafts are still open and must not be treated as merged capabilities:
+- #1498 — shared Brain/conversation runtime composition.
+- #1512 and #1519 — persistent skill review enforcement; one authoritative invocation boundary and full revocation/registry-race tests are required.
+- #1513 — bounded agent execution specs and operational awareness; specs are not execution grants and awareness is not consciousness.
+- #1593 — evidence-based intelligence assessment and ASI research catalog; measurement foundation only, not an AGI/ASI claim.
+- #1595 and #1606 — consent-aware learning and owner erasure; reconcile against current mainline consent epochs, owner lifecycle fences and all storage surfaces.
+- #1610 — request-bound classified cloud consent; keep cloud routing disabled unless request-bound authorization and audited revocation are fully composed.
+- #1088 — reservation/job binding; encrypted operation journal and coordinated job/reservation fencing remain required.
+
+No PR was merged or closed during this pass. No new PR was created.
+
+### CI observation
+
+For commit `212147265ada834788862a02d13f6f7c36fbb0ee`, the observed push workflow set contained 17 runs: 11 completed successfully, 2 pending, 1 in progress, and 3 completed with non-success conclusions. The workflow set still had pending/in-progress work, so the commit was not fully CI-verified at observation time. The new evaluation regression test was confirmed present in the mainline file, but it was not independently run in this environment.
