@@ -118,6 +118,14 @@ class ChunkedInferencePayloadCipherTests(unittest.TestCase):
         self.assertEqual(len(set((base, *variants))), 5)
         self.assertTrue(base.startswith(b'["yuki-inference-reservation-operation-v1",'))
 
+        key_id, encrypted = self.cipher.encrypt(b"private completion", associated_data=base)
+        self.assertEqual(
+            self.cipher.decrypt(key_id, encrypted, associated_data=base),
+            b"private completion",
+        )
+        with self.assertRaises(OAuthKeyUnavailable):
+            self.cipher.decrypt(key_id, encrypted, associated_data=variants[0])
+
     def test_reservation_operation_aad_rejects_invalid_context(self):
         from core.inference_payload_cipher import inference_reservation_operation_aad
 
