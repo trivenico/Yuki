@@ -39,6 +39,7 @@ result = engine.consensus(
 - Approval requires the configured number of approve votes and every submitted
   rubric score to meet the configured minimum.
 - Conflicting or insufficient evidence is not converted into approval.
+- Reviewers must score the same rubric dimensions; incomparable rubrics yield `disagreement`, never approval.
 - Scores are averaged per rubric dimension for transparent reporting.
 
 Each registered reviewer may submit at most one review per subject. Review
