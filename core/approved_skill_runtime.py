@@ -43,6 +43,10 @@ class ApprovedSkillRuntime:
         ):
             raise TypeError("trusted_builtin_names must contain non-empty skill names.")
         self.trusted_builtin_names = frozenset(trusted_builtin_names)
+        trusted_instances = getattr(registry, "trusted_builtin_instances", {})
+        self.trusted_builtin_instances = (
+            dict(trusted_instances) if isinstance(trusted_instances, dict) else {}
+        )
         self.wiring = ApprovedSkillWiringService(registry, approval_store)
         # Track each candidate against the exact root that produced it. A
         # runtime may safely manage multiple independent skill roots.
@@ -53,9 +57,20 @@ class ApprovedSkillRuntime:
         """Return whether this registered skill requires persistent review."""
         if not isinstance(skill_name, str) or not skill_name or len(skill_name) > 128:
             return False
-        if skill_name in self.trusted_builtin_names:
+        try:
+            registered = self.registry.get(skill_name)
+        except Exception:
             return False
-        return self.registry.get(skill_name) is not None
+        if registered is None:
+            return False
+        # A familiar name is not a trust credential. Exempt only the exact
+        # constructor-time object captured by the registry.
+        if (
+            skill_name in self.trusted_builtin_names
+            and self.trusted_builtin_instances.get(skill_name) is registered
+        ):
+            return False
+        return True
 
     def discover(self, root):
         """Remember one discovery boundary without invalidating other roots."""
