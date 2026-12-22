@@ -115,3 +115,35 @@ No PR was created, merged, or closed, and no branch was deleted. All branch coun
 ## 22 December correction — current mainline HEAD
 
 Current main is `d921538449c2c8f230e82f57b24c08c9d5fc2b26`. The branch comparison counts in the preceding section were measured against `57f57a97a0c2810f44d3e587cc1053c5e65a9c88`; the two later commits changed only audit documentation. A push-event query for current HEAD returned 17 workflows (14 queued, 3 pending, none completed at query time). No combined status entries were reported. Do not interpret this as a passing CI result.
+
+
+## 22 December correction — hybrid memory and specialist evaluation follow-up
+
+The current `main` comparison baseline for this pass is `43570d7acdbdc1011aa4cdd06d5030986d8519e5` before the evaluation hardening commits below. Rechecked branch results:
+
+| Branch | Ahead | Behind | Decision |
+|---|---:|---:|---|
+| `feat/hybrid-memory-retrieval` | 10 | 1,472 | Do not merge wholesale. Seven added files provide a candidate collective vault and hybrid retriever, but the vault bypasses `core.sqlite_file_security.prepare_private_sqlite_path`, leaves the SQLite parent/sidecars without the mainline private-path contract, and implements forget as a soft delete while retaining record content and all historical versions. It is not a production erasure implementation. |
+| `fix/agent-loop-preflight-deadline` | 667 | 1,347 | Too divergent for merge. Inspect narrowly for deadline logic and tests only. |
+| `fix/ollama-shared-firewall-transport` | 924 | 1,347 | Too divergent for merge. Inspect transport changes and cancellation guarantees as isolated candidates only. |
+| `fix/close-agent-streams-on-all-exits` | 765 | 1,347 | Too divergent for merge. Inspect resource cleanup paths and tests only. |
+| `feat/inference-lease-renewal-after-no-replay-20261121` | 12 | 708 | Candidate lease logic requires exact comparison with current fencing and no-replay semantics. |
+| `feat/local-inference-worker-v2` | 7 | 1,399 | Supervisor candidate requires bounded process lifecycle and platform cleanup proof. |
+| `feat/inference-job-reservation-binding-20261121` | 60 | 708 | Do not merge; encrypted journal and dual lease/fence integration remain blockers. |
+
+### Hybrid-memory source audit
+
+The older branch's retriever applies scope authorization before invoking its injected embedding provider, validates vector dimensions and finite values, and bounds query/candidate/vector sizes. Those are useful design properties. However, its vault is not safe to copy as-is:
+- Database creation uses ordinary `sqlite3.connect` without the shared mainline private-path helper.
+- Parent-directory ownership/mode, symlink/hard-link handling, and SQLite WAL/SHM sidecar protection are not established.
+- `forget()` only sets `deleted_at`; content remains in the primary row and version history. This is not owner erasure or cryptographic deletion.
+- The branch documents that it does not replace or integrate the existing consent-aware `OwnerLearningService`, preference/experience stores, or current memory stores.
+- Import processes records one by one rather than as one bounded atomic import transaction, and imported records are assigned new IDs without preserving source history.
+
+Decision: keep the retrieval approach as a design reference, but do not copy the vault into main until it is rebuilt on current owner-scoped consent, lifecycle-lock, erasure, encryption/retention, and private-storage contracts. A new memory store must not become a parallel ungoverned source of truth.
+
+### Specialist evaluation hardening on main
+
+The selectively recovered `automation/agent_evaluation.py` now rejects an approval quorum when reviewers score different rubric dimensions. Without this, a quorum could compare incomplete, incomparable scoring schemes and still approve. Regression coverage and the documented policy were updated. The engine remains unconnected to deployment authority and has not been claimed as semantically independent or production release approval.
+
+No PR was created, merged, or closed, and no branch was deleted. The very large divergent inference branches remain reference sources only.
