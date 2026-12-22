@@ -257,7 +257,10 @@ class TaskRuntime:
                 break
             for run in page:
                 cursor = (run.created_at, run.run_id)
-                if not run.approved_by or not self._allowed(run.approved_by, "task:cancel", run.run_id):
+                if (
+                    run.owner_id is None or run.approved_by != run.owner_id
+                    or not self._allowed(run.approved_by, "task:cancel", run.run_id)
+                ):
                     continue
                 try:
                     cancelled = self.store.transition_with_event(
