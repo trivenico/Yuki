@@ -1046,3 +1046,20 @@ Selectively recovered security deltas from open draft PRs #1519 and #1523 direct
 - This remains an in-process authorization boundary, not a sandbox. First-party built-ins still execute in the Yuki process; a separate OS-enforced sandbox and a trusted isolated plugin host remain future requirements.
 - Commits: `56798f2`, `1e8d4cd`, `84d30ef`, `4c55c02`, `d1158f2`, `a721b26`, `9e3ead0`, `0ce19cb`.
 - Exact-head CI must complete before this change is treated as validated. No local test execution or production acceptance is claimed.
+
+
+### Consent-race regression and reservation-stack refresh — 22 December 2026
+
+- Added `test_consent_revocation_between_commit_and_learning_write_is_fenced` to `tests/test_task_runtime_learning.py`. It forces consent revocation after the task's terminal event commits but before the post-commit learning write, then verifies the old consent epoch cannot record a signal or be backfilled after consent is re-enabled.
+- Commit: `c683850005269e68955f477a1a22ed6265071d0c`.
+- This supplements the existing owner-resolution, post-commit recovery, idempotency, and consent-generation tests. It does not train or update foundation-model weights; it protects the opt-in structured experience ledger.
+
+**Reservation-bound inference PR review refresh**
+- Recompared PR #1087 against current `main`: 60 commits ahead / 846 behind, with changes spanning the API, pairing, reservation, inference-job, and related tests.
+- Recompared PR #1088 against current `main`: 289 commits ahead / 846 behind; its 12-file stack contains 3,929 additions and 161 deletions. It is not a small or independently mergeable patch.
+- The PR contains useful durable-saga ideas, but the current branch must not be merged wholesale. Port only after reconciling the current encrypted inference-payload contract, keyring lifecycle, owner/device/task/job/reservation/fencing tuple, exact lock order, idempotent crash recovery, lease renewal, terminal release, and revocation behavior. Do not enable reservation-backed dispatch before those acceptance tests pass.
+- Issue #576 remains open. No PR was created, merged, closed, or force-updated; no branch was deleted.
+
+**Validation status**
+- The latest observed mainline push workflow snapshot for `aab9e6d` had 14 completed successful workflow runs and three pending runs (quality gates, capability contract gate, and native desktop packages). This is not a green full-suite result.
+- The new consent-race regression has been committed directly to `main`; its exact-head CI result must be checked separately. No local test execution is claimed.
