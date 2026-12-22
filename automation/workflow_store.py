@@ -312,8 +312,13 @@ class WorkflowRunStore:
                 "SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)
             ).fetchone())
 
-    def claim_next(self, *, worker_id: str, lease_seconds: int = 60) -> WorkflowRun | None:
-        """Atomically claim the oldest queued run; never steals or replays running work."""
+    def claim_next(
+        self, *, worker_id: str, lease_seconds: int = 60,
+        require_owner: bool = False,
+    ) -> WorkflowRun | None:
+        """Atomically claim queued work; optionally quarantine unowned legacy tasks."""
+        if type(require_owner) is not bool:
+            raise ValueError("require_owner must be a boolean.")
         if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\x00" in worker_id:
             raise ValueError("worker_id must be non-empty bounded text.")
         if type(lease_seconds) is not int or not 1 <= lease_seconds <= 3600:
@@ -327,7 +332,8 @@ class WorkflowRunStore:
             db.execute("BEGIN IMMEDIATE")
             rows = db.execute(
                 "SELECT * FROM workflow_runs WHERE state='queued' "
-                "ORDER BY created_at, run_id LIMIT 100"
+                + ("AND owner_id IS NOT NULL " if require_owner else "")
+                + "ORDER BY created_at, run_id LIMIT 100"
             ).fetchall()
             row = next((
                 candidate for candidate in rows
