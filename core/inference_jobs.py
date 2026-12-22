@@ -353,6 +353,71 @@ class InferenceJobService:
     gpu_memory_bytes,secret_key,secret_cipher,result_key,result_cipher,target_status,error_code,stamp,stamp))
    row=db.execute("SELECT * FROM inference_reservation_operations WHERE operation_id=?",(operation_id,)).fetchone()
   return self._reservation_operation_from_row(row)
+ def transition_reservation_operation(self,owner_id,operation_id,*,state,expected_state="pending",
+                                      reservation_id=None,fencing_token=None,
+                                      completion_result=None,target_status=None,error_code=None):
+  """Atomically finish an operation intent with compare-and-set semantics.
+
+  This records provider outcomes only; callers must perform provider actions
+  under their own idempotency/fencing contract before committing the outcome.
+  Replays of the exact terminal outcome are idempotent; conflicting outcomes
+  or stale expected states are rejected.
+  """
+  if self._cipher is None: raise RuntimeError("inference_payload_cipher_required")
+  if not isinstance(owner_id,str) or not owner_id.strip() or len(owner_id)>128:
+   raise ValueError("invalid_owner")
+  if not isinstance(operation_id,str) or not re.fullmatch(r"[0-9a-f]{32}",operation_id):
+   raise ValueError("invalid_reservation_operation_id")
+  if expected_state!="pending": raise ValueError("invalid_expected_reservation_operation_state")
+  if state not in {"completed","abandoned"}: raise ValueError("invalid_reservation_operation_state")
+  if reservation_id is not None and (not isinstance(reservation_id,str) or not reservation_id.strip() or len(reservation_id)>256):
+   raise ValueError("invalid_reservation_id")
+  if fencing_token is not None and (type(fencing_token)!=int or fencing_token<=0):
+   raise ValueError("invalid_reservation_fencing_token")
+  if completion_result is not None and (not isinstance(completion_result,str) or len(completion_result.encode("utf-8"))>256000):
+   raise ValueError("invalid_completion_result")
+  if target_status is not None and (not isinstance(target_status,str) or target_status not in {"succeeded","failed"}):
+   raise ValueError("invalid_reservation_target_status")
+  if error_code is not None and (not isinstance(error_code,str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,63}",error_code)):
+   raise ValueError("invalid_error_code")
+  stamp=_stamp(self._clock_now())
+  with self._connect() as db:
+   db.execute("BEGIN IMMEDIATE")
+   row=db.execute("SELECT * FROM inference_reservation_operations WHERE owner_id=? AND operation_id=?",(owner_id,operation_id)).fetchone()
+   if row is None: raise LookupError("reservation_operation_not_found")
+   current=self._reservation_operation_from_row(row)
+   if current.state==state:
+    same=(current.reservation_id==reservation_id and current.fencing_token==fencing_token
+      and current.completion_result==completion_result and current.target_status==target_status
+      and current.error_code==error_code)
+    if same: return current
+    raise ValueError("reservation_operation_terminal_conflict")
+   if current.state!=expected_state:
+    raise ValueError("reservation_operation_state_conflict")
+   if state=="completed" and current.operation_kind in {"reserve","bind","renew"}:
+    final_reservation_id=reservation_id or current.reservation_id
+    final_fence=fencing_token if fencing_token is not None else current.fencing_token
+    if not final_reservation_id or final_fence is None:
+     raise ValueError("reservation_operation_requires_fenced_reservation")
+   else:
+    final_reservation_id=reservation_id if reservation_id is not None else current.reservation_id
+    final_fence=fencing_token if fencing_token is not None else current.fencing_token
+   result_key=result_cipher=None
+   if completion_result is not None:
+    result_key,result_cipher=self._encrypt_reservation_operation_payload(
+     operation_id,owner_id,current.job_id,current.operation_kind,"completion_result",completion_result)
+   changed=db.execute("""UPDATE inference_reservation_operations
+    SET state=?,reservation_id=?,fencing_token=?,
+        completion_result_key_id=COALESCE(?,completion_result_key_id),
+        completion_result_ciphertext=COALESCE(?,completion_result_ciphertext),
+        target_status=COALESCE(?,target_status),error_code=COALESCE(?,error_code),updated_at=?
+    WHERE owner_id=? AND operation_id=? AND state=?""",
+    (state,final_reservation_id,final_fence,result_key,result_cipher,target_status,error_code,
+     stamp,owner_id,operation_id,expected_state)).rowcount
+   if changed!=1: raise ValueError("reservation_operation_state_conflict")
+   updated=db.execute("SELECT * FROM inference_reservation_operations WHERE owner_id=? AND operation_id=?",(owner_id,operation_id)).fetchone()
+  return self._reservation_operation_from_row(updated)
+
  def get_reservation_operation(self,owner_id,operation_id):
   if not isinstance(owner_id,str) or not owner_id.strip() or len(owner_id)>128: raise ValueError("invalid_owner")
   if not isinstance(operation_id,str) or not re.fullmatch(r"[0-9a-f]{32}",operation_id): raise ValueError("invalid_reservation_operation_id")
