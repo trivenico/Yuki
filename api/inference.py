@@ -194,8 +194,9 @@ class AuthenticatedInferenceAPI:
             if match and method == "DELETE":
                 if not _DEVICE_ID.fullmatch(match.group(1)):
                     return await self._respond(send, 404, {"error": "not_found"})
+                revoke = self.device_agent.revoke_device if self.device_agent is not None else self.pairing.revoke_device
                 revoked = await asyncio.to_thread(
-                    self.pairing.revoke_device, user.user_id, match.group(1)
+                    revoke, user.user_id, match.group(1)
                 )
                 return await self._respond(send, 200 if revoked else 404,
                                            {"revoked": True} if revoked else {"error": "not_found"})

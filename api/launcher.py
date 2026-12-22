@@ -17,6 +17,8 @@ from core.portable_paths import desktop_data_root, workspace_path
 from ui.desktop.storage import prepare_private_desktop_root
 from core.guarded_tool_runtime import GuardedToolRuntime
 from core.device_pairing import DevicePairingService
+from core.device_agent import DeviceAgentService
+from core.device_resource_reservations import DeviceResourceReservationService
 from core.income_opportunities import SQLiteIncomeOpportunityStore
 from core.inference_jobs import InferenceJobService
 from core.structured_tool_protocol import StructuredToolProtocol
@@ -84,6 +86,14 @@ def create_app():
         inference_database = workspace / "inference.sqlite3"
         device_pairing = DevicePairingService(inference_database)
         inference_jobs = InferenceJobService(inference_database, device_pairing)
+        resource_reservations = DeviceResourceReservationService(
+            str(profile_root / "device-reservations.sqlite3"),
+            auth, device_pairing,
+        )
+        device_agent = DeviceAgentService(
+            inference_database, device_pairing,
+            reservation_service=resource_reservations,
+        )
         income_opportunities = SQLiteIncomeOpportunityStore(
             str(workspace / "income-opportunities.sqlite3")
         )
@@ -92,7 +102,7 @@ def create_app():
             config, auth_service=auth, agent_loop=agent_loop,
             provider_catalog=provider_manager.catalog,
             provider_selector=provider_manager.select,
-            device_pairing=device_pairing, inference_jobs=inference_jobs,
+            device_pairing=device_pairing, inference_jobs=inference_jobs,\n            device_agent=device_agent,
             income_opportunities=income_opportunities,
             owned_resources=owned_resources,
         )
