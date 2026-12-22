@@ -57,3 +57,25 @@ See `docs/INFERENCE_RESERVATION_MAINLINE_RECONCILIATION.md`. Main's encrypted in
 ## Release gate
 
 No feature is production-ready solely because its code or PR exists. Require exact-main CI, clean installation, supported-platform tests, authorization and owner-isolation tests, migrations, backup/restore and erasure drills, operational observability, and documented rollback before release.
+
+
+## 22 December branch-head recheck
+
+The following branch comparisons were refreshed against current `main` (`b416fe193ab6b91820dcc92a5a2321aa2c86f616`) during the latest audit. These are divergent source branches, not merge candidates:
+
+| Branch | Ahead | Behind | Changed files | Recovery assessment |
+|---|---:|---:|---:|---|
+| `feat/agent-lease-renewal-coordination` | 7 | 1,453 | 6 | Small historical task-journal/lease tests; revalidate against current task runtime before porting. |
+| `feat/agent-execution-observability` | 25 | 586 | 8 | Agent orchestration/result validation source; inspect against current authorization and result contracts. |
+| `feat/agent-result-validation` | 4 | 586 | 4 | Small result-validation delta; inspect tests and current orchestration semantics before recovery. |
+| `feat/agent-activation-control-plane` | 348 | 652 | 94 | Large dependent deployment stack; no wholesale merge. |
+| `feat/agent-runtime-security` | 28 | 586 | 8 | Overlaps orchestration/result code; reconcile with execution-observability branch before any port. |
+| `feat/agentskills-markdown-import` | 19 | 1,470 | 10 | Potential skill-pack/import and upstream license work; preserve license/notice review and current approval boundary. |
+| `feat/agent-workforce-registry` | 951 | 1,298 | 207 | Very large divergent runtime/deployment stack; mine isolated capabilities only. |
+| `feat/agent-deployment-reconciliation` | 351 | 652 | 95 | Shares a large deployment-control stack with activation-control-plane; no wholesale merge. |
+| `feat/agent-capability-orchestrator` | 3 | 1,332 | 3 | Small historical orchestrator delta; check whether current main already supersedes it before recovery. |
+| `evolution/guarded-capability-lifecycle-v1` | 11 | 655 | 7 | Potential evolution/learning lifecycle source; preserve consent, approval, audit, and rollback constraints. |
+
+PR #1513 is a separate small candidate: three new modules for declarative execution specs and operational awareness, with no tests or runtime integration in its current diff. Its execution budgets describe requested constraints and do not themselves enforce runtime limits. Its awareness model correctly states that application-state summaries are not consciousness and must remain untrusted context. Add unit, authorization, data-provenance, and task-runtime integration coverage before selectively recovering it.
+
+No branch was merged or deleted, and no PR was created or closed. The ahead/behind counts are snapshots; repeat comparisons before any future cherry-pick because branch heads can move.
