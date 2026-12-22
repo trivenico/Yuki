@@ -11,9 +11,9 @@ database handle, job lease token, or authority to update inference state.
 
 The parent:
 - owns the authenticated job lease and renews its exact claim token;
-- supervises the child against a monotonic wall-clock deadline;
+- supervises the child against a monotonic wall-clock deadline and a parent-side cancellation event;
 - accepts only a bounded JSON result over a one-way pipe;
-- terminates, then kills if necessary, a child that exceeds the deadline;
+- terminates, then kills if necessary, a child that exceeds the deadline or loses its lease;
 - commits output only after the child returns and the lease remains valid.
 
 The child never writes the job database. An uncertain provider operation is
