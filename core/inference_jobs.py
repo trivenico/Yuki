@@ -395,7 +395,7 @@ class InferenceJobService:
    if current.reservation_id is None and current.fencing_token is not None:
     raise RuntimeError("reservation_operation_provider_outcome_inconsistent")
    if reservation_secret is not None and current.reservation_secret is not None:
-    if not hmac.compare_digest(current.reservation_secret,reservation_secret):
+    if not hmac.compare_digest(current.reservation_secret.encode("utf-8"),reservation_secret.encode("utf-8")):
      raise ValueError("reservation_operation_provider_secret_conflict")
    secret_key=secret_cipher=None
    if reservation_secret is not None and current.reservation_secret is None:
