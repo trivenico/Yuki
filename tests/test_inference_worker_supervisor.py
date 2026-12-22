@@ -24,10 +24,10 @@ class InferenceWorkerSupervisorTests(unittest.TestCase):
     def test_counts_success_failure_and_lease_loss(self):
         stop = threading.Event()
         worker = FakeWorker([
-            SimpleNamespace(claimed=True, status="succeeded"),
-            SimpleNamespace(claimed=True, status="failed"),
-            SimpleNamespace(claimed=True, status="lease_lost"),
-            SimpleNamespace(claimed=True, status="cancelled"),
+            SimpleNamespace(claimed=True, job_id="job-1", status="succeeded"),
+            SimpleNamespace(claimed=True, job_id="job-2", status="failed"),
+            SimpleNamespace(claimed=True, job_id="job-3", status="lease_lost"),
+            SimpleNamespace(claimed=True, job_id="job-4", status="cancelled"),
         ])
 
         def wait(_):
@@ -78,8 +78,26 @@ class InferenceWorkerSupervisorTests(unittest.TestCase):
         self.assertEqual(stats.idle_polls, 1)
         self.assertEqual(worker.calls, 1)
 
+    def test_busy_unclaimed_worker_waits_without_counting_a_claim(self):
+        stop = threading.Event()
+        worker = FakeWorker([
+            SimpleNamespace(claimed=False, job_id=None, status="busy")
+        ])
+
+        def wait(_):
+            stop.set()
+
+        stats = InferenceWorkerSupervisor(
+            worker, stop_event=stop, wait=wait
+        ).run_forever()
+        self.assertEqual(stats.claimed, 0)
+        self.assertEqual(stats.idle_polls, 1)
+        self.assertEqual(stats.transient_errors, 0)
+
     def test_invalid_worker_result_counts_as_bounded_error(self):
-        worker = FakeWorker([SimpleNamespace(claimed=True, status="unknown")])
+        worker = FakeWorker([
+            SimpleNamespace(claimed=True, job_id="job-1", status="unknown")
+        ])
         stats = InferenceWorkerSupervisor(
             worker,
             max_consecutive_errors=1,
@@ -95,7 +113,9 @@ class InferenceWorkerSupervisorTests(unittest.TestCase):
 
             def run_once(self):
                 self.calls += 1
-                return SimpleNamespace(claimed=True, status="unknown")
+                return SimpleNamespace(
+                    claimed=True, job_id="job-1", status="unknown"
+                )
 
         stop = threading.Event()
         worker = InvalidWorker()
@@ -113,6 +133,44 @@ class InferenceWorkerSupervisorTests(unittest.TestCase):
         self.assertEqual(stats.stopped_reason, "consecutive_error_limit")
         self.assertEqual(worker.calls, 2)
         self.assertEqual(delays, [0.05])
+
+    def test_rejects_inconsistent_unclaimed_outcomes(self):
+        invalid = [
+            SimpleNamespace(claimed=False, job_id=None, status="succeeded"),
+            SimpleNamespace(claimed=False, job_id="job-1", status="idle"),
+            SimpleNamespace(claimed=False, job_id=None, status="unknown"),
+            SimpleNamespace(claimed=False, job_id=None, status="idle", error_code="unexpected"),
+        ]
+        for result in invalid:
+            with self.subTest(result=result):
+                worker = FakeWorker([result])
+                stats = InferenceWorkerSupervisor(
+                    worker,
+                    max_consecutive_errors=1,
+                    wait=lambda _: None,
+                ).run_forever()
+                self.assertEqual(stats.transient_errors, 1)
+                self.assertEqual(stats.idle_polls, 0)
+                self.assertEqual(stats.stopped_reason, "consecutive_error_limit")
+
+    def test_rejects_claimed_outcomes_without_valid_job_identity(self):
+        invalid = [
+            SimpleNamespace(claimed=True, job_id=None, status="succeeded"),
+            SimpleNamespace(claimed=True, job_id=" ", status="failed"),
+            SimpleNamespace(claimed=True, job_id="job-1", status="idle"),
+            SimpleNamespace(claimed=True, job_id="job-1", status="failed", error_code="bad\ncode"),
+        ]
+        for result in invalid:
+            with self.subTest(result=result):
+                worker = FakeWorker([result])
+                stats = InferenceWorkerSupervisor(
+                    worker,
+                    max_consecutive_errors=1,
+                    wait=lambda _: None,
+                ).run_forever()
+                self.assertEqual(stats.transient_errors, 1)
+                self.assertEqual(stats.claimed, 0)
+                self.assertEqual(stats.stopped_reason, "consecutive_error_limit")
 
     def test_rejects_non_finite_or_unbounded_configuration(self):
         for value in (float("nan"), float("inf"), True, 0.01, 61):
