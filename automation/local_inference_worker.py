@@ -159,7 +159,7 @@ class LocalInferenceWorker:
         try:
             response = self.provider_executor.execute(
                 provider, operation_name, deadline_seconds=deadline_seconds,
-                messages=messages, tools=tools,
+                messages=messages, tools=tools, cancel_event=lost,
             )
         except Exception as exc:
             provider_error = exc
