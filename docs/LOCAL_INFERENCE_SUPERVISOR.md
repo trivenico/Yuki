@@ -6,7 +6,7 @@
 
 The loop provides bounded idle polling, capped exponential backoff, a maximum consecutive-error limit, and immediate termination after device authentication failure. Its aggregate counters contain no prompt, provider response, endpoint, or credential data. Exception messages are deliberately excluded from logs because adapter exceptions can carry sensitive values.
 
-A job result with `lease_lost` is counted as a failed claim outcome; the supervisor never retries that job itself. Retry remains an explicit owner-authorized operation that creates a new job with lineage.
+A job result with `lease_lost` or `cancelled` is counted as a failed claim outcome; the supervisor never retries that job itself. Retry remains an explicit owner-authorized operation that creates a new job with lineage.
 
 ## Composition boundary
 
