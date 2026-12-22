@@ -90,3 +90,19 @@ Mainline correction:
 - Exact-head CI for the test commit must complete before issue #575 is closed. No local test pass is claimed here.
 
 This is a focused mainline fix; it does not complete the separate inference-job reservation saga in #1087/#1088. Those branches remain unsafe to merge wholesale because their job-service lineage does not preserve the current encrypted payload/AAD contract.
+
+
+## 22 December updated PR #1088 diff review — encrypted completion journal blocker
+
+A fresh review of the current draft PR #1088 diff confirms that it has materially advanced beyond the earlier reservation-binding prototype. It now includes a durable reservation-operation journal, cancellation and completion intents, bounded reconciliation, reservation-fenced completion/release, owner-facing reservation intake, and revocation coordination. This is valuable recovery source material, but it is still not safe to port as-is.
+
+**Blocking confidentiality regression:** the proposed `inference_reservation_operations` schema adds a plaintext `result_text TEXT` column. The proposed `complete_job()` path inserts the raw provider result into that journal before the ledger transition, and the reconciler later reads that plaintext field to finish the job. Current `main` deliberately stores inference inputs/results through the authenticated payload cipher (`input_key_id`/`input_ciphertext`, `result_key_id`/`result_ciphertext`) with job/owner/field AAD. The journal would therefore become a second, unencrypted copy of potentially private conversation output. The fact that the final `inference_jobs.result_text` is encrypted does not protect the journal copy.
+
+**Required safe port changes before recovery:**
+- Store completion payloads in the journal only as authenticated ciphertext plus key ID; bind AAD to immutable operation ID, owner ID, job ID, and the `completion_result` field (or use an equally strict domain-separated scheme).
+- Do not add a plaintext fallback for new journal records. Define explicit handling for any already-written plaintext rows if this draft has been run against persistent data.
+- Ensure the reconciler decrypts only after validating the exact operation/job/owner/reservation/fencing tuple and never emits payloads into logs or public serialization.
+- Add tests that inspect both `inference_jobs` and `inference_reservation_operations` at rest and prove the known result string is absent, plus tampered ciphertext/AAD and missing-key failure tests.
+- Preserve current key-provider startup failure behavior, legacy payload migration, lease-token hashing, and no-automatic-replay semantics.
+
+The PR's operation journal remains a strong candidate for selective recovery, but this plaintext journal field is a release-blocking issue. No part of the draft has been copied to `main` in this step.
