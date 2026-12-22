@@ -118,3 +118,15 @@ Current main has advanced beyond the earlier checkpoint. The latest observed mai
 - Exact-head push CI snapshot for `27061bca5ab7d75c962e2c2040d0b738719021df`: 17 workflow runs; 15 successful, 1 pending, 1 in progress. This is not a complete CI pass. Recheck after the remaining runs finish.
 - The latest PR #1088 review also confirms a plaintext `result_text TEXT` field in its proposed reservation-operation journal. This remains a release-blocking confidentiality regression against main's authenticated encrypted payload storage. Require ciphertext + key ID with operation/owner/job/field-bound AAD, tamper/missing-key tests, and explicit legacy-row handling before any journal port.
 - No PR was merged, closed, or created. No branch was deleted. Reservation-backed remote dispatch remains disabled.
+
+
+## 22 December deadline acceptance gap — synchronous provider calls
+
+A further source/test audit of issue #562 found an important distinction that must remain explicit in the release gate:
+
+- The worker computes a monotonic deadline for each provider readiness/generation phase and checks it after the synchronous operation returns.
+- The heartbeat stops renewing once that deadline is observed, and any late result is rejected.
+- However, `OllamaProvider.is_available()` and `generate_chat()` perform synchronous urllib operations. A socket read that continues receiving data, or a provider call that otherwise never returns, can keep `run_once()` blocked beyond the intended wall-clock deadline. The post-return monotonic check cannot interrupt a blocked synchronous call.
+- Current tests cover slow operations that eventually return, successful lease renewal, renewal loss, wrong-claim responses, and result rejection. They do not establish a hard upper bound for a continuously active/trickling response or a permanently blocked provider.
+- Do not claim issue #562 fully resolved or close it based only on the current heartbeat tests. The remaining implementation choice must provide a genuinely enforceable transport deadline/cancellation boundary without unbounded worker threads or unsafe thread termination. A bounded process/transport isolation design needs explicit lifecycle, resource caps, termination and cleanup tests before adoption.
+- Keep the existing no-auto-replay rule: if a provider operation becomes uncertain, its late result must never be committed under a lost/expired claim.
