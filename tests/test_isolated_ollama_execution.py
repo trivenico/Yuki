@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from providers.isolated_ollama import (
     IsolatedOllamaExecutor,
     ProviderDeadlineExceeded,
+    ProviderCancelled,
 )
 from providers.ollama import OllamaProvider
 
@@ -108,6 +109,22 @@ class IsolatedOllamaExecutorTests(unittest.TestCase):
                 deadline_seconds=0.5,
                 messages=[{"role": "user", "content": "hello"}],
                 tools=[],
+            )
+        self.assertLess(time.monotonic() - started, 2.5)
+
+    def test_lease_loss_cancels_provider_child_before_its_deadline(self):
+        _Handler.never_returns = True
+        cancelled = threading.Event()
+        threading.Timer(0.35, cancelled.set).start()
+        started = time.monotonic()
+        with self.assertRaises(ProviderCancelled):
+            self.executor.execute(
+                self.provider,
+                "generate_chat",
+                deadline_seconds=5,
+                messages=[{"role": "user", "content": "hello"}],
+                tools=[],
+                cancel_event=cancelled,
             )
         self.assertLess(time.monotonic() - started, 2.5)
 
