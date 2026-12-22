@@ -132,7 +132,11 @@ class LocalInferenceWorker:
         )
         heartbeat.start()
         try:
-            response = self._generate_with_heartbeat(job, provider)
+            response = provider.generate_chat(
+                messages=[{"role": "user", "content": job.input_text}],
+                tools=[],
+                tool_choice="none",
+            )
         finally:
             # Serialize shutdown with a renewal already in progress. No
             # heartbeat can extend the claim after this critical section.
@@ -156,11 +160,7 @@ class LocalInferenceWorker:
             if not provider.is_available():
                 self._complete(job, error_code="model_unavailable")
                 return WorkerRun(True, job.job_id, "failed", "model_unavailable")
-            response = provider.generate_chat(
-                messages=[{"role": "user", "content": job.input_text}],
-                tools=[],
-                tool_choice="none",
-            )
+            response = self._generate_with_heartbeat(job, provider)
             if not isinstance(response, dict) or not isinstance(response.get("text"), str):
                 raise ValueError("invalid_provider_response")
             output = response["text"]
