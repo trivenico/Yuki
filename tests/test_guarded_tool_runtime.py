@@ -99,6 +99,16 @@ class GuardedToolRuntimeTests(unittest.TestCase):
         self.assertIn("required audit record", runtime.invoke("echo", "do-it"))
         self.assertEqual(self.calls, [])
 
+    def test_strict_audit_failure_does_not_dispatch_when_sink_returns_false(self):
+        runtime = GuardedToolRuntime(
+            {"echo": lambda argument: self.calls.append(argument) or argument},
+            Policy(),
+            audit=lambda *_: False,
+            require_audit=True,
+        )
+        self.assertIn("required audit record", runtime.invoke("echo", "side-effect"))
+        self.assertEqual(self.calls, [])
+
     def test_strict_audit_records_intent_before_dispatch(self):
         runtime = GuardedToolRuntime(
             {"echo": lambda argument: self.calls.append(argument) or argument},
