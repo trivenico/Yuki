@@ -29,6 +29,7 @@ class SpecialistWorkerFactoryTests(unittest.TestCase):
         self.runtime = TaskRuntime(
             WorkflowRunStore(db),
             authorize=lambda actor, action, task: actor in {"owner", "worker-service"},
+            worker_service_actor_ids=("worker-service",),
         )
         self.coordinator = SpecialistAgentCoordinator(
             self.runtime, db,

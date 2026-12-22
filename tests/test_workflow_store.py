@@ -1,3 +1,4 @@
+from contextlib import closing
 import sqlite3
 import tempfile
 import threading
@@ -26,7 +27,7 @@ class WorkflowRunStoreTests(unittest.TestCase):
 
     def test_existing_database_migrates_legacy_rows_as_unowned(self):
         path = Path(self.tmp.name) / "legacy-workflows.sqlite3"
-        with sqlite3.connect(path) as db:
+        with closing(sqlite3.connect(path)) as db:
             db.execute("""
                 CREATE TABLE workflow_runs (
                     run_id TEXT PRIMARY KEY,
