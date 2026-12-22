@@ -337,6 +337,38 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
         self.assertIsNone(record["last_seen_at"])
         self.assertEqual(record["capabilities"], {})
 
+    def test_device_history_is_bounded_to_latest_hundred_records(self):
+        from core.device_agent import DeviceAgentService
+        agent = DeviceAgentService(self.pairing.database_path, self.pairing)
+        self.app = AuthenticatedInferenceAPI(
+            _Downstream(), self.auth, self.pairing, self.jobs, device_agent=agent,
+        )
+        owner_id = self.owner_one.user.user_id
+        with closing(sqlite3.connect(self.database)) as db:
+            db.executemany(
+                """
+                INSERT INTO paired_devices(
+                    device_id,owner_id,name,token_hash,created_at,last_seen_at,revoked_at
+                ) VALUES(?,?,?,?,?,?,?)
+                """,
+                [
+                    (
+                        f"dev_history_{index:03d}", owner_id, f"history-{index}",
+                        f"{index:064x}", "2026-12-22T00:00:00+00:00", None, None,
+                    )
+                    for index in range(101)
+                ],
+            )
+            db.commit()
+        status, history = self.request(
+            "GET", "/v1/devices/registry/history", token=self.owner_one.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(len(history["devices"]), 100)
+        self.assertNotIn("dev_history_000", {
+            record["device_id"] for record in history["devices"]
+        })
+
     def test_heartbeat_requires_device_bearer_and_registry_requires_owner_session(self):
         from core.device_agent import DeviceAgentService
         agent = DeviceAgentService(self.pairing.database_path, self.pairing)
