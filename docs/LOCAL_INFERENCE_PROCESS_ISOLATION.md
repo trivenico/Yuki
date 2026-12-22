@@ -34,9 +34,9 @@ must explicitly retry under the existing retry policy.
 - The process boundary is not an OS-enforced memory sandbox. The current code
   bounds request/response sizes, but does not yet impose per-child RSS/virtual
   memory limits or a fleet-wide process quota.
-- The hard-deadline tests must run on every supported OS. The current full
-  project workflow's Windows/Ubuntu matrix does not by itself establish
-  macOS support.
+- The hard-deadline tests must run on every supported OS. A dedicated
+  macOS focused-test job has now been added; macOS support remains unverified
+  until that job passes on the current main commit.
 - Process startup, OS scheduler stalls, and pathological kernel/process cleanup
   cannot be advertised as mathematically strict real-time guarantees.
 
