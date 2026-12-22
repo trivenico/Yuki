@@ -77,13 +77,56 @@ class GuardedToolRuntimeTests(unittest.TestCase):
             with self.subTest(result_limit=value), self.assertRaises(ValueError):
                 GuardedToolRuntime({"echo": lambda _: "ok"}, Policy(), max_result_chars=value)
 
-    def test_audit_failure_does_not_change_authorization_or_result(self):
+    def test_audit_failure_does_not_change_legacy_authorization_or_result(self):
         runtime = GuardedToolRuntime(
             {"echo": lambda argument: argument},
             Policy(),
             audit=lambda *_: (_ for _ in ()).throw(OSError("audit unavailable")),
         )
         self.assertEqual(runtime.invoke("echo", "ok"), "ok")
+
+    def test_strict_audit_requires_a_sink(self):
+        with self.assertRaises(ValueError):
+            GuardedToolRuntime({"echo": lambda _: "ok"}, Policy(), require_audit=True)
+
+    def test_strict_audit_failure_prevents_dispatch(self):
+        runtime = GuardedToolRuntime(
+            {"echo": lambda argument: self.calls.append(argument) or argument},
+            Policy(),
+            audit=lambda *_: (_ for _ in ()).throw(OSError("audit unavailable")),
+            require_audit=True,
+        )
+        self.assertIn("required audit record", runtime.invoke("echo", "do-it"))
+        self.assertEqual(self.calls, [])
+
+    def test_strict_audit_records_intent_before_dispatch(self):
+        runtime = GuardedToolRuntime(
+            {"echo": lambda argument: self.calls.append(argument) or argument},
+            Policy(),
+            audit=lambda action, outcome: self.events.append((action, outcome)),
+            require_audit=True,
+        )
+        self.assertEqual(runtime.invoke("echo", "ok"), "ok")
+        self.assertEqual(self.events[-2:], [
+            ("tool:echo", "dispatch_authorized"),
+            ("tool:echo", "completed"),
+        ])
+
+    def test_strict_completion_audit_failure_warns_not_to_retry(self):
+        outcomes = []
+        def audit(action, outcome):
+            outcomes.append(outcome)
+            if outcome == "completed":
+                raise OSError("audit unavailable")
+        runtime = GuardedToolRuntime(
+            {"echo": lambda argument: self.calls.append(argument) or argument},
+            Policy(),
+            audit=audit,
+            require_audit=True,
+        )
+        self.assertIn("Inspect the operation before retrying", runtime.invoke("echo", "side-effect"))
+        self.assertEqual(self.calls, ["side-effect"])
+        self.assertEqual(outcomes, ["dispatch_authorized", "completed"])
 
 
 if __name__ == "__main__":
