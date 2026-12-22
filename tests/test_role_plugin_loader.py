@@ -1,5 +1,3 @@
-import importlib
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -30,44 +28,42 @@ class RoleAndPluginTests(unittest.TestCase):
         self.assertEqual(result["loaded"], [])
         self.assertIn("disabled", result["skipped"][0]["reason"])
 
-    def test_plugin_discovery_loads_only_trusted_module(self):
+    def test_plugin_loader_refuses_in_process_import_even_for_allowlisted_modules(self):
+        loader = PluginLoader(
+            "fixture_skills", trusted_modules=["trusted"], enabled=True
+        )
+        result = loader.discover()
+        self.assertEqual(result["loaded"], [])
+        self.assertEqual(
+            result["failed"][0]["error"],
+            "plugin_execution_disabled_requires_isolated_approval_runtime",
+        )
+
+    def test_registry_refuses_executable_plugin_discovery_without_approval_boundary(self):
         with tempfile.TemporaryDirectory() as d:
-            root = Path(d)
-            package = root / "fixture_skills"
-            package.mkdir()
-            (package / "__init__.py").write_text("", encoding="utf-8")
-            (package / "trusted.py").write_text(
-                "from skills.base import Skill, SkillResult\n"
-                "class FixtureSkill(Skill):\n"
-                " name = 'fixture_plugin'\n"
-                " description = 'test plugin'\n"
-                " requires_approval = False\n"
-                " def run(self, argument=''):\n"
-                "  return SkillResult(True, 'ok', {'argument': argument})\n",
-                encoding="utf-8",
-            )
-            (package / "untrusted.py").write_text(
-                "raise RuntimeError('must not import untrusted module')\n",
-                encoding="utf-8",
-            )
-            sys.path.insert(0, d)
-            try:
-                importlib.invalidate_caches()
-                loader = PluginLoader("fixture_skills", trusted_modules=["trusted"], enabled=True)
-                result = loader.discover()
-                self.assertEqual([s.name for s in result["loaded"]], ["fixture_plugin"])
-                self.assertTrue(any(x["module"] == "untrusted" for x in result["skipped"]))
-            finally:
-                sys.path.remove(d)
-                for name in list(sys.modules):
-                    if name == "fixture_skills" or name.startswith("fixture_skills."):
-                        del sys.modules[name]
-                importlib.invalidate_caches()
+            with self.assertRaisesRegex(
+                ValueError, "plugin_discovery_requires_persistent_approval_and_isolation"
+            ):
+                SkillRegistry.defaults(
+                    Path(d), plugin_discovery_enabled=True,
+                    trusted_plugin_modules=["unreviewed_module"],
+                )
+            with self.assertRaisesRegex(
+                ValueError, "plugin_discovery_requires_persistent_approval_and_isolation"
+            ):
+                SkillRegistry.defaults(Path(d), plugin_discovery_enabled=True)
 
     def test_registry_registers_role_skill_and_discovery_is_opt_in(self):
         with tempfile.TemporaryDirectory() as d:
             default = SkillRegistry.defaults(Path(d))
             self.assertIn("role", default.names())
+            self.assertIs(default.trusted_builtin_instances["role"], default.get("role"))
+            class LateSkill:
+                name = "late_skill"
+                def execute(self, argument=""):
+                    return argument
+            default.register(LateSkill())
+            self.assertNotIn("late_skill", default.trusted_builtin_instances)
             enabled = SkillRegistry.defaults(Path(d), plugin_discovery_enabled=True, trusted_plugin_modules=[])
             self.assertIn("role", enabled.names())
 
