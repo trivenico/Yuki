@@ -175,6 +175,14 @@ class AuthenticatedInferenceAPI:
             if user is None:
                 return await self._respond(send, 401, {"error": "authentication_required"})
 
+            if path == "/v1/devices/registry/history" and method == "GET":
+                if self.device_agent is None:
+                    return await self._respond(send, 404, {"error": "not_found"})
+                records = await asyncio.to_thread(
+                    self.device_agent.list_device_history, user.user_id
+                )
+                return await self._respond(send, 200, {"devices": records})
+
             if path == "/v1/devices/registry" and method == "GET":
                 if self.device_agent is None:
                     return await self._respond(send, 404, {"error": "not_found"})
