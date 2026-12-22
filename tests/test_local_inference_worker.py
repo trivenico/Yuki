@@ -16,7 +16,7 @@ class FakeOllamaProvider(OllamaProvider):
   return self.response
 
 class InlineProviderExecutor:
- def execute(self, provider, operation, *, deadline_seconds, messages=None, tools=None):
+ def execute(self, provider, operation, *, deadline_seconds, messages=None, tools=None, cancel_event=None):
   if operation == "is_available":
    return provider.is_available()
   if operation == "generate_chat":
