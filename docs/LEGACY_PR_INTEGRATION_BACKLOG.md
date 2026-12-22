@@ -1132,3 +1132,44 @@ Selectively recovered security deltas from open draft PRs #1519 and #1523 direct
 5. Continue reviewing the remaining PR/branch inventory by dependency family; prefer narrow recovery and keep all accepted changes directly on `main`.
 
 This audit records repository and workflow evidence only. It does not claim production readiness, complete historical branch coverage, or AGI/ASI capability.
+
+
+## 22 December 2026 — inference cancellation race hardening and capability branch triage
+
+### Mainline implementation
+
+- Current `main` before this test commit was `607472aa3a0795e4af9f88b8d8afdd12de389454`.
+- Commit `ff1a91d79f93e559182204e1e3735e92b53cc495` adds two concurrency regressions to `tests/test_inference_jobs.py`:
+  - `test_cancellation_and_completion_race_has_one_terminal_winner` races owner cancellation against a device completion attempt and verifies exactly one terminal state wins, terminal lease fields are cleared, and cancelled work cannot persist a result.
+  - `test_cancellation_racing_with_lease_renewal_cannot_resurrect_claim` races cancellation against renewal and verifies the durable final state remains cancelled with no active lease.
+- These tests exercise the existing shared SQLite transaction/fencing boundary; they do not implement the reservation saga or claim that concurrency behavior has passed until exact-head CI completes.
+- `main.py` was rechecked and remains the lightweight lazy dispatcher. No entrypoint change was needed.
+
+### Exact-head CI for `ff1a91d`
+
+At the latest query:
+- Completed successfully: dependency manifest audit, durable workflow store tests, workflow engine safety tests, execution evidence staging tests, and Phase 93 engineering workflow.
+- In progress: Phase 83 unified task runtime, Phase 91 specialist read-tool integration, Phase 92 approved workspace changes, Phase 85 specialist handler worker, Phase 90 authorized task retries, Phase 88 authorized read-only tools, Phase 89 supervised worker recovery, Phase 82 capability contract, built-in authentication security, Phase 84 specialist coordinator, and native desktop packages.
+- Pending: Yuki quality gates.
+- The exact-head workflow set is not green. No local test run is claimed.
+
+### Historical capability PR triage
+
+Exact comparisons were made against the current `main` head. The GitHub compare API caps file details at 300 entries for large stacks, so these are scale/divergence signals, not complete file inventories.
+
+| PR | Head vs main | Assessment |
+|---|---:|---|
+| #1595 consent-gated preference learning | 1,554 ahead / 752 behind; diverged; 300-file response cap | Do not merge. Its base is an intermediate approval/sandbox branch. Recover individual learning semantics only after checking current `learning/` consent, owner identity, deletion and task-runtime boundaries. |
+| #1606 conversation erasure/runtime integration | 2,756 ahead / 752 behind; diverged; 300-file response cap | Do not merge wholesale. It includes valuable reservation, erasure, consent, provider and worker work, but spans security-critical modules and an intermediate base. |
+| #1498 shared Brain/application runtime | 1,058 ahead / 752 behind; diverged; 300-file response cap | Do not merge. Reconcile runtime ownership and lifecycle component-by-component; keep `main.py` lazy. |
+| #1513 bounded execution specs/awareness | 2 ahead / 746 behind; diverged; 3 files | The bounded execution-spec file is already present and more defensive on main. Its awareness files are candidate source only; the PR adds no tests for them and the service depends on task/worker reader contracts. Do not port without verifying those APIs and adding authorization, bounds, redaction and lifecycle tests. |
+| #1519 persistent skill review | 298 ahead / 752 behind; diverged; 103-file response | Do not merge. Its branch is based on an intermediate skill-approval branch; main already has the exact-instance/one-shot authorization boundary. Recover only any missing isolated tests after comparison with current implementation. |
+
+Branch enumeration is paginated; the first two pages have been reviewed as inventory only, not every branch. The branch search returned a further cursor, so no claim of exhaustive branch review is made. No branch was merged, deleted, or force-updated. No PR was created or closed.
+
+### Next safe engineering steps
+
+1. Wait for exact-head cancellation-race CI and inspect failures before adding more lifecycle behavior.
+2. Continue reservation saga design only against current encrypted job service and reservation ledger; preserve operation-bound authenticated encryption, exact owner/device/job/reservation/fence tuple, durable intent, reconciliation, dual lease renewal and no replay.
+3. Review #1595 and #1606 by bounded dependency groups rather than file-count or PR title.
+4. Recover operational-awareness source only after the task-summary and worker-registry APIs, authorization and data-provenance contracts are verified on main.
