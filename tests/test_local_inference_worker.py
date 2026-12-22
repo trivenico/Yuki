@@ -83,6 +83,25 @@ class LocalWorkerTests(unittest.TestCase):
   self.assertGreaterEqual(len(renewals),1)
   self.assertEqual({call[1]["lease_token"] for call in renewals},{claimed_tokens[0]})
 
+ def test_worker_discards_result_when_renewal_returns_wrong_claim(self):
+  import time
+  from types import SimpleNamespace
+  class SlowProvider(FakeOllamaProvider):
+   def __init__(self):
+    super().__init__(); self.timeout=1
+   def generate_chat(self,**kwargs):
+    time.sleep(0.2)
+    return super().generate_chat(**kwargs)
+  jobs=InferenceJobService(self.jobs.database_path,self.jobs.pairing,lease_seconds=30)
+  job=jobs.create_job("owner",model_id="local/model",device_id=self.device.device.device_id,input_text="hello")
+  jobs.renew_job_lease=lambda *args,**kwargs: SimpleNamespace(job_id="f"*32,lease_token=kwargs["lease_token"])
+  worker=LocalInferenceWorker(jobs,self.device.token,{"local/model":SlowProvider()},heartbeat_interval=0.05)
+  result=worker.run_once()
+  self.assertEqual(result.status,"lease_lost")
+  persisted=jobs.get_job("owner",job.job_id)
+  self.assertEqual(persisted.status,"running")
+  self.assertIsNone(persisted.result_text)
+
  def test_worker_discards_result_when_lease_renewal_fails(self):
   import time
   class SlowProvider(FakeOllamaProvider):
