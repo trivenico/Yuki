@@ -7,6 +7,8 @@ and fails closed when an approval decision is unavailable or denied.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
+import json
 from typing import Callable, Mapping
 
 from core.permissions import PermissionGate
@@ -171,9 +173,35 @@ class AgentOrchestrator:
                         reason="No single registered agent provides every required task capability.",
                     ))
                     return OrchestrationResult(tuple(executions))
+                approval_payload = json.dumps(
+                    {
+                        "agent": agent.name,
+                        "task_id": task.task_id,
+                        "description": task.description,
+                        "required_capabilities": list(task.required_capabilities),
+                        "depends_on": list(task.depends_on),
+                        "requires_approval": task.requires_approval,
+                    },
+                    ensure_ascii=True,
+                    allow_nan=False,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                )
+                approval_fingerprint = hashlib.sha256(
+                    approval_payload.encode("utf-8")
+                ).hexdigest()
+                approval_action = (
+                    f"agent:{agent.name}:task:{task.task_id}:"
+                    f"sha256:{approval_fingerprint}"
+                )
+                # Bind the decision to this exact task contract without copying
+                # potentially sensitive task text into approval/audit reasons.
                 if task.requires_approval and not self._permission_gate.request(
-                    f"agent:{agent.name}",
-                    f"Approve task '{task.task_id}': {task.description}",
+                    approval_action,
+                    (
+                        f"Approve task {task.task_id} for agent {agent.name}; "
+                        f"request fingerprint {approval_fingerprint}."
+                    ),
                     agent.risk,
                 ):
                     executions.append(TaskExecution(
