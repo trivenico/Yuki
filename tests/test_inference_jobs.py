@@ -626,3 +626,112 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def _reservation_test_cipher(self):
+        class TestCipher:
+            def encrypt(self, plaintext, *, associated_data):
+                return "reservation-test-key", associated_data + b"\\x00" + plaintext
+
+            def decrypt(self, key_id, ciphertext, *, associated_data):
+                prefix = associated_data + b"\\x00"
+                if key_id != "reservation-test-key" or not ciphertext.startswith(prefix):
+                    raise ValueError("associated_data_mismatch")
+                return ciphertext[len(prefix):]
+        return TestCipher()
+
+    def test_reservation_operation_intent_is_encrypted_and_idempotent(self):
+        jobs = InferenceJobService(
+            self.database, self.pairing, cipher=self._reservation_test_cipher()
+        )
+        operation = jobs.begin_reservation_operation(
+            "owner", self.job.job_id, device_id=self.device.device.device_id,
+            idempotency_key="reserve-job-1", operation_kind="reserve",
+            memory_bytes=1024, cpu_millicores=250, reservation_secret="secret-value",
+        )
+        replay = jobs.begin_reservation_operation(
+            "owner", self.job.job_id, device_id=self.device.device.device_id,
+            idempotency_key="reserve-job-1", operation_kind="reserve",
+            memory_bytes=1024, cpu_millicores=250, reservation_secret="secret-value",
+        )
+        self.assertEqual(replay.operation_id, operation.operation_id)
+        self.assertEqual(replay.reservation_secret, "secret-value")
+        self.assertEqual(operation.state, "pending")
+        self.assertNotIn("secret-value", repr(operation))
+        self.assertNotIn("reservation_secret", operation.public_dict())
+        with closing(sqlite3.connect(self.database)) as db:
+            row = db.execute(
+                "SELECT reservation_secret_key_id,reservation_secret_ciphertext "
+                "FROM inference_reservation_operations WHERE operation_id=?",
+                (operation.operation_id,),
+            ).fetchone()
+        self.assertEqual(row[0], "reservation-test-key")
+        self.assertNotIn(b"secret-value", row[1])
+
+    def test_reservation_operation_idempotency_conflict_is_rejected(self):
+        jobs = InferenceJobService(
+            self.database, self.pairing, cipher=self._reservation_test_cipher()
+        )
+        jobs.begin_reservation_operation(
+            "owner", self.job.job_id, device_id=self.device.device.device_id,
+            idempotency_key="reserve-job-2", operation_kind="reserve",
+            memory_bytes=1024, reservation_secret="first-secret",
+        )
+        with self.assertRaisesRegex(ValueError, "reservation_operation_idempotency_conflict"):
+            jobs.begin_reservation_operation(
+                "owner", self.job.job_id, device_id=self.device.device.device_id,
+                idempotency_key="reserve-job-2", operation_kind="reserve",
+                memory_bytes=2048, reservation_secret="first-secret",
+            )
+
+    def test_reservation_operation_ciphertext_is_bound_to_operation_identity(self):
+        jobs = InferenceJobService(
+            self.database, self.pairing, cipher=self._reservation_test_cipher()
+        )
+        first = jobs.begin_reservation_operation(
+            "owner", self.job.job_id, device_id=self.device.device.device_id,
+            idempotency_key="reserve-job-3", operation_kind="reserve",
+            reservation_secret="secret-one",
+        )
+        second = jobs.begin_reservation_operation(
+            "owner", self.job.job_id, device_id=self.device.device.device_id,
+            idempotency_key="reserve-job-4", operation_kind="reserve",
+            reservation_secret="secret-two",
+        )
+        with closing(sqlite3.connect(self.database)) as db:
+            first_cipher = db.execute(
+                "SELECT reservation_secret_ciphertext FROM inference_reservation_operations "
+                "WHERE operation_id=?", (first.operation_id,)
+            ).fetchone()[0]
+            db.execute(
+                "UPDATE inference_reservation_operations SET reservation_secret_ciphertext=? "
+                "WHERE operation_id=?", (first_cipher, second.operation_id)
+            )
+            db.commit()
+        with self.assertRaisesRegex(ValueError, "associated_data_mismatch"):
+            jobs.get_reservation_operation("owner", second.operation_id)
+
+    def test_reservation_operation_missing_key_fails_closed(self):
+        jobs = InferenceJobService(
+            self.database, self.pairing, cipher=self._reservation_test_cipher()
+        )
+        operation = jobs.begin_reservation_operation(
+            "owner", self.job.job_id, device_id=self.device.device.device_id,
+            idempotency_key="reserve-job-5", operation_kind="reserve",
+            reservation_secret="secret-value",
+        )
+        without_cipher = InferenceJobService(self.database, self.pairing)
+        with self.assertRaisesRegex(RuntimeError, "inference_payload_cipher_required"):
+            without_cipher.get_reservation_operation("owner", operation.operation_id)
+
+    def test_pending_reservation_operation_recovery_scan_is_bounded(self):
+        jobs = InferenceJobService(
+            self.database, self.pairing, cipher=self._reservation_test_cipher()
+        )
+        for index in range(3):
+            jobs.begin_reservation_operation(
+                "owner", self.job.job_id, device_id=self.device.device.device_id,
+                idempotency_key=f"reserve-job-{index + 10}", operation_kind="reserve",
+            )
+        self.assertEqual(len(jobs.list_pending_reservation_operations(limit=2)), 2)
+        with self.assertRaisesRegex(ValueError, "invalid_limit"):
+            jobs.list_pending_reservation_operations(limit=101)
