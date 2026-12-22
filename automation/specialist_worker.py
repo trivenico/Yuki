@@ -234,6 +234,7 @@ class SpecialistTaskWorker:
         """Claim and execute at most one task; returns None if no approved task is ready."""
         claimed = self.runtime.store.claim_next(
             worker_id=self.worker_id, lease_seconds=self.lease_seconds,
+            require_owner=True,
         )
         if claimed is None:
             return None
