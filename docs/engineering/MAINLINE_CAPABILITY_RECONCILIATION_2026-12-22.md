@@ -149,3 +149,22 @@ the current job service; implement create/bind/reconcile/cancel/complete/renew
 with exact reservation fencing and the pairing/jobs DB → reservation ledger
 lock order; then compose the exact same ledger instance into the encrypted job
 factory and launcher. Add restart/crash/race tests before enabling dispatch.
+
+
+## Local inference worker lease renewal — 22 Dec 2026
+
+- Main now renews the exact authenticated inference-job lease while a bounded
+  Ollama generation call is active. A single daemon heartbeat thread is scoped
+  to the call, uses the original claim token, and is stopped under a lock before
+  result publication.
+- The heartbeat has a hard deadline of provider timeout plus a small grace
+  interval. If renewal fails or the deadline is exceeded, the worker discards
+  the provider result and leaves the claim fenced to expire; it does not publish
+  a late result or automatically replay the work.
+- Added regressions for successful heartbeat renewal with the exact same claim
+  token and for discarding output after renewal failure.
+- This renews only the job lease. It does **not** renew a resource reservation:
+  main's inference job service is not yet reservation-bound. Issue #576 and the
+  reservation saga remain open.
+- Exact-head CI for the worker change has not yet returned any workflow runs;
+  no local test execution or passing CI is claimed.
