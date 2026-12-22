@@ -98,6 +98,20 @@ class DeviceAgentService:
                 "CREATE INDEX IF NOT EXISTS idx_device_agent_owner "
                 "ON device_agent_state(owner_id,last_seen_at)"
             )
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS device_capacity_outbox (
+                    device_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL,
+                    sequence INTEGER NOT NULL, memory_bytes INTEGER NOT NULL,
+                    cpu_millicores INTEGER NOT NULL, gpu_memory_bytes INTEGER NOT NULL
+                )
+            """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS device_capacity_watermark_outbox (
+                    device_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL,
+                    sequence INTEGER NOT NULL
+                )
+            """)
+
 
     def _connect(self):
         connection = sqlite3.connect(self.database_path, timeout=5.0)
@@ -175,6 +189,19 @@ class DeviceAgentService:
             raise ValueError("invalid_capabilities")
         return result
 
+    def _capacity_from_capabilities(self, capabilities):
+        memory = capabilities.get("ram_available_bytes")
+        cpu = capabilities.get("cpu_millicores")
+        # Missing GPU inventory is unknown; an explicit empty list is zero GPU.
+        if "gpus" not in capabilities:
+            return None
+        gpus = capabilities["gpus"]
+        if memory is None or cpu is None or not all(
+            "memory_available_bytes" in gpu for gpu in gpus
+        ):
+            return None
+        return memory, cpu, sum(gpu["memory_available_bytes"] for gpu in gpus)
+
     def heartbeat(
         self,
         token: str,
@@ -189,23 +216,54 @@ class DeviceAgentService:
             raise ValueError("invalid_status")
         safe_capabilities = self._validate_capabilities(capabilities)
         timestamp = _stamp(_now())
+        capacity = self._capacity_from_capabilities(safe_capabilities)
+
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             device = self.pairing.authenticate_device_in_transaction(db, token)
             if device is None:
                 raise PermissionError("invalid_device_credential")
             row = db.execute(
-                "SELECT sequence FROM device_agent_state "
-                "WHERE device_id=? AND owner_id=?",
+                "SELECT sequence FROM device_agent_state WHERE device_id=? AND owner_id=?",
                 (device.device_id, device.owner_id),
             ).fetchone()
             if row is not None and sequence <= row["sequence"]:
                 raise ValueError("stale_heartbeat")
-            db.execute(
-                """
+
+            if self.reservation_service is not None:
+                self.reservation_service._advance_capacity_sequence_for_device(
+                    device, source_sequence=sequence,
+                )
+                if capacity is not None:
+                    db.execute("""
+                        INSERT INTO device_capacity_outbox(
+                            device_id,owner_id,sequence,memory_bytes,cpu_millicores,gpu_memory_bytes
+                        ) VALUES(?,?,?,?,?,?)
+                        ON CONFLICT(device_id) DO UPDATE SET
+                            owner_id=excluded.owner_id, sequence=excluded.sequence,
+                            memory_bytes=excluded.memory_bytes,
+                            cpu_millicores=excluded.cpu_millicores,
+                            gpu_memory_bytes=excluded.gpu_memory_bytes
+                    """, (device.device_id, device.owner_id, sequence, *capacity))
+                    db.execute(
+                        "DELETE FROM device_capacity_watermark_outbox WHERE device_id=? AND owner_id=?",
+                        (device.device_id, device.owner_id),
+                    )
+                else:
+                    db.execute(
+                        "DELETE FROM device_capacity_outbox WHERE device_id=? AND owner_id=?",
+                        (device.device_id, device.owner_id),
+                    )
+                    db.execute("""
+                        INSERT INTO device_capacity_watermark_outbox(device_id,owner_id,sequence)
+                        VALUES(?,?,?)
+                        ON CONFLICT(device_id) DO UPDATE SET
+                            owner_id=excluded.owner_id, sequence=excluded.sequence
+                    """, (device.device_id, device.owner_id, sequence))
+
+            db.execute("""
                 INSERT INTO device_agent_state(
-                    device_id,owner_id,status,sequence,reported_at,last_seen_at,
-                    capabilities_json
+                    device_id,owner_id,status,sequence,reported_at,last_seen_at,capabilities_json
                 ) VALUES(?,?,?,?,?,?,?)
                 ON CONFLICT(device_id) DO UPDATE SET
                     status=excluded.status,
@@ -214,17 +272,62 @@ class DeviceAgentService:
                     last_seen_at=excluded.last_seen_at,
                     capabilities_json=excluded.capabilities_json
                 WHERE device_agent_state.owner_id=excluded.owner_id
-                """,
-                (
-                    device.device_id, device.owner_id, status, sequence,
-                    timestamp, timestamp,
-                    json.dumps(safe_capabilities, separators=(",", ":"), sort_keys=True),
-                ),
-            )
+            """, (
+                device.device_id, device.owner_id, status, sequence, timestamp,
+                timestamp, json.dumps(safe_capabilities, separators=(",", ":"), sort_keys=True),
+            ))
+
+        if self.reservation_service is not None:
+            self.retry_pending_capacity(token)
         return DeviceHeartbeat(
             device.device_id, status, sequence, timestamp, timestamp,
             safe_capabilities, True,
         )
+
+    def retry_pending_capacity(self, token: str) -> bool:
+        """Replay a committed heartbeat's capacity outbox under pairing lock."""
+        if self.reservation_service is None:
+            return False
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            device = self.pairing.authenticate_device_in_transaction(db, token)
+            if device is None:
+                raise PermissionError("invalid_device_credential")
+            capacity_row = db.execute("""
+                SELECT sequence,memory_bytes,cpu_millicores,gpu_memory_bytes
+                FROM device_capacity_outbox WHERE device_id=? AND owner_id=?
+            """, (device.device_id, device.owner_id)).fetchone()
+            watermark_row = db.execute("""
+                SELECT sequence FROM device_capacity_watermark_outbox
+                WHERE device_id=? AND owner_id=?
+            """, (device.device_id, device.owner_id)).fetchone()
+            if capacity_row is None and watermark_row is None:
+                return False
+            if watermark_row is not None and (
+                capacity_row is None or watermark_row["sequence"] >= capacity_row["sequence"]
+            ):
+                sequence = int(watermark_row["sequence"])
+                self.reservation_service._advance_capacity_sequence_for_device(
+                    device, source_sequence=sequence,
+                )
+                db.execute("""
+                    DELETE FROM device_capacity_watermark_outbox
+                    WHERE device_id=? AND owner_id=? AND sequence=?
+                """, (device.device_id, device.owner_id, sequence))
+                return True
+            row = capacity_row
+            self.reservation_service._publish_capacity_for_device(
+                device, memory_bytes=row["memory_bytes"],
+                cpu_millicores=row["cpu_millicores"],
+                gpu_memory_bytes=row["gpu_memory_bytes"],
+                source_sequence=row["sequence"],
+                allow_staged_sequence=True,
+            )
+            db.execute("""
+                DELETE FROM device_capacity_outbox
+                WHERE device_id=? AND owner_id=? AND sequence=?
+            """, (device.device_id, device.owner_id, row["sequence"]))
+            return True
 
     def list_devices(self, owner_id: str) -> list[DeviceHeartbeat]:
         if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 128:
