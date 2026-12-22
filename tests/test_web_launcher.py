@@ -24,6 +24,27 @@ class _Provider:
         yield {"type": "text_delta", "text": "test response"}
 
 
+
+class _MemoryKeyProvider:
+    def __init__(self):
+        self.key = b"t" * 32
+
+    def current_key(self):
+        return "test-key-v1", self.key
+
+    def get_key(self, key_id):
+        if key_id != "test-key-v1":
+            raise KeyError(key_id)
+        return self.key
+
+
+def _build_test_inference_jobs(database_path, pairing):
+    from core.inference_runtime import build_inference_job_service
+    return build_inference_job_service(
+        str(database_path), pairing, key_provider=_MemoryKeyProvider()
+    )
+
+
 class WebLauncherTests(unittest.TestCase):
     def test_create_app_composes_provider_auth_and_local_storage(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -33,7 +54,7 @@ class WebLauncherTests(unittest.TestCase):
                 "provider": "openai",
             }), patch.object(run_web, "desktop_data_root", return_value=Path(directory) / ".yuki"), patch.object(
                 run_web, "create_provider", return_value=provider
-            ):
+            ), patch.object(run_web, "build_inference_job_service", side_effect=_build_test_inference_jobs):
                 app = run_web.create_app()
             self.assertIsInstance(app, ConversationRuntime)
             self.assertTrue((Path(directory) / ".yuki" / "auth.sqlite3").exists())
@@ -50,7 +71,7 @@ class WebLauncherTests(unittest.TestCase):
                 "provider": "openai",
             }), patch.object(run_web, "desktop_data_root", return_value=Path(directory) / ".yuki"), patch.object(
                 run_web, "create_provider", return_value=provider
-            ), patch(
+            ), patch.object(run_web, "build_inference_job_service", side_effect=_build_test_inference_jobs), patch(
                 "api.runtime.build_conversation_application_runtime",
                 side_effect=RuntimeError("simulated conversation startup failure"),
             ):
