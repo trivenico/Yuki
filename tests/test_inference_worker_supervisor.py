@@ -21,11 +21,12 @@ class FakeWorker:
 
 
 class InferenceWorkerSupervisorTests(unittest.TestCase):
-    def test_processes_success_and_failure_then_stops(self):
+    def test_counts_success_failure_and_lease_loss(self):
         stop = threading.Event()
         worker = FakeWorker([
             SimpleNamespace(claimed=True, status="succeeded"),
             SimpleNamespace(claimed=True, status="failed"),
+            SimpleNamespace(claimed=True, status="lease_lost"),
         ])
 
         def wait(_):
@@ -34,18 +35,23 @@ class InferenceWorkerSupervisorTests(unittest.TestCase):
         stats = InferenceWorkerSupervisor(
             worker, stop_event=stop, wait=wait
         ).run_forever()
-        self.assertEqual((stats.claimed, stats.succeeded, stats.failed), (2, 1, 1))
+        self.assertEqual(
+            (stats.claimed, stats.succeeded, stats.failed),
+            (3, 1, 2),
+        )
         self.assertEqual(stats.stopped_reason, "stop_requested")
 
     def test_device_revocation_stops_without_retry(self):
-        worker = FakeWorker([PermissionError("do not expose credential")])
-        stats = InferenceWorkerSupervisor(worker, wait=lambda _: None).run_forever()
+        worker = FakeWorker([PermissionError("sensitive credential detail")])
+        stats = InferenceWorkerSupervisor(
+            worker, wait=lambda _: None
+        ).run_forever()
         self.assertEqual(stats.stopped_reason, "device_authentication_failed")
         self.assertEqual(stats.transient_errors, 0)
         self.assertEqual(worker.calls, 1)
 
     def test_transient_errors_use_capped_exponential_backoff(self):
-        worker = FakeWorker([RuntimeError("transient")] * 3)
+        worker = FakeWorker([RuntimeError("sensitive detail")] * 3)
         delays = []
         stats = InferenceWorkerSupervisor(
             worker,
@@ -71,7 +77,20 @@ class InferenceWorkerSupervisorTests(unittest.TestCase):
         self.assertEqual(stats.idle_polls, 1)
         self.assertEqual(worker.calls, 1)
 
-    def test_invalid_backoff_and_retry_bounds_are_rejected(self):
+    def test_invalid_worker_result_counts_as_bounded_error(self):
+        worker = FakeWorker([SimpleNamespace(claimed=True, status="unknown")])
+        stats = InferenceWorkerSupervisor(
+            worker,
+            max_consecutive_errors=1,
+            wait=lambda _: None,
+        ).run_forever()
+        self.assertEqual(stats.transient_errors, 1)
+        self.assertEqual(stats.stopped_reason, "consecutive_error_limit")
+
+    def test_rejects_non_finite_or_unbounded_configuration(self):
+        for value in (float("nan"), float("inf"), True, 0.01, 61):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                InferenceWorkerSupervisor(FakeWorker([]), idle_interval=value)
         with self.assertRaises(ValueError):
             InferenceWorkerSupervisor(
                 FakeWorker([]), error_backoff_initial=2, error_backoff_max=1
