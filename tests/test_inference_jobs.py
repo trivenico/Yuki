@@ -1,4 +1,6 @@
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from contextlib import closing
 import tempfile
 import unittest
@@ -243,6 +245,23 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         self.assertEqual(completed.input_text, "hello")
         self.assertEqual(completed.result_text, "private inference result")
 
+
+    def test_concurrent_workers_cannot_claim_the_same_job(self):
+        barrier = Barrier(2)
+
+        def claim():
+            barrier.wait(timeout=2)
+            return self.jobs.claim_next(self.device.token)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(claim) for _ in range(2)]
+            results = [future.result(timeout=5) for future in futures]
+
+        claimed = [item for item in results if item is not None]
+        self.assertEqual(len(claimed), 1)
+        self.assertEqual(claimed[0].job_id, self.job.job_id)
+        self.assertTrue(claimed[0].lease_token)
+        self.assertEqual(sum(item is None for item in results), 1)
 
     def test_expired_job_can_be_retried_as_a_new_auditable_job(self):
         first = self.jobs.claim_next(self.device.token)
