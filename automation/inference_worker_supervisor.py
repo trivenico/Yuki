@@ -77,10 +77,10 @@ class InferenceWorkerSupervisor:
         while not self.stop_event.is_set():
             try:
                 result = self.worker.run_once()
-                consecutive = 0
                 if not isinstance(getattr(result, "claimed", None), bool):
                     raise TypeError("worker_returned_invalid_claim_state")
                 if not result.claimed:
+                    consecutive = 0
                     idle += 1
                     self._wait(self.idle_interval)
                     continue
@@ -88,6 +88,10 @@ class InferenceWorkerSupervisor:
                 status = getattr(result, "status", None)
                 if status not in {"succeeded", "failed", "lease_lost", "cancelled"}:
                     raise TypeError("worker_returned_invalid_status")
+                # Only a fully validated result proves the previous iteration
+                # recovered. Resetting before validation lets malformed results
+                # evade the consecutive-error shutdown threshold indefinitely.
+                consecutive = 0
                 claimed += 1
                 if status == "succeeded":
                     succeeded += 1
