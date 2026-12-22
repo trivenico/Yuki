@@ -256,3 +256,29 @@ Both branches contain broad cross-cutting changes across API/runtime, activation
 PR #1088 remains a draft against `feat/inference-job-reservation-binding-20261121`, not main. Its reservation saga contains valuable reserve/bind/cancel/complete/renew/revocation recovery and concurrency test work, but its current journal stores raw completion output in a plaintext `result_text` column. That is incompatible with main's encrypted input/result storage and field-bound AAD. Do not cherry-pick its inference-job implementation wholesale. A safe port must encrypt the journal completion payload with key ID and authenticated AAD bound to operation ID, owner ID, job ID, and the completion-result field; it must define fail-closed handling for legacy plaintext journal rows and test at-rest absence, tampering, wrong AAD, and unavailable historical keys.
 
 No PR was created, merged, or closed, and no branch was deleted in this checkpoint. The repository's main branch protection remains disabled. No local checkout was available for local test execution. Production readiness remains unestablished.
+
+### Focused reservation and learning branch audit (mainline HEAD `a66c781`)
+
+Additional branches were compared against main in parallel:
+
+| Branch | Ahead | Behind | Files changed in comparison | Assessment |
+|---|---:|---:|---:|---|
+| `feat/reservation-pairing-lock-integration` | 17 | 800 | 8 | Smallest reservation candidate; inspect lock ordering and cross-database failure semantics before porting. |
+| `fix/reservation-revocation-api-integration-20261121` | 37 | 800 | 10 | Revocation/API candidate; overlaps the reservation branch and must be reconciled as one dependency set. |
+| `feat/resource-reservation-core-integration` | 45 | 1,513 | 44 | Too divergent for wholesale integration. |
+| `integration/approved-specialist-activation` | 392 | 693 | 134 | Activation stack is dependency-heavy; no wholesale merge. |
+| `integration/agent-health-and-supervised-lifecycle` | 416 | 693 | 142 | Health/supervision stack needs manifest and activation contracts first. |
+| `integration/versioned-specialist-manifest-catalog` | 360 | 693 | 126 | Catalog candidate depends on the broader deployment stack. |
+| `integration/knowledge-core-reconciled-dec19` | 1,668 | 693 | 300 | Broad integration branch; do not merge wholesale. |
+| `learning/task-outcome-integration-v1` | 9 | 762 | 6 | Learning candidate; compare against current consent-aware learning store before recovering individual tests or semantics. |
+
+The reservation-pairing and revocation branches touch overlapping files (`core/device_pairing.py`, `core/device_resource_reservations.py`, `core/inference_jobs.py`, API and tests). They must be reviewed together to avoid cherry-picking one side of a lock-order or revocation invariant. The existing #1088 draft is a separate, broader implementation and still has the plaintext journal-result blocker described above.
+
+### Additional encrypted-row corruption regression coverage
+
+Commit `a66c781ea0516f6f8bdeaeafa5e741e558d5531d` adds two tests in `tests/test_inference_jobs.py`:
+
+- A ciphertext value without its key identifier is rejected as inconsistent storage.
+- An encrypted result row that also retains legacy plaintext result material is rejected.
+
+These tests exercise fail-closed reads against malformed or partially migrated records. They do not replace the production reservation journal's required encryption, AAD binding, migration and recovery work.
