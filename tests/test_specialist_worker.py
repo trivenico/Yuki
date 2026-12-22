@@ -159,6 +159,8 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(events[-1].kind, "task.cancelled")
 
     def test_blocked_lease_renewal_has_bounded_shutdown_and_cannot_complete(self):
+        import time
+
         attempted = Event()
         release = Event()
         original_renew = self.runtime.renew_lease
@@ -178,10 +180,10 @@ class SpecialistWorkerTests(unittest.TestCase):
                 heartbeat_join_timeout=0.1,
             )
             task_id = self.create_task()
-            started = __import__("time").monotonic()
+            started = time.monotonic()
             with self.assertRaisesRegex(RuntimeError, "lease renewal"):
                 worker.run_once()
-            self.assertLess(__import__("time").monotonic() - started, 1.0)
+            self.assertLess(time.monotonic() - started, 1.0)
             current = self.store.get(task_id)
             self.assertEqual(current.state, "running")
             self.assertEqual(current.lease_owner, "blocked-renewal-worker")
