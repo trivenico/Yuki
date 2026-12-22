@@ -1,6 +1,6 @@
 import tempfile
 import unittest
-from threading import Barrier, Event, Lock, Thread
+from threading import Barrier, Event, Lock, Thread, enumerate as enumerate_threads
 from pathlib import Path
 
 from automation.agent_coordinator import (
@@ -73,7 +73,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(result.result["execution"], "text-only")
         self.assertFalse(any(
             thread.name == "yuki-task-lease-renewal" and thread.is_alive()
-            for thread in __import__("threading").enumerate()
+            for thread in enumerate_threads()
         ))
         self.assertEqual(self.runtime.events(actor_id="worker-service", task_id=task_id)[-1].kind,
                          "task.completed")
