@@ -32,6 +32,10 @@ class LocalWorkerTests(unittest.TestCase):
   self.worker=LocalInferenceWorker(self.jobs,self.device.token,{"local/model":self.provider}, provider_executor=InlineProviderExecutor())
  def submit(self,model="local/model",text="hello"):
   return self.jobs.create_job("owner",model_id=model,device_id=self.device.device.device_id,input_text=text)
+ def test_production_worker_rejects_provider_subclasses_without_executor(self):
+  with self.assertRaisesRegex(TypeError,"production_executor_requires_exact_OllamaProvider"):
+   LocalInferenceWorker(self.jobs,self.device.token,{"local/model":self.provider})
+
  def test_idle_without_jobs(self):
   result=self.worker.run_once(); self.assertEqual(result.status,"idle"); self.assertFalse(result.claimed)
  def test_runs_allowlisted_model(self):
