@@ -42,7 +42,10 @@ must explicitly retry under the existing retry policy.
 
 ## Verification required before closing issue #562
 
-Run `tests/test_isolated_ollama_execution.py` and
+The focused executor suite now covers normal execution, trickling and
+non-returning providers, lease-loss cancellation, rejected provider subclasses,
+process-start failure cleanup, and child exit without a result. Run
+`tests/test_isolated_ollama_execution.py` and
 `tests/test_local_inference_worker.py` on Windows, macOS and Linux, including
 the never-returning and continuously trickling provider cases. Then run the
 full supported CI matrix on the exact main commit. Add OS-specific memory
