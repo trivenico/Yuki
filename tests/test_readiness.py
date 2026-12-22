@@ -40,6 +40,41 @@ class RuntimeReadinessTests(unittest.TestCase):
         )
         self.assertIsNone(redirected)
 
+    def test_ollama_readiness_default_opener_does_not_follow_redirect(self):
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from threading import Thread
+        from core.readiness import _probe_ollama
+
+        requested_paths = []
+
+        class RedirectHandler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                requested_paths.append(self.path)
+                self.send_response(302)
+                self.send_header(
+                    "Location",
+                    f"http://127.0.0.1:{self.server.server_port}/redirect-target",
+                )
+                self.end_headers()
+
+            def log_message(self, format, *args):
+                return
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), RedirectHandler)
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            result = _probe_ollama(
+                f"http://127.0.0.1:{server.server_port}", timeout=1.0,
+            )
+        finally:
+            server.shutdown()
+            thread.join(timeout=2)
+            server.server_close()
+
+        self.assertEqual(result.status, "unavailable")
+        self.assertEqual(requested_paths, ["/api/tags"])
+
     def test_ollama_readiness_probe_rejects_non_success_response(self):
         from core.readiness import _probe_ollama
 
