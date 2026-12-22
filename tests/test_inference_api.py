@@ -221,6 +221,23 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
 
 
 
+    def test_bearer_rejects_duplicate_authorization_headers(self):
+        scope = {
+            "headers": [
+                (b"authorization", b"Bearer first-credential"),
+                (b"Authorization", b"Bearer second-credential"),
+            ],
+        }
+        self.assertIsNone(AuthenticatedInferenceAPI._bearer(scope))
+
+    def test_bearer_accepts_exactly_one_authorization_header(self):
+        scope = {"headers": [(b"authorization", b"Bearer one-credential")]}
+        self.assertEqual(
+            AuthenticatedInferenceAPI._bearer(scope),
+            "one-credential",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
 
