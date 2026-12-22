@@ -282,3 +282,39 @@ Commit `a66c781ea0516f6f8bdeaeafa5e741e558d5531d` adds two tests in `tests/test_
 - An encrypted result row that also retains legacy plaintext result material is rejected.
 
 These tests exercise fail-closed reads against malformed or partially migrated records. They do not replace the production reservation journal's required encryption, AAD binding, migration and recovery work.
+
+
+## 22 December 2026 — exact-main follow-up and reservation patch review
+
+**Verified repository head:** `b0c451d0fe2b77ef4f89f73c161f1a60975a365b` (`docs: refresh mainline capability and reservation audit`). The repository API reports branch protection disabled. Do not silently change repository policy; required checks and protection need an owner-approved governance change.
+
+### Exact-head workflow snapshot for `b0c451d`
+
+At the latest query:
+- Completed successfully: execution evidence staging, durable workflow store, Phase 93 engineering workflow, Phase 91 specialist read-tool integration, Phase 92 approved workspace changes, Phase 90 authorized task retries, Phase 85 specialist handler worker, built-in authentication security, dependency manifest audit, workflow engine safety, Phase 88 authorized read-only tools, Phase 89 supervised worker recovery, Phase 82 capability contract, and Phase 84 specialist agent coordinator.
+- Still running: native desktop packages, Phase 83 unified task runtime.
+- Pending: Yuki quality gates.
+- These are exact-head workflow observations, not a full-green release result. No local checkout/test execution is available in this environment.
+
+### PR #1087 source-level findings
+
+The exact compare of `feat/inference-job-reservation-binding-20261121` against this main head is **60 commits ahead / 857 behind**, with a divergent merge base. The focused patch adds reservation ID/fence columns and wraps job claim, renew and complete transitions in the reservation ledger's active-reservation callback. The tests cover unbound jobs, released/expired reservations, and reservation revocation fencing.
+
+That patch is not sufficient as the final integration:
+- It has no durable operation intent/reconciler for crashes between ledger reserve and job binding.
+- It does not coordinate the reservation lease renewal with the job heartbeat.
+- Its shown `cancel_job` transition does not atomically or durably release the reservation.
+- The old job implementation in the branch predates the current encrypted payload/AAD schema and cannot replace it.
+- Its dependent base is not main, so the compare cannot be treated as a small, safe merge.
+
+### PR #1088 source-level findings
+
+PR #1088 is based on #1087's feature branch, not main, and its all-file patch is broad. It adds a durable operation journal, reserve/bind compensation, cancellation/completion release, revocation handling, and recovery tests. The journal's completion result is persisted in a plaintext `result_text` field in the reviewed branch patch. That is incompatible with the current main encrypted payload contract. The journal must use authenticated ciphertext and domain-separated AAD bound to operation, owner, job, and result field before any code is ported.
+
+### Branch inventory limits
+
+The branch search returned 100 names and a continuation cursor. This is not a complete inventory of all repository branches. Branch-name search results and old issue comments can become stale; re-resolve exact refs and compare them to the current main SHA before any code recovery. No branch was changed, merged, or deleted during this review.
+
+### Decision
+
+Do not port the #1087/#1088 job-service implementation in this batch. The safe next code change must first introduce an encrypted operation-journal primitive with explicit schema/migration behavior and deterministic tests; only then can reservation binding and coordinated lifecycle transitions be composed. Keep issue #576 open and reservation-backed dispatch disabled until that complete path passes exact-main CI and crash/restart/race acceptance.
