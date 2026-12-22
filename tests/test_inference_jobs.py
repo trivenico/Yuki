@@ -824,7 +824,7 @@ if __name__ == "__main__":
         )
         replay = jobs.record_reservation_operation_outcome(
             "owner", operation.operation_id, reservation_id="reservation-durable",
-            fencing_token=11, reservation_secret="provider-secret",
+            fencing_token=11, reservation_secret="provider-秘密",
         )
         self.assertEqual(recorded.state, "pending")
         self.assertEqual(recorded.reservation_id, "reservation-durable")
@@ -863,6 +863,40 @@ if __name__ == "__main__":
             jobs.record_reservation_operation_outcome(
                 "owner", operation.operation_id, reservation_id="reservation-other",
                 fencing_token=13,
+            )
+
+    def test_provider_reservation_outcome_rejects_conflicting_secret_replay(self):
+        jobs = InferenceJobService(
+            self.database, self.pairing, cipher=self._reservation_test_cipher()
+        )
+        operation = jobs.begin_reservation_operation(
+            "owner", self.job.job_id, device_id=self.device.device.device_id,
+            idempotency_key="conflicting-provider-secret", operation_kind="reserve",
+        )
+        jobs.record_reservation_operation_outcome(
+            "owner", operation.operation_id, reservation_id="reservation-secret-bound",
+            fencing_token=14, reservation_secret="secret-first",
+        )
+        with self.assertRaisesRegex(
+            ValueError, "reservation_operation_provider_secret_conflict"
+        ):
+            jobs.record_reservation_operation_outcome(
+                "owner", operation.operation_id, reservation_id="reservation-secret-bound",
+                fencing_token=14, reservation_secret="secret-other",
+            )
+
+    def test_provider_reservation_outcome_is_owner_scoped(self):
+        jobs = InferenceJobService(
+            self.database, self.pairing, cipher=self._reservation_test_cipher()
+        )
+        operation = jobs.begin_reservation_operation(
+            "owner", self.job.job_id, device_id=self.device.device.device_id,
+            idempotency_key="owner-scoped-provider-outcome", operation_kind="reserve",
+        )
+        with self.assertRaisesRegex(LookupError, "reservation_operation_not_found"):
+            jobs.record_reservation_operation_outcome(
+                "another-owner", operation.operation_id,
+                reservation_id="reservation-owner-check", fencing_token=15,
             )
 
     def test_abandoned_reservation_operation_cannot_record_provider_outcome(self):
