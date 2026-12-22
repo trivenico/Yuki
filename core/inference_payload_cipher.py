@@ -147,8 +147,8 @@ class ChunkedInferencePayloadCipher:
         return bytes(plaintext)
 
 
-_OPERATION_ID = __import__("re").compile(r"^[0-9a-f]{32}$")
-_JOB_ID = __import__("re").compile(r"^[0-9a-f]{32}$")
+_OPERATION_ID = re.compile(r"^[0-9a-f]{32}$")
+_JOB_ID = re.compile(r"^[0-9a-f]{32}$")
 _RESERVATION_OPERATION_KINDS = frozenset({
     "reserve", "bind", "renew", "complete", "cancel", "release", "reconcile",
 })
@@ -170,20 +170,16 @@ def inference_reservation_operation_aad(
     type, and field. It is deliberately distinct from inference-job payload
     AAD so a ciphertext cannot be substituted between the two storage domains.
     """
-    import json
     if not isinstance(operation_id, str) or not _OPERATION_ID.fullmatch(operation_id):
         raise ValueError("invalid_reservation_operation_id")
     if not isinstance(job_id, str) or not _JOB_ID.fullmatch(job_id):
         raise ValueError("invalid_reservation_job_id")
     if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 128:
         raise ValueError("invalid_reservation_owner_id")
-    if operation_kind not in _RESERVATION_OPERATION_KINDS:
+    if not isinstance(operation_kind, str) or operation_kind not in _RESERVATION_OPERATION_KINDS:
         raise ValueError("invalid_reservation_operation_kind")
-    if field_name not in _RESERVATION_OPERATION_FIELDS:
+    if not isinstance(field_name, str) or field_name not in _RESERVATION_OPERATION_FIELDS:
         raise ValueError("invalid_reservation_operation_field")
-    values = (owner_id, operation_kind, field_name)
-    if any(not isinstance(value, str) for value in values):
-        raise ValueError("invalid_reservation_operation_context")
     encoded = json.dumps(
         [
             "yuki-inference-reservation-operation-v1",
