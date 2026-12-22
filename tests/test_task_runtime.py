@@ -57,6 +57,24 @@ class TaskRuntimeTests(unittest.TestCase):
                 name="same-task", steps=self.steps,
             )
 
+    def test_legacy_unowned_tasks_are_quarantined_and_owner_is_immutable(self):
+        legacy = self.store.create(
+            idempotency_key="legacy-unowned", workflow_name="legacy-task",
+            definition=self.steps,
+        )
+        self.assertIsNone(legacy.owner_id)
+        self.assertEqual(self.runtime.list_tasks(actor_id="alice"), [])
+        with self.assertRaises(KeyError):
+            self.runtime.get(actor_id="alice", task_id=legacy.run_id)
+        owned = self.create("immutable-owner")
+        with self.store._connect() as db:
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute(
+                    "UPDATE workflow_runs SET owner_id='bob' WHERE run_id=?",
+                    (owned.task_id,),
+                )
+        self.assertEqual(self.store.get(owned.task_id).owner_id, "alice")
+
     def test_enqueue_is_idempotent_and_event_is_persisted(self):
         first = self.create()
         second = self.create()
