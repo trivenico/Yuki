@@ -2,7 +2,7 @@
 from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-import hashlib, hmac, re, secrets, sqlite3, uuid
+import hashlib, hmac, json, re, secrets, sqlite3, uuid
 from pathlib import Path
 from core.device_pairing import DevicePairingService
 from core.sqlite_file_security import prepare_private_sqlite_path
@@ -20,11 +20,13 @@ class InferenceJob:
    "created_at","updated_at","lease_expires_at",
   )}
 class InferenceJobService:
- def __init__(self,database_path,pairing,*,lease_seconds=120,max_jobs_per_owner=1000,clock=None):
+ def __init__(self,database_path,pairing,*,lease_seconds=120,max_jobs_per_owner=1000,clock=None,cipher=None):
   if not isinstance(pairing,DevicePairingService): raise TypeError("pairing must be a DevicePairingService")
   if type(lease_seconds)!=int or not 15<=lease_seconds<=3600: raise ValueError("invalid_lease_seconds")
   if type(max_jobs_per_owner)!=int or not 1<=max_jobs_per_owner<=100000: raise ValueError("invalid_max_jobs_per_owner")
   self.database_path=prepare_private_sqlite_path(database_path); self.pairing=pairing; self.lease_seconds=lease_seconds; self.max_jobs_per_owner=max_jobs_per_owner; self.clock=clock or _now
+  if cipher is not None and not all(callable(getattr(cipher,name,None)) for name in ("encrypt","decrypt")): raise TypeError("cipher_must_implement_authenticated_encrypt_decrypt")
+  self._cipher=cipher
   if not callable(self.clock): raise TypeError("clock_must_be_callable")
   self._clock_now()
   if Path(self.database_path).resolve() != Path(pairing.database_path).expanduser().resolve():
@@ -35,8 +37,11 @@ class InferenceJobService:
    db.execute("""CREATE TABLE IF NOT EXISTS inference_jobs(job_id TEXT PRIMARY KEY,owner_id TEXT NOT NULL,model_id TEXT NOT NULL,device_id TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN ('queued','running','succeeded','failed','cancelled')),input_text TEXT NOT NULL,result_text TEXT,error_code TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,lease_expires_at TEXT,lease_token_hash TEXT)""")
    columns={row[1] for row in db.execute("PRAGMA table_info(inference_jobs)")}
    if "lease_token_hash" not in columns: db.execute("ALTER TABLE inference_jobs ADD COLUMN lease_token_hash TEXT")
+   for name,kind in (("input_key_id","TEXT"),("input_ciphertext","BLOB"),("result_key_id","TEXT"),("result_ciphertext","BLOB")):
+    if name not in columns: db.execute(f"ALTER TABLE inference_jobs ADD COLUMN {name} {kind}")
    db.execute("CREATE INDEX IF NOT EXISTS idx_jobs_owner ON inference_jobs(owner_id,created_at)")
    db.execute("CREATE INDEX IF NOT EXISTS idx_jobs_device_state ON inference_jobs(device_id,status,created_at)")
+  if self._cipher is not None: self._migrate_plaintext_rows()
  def _clock_now(self):
   value=self.clock()
   if not isinstance(value,datetime) or value.tzinfo is None or value.utcoffset() is None:
@@ -48,8 +53,44 @@ class InferenceJobService:
   db.execute("PRAGMA busy_timeout=5000")
   return _Connection(db)
  @staticmethod
- def _job(row, *, lease_token=None):
-  values=dict(row); values.pop("lease_token_hash", None); values["lease_token"]=lease_token
+ def _aad(job_id, owner_id, field_name):
+  return json.dumps([1,job_id,owner_id,field_name],ensure_ascii=True,separators=(",",":")).encode("ascii")
+ def _encrypt_payload(self, job_id, owner_id, field_name, value):
+  key_id,ciphertext=self._cipher.encrypt(value.encode("utf-8"),associated_data=self._aad(job_id,owner_id,field_name))
+  if not isinstance(key_id,str) or not key_id or not isinstance(ciphertext,bytes) or not ciphertext:
+   raise ValueError("invalid_encrypted_inference_payload")
+  return key_id,ciphertext
+ def _decrypt_payload(self, job_id, owner_id, field_name, key_id, ciphertext):
+  if not isinstance(key_id,str) or not isinstance(ciphertext,bytes):
+   raise ValueError("invalid_encrypted_inference_payload")
+  value=self._cipher.decrypt(key_id,ciphertext,associated_data=self._aad(job_id,owner_id,field_name))
+  if not isinstance(value,bytes): raise ValueError("invalid_decrypted_inference_payload")
+  return value.decode("utf-8")
+ def _migrate_plaintext_rows(self):
+  with self._connect() as db:
+   db.execute("BEGIN IMMEDIATE")
+   rows=db.execute("SELECT * FROM inference_jobs WHERE input_ciphertext IS NULL OR (result_text IS NOT NULL AND result_ciphertext IS NULL)").fetchall()
+   for row in rows:
+    if row["input_ciphertext"] is None:
+     if row["input_key_id"] is not None: raise RuntimeError("inference_input_ciphertext_missing")
+     key_id,ciphertext=self._encrypt_payload(row["job_id"],row["owner_id"],"input",row["input_text"])
+     db.execute("UPDATE inference_jobs SET input_text='',input_key_id=?,input_ciphertext=? WHERE job_id=?",(key_id,ciphertext,row["job_id"]))
+    if row["result_text"] is not None and row["result_ciphertext"] is None:
+     if row["result_key_id"] is not None: raise RuntimeError("inference_result_ciphertext_missing")
+     key_id,ciphertext=self._encrypt_payload(row["job_id"],row["owner_id"],"result",row["result_text"])
+     db.execute("UPDATE inference_jobs SET result_text=NULL,result_key_id=?,result_ciphertext=? WHERE job_id=?",(key_id,ciphertext,row["job_id"]))
+ def _job(self,row, *, lease_token=None):
+  values=dict(row)
+  values.pop("lease_token_hash",None)
+  input_key=values.pop("input_key_id",None); input_cipher=values.pop("input_ciphertext",None)
+  result_key=values.pop("result_key_id",None); result_cipher=values.pop("result_ciphertext",None)
+  if input_cipher is not None or input_key is not None:
+   if self._cipher is None: raise RuntimeError("inference_payload_cipher_required")
+   values["input_text"]=self._decrypt_payload(values["job_id"],values["owner_id"],"input",input_key,input_cipher)
+  if result_cipher is not None or result_key is not None:
+   if self._cipher is None: raise RuntimeError("inference_payload_cipher_required")
+   values["result_text"]=self._decrypt_payload(values["job_id"],values["owner_id"],"result",result_key,result_cipher)
+  values["lease_token"]=lease_token
   return InferenceJob(**values)
  def _device(self,token):
   d=self.pairing.authenticate_device(token)
@@ -67,7 +108,12 @@ class InferenceJobService:
     raise PermissionError("device_not_owned_or_paired")
    count=db.execute("SELECT COUNT(*) FROM inference_jobs WHERE owner_id=? AND status IN ('queued','running')",(owner_id,)).fetchone()[0]
    if count>=self.max_jobs_per_owner: raise ValueError("owner_job_limit_reached")
-   db.execute("INSERT INTO inference_jobs(job_id,owner_id,model_id,device_id,status,input_text,result_text,error_code,created_at,updated_at,lease_expires_at,lease_token_hash) VALUES(?,?,?,?,?,?,?,?,?,?,?,NULL)",(jid,owner_id,model_id,device_id,"queued",input_text,None,None,stamp,stamp,None))
+   input_key=input_cipher=None
+   stored_input=input_text
+   if self._cipher is not None:
+    input_key,input_cipher=self._encrypt_payload(jid,owner_id,"input",input_text)
+    stored_input=""
+   db.execute("INSERT INTO inference_jobs(job_id,owner_id,model_id,device_id,status,input_text,result_text,error_code,created_at,updated_at,lease_expires_at,lease_token_hash,input_key_id,input_ciphertext) VALUES(?,?,?,?,?,?,?,?,?,?,?,NULL,?,?)",(jid,owner_id,model_id,device_id,"queued",stored_input,None,None,stamp,stamp,None,input_key,input_cipher))
    row=db.execute("SELECT * FROM inference_jobs WHERE job_id=?",(jid,)).fetchone()
   return self._job(row)
  def claim_next(self,device_token):
@@ -137,7 +183,12 @@ class InferenceJobService:
    stored_hash=row["lease_token_hash"] or ""
    if row["status"]!="running" or not row["lease_expires_at"] or row["lease_expires_at"]<=stamp or not hmac.compare_digest(stored_hash,supplied_hash): raise ValueError("job_lease_expired_or_not_owned")
    state="succeeded" if result_text is not None else "failed"
-   db.execute("UPDATE inference_jobs SET status=?,result_text=?,error_code=?,lease_expires_at=NULL,lease_token_hash=NULL,updated_at=? WHERE job_id=? AND status='running' AND lease_token_hash=?",(state,result_text,error_code,stamp,job_id,supplied_hash))
+   result_key=result_cipher=None
+   stored_result=result_text
+   if result_text is not None and self._cipher is not None:
+    result_key,result_cipher=self._encrypt_payload(job_id,row["owner_id"],"result",result_text)
+    stored_result=None
+   db.execute("UPDATE inference_jobs SET status=?,result_text=?,error_code=?,lease_expires_at=NULL,lease_token_hash=NULL,updated_at=?,result_key_id=?,result_ciphertext=? WHERE job_id=? AND status='running' AND lease_token_hash=?",(state,stored_result,error_code,stamp,result_key,result_cipher,job_id,supplied_hash))
    updated=db.execute("SELECT * FROM inference_jobs WHERE job_id=?",(job_id,)).fetchone()
   return self._job(updated)
  def cancel_job(self,owner_id,job_id):
