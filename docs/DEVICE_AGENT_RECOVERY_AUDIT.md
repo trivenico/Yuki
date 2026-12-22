@@ -143,3 +143,12 @@ The test has been added to tests/test_device_agent.py; it has not yet been execu
 
 Added a regression test proving that re-pairing the same owner/device display name creates a distinct device identity. The old heartbeat remains historical but does not reappear in the active-device listing; the replacement becomes visible only after its own heartbeat, and the revoked token remains unusable. This verifies identity isolation at the service layer. The HTTP/API revoked-status representation remains an explicit acceptance gap; active listing intentionally filters revoked devices rather than returning a revoked record.
 
+
+
+## Owner-scoped device history API — 22 December 2026
+
+The active registry contract remains unchanged: `GET /v1/devices/registry` returns heartbeat records for active paired devices only. A separate authenticated `GET /v1/devices/registry/history` endpoint now exposes a bounded (100-record), owner-scoped view of all pairings, including revoked devices and devices that have never sent a heartbeat.
+
+History records include pairing name/creation time, nullable heartbeat metadata, an explicit `revoked` flag and `revoked_at` timestamp. A revoked device is always serialized with `online=false`; a device with no heartbeat has null sequence/timestamps, empty capabilities and `online=false`. The response does not expose bearer tokens, token hashes or owner IDs. The owner identity is taken exclusively from the authenticated session.
+
+Implementation commits on `main`: `c872a2e` (history query), `2a45522` (authenticated route), `1f1b096` (revocation/owner-isolation test), and `3d8bae0` (never-heartbeated pairing test). The tests are committed but exact-head CI is still running; no local test execution or CI pass is claimed. Issue #565 remains open until exact-head checks and broader API/security acceptance are complete.
