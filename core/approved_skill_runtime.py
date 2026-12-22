@@ -38,7 +38,7 @@ class ApprovedSkillRuntime:
         self.wiring = ApprovedSkillWiringService(registry, approval_store)
         # Track each candidate against the exact root that produced it. A
         # runtime may safely manage multiple independent skill roots.
-        self._discovery_roots: dict[SkillCandidate, Path] = {}
+        self._discovery_roots: dict[tuple[Path, SkillCandidate], None] = {}
         self._approved_instances: dict[str, tuple[SkillCandidate, Any, Path]] = {}
 
     def discover(self, root):
@@ -47,9 +47,9 @@ class ApprovedSkillRuntime:
         # Re-discovery replaces only this root's snapshot. Previously approved
         # instances from this root must be re-wired against the new manifest.
         self._discovery_roots = {
-            candidate: candidate_root
-            for candidate, candidate_root in self._discovery_roots.items()
-            if candidate_root != root_path
+            key: value
+            for key, value in self._discovery_roots.items()
+            if key[0] != root_path
         }
         self._approved_instances = {
             name: tracked
@@ -58,14 +58,14 @@ class ApprovedSkillRuntime:
         }
         candidates = self.wiring.discover(root_path)
         for candidate in candidates:
-            self._discovery_roots[candidate] = root_path
+            self._discovery_roots[(root_path, candidate)] = None
         return candidates
 
     def wire_approved(self, candidates: tuple[SkillCandidate, ...], trusted_instances: dict[str, Any]) -> tuple[str, ...]:
         # Resolve every candidate to the root that discovered it. If multiple
         # roots claim the same skill name, fail closed rather than choosing one.
         roots_by_name: dict[str, set[Path]] = {}
-        for discovered, root in self._discovery_roots.items():
+        for root, discovered in self._discovery_roots:
             roots_by_name.setdefault(discovered.name, set()).add(root)
         current_by_root: dict[Path, dict[str, SkillCandidate] | None] = {}
         eligible = []
@@ -74,8 +74,14 @@ class ApprovedSkillRuntime:
         for candidate in candidates:
             if not isinstance(candidate, SkillCandidate):
                 continue
-            root = self._discovery_roots.get(candidate)
-            if root is None or len(roots_by_name.get(candidate.name, ())) != 1:
+            matching_roots = [
+                root for root, discovered in self._discovery_roots
+                if discovered == candidate
+            ]
+            if len(matching_roots) != 1:
+                continue
+            root = matching_roots[0]
+            if len(roots_by_name.get(candidate.name, ())) != 1:
                 continue
             if root not in current_by_root:
                 try:
