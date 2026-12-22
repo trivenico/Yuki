@@ -1,6 +1,7 @@
 import os
 import stat
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -52,6 +53,44 @@ class DeviceAgentServiceTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             self.heartbeat(sequence=2)
         self.assertEqual(self.agent.list_devices("owner-a"), [])
+
+    def test_concurrent_heartbeat_and_revocation_are_serialized(self):
+        self.heartbeat(sequence=1)
+        barrier = threading.Barrier(3)
+        heartbeat_result = []
+
+        def send_heartbeat():
+            barrier.wait(timeout=5)
+            try:
+                heartbeat_result.append(self.heartbeat(sequence=2))
+            except PermissionError:
+                heartbeat_result.append("revoked")
+
+        def revoke():
+            barrier.wait(timeout=5)
+            return self.agent.revoke_device("owner-a", self.credential.device.device_id)
+
+        heartbeat_thread = threading.Thread(target=send_heartbeat)
+        revoke_thread = threading.Thread(target=lambda: heartbeat_result.append(revoke()))
+        heartbeat_thread.start()
+        revoke_thread.start()
+        barrier.wait(timeout=5)
+        heartbeat_thread.join(timeout=10)
+        revoke_thread.join(timeout=10)
+        self.assertFalse(heartbeat_thread.is_alive(), "heartbeat thread did not finish")
+        self.assertFalse(revoke_thread.is_alive(), "revocation thread did not finish")
+        self.assertIn(True, heartbeat_result)
+
+        with self.assertRaises(PermissionError):
+            self.heartbeat(sequence=3)
+        self.assertEqual(self.agent.list_devices("owner-a"), [])
+        with self.agent._connect() as db:
+            row = db.execute(
+                "SELECT sequence FROM device_agent_state WHERE device_id=?",
+                (self.credential.device.device_id,),
+            ).fetchone()
+        self.assertIsNotNone(row, "revocation must retain heartbeat history for audit")
+        self.assertIn(row["sequence"], (1, 2))
 
     def test_invalid_device_token_is_rejected(self):
         with self.assertRaises(PermissionError):
