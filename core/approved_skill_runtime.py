@@ -27,6 +27,7 @@ class ApprovedSkillRuntime:
         invocation_approvals: OneShotSkillApprovals | None = None,
         audit: Callable[[str, str], Any] | None = None,
         require_audit: bool = False,
+        trusted_builtin_names: frozenset[str] | set[str] | tuple[str, ...] | None = None,
     ):
         self.registry = registry
         self.approval_store = approval_store
@@ -35,11 +36,26 @@ class ApprovedSkillRuntime:
             raise TypeError("require_audit must be a boolean")
         self.audit = audit
         self.require_audit = require_audit
+        if trusted_builtin_names is None:
+            trusted_builtin_names = getattr(registry, "trusted_builtin_names", ())
+        if not isinstance(trusted_builtin_names, (frozenset, set, tuple)) or any(
+            not isinstance(name, str) or not name for name in trusted_builtin_names
+        ):
+            raise TypeError("trusted_builtin_names must contain non-empty skill names.")
+        self.trusted_builtin_names = frozenset(trusted_builtin_names)
         self.wiring = ApprovedSkillWiringService(registry, approval_store)
         # Track each candidate against the exact root that produced it. A
         # runtime may safely manage multiple independent skill roots.
         self._discovery_roots: dict[tuple[Path, SkillCandidate], None] = {}
         self._approved_instances: dict[str, tuple[SkillCandidate, Any, Path]] = {}
+
+    def manages(self, skill_name: str) -> bool:
+        """Return whether this registered skill requires persistent review."""
+        if not isinstance(skill_name, str) or not skill_name or len(skill_name) > 128:
+            return False
+        if skill_name in self.trusted_builtin_names:
+            return False
+        return self.registry.get(skill_name) is not None
 
     def discover(self, root):
         """Remember one discovery boundary without invalidating other roots."""
