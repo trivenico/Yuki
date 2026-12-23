@@ -1381,3 +1381,16 @@ A focused GitHub Actions workflow was added for Python 3.11/3.12 on Linux and Wi
 - No AGI/ASI capability is claimed; this feature provides a governed mechanism for recording and reviewing proposed skill improvements.
 
 No PR was created, merged or closed; no branch was deleted. The historical #1592 draft remains open and unmerged.
+
+
+### Validation correction — launcher syntax and matrix results
+
+The first focused workflow attempt exposed a real indentation error in the newly composed `api/launcher.py`; all four matrix jobs failed at the compile step before tests ran. This was corrected in commit `bd48303658e11f4a2d6d17d5375693decf4cd4d9`.
+
+The rerun on that corrected composition completed successfully across all four focused matrix combinations:
+- Ubuntu / Python 3.11
+- Ubuntu / Python 3.12
+- Windows / Python 3.11
+- Windows / Python 3.12
+
+Those runs passed module compilation and the proposal ledger, artifact store, evidence verifier, promotion gate, authenticated service and HTTP API tests. This result validates the focused suite at that corrected code head. A further runtime-composition regression test was then added to `tests/test_api_runtime.py`, and the focused workflow was extended to run it. That newer workflow is pending/in progress; its result is not yet claimed. The full Yuki quality gate also remains pending.
