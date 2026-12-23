@@ -803,12 +803,22 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
                 ("2000-01-01T00:00:00+00:00", claimed.job_id),
             )
             db.commit()
+        # Expire the execution claim through the normal worker-recovery path.
+        self.assertIsNone(jobs.claim_next(self.device.token))
+        self.assertEqual(jobs.get_job("owner", claimed.job_id).status, "failed")
         recorded = jobs.record_reservation_operation_outcome(
             "owner", operation.operation_id,
             reservation_id="0000000000000000000000000000000e", fencing_token=1,
         )
         self.assertEqual(recorded.reservation_id, "0000000000000000000000000000000e")
         self.assertEqual(recorded.state, "pending")
+
+        # A terminal acknowledgement cannot replace the provider identity.
+        with self.assertRaisesRegex(ValueError, "reservation_operation_provider_outcome_conflict"):
+            jobs.transition_reservation_operation(
+                "owner", operation.operation_id, state="completed",
+                reservation_id="0000000000000000000000000000000f", fencing_token=1,
+            )
 
         # Persisting a late provider fact does not revive the job claim, but
         # the journal may acknowledge this exact fenced outcome for recovery.
