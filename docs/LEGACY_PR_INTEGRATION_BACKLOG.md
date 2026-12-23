@@ -2778,3 +2778,47 @@ No stale branch was merged or cherry-picked. No PR was created, merged, closed o
 - PR #1539's latest patch corrects an important least-privilege issue: resolved permissions/capabilities must be narrowed to the immutable manifest grant, not returned as the broader host binding ceiling. Preserve this fix if the activation module is selectively recovered.
 - The PR chain remains highly divergent from current main. The base of PR #1540 is the manifest-authority integration branch, and the branch comparison reports 436 commits ahead / 1,013 behind. The diff includes many unrelated runtime, desktop, Brain, knowledge and worker changes. No cherry-pick or merge was made.
 - **Decision:** recover the catalog → authenticated governance API → activation/revocation → manifest-scoped read gateway → audited worker host as one coherent vertical slice, with migration and lifecycle tests. Do not enable worker execution until the host derives a trusted principal from the authenticated application context and starts/stops the worker through the owned runtime lifecycle.
+
+
+## Mainline verification and legacy recovery update — 2026-12-23 (main adf6ca27)
+
+This addendum supersedes older HEAD references above where they describe the current branch. Historical entries remain unchanged as a record of prior inspections.
+
+### Verified mainline state
+
+- Canonical `main`: `adf6ca27b270ad13b71885b127643c7d0834c9a8` (parent `8a959057bd81e5f11326655bc63c51e9098ee4c3`).
+- `main.py` remains a lightweight lazy dispatcher for terminal, desktop, web and CLI. Do not move domain composition into the entry point.
+- The specialist audit API is mounted by `api/runtime.py` and backed by the launcher-owned persistent SQLite audit ledger. The API rejects duplicate Authorization headers (including case variants) and whitespace-padded bearer tokens; regression coverage is in `tests/test_specialist_tool_audit_api.py`.
+- `SpecialistToolAuditStore` opens and closes a SQLite connection per operation; it does not retain a long-lived connection requiring a separate shutdown hook.
+- The existing audited read-tool adapter requires an injected `ToolPrincipal` resolver and a trusted-principal validator. There is no safe host-derived per-task principal binding in the current web launcher. Do not provide a constant, task-derived, or model-derived principal to make the adapter appear integrated.
+
+### Legacy PR check: Ollama readiness redirect hardening
+
+- PR #1526's redirect-rejection behavior and regression coverage are already present on current main in `core/readiness.py` and `tests/test_readiness.py`. Main additionally validates endpoint/timeout inputs and bounds the model-list response to 1 MB.
+- PR #1526's head is 336 commits ahead and 1,014 behind current main, with a broad unrelated diff. No merge or cherry-pick is needed; do not reintroduce its stale branch.
+- This is an example of a useful legacy security fix already selectively recovered. Preserve the mainline implementation and tests.
+
+### Specialist worker integration remains a release blocker
+
+The following dependencies are still not composed on main:
+
+1. Versioned specialist manifest catalog and immutable approval state.
+2. Authenticated governance API and explicit activation/revocation registry.
+3. Per-operation manifest-grant narrowing (including PR #1539's least-privilege correction).
+4. Trusted host principal derivation from the authenticated application context.
+5. Manifest-authorized read gateway connected to the fail-closed audit callback.
+6. Worker supervisor owned by application lifespan, including cancellation, restart and graceful shutdown behavior.
+7. End-to-end tests proving spoofed principals, revoked grants, audit write failure, cancellation and restart all fail closed.
+
+PRs #1532, #1533, #1534, #1539 and #1540 remain a dependency chain and are not safe independent cherry-picks. The old PR/branch stack is highly divergent; selectively reimplement the contracts against current main and preserve its newer runtime/authentication invariants. Until this slice is complete, hosted specialist read-tool execution remains disabled.
+
+### Exact-head CI snapshot
+
+For `adf6ca27b270ad13b71885b127643c7d0834c9a8`, the push workflow query showed successful component runs for workflow-engine safety, durable workflow storage, execution-evidence staging, unified task runtime, supervised worker recovery, built-in authentication, capability contracts, approved workspace changes and authorized read-only tools. Engineering workflow, specialist read-tool integration, quality gates, authorized retries, specialist handler worker, specialist coordinator, dependency-manifest audit and native desktop packaging were still pending or in progress in the returned snapshot. No failed run appeared in that response, but this is not a full-green CI result. No local test run was performed in this session.
+
+### Guardrails
+
+- No PR was created, merged, closed or retargeted; no branch was deleted or force-updated.
+- No broad branch merge is authorized by this audit. The open PR list is paginated, so this pass is not a claim that every open PR, issue or branch has been exhaustively reviewed.
+- Keep everyday learning consent-controlled and owner-scoped through memory/retrieval and feedback. Do not claim foundation-model weights are retrained from conversations.
+- AGI/ASI remain research aspirations, not demonstrated product capabilities. Track concrete, benchmarked improvements in reasoning, memory retrieval, planning, reliability, latency, privacy and human oversight.
