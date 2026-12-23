@@ -1508,3 +1508,19 @@ The #1606 integration branch is a large stacked change set (272 files in the rev
 PR #1597 remains open/draft as a historical source; its individual conversation-deletion capability is already on main. PR #1598 remains open as the durable account-erasure ledger source. PR #1606 remains open/draft as a broad integration candidate; it is not a wholesale merge candidate. No PR was created, merged or closed and no branch was deleted.
 
 This is an implementation gap, not an AGI/ASI feature. Long-term adaptive memory must remain owner-controlled, consent-aware and erasable; ordinary conversations do not silently train foundation-model weights.
+## 2026-12-23 — reservation-ledger fenced transition primitives
+
+Selective recovery from the behavioral contract in draft PRs #1087/#1088 has started on current main without importing their historical InferenceJobService implementation or schema.
+
+Implemented directly on main:
+- DeviceResourceReservationService.renew_active_reservation(...) validates owner, device, task, reservation ID, fencing generation, active status and expiry while holding the reservation-ledger write transaction. It extends the lease without shortening an existing live expiry and executes the dependent callback before commit.
+- DeviceResourceReservationService.release_active_reservation(...) applies the same exact identity/fence checks, transitions the reservation to released and executes the dependent callback before commit.
+- Callback failure rolls the ledger mutation back. Callers must acquire the shared pairing/jobs database write transaction first, then call these methods, preserving the documented pairing/jobs DB -> reservation ledger lock order. These helpers do not claim distributed atomicity across SQLite databases.
+- Added focused regressions for lease extension, renewal rollback, release rollback, wrong task and stale fencing generation.
+
+Commits:
+- 2b0067f4f6def98ec46eb01dcfcce3f1078636dd — fenced renewal/release primitives.
+- 30175a4b10be9e870e1cbf54ff10970e79f8421b — initial regression coverage.
+- c28cfa7933ed5c74857f6ac1c4064cc81518db7b — deterministic clock advance in renewal test.
+
+Validation status: no local test execution is available in this GitHub-only work session. The new tests are not claimed to pass until exact-head CI completes. These primitives are not yet wired into InferenceJobService, the API launcher or local worker. Reservation-backed inference dispatch remains disabled; the encrypted reservation-operation journal and restart reconciler still require lifecycle integration, and the worker must renew both leases and reject late output after either fence is lost.
