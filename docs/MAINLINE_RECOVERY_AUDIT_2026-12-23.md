@@ -213,3 +213,58 @@ This is a focused port of the lifecycle invariant, not a branch merge. The provi
 - `providers/agent_adapter.py` now closes the provider's underlying iterator when the normalized adapter stream is cancelled/closed, including when the agent loop closes its wrapper generator.
 - `tests/test_provider_agent_adapter.py` verifies consumer close propagates to the upstream provider iterator.
 - This complements the agent-loop `finally` cleanup: both wrapper and upstream transport lifetimes are now explicitly retired. Exact-head CI remains the verification authority.
+
+
+## Current-head refresh — 2026-12-23 (HEAD `e3d9ab6198a771d16850d9b6d30437b80570d906`)
+
+### Repository and branch inventory
+
+- Default branch remains `main`; the connected repository grants push/admin permission.
+- The branch search was paginated across at least the first two 100-entry pages. The result is a large historical branch inventory, not evidence that every branch has been individually reviewed.
+- No branch was merged, deleted, force-updated, or retargeted in this refresh.
+- No PR was created, merged, closed, or retargeted.
+
+### Additional PR recovery checks
+
+- **#1427 gate-first host preflight:** the current `core/gate_first_sandbox_executor.py` already invokes the operator-owned preflight from `execute()` before private state creation or Docker contact; it validates an exact report shape and literal booleans. Current tests cover missing/incomplete preflight and reject integer `1` as boolean evidence. The threat model documents that this is not independent attestation. The PR branch is 7 commits ahead and 1,179 behind current main; do not merge it.
+- **#1423 CI concurrency:** prior selective recovery is already on main across the 19 workflow files. The PR remains open/unmerged; its historical branch is not a mainline candidate.
+- **#1602 quality/test corrections:** prior selective test-contract recovery is recorded above. Nested upstream skill metadata validation is already present on main; do not duplicate it or merge the stale stack.
+- **#1595 consent-aware learning:** current main has owner-scoped preference signals, consent epochs, aggregate-only insights and bounded learning-event reconciliation primitives. The missing reconciliation worker/supervisor remains a candidate only after verifying trusted owner resolution, service actor identity, opt-in behavior, maintenance lease loss/recovery and application shutdown ordering.
+- **#1608 OAuth erasure and #1583 specialist activation:** remain incomplete vertical slices. Do not wire imports or merge their draft branches until the service/registry, trusted adapters, lifecycle ownership and adversarial acceptance tests exist together.
+
+### Inference reservation lifecycle — current source confirmation
+
+Current `core/inference_jobs.py` already includes:
+- an encrypted reservation-operation journal with owner/idempotency binding;
+- bounded encrypted reservation-secret and completion-result payloads using operation-bound associated data;
+- original job-claim credential hashes for provider-operation intent/outcome correlation;
+- compare-and-set operation transitions and bounded pending-operation enumeration;
+- cancellation release-intent creation when a known reservation identity and fence exist.
+
+Current `core/device_resource_reservations.py` already provides exact owner/device/task/reservation/fencing-token checks and callback-based active, renew and release operations. Its lock-order contract remains pairing/jobs transaction first, reservation ledger second.
+
+Still absent from current runtime:
+- a trusted provider adapter that binds a definitive provider response to one immutable pending operation;
+- a bounded coordinator/reconciler that safely spans the separate encrypted job journal and reservation ledger;
+- reservation identity/fence in the worker claim lifecycle, dual job/reservation lease heartbeat and exact-fence completion;
+- launcher-owned startup/shutdown and recovery composition.
+
+The public journal outcome method's documented trusted-adapter caller contract is not itself cryptographic provider attestation. Do not treat arbitrary API payloads or worker-returned dictionaries as provider facts. Keep reservation-backed inference dispatch disabled; do not claim cross-database atomicity or replay uncertain provider calls.
+
+### Exact-head CI snapshot
+
+For `e3d9ab6198a771d16850d9b6d30437b80570d906`, the push workflow query observed successful runs for workflow engine safety, durable workflow store, execution evidence staging, dependency manifest audit, Phase 82–93 component workflows (including specialist worker/coordinator, authorized read tools, retries and approved workspace changes), and built-in authentication security.
+
+At the time queried:
+- Yuki quality gates was pending.
+- Native desktop packages was in progress.
+
+The provider streaming adapter/agent-loop cleanup regression tests are part of this head; their exact-head workflow completion must be confirmed separately. Component successes do not establish a complete suite, signed release, or production readiness.
+
+### AGI/ASI-oriented capability boundary
+
+Yuki's measurable near-term evolution path remains consent-controlled owner memory, provenance-aware retrieval, feedback-led strategy selection, bounded planning, evaluated specialist delegation and audited tool execution. Conversation history can improve retrieval and owner-approved preferences without retraining foundation-model weights. AGI/ASI remain research objectives; this repository has no evidence supporting a claim of AGI or ASI capability.
+
+### Next implementation gate
+
+Proceed on the reservation lifecycle only after defining a host-owned trusted provider adapter interface and its correlation/idempotency guarantees. Then implement the bounded saga coordinator, dual-fence worker lifecycle, launcher ownership and crash/race/restart acceptance suite. Keep the dispatch path disabled until all evidence is green. In parallel, recover only self-contained learning and specialist vertical slices whose principal, grant, consent and shutdown contracts can be proven against current main.
