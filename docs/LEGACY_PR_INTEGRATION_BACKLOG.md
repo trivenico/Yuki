@@ -2030,3 +2030,17 @@ A production-security review of the newly composed authenticated memory API foun
 - API-level unit tests that instantiate `OwnerMemoryService` without a store factory exercise the compatibility/default test backend; production web composition is the encrypted path. Do not interpret those unit fixtures as proving production plaintext storage is acceptable.
 
 The implementation is still awaiting exact-head CI. OS keyring availability and key backup/recovery remain deployment prerequisites; losing the key makes ciphertext unrecoverable by design. The wider PR #1599 contains distributed owner-operation fencing, Postgres consent coordination, conflict resolution, storage routing and many other changes. Only the narrowly compatible encrypted-store composition was recovered here; do not merge that large divergent branch wholesale. No PRs were created, merged, closed or retargeted.
+
+
+## 23 December 2026 — selective quality-gate regression fixes from PR #1602
+
+A renewed review of PR #1602 compared its patch against the current canonical `main`. The nested upstream skill metadata validator and nested-metadata regression coverage were already present on `main`; they were not duplicated. The following small test-contract corrections were selectively applied directly to `main`:
+
+- `tests/test_specialist_worker_factory.py`: provider-manager test double now accepts the explicit `allow_cloud` keyword passed by the production worker factory.
+- `tests/test_predictive_operational_intelligence.py`: expected count now reflects the implementation's documented 200-input cap applied before validation (the two invalid rows consume two input slots).
+- `tests/test_yuki.py`: corrupt task JSON is asserted to fail closed and remain byte-for-byte unchanged, rather than being treated as an empty task list.
+- `tests/test_remote_inference_client.py`: fake transport now exposes the integer lease and authenticated renewal protocol required by the local inference worker constructor.
+
+The previous inference clock-read regression was also fixed in `core/inference_jobs.py`: `list_jobs()` now validates the injected timezone-aware clock consistently with other service operations.
+
+These are narrow ports, not a wholesale integration of PR #1602. No PR was created, merged, closed or retargeted. The current commit's exact-head CI is pending; tests have not been run locally in this workflow, so no pass is claimed.
