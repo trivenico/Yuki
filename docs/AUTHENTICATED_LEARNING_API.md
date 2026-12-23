@@ -10,8 +10,9 @@ Routes:
 - `GET /v1/learning/consent`: inspect the session owner's consent flags.
 - `PUT /v1/learning/consent`: explicitly set local-learning and separate
   model-training consent; `confirm: true` is required.
-- `POST /v1/learning/feedback`: record bounded task-family, 1–5 rating and
-  correction flag. It accepts no free text or caller-selected outcome.
+- `POST /v1/learning/feedback`: record bounded task-family, 1–5 rating, correction flag and optional bounded source-event ID.
+  Replayed source-event IDs are idempotent and conflicting replays are rejected.
+  It accepts no free text or caller-selected outcome.
 - `GET /v1/learning/preferences`: inspect owner-scoped pairwise strategy signals.
 - `POST /v1/learning/preferences`: record an explicitly confirmed pairwise
   strategy preference.
