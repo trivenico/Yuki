@@ -181,6 +181,32 @@ reconciled and compensated by releasing the exact reservation generation.
 This is still a journal primitive, not full cross-database saga orchestration.
 
 
+### 23 December 2026 — provider outcome claim authentication
+
+The provider-outcome journal write now requires the exact original job-lease
+credential supplied when the reserve/bind/renew intent was created. The
+operation already stores only the SHA-256 digest of that credential; the
+outcome writer hashes the presented token and compares it in constant time.
+This remains valid after the job lease expires because it authenticates the
+historical operation's creator, not current permission to execute or publish
+a result.
+
+An owner ID and operation ID alone are therefore insufficient to manufacture
+a provider reservation identity. Non-reservation operation kinds are rejected
+before provider credential authorization. The original token remains a
+short-lived in-memory capability and is never added to public operation
+serialization or persisted in plaintext. A provider adapter must retain the
+claim token for the lifetime of its in-flight operation and present it only
+when persisting that operation's definitive provider outcome.
+
+This narrows the trust boundary but does not authenticate the provider itself:
+the adapter must still verify the provider response and correlate it to the
+same idempotency key, owner, device, operation, reservation ID and fencing
+generation. It also does not implement reconciliation, dual-lease renewal,
+release execution, or reservation-backed dispatch. Those rollout blockers
+remain in force.
+
+
 ## 23 December 2026 — dual-store execution contract clarification
 
 A fresh source review confirms the current service boundary: DeviceResourceReservationService explicitly rejects using the pairing/jobs database as its ledger path. The two stores are independent SQLite files. The callback-under-fence methods acquire a write transaction on the reservation ledger and run the dependent callback before that ledger transaction commits; callers are required to already hold the pairing/jobs write transaction. This preserves the jobs → reservation lock order, but it does not make commits across the two files atomic.
