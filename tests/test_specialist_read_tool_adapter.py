@@ -101,10 +101,11 @@ class SpecialistReadToolAdapterTests(unittest.TestCase):
             principal_resolver=lambda: self.principal,
             principal_is_trusted=lambda principal: principal.actor_id == "worker-service",
         )
-        with self.assertRaisesRegex(OSError, "audit storage unavailable"):
+        with self.assertRaisesRegex(RuntimeError, "tool audit is unavailable") as raised:
             handler(self.request(calls=[
                 {"name": "workspace.read", "arguments": {"path": "README.md"}},
             ]))
+        self.assertIsInstance(raised.exception.__cause__, OSError)
         self.assertEqual(self.provider.prompts, [])
 
     def test_search_tool_is_available_to_specialist(self):
