@@ -2359,3 +2359,29 @@ Therefore issue #576 remains open and reservation-backed provider dispatch must 
 - This refresh records verified CI and source findings only; it does not claim issue #576 is fixed.
 - No PR was created, merged, closed or retargeted. No branch was created, moved or deleted.
 - No production-readiness or AGI/ASI capability claim is made. Consent-aware memory/learning and measurable research milestones remain the practical implementation boundary.
+
+## 23 December 2026 — exact-head workflow and legacy reservation PR review
+
+### Verified mainline snapshot
+
+- Current mainline source was inspected at commit `3612d15a0c1f4521f42fd70d9c916e570b87beb4`.
+- Exact-head push Actions returned successful component runs for durable workflow storage, Phase 82 capability contracts, Phase 83 unified task runtime, Phase 84 specialist coordinator, Phase 85 specialist worker, Phase 88 authorized read tools, Phase 89 supervised recovery, Phase 90 authorized retries, Phase 91 specialist read tools, Phase 92 approved workspace changes, Phase 93 engineering workflow, workflow-engine safety, built-in authentication, dependency audit and execution-evidence staging.
+- The overall Yuki quality-gates workflow remained pending; native desktop packages remained in progress. This is not a green release gate and does not prove all supported platforms pass.
+- No local test suite was executed during this refresh.
+
+### Reservation issue #576 — current source and historical PR #1088
+
+- Re-fetched `core/inference_jobs.py`, `core/device_resource_reservations.py`, `automation/local_inference_worker.py`, `api/launcher.py` and `api/runtime.py` from main.
+- The encrypted operation journal is present, but job rows still lack authoritative reservation ID/fencing-generation binding.
+- The worker renews only the job lease. It does not validate the reservation fence before provider start or result publication, nor renew both leases in one lifecycle.
+- Launcher/runtime still do not inject one shared reservation-aware coordinator. The job store and reservation ledger remain separate SQLite databases.
+- PR #1088 contains useful lifecycle concepts (reserve intent, reservation binding, cancellation/revocation compensation and bounded reconciliation), but its historical patch introduces plaintext `result_text` in the operation journal and predates the current encrypted operation schema. It also changes multiple API, pairing, device-agent and runtime contracts together. Its draft/mergeable metadata is not sufficient evidence of compatibility. Treat it as a design reference; do not merge or cherry-pick wholesale.
+- The current safe implementation sequence remains: versioned job schema migration; bind exact reservation ID and fencing generation to the exact job claim; persist encrypted saga intent/outcome before cross-store effects; enforce jobs-first then reservation-ledger lock order; dual-fence validation before provider start and result publication; paired heartbeat with bounded cancellation; idempotent exact-fence release; bounded restart reconciliation that never replays uncertain provider calls; and crash/race/migration tests.
+- Keep reservation-backed dispatch disabled until that complete acceptance path is integrated.
+
+### Other historical PR checks
+
+- PR #1541 remains a useful specialist-audit reference, but its handler-level audit changes do not alone prove that the actual worker producer, authenticated API and lifecycle share one audit-store instance.
+- PR #1429 remains a broad recurring-scheduler stack. Its patch changes the full-suite test command from unittest discovery to pytest and introduces many scheduler/API/UI files; do not import it wholesale without reconciling the repository's supported test runner and validating DST, timezone, idempotency, restart and authorization behavior.
+- No PR was created, merged, closed, retargeted or converted. No branch was changed or deleted.
+- This is a source/CI audit update only; no issue is marked resolved and no production-readiness or AGI/ASI capability claim is made.
