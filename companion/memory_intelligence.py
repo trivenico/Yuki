@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from typing import Iterable, Mapping
 
-_TOKEN = re.compile(r"[^\\W_]{2,}", flags=re.UNICODE)
+_TOKEN = re.compile(r"[^\W_]{2,}", flags=re.UNICODE)
 _NEGATION = frozenset({"not", "no", "never", "without", "cannot", "can't", "isn't", "aren't", "doesn't", "don't"})
 _OPPOSITES = (
     (frozenset({"enable", "enabled", "activate", "active"}), frozenset({"disable", "disabled", "deactivate", "inactive"})),
