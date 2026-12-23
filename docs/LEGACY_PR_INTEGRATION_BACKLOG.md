@@ -2385,3 +2385,42 @@ Therefore issue #576 remains open and reservation-backed provider dispatch must 
 - PR #1429 remains a broad recurring-scheduler stack. Its patch changes the full-suite test command from unittest discovery to pytest and introduces many scheduler/API/UI files; do not import it wholesale without reconciling the repository's supported test runner and validating DST, timezone, idempotency, restart and authorization behavior.
 - No PR was created, merged, closed, retargeted or converted. No branch was changed or deleted.
 - This is a source/CI audit update only; no issue is marked resolved and no production-readiness or AGI/ASI capability claim is made.
+
+## 23 December 2026 — full inference branch comparison against current main
+
+### Branch comparison
+
+Compared all 34 branches returned by the targeted `inference` branch search against main at `db09fead40e07c06638ed93a0c18dbf7c6054d33`. Every comparison is divergent; none is a fast-forward candidate. The branch families are old by hundreds to more than two thousand commits and include overlapping historical API/runtime changes.
+
+Selected comparison results:
+
+| Branch family | Ahead | Behind | Changed files | Recovery decision |
+|---|---:|---:|---:|---|
+| `feat/inference-job-reservation-binding-20261121` | 60 | 1,093 | 12 | Review invariants only; no wholesale merge |
+| `feat/inference-reservation-lease-fencing-20261121` | 46 | 1,093 | 12 | Review invariants only; no wholesale merge |
+| `fix/inference-cancel-releases-reservation-20261121` | 289 | 1,093 | 13 | Too divergent; preserve encrypted current contracts |
+| `feat/inference-lease-renewal-after-no-replay-20261121` | 12 | 1,093 | 6 | Inspect tests/contracts before any port |
+| `feat/local-inference-worker-v2` | 7 | 1,784 | 5 | Current worker has since evolved; compare behavior, not commits |
+| `fix/inference-expired-lease-no-replay-main-20261120` | 2 | 1,093 | 2 | Its terminal-expiry behavior is already represented in main |
+| `fix/inference-expiry-terminal-main-20261121` | 6 | 1,093 | 4 | Main already has terminal expiry and stronger regression coverage |
+| `fix/084-reject-duplicate-inference-auth-headers` | 2 | 1,068 | 2 | Duplicate Authorization rejection and tests are already on main |
+| `feat/inference-worker-central-authorization` | 163 | 1,068 | 49 | Broad divergent stack; no wholesale merge |
+| `feat/remote-inference-firewall-transport` | 289 | 1,732 | 85 | Broad divergent stack; no wholesale merge |
+| `roadmap/daemon-messaging-skills-native-inference` | 93 | 2,125 | 90 | Historical product architecture; audit individual capabilities only |
+
+The remaining worker, remote-client, HTTP API, telemetry, resource-aware scheduling and provider-runtime branches were also divergent, generally between 7 and 67 commits ahead and 1,732–1,806 behind. The three audit-only branches each contain one documentation commit and are 1,068 commits behind. No branch was pulled, updated, deleted or force-pushed.
+
+### Confirmed selective recovery already present on main
+
+- `api/inference.py` rejects duplicate Authorization header fields rather than accepting proxy-dependent credential coalescing.
+- `tests/test_inference_api.py` includes duplicate-header rejection and exact-single-header acceptance coverage.
+- `core/inference_jobs.py` marks expired running jobs terminal with `lease_expired`, clears lease authority and does not automatically replay uncertain provider work.
+- `tests/test_inference_jobs.py` covers terminal expiry, no replay, expired-claim renewal rejection, and explicit retry through a new auditable job identity.
+- These findings mean the two small historical fixes above are already represented in current main; no duplicate port is needed.
+
+### Validation and scope
+
+- Mainline source and test files were compared with the two small historical branches to verify the behavior is present, not inferred from branch names.
+- Exact-head CI for `db09fead40e07c06638ed93a0c18dbf7c6054d33` had the overall quality gate pending and native desktop packaging in progress. Component successes do not constitute a release pass.
+- The 34-branch comparison is scoped to branches returned by the inference search, not the entire repository branch inventory.
+- No PR was created, merged, closed, retargeted or converted. No branch was modified or deleted. Issue #576 remains open; reservation-backed dispatch remains disabled.
