@@ -252,8 +252,9 @@ class InferenceJobService:
     (expiry,stamp,job_id,device.device_id,stamp,supplied_hash),
    ).rowcount
    if changed!=1: raise ValueError("job_lease_expired_or_not_owned")
-   check_deadline()
    updated=db.execute("SELECT * FROM inference_jobs WHERE job_id=?",(job_id,)).fetchone()
+   check_deadline()
+   db.execute("COMMIT")
   return self._job(updated,lease_token=lease_token)
  def complete_job(self,device_token,job_id,*,lease_token,result_text=None,error_code=None):
   if not isinstance(job_id,str) or not re.fullmatch(r"[0-9a-f]{32}",job_id): raise ValueError("invalid_job_id")
