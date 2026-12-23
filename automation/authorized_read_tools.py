@@ -116,12 +116,15 @@ class AuthorizedReadOnlyTools:
             self._record_audit(principal, tool_name, "denied", "missing_permission", correlation_id)
             raise ToolAuthorizationError("tool permission is required.")
         if not isinstance(arguments, Mapping):
+            self._record_audit(principal, tool_name, "rejected", "invalid_arguments", correlation_id)
             raise ToolInputError("arguments must be an object.")
         try:
             encoded = json.dumps(dict(arguments), ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         except (TypeError, ValueError) as exc:
+            self._record_audit(principal, tool_name, "rejected", "arguments_not_json", correlation_id)
             raise ToolInputError("arguments must be JSON-compatible.") from exc
         if len(encoded) > _MAX_ARGUMENT_BYTES:
+            self._record_audit(principal, tool_name, "rejected", "arguments_too_large", correlation_id)
             raise ToolInputError("arguments exceed the size limit.")
 
         # The audit preflight must succeed before the handler is invoked.
