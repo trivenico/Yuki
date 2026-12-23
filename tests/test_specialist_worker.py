@@ -454,6 +454,18 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertIsNone(worker.run_once())
         self.assertEqual(self.store.get(task_id).state, "queued")
 
+    def test_parallel_worker_pool_propagates_shutdown_before_claiming(self):
+        task_id = self.create_task()
+        shutdown = Event()
+        shutdown.set()
+        worker = SpecialistTaskWorker(
+            self.runtime, worker_id="stopped-pool-worker",
+            service_actor_id="worker-service", handlers={"code-review": lambda _: "no"},
+            shutdown_event=shutdown,
+        )
+        self.assertEqual(worker.run_concurrently(max_workers=2, max_tasks=2), ())
+        self.assertEqual(self.store.get(task_id).state, "queued")
+
     def test_invalid_handler_registry_rejected(self):
         with self.assertRaises(ValueError):
             self.worker({})
