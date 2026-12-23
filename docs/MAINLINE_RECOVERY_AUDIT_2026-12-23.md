@@ -117,3 +117,43 @@ The exact current findings and next implementation boundary were added to issue 
 ### Exact-head CI
 
 For `0912e8f`, durable workflow store tests completed successfully. The other observed component workflows were queued or in progress; the overall Yuki quality gate was pending. No full-suite or release pass is claimed.
+
+
+## Follow-up source and test recovery review — 2026-12-23 (mainline)
+
+### Effective container resource discovery
+
+Added two regression tests in `tests/test_effective_container_resources.py`:
+- malformed mountinfo plus a mismatched cgroup hierarchy root must not produce a cgroup v2 path;
+- a v1 memory controller mounted at a non-root hierarchy maps the process membership relative to that hierarchy root.
+
+Commit: `c404d1014da8e7b1ab389fb64a247a47791a3f76`.
+
+Current resource discovery already handles bounded mountinfo parsing, v1/v2 membership mapping, hierarchy-root-relative paths, escaped mountinfo fields, path containment/symlink checks, fractional CPU millicores, and cgroup memory clamps. The new tests extend edge-case coverage; they do not change runtime behavior.
+
+Issues #570 and #573 were updated with exact source/test evidence. They remain open pending exact-head quality-gate completion; no closure based only on source presence.
+
+### Legacy PR #1602 selective recovery
+
+Directly compared changed-file patches with current main:
+- Nested bounded Agent Skills upstream metadata validation from `core/skill_packs.py` is already present on main; the skill-installation tests include nested metadata.
+- Specialist worker factory test doubles already accept the current `allow_cloud` argument.
+- The corrupt task-file regression in `tests/test_yuki.py` already asserts fail-closed behavior and verifies the source file is not overwritten.
+- No whole-PR merge or duplicate port is warranted. Some older test paths in the draft are no longer present under their original names and need mapping to current tests before any further test recovery.
+
+### Legacy PR #1595 learning integration
+
+Already present on current main:
+- owner-isolated preference ledger, consent-gated pairwise signals, source-event idempotency, aggregate-only summaries and advisory strategy recommendations;
+- per-owner lifecycle locking across consent changes, writes, reads and erasure;
+- separate local-learning/model-training consent with a monotonic consent epoch;
+- task completion consent snapshots and bounded durable `TaskRuntime.reconcile_learning_events` fenced by authenticated actor, trusted owner resolver, consent generation and cursor.
+
+Not present on current main:
+- explicit `LearningReconciliationWorker`, opt-in host supervisor and single-host SQLite maintenance lease. These are candidates for a focused port only after host principal/owner resolver composition, worker service actor, startup/shutdown ordering, lease loss/recovery and explicit opt-in behavior are verified. Do not start background reconciliation based only on an environment flag.
+
+The review findings were recorded on draft PR #1595. No PR was merged or modified, and no branches were deleted.
+
+### Latest CI snapshot
+
+For exact main commit `c404d1014da8e7b1ab389fb64a247a47791a3f76`, the observed workflow results included successful durable workflow store tests, workflow engine safety tests, dependency manifest audit and execution evidence staging tests. Authentication, specialist worker/coordinator, Phase 88/92/93 and native desktop packaging were still running or queued; Yuki quality gates were pending. No complete suite or release pass is claimed.
