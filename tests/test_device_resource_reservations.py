@@ -736,6 +736,7 @@ class AuthenticatedReservationTests(unittest.TestCase):
 
     def test_fenced_renewal_extends_lease_and_runs_dependent_transition(self):
         reservation = self.reserve(task="renew-task", key="renew-key")
+        self.clock.advance(1)
         observed = []
         with sqlite3.connect(self.pairing.database_path) as jobs_db:
             jobs_db.execute("BEGIN IMMEDIATE")
