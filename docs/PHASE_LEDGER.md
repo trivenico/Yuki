@@ -174,3 +174,271 @@ This evidence changes the sequencing: **Phase 1 / Phase 2 are the earliest expli
 - Ubuntu Python 3.11 surfaced two errors in the request-scoped conversation tests. A fixture used a placeholder conversation owner rather than the authenticated account ID; the second exposed that principal mismatch was detected only after generation lease acquisition.
 - Moved verified-principal and tool-execution preconditions ahead of lease acquisition and corrected the fixture to use the authenticated actor ID. No tests were weakened or removed.
 - Latest PR #498 head: `d90a813f7f86d9d7d1ffa7275f9b64828c48eb2c`; 5 exact-head checks queued at initial inspection. Revalidation pending.
+
+## Current-main tree reconciliation — 2026-12-23
+
+This snapshot supersedes the 2026-11-02 **filename inventory only**; it does not rewrite the historical findings or certify phase completion.
+
+A fresh recursive Git tree scan of current main found **122 phase documents across 118 distinct serials**, from Phase 8 through Phase 206. Duplicate serials are Phase 62 (2 documents), Phase 160 (2 documents), Phase 161 (2 documents), Phase 191 (2 documents). Missing serials in the observed range 1–206 are: 1–7, 9–45, 52, 61, 72, 94–120, 122–123, 133–135, 137, 139–140, 144, 154, 201–204.
+
+| Serial | Current-main documentation evidence | Status |
+|---:|---|---|
+| 8 | `docs/PHASE8_UPSTREAM_INTEGRATION_AUDIT.md` | Document exists; implementation/acceptance status unverified |
+| 46 | `docs/PHASE46_READINESS.md` | Document exists; implementation/acceptance status unverified |
+| 47 | `docs/PHASE47_LIVE_SMOKE_TEST.md` | Document exists; implementation/acceptance status unverified |
+| 48 | `docs/PHASE48_CI_QUALITY_GATES.md` | Document exists; implementation/acceptance status unverified |
+| 49 | `docs/PHASE49_PROVIDER_RUNTIME_INTEGRATION.md` | Document exists; implementation/acceptance status unverified |
+| 50 | `docs/PHASE50_CLOUD_ENDPOINT_TRUST.md` | Document exists; implementation/acceptance status unverified |
+| 51 | `docs/PHASE51_CLOUD_REDIRECT_PROTECTION.md` | Document exists; implementation/acceptance status unverified |
+| 53 | `docs/PHASE53_GEMINI_CLI_RUNTIME.md` | Document exists; implementation/acceptance status unverified |
+| 54 | `docs/PHASE54_PROVIDER_RUNTIME_HARDENING.md` | Document exists; implementation/acceptance status unverified |
+| 55 | `docs/PHASE55_PROVIDER_SMOKE_TEST.md` | Document exists; implementation/acceptance status unverified |
+| 56 | `docs/PHASE56_GITHUB_PLUGIN.md` | Document exists; implementation/acceptance status unverified |
+| 57 | `docs/PHASE57_MCP_PLUGINS.md` | Document exists; implementation/acceptance status unverified |
+| 58 | `docs/PHASE58_GITHUB_LIFECYCLE.md` | Document exists; implementation/acceptance status unverified |
+| 59 | `docs/PHASE59_CONNECTOR_MANAGEMENT.md` | Document exists; implementation/acceptance status unverified |
+| 60 | `docs/PHASE60_PROVIDER_MODEL_CATALOG.md` | Document exists; implementation/acceptance status unverified |
+| 62 | `docs/PHASE62_HUGGINGFACE_DISCOVERY.md`<br>`docs/PHASE62_HUGGINGFACE_MODEL_DISCOVERY.md` | Document exists; implementation/acceptance status unverified |
+| 63 | `docs/PHASE63_MODEL_EVALUATION.md` | Document exists; implementation/acceptance status unverified |
+| 64 | `docs/PHASE64_MODEL_RECOMMENDATIONS.md` | Document exists; implementation/acceptance status unverified |
+| 65 | `docs/PHASE65_HF_MODEL_SCOUT.md` | Document exists; implementation/acceptance status unverified |
+| 66 | `docs/PHASE66_MODEL_CHANGE_DETECTION.md` | Document exists; implementation/acceptance status unverified |
+| 67 | `docs/PHASE67_MODEL_ALERTING.md` | Document exists; implementation/acceptance status unverified |
+| 68 | `docs/PHASE68_PROVIDER_CAPABILITY_REGISTRY.md` | Document exists; implementation/acceptance status unverified |
+| 69 | `docs/PHASE69_DURABLE_AGENT_RUNTIME.md` | Document exists; implementation/acceptance status unverified |
+| 70 | `docs/PHASE70_BOUNDED_AGENT_WORKER.md` | Document exists; implementation/acceptance status unverified |
+| 71 | `docs/PHASE71_PROVIDER_WORKER_INTEGRATION.md` | Document exists; implementation/acceptance status unverified |
+| 73 | `docs/PHASE73_JULES_INSPIRED_WORKFLOWS.md` | Document exists; implementation/acceptance status unverified |
+| 74 | `docs/PHASE74_ISOLATED_CODING_TASK_RUNNER.md` | Document exists; implementation/acceptance status unverified |
+| 75 | `docs/PHASE75_CODING_TASK_EXECUTION_EVIDENCE.md` | Document exists; implementation/acceptance status unverified |
+| 76 | `docs/PHASE76_WORKFLOW_ENGINE_SAFETY.md` | Document exists; implementation/acceptance status unverified |
+| 77 | `docs/PHASE77_DURABLE_WORKFLOW_STORE.md` | Document exists; implementation/acceptance status unverified |
+| 78 | `docs/PHASE78_ATOMIC_WORKFLOW_CLAIMS.md` | Document exists; implementation/acceptance status unverified |
+| 79 | `docs/PHASE79_DURABLE_APPROVAL_ENFORCEMENT.md` | Document exists; implementation/acceptance status unverified |
+| 80 | `docs/PHASE80_AUTHENTICATED_WORKFLOW_APPROVAL.md` | Document exists; implementation/acceptance status unverified |
+| 81 | `docs/PHASE81_BUILT_IN_AUTH.md` | Document exists; implementation/acceptance status unverified |
+| 82 | `docs/PHASE82_CAPABILITY_CONTRACTS.md` | Document exists; implementation/acceptance status unverified |
+| 83 | `docs/PHASE83_UNIFIED_TASK_RUNTIME.md` | Document exists; implementation/acceptance status unverified |
+| 84 | `docs/PHASE84_SPECIALIST_AGENT_COORDINATOR.md` | Document exists; implementation/acceptance status unverified |
+| 85 | `docs/PHASE85_SPECIALIST_HANDLER_WORKER.md` | Document exists; implementation/acceptance status unverified |
+| 86 | `docs/PHASE86_SPECIALIST_ACTION_CONTRACT.md` | Document exists; implementation/acceptance status unverified |
+| 87 | `docs/PHASE87_SELECTED_PROVIDER_SPECIALISTS.md` | Document exists; implementation/acceptance status unverified |
+| 88 | `docs/PHASE88_AUTHORIZED_READ_TOOLS.md` | Document exists; implementation/acceptance status unverified |
+| 89 | `docs/PHASE89_SUPERVISED_WORKER_RECOVERY.md` | Document exists; implementation/acceptance status unverified |
+| 90 | `docs/PHASE90_AUTHORIZED_EXPLICIT_RETRIES.md` | Document exists; implementation/acceptance status unverified |
+| 91 | `docs/PHASE91_SPECIALIST_READ_TOOL_INTEGRATION.md` | Document exists; implementation/acceptance status unverified |
+| 92 | `docs/PHASE92_APPROVED_WORKSPACE_CHANGES.md` | Document exists; implementation/acceptance status unverified |
+| 93 | `docs/PHASE93_ENGINEERING_WORKFLOW.md` | Document exists; implementation/acceptance status unverified |
+| 121 | `docs/PHASE121_GUARDED_AGENT_SKILL_ADAPTER.md` | Document exists; implementation/acceptance status unverified |
+| 124 | `docs/PHASE124_STATIC_EXECUTION_AUDITOR.md` | Document exists; implementation/acceptance status unverified |
+| 125 | `docs/PHASE125_METADATA_SKILL_DISCOVERY.md` | Document exists; implementation/acceptance status unverified |
+| 126 | `docs/PHASE126_APPROVED_SKILL_WIRING.md` | Document exists; implementation/acceptance status unverified |
+| 127 | `docs/PHASE127_GUARDED_APPROVED_SKILL_RUNTIME.md` | Document exists; implementation/acceptance status unverified |
+| 128 | `docs/PHASE128_CLI_SKILL_RUNTIME_INTEGRATION.md` | Document exists; implementation/acceptance status unverified |
+| 129 | `docs/PHASE129_GUARDED_TOOL_DISPATCH.md` | Document exists; implementation/acceptance status unverified |
+| 130 | `docs/PHASE130_ON_DEMAND_SKILL_CATALOG.md` | Document exists; implementation/acceptance status unverified |
+| 131 | `docs/PHASE131_AGENT_SKILL_CATALOG_INTEGRATION.md` | Document exists; implementation/acceptance status unverified |
+| 132 | `docs/PHASE132_RESILIENCE_SELF_HEALING.md` | Document exists; implementation/acceptance status unverified |
+| 136 | `docs/PHASE136_SELF_UPGRADE_PIPELINE.md` | Document exists; implementation/acceptance status unverified |
+| 138 | `docs/PHASE138_EVIDENCE_BACKED_SPECIALIST_CAPABILITIES.md` | Document exists; implementation/acceptance status unverified |
+| 141 | `docs/PHASE141_BOUNDED_AGENT_EXECUTION_LOOP.md` | Document exists; implementation/acceptance status unverified |
+| 142 | `docs/PHASE142_DURABLE_AGENT_TASK_JOURNAL.md` | Document exists; implementation/acceptance status unverified |
+| 143 | `docs/PHASE143_WORKER_LEASE_COORDINATION.md` | Document exists; implementation/acceptance status unverified |
+| 145 | `docs/PHASE145_PROVIDER_AGENT_LOOP_INTEGRATION.md` | Document exists; implementation/acceptance status unverified |
+| 146 | `docs/PHASE146_LOCAL_OLLAMA_AGENT_EXECUTION.md` | Document exists; implementation/acceptance status unverified |
+| 147 | `docs/PHASE147_SELECTED_PROVIDER_AGENT_COMPOSITION.md` | Document exists; implementation/acceptance status unverified |
+| 148 | `docs/PHASE148_PERSISTENT_CONVERSATIONS.md` | Document exists; implementation/acceptance status unverified |
+| 149 | `docs/PHASE149_AUTHENTICATED_CONVERSATION_API.md` | Document exists; implementation/acceptance status unverified |
+| 150 | `docs/PHASE150_GENERATION_LEASES.md` | Document exists; implementation/acceptance status unverified |
+| 151 | `docs/PHASE151_STREAMING_RESPONSES.md` | Document exists; implementation/acceptance status unverified |
+| 152 | `docs/PHASE152_PROVIDER_NATIVE_STREAMING.md` | Document exists; implementation/acceptance status unverified |
+| 153 | `docs/PHASE153_OLLAMA_NATIVE_STREAMING.md` | Document exists; implementation/acceptance status unverified |
+| 155 | `docs/PHASE155_GENERATION_CANCELLATION.md` | Document exists; implementation/acceptance status unverified |
+| 156 | `docs/PHASE156_DURABLE_GENERATION_RECOVERY.md` | Document exists; implementation/acceptance status unverified |
+| 157 | `docs/PHASE157_POSTGRES_CONVERSATION_STORAGE.md` | Document exists; implementation/acceptance status unverified |
+| 158 | `docs/PHASE158_APPLICATION_RUNTIME_WIRING.md` | Document exists; implementation/acceptance status unverified |
+| 159 | `docs/PHASE159_AUTHENTICATED_WEB_CHAT.md` | Document exists; implementation/acceptance status unverified |
+| 160 | `docs/PHASE160_AUTHENTICATED_DEVICE_INFERENCE_API.md`<br>`docs/PHASE160_PROVIDER_STATUS.md` | Document exists; implementation/acceptance status unverified |
+| 161 | `docs/PHASE161_PROVIDER_SWITCHING.md`<br>`docs/PHASE161_SUPERVISED_LOCAL_INFERENCE_WORKER.md` | Document exists; implementation/acceptance status unverified |
+| 162 | `docs/PHASE162_INCOME_OPERATIONS_PLATFORM.md` | Document exists; implementation/acceptance status unverified |
+| 163 | `docs/PHASE163_INCOME_OPPORTUNITY_PIPELINE.md` | Document exists; implementation/acceptance status unverified |
+| 164 | `docs/PHASE164_AUTHENTICATED_INCOME_OPPORTUNITY_API.md` | Document exists; implementation/acceptance status unverified |
+| 165 | `docs/PHASE165_READ_ONLY_INCOME_DISCOVERY.md` | Document exists; implementation/acceptance status unverified |
+| 166 | `docs/PHASE166_AUTHENTICATED_MCP_TRANSPORT.md` | Document exists; implementation/acceptance status unverified |
+| 167 | `docs/PHASE167_OAUTH21_PKCE_PRIMITIVES.md` | Document exists; implementation/acceptance status unverified |
+| 168 | `docs/PHASE168_MCP_OAUTH_METADATA_VALIDATION.md` | Document exists; implementation/acceptance status unverified |
+| 169 | `docs/PHASE169_DURABLE_OAUTH_TRANSACTION_STORE.md` | Document exists; implementation/acceptance status unverified |
+| 170 | `docs/PHASE170_PINNED_OAUTH_HTTP_TRANSPORT.md` | Document exists; implementation/acceptance status unverified |
+| 171 | `docs/PHASE171_OAUTH_TOKEN_RESPONSE_VALIDATION.md` | Document exists; implementation/acceptance status unverified |
+| 172 | `docs/PHASE172_ENCRYPTED_OAUTH_CREDENTIAL_VAULT.md` | Document exists; implementation/acceptance status unverified |
+| 173 | `docs/PHASE173_AES_GCM_CREDENTIAL_CIPHER.md` | Document exists; implementation/acceptance status unverified |
+| 174 | `docs/PHASE174_OS_BACKED_OAUTH_KEY_PROVIDER.md` | Document exists; implementation/acceptance status unverified |
+| 175 | `docs/PHASE175_OAUTH_KEY_VAULT_RUNTIME_WIRING.md` | Document exists; implementation/acceptance status unverified |
+| 176 | `docs/PHASE176_OAUTH_AUTHORIZATION_EXCHANGE.md` | Document exists; implementation/acceptance status unverified |
+| 177 | `docs/PHASE177_OAUTH_REFRESH_LIFECYCLE.md` | Document exists; implementation/acceptance status unverified |
+| 178 | `docs/PHASE178_MCP_PINNED_HTTP_TRANSPORT.md` | Document exists; implementation/acceptance status unverified |
+| 179 | `docs/PHASE179_OAUTH_PROVIDER_IDENTITY.md` | Document exists; implementation/acceptance status unverified |
+| 180 | `docs/PHASE180_OAUTH_REVOCATION_DISCONNECT.md` | Document exists; implementation/acceptance status unverified |
+| 181 | `docs/PHASE181_MCP_STREAMABLE_HTTP_SSE.md` | Document exists; implementation/acceptance status unverified |
+| 182 | `docs/PHASE182_OAUTH_RESPONSE_ISSUER_VALIDATION.md` | Document exists; implementation/acceptance status unverified |
+| 183 | `docs/PHASE183_OIDC_ID_TOKEN_VERIFICATION.md` | Document exists; implementation/acceptance status unverified |
+| 184 | `docs/PHASE184_OIDC_AUTHORIZATION_FLOW_INTEGRATION.md` | Document exists; implementation/acceptance status unverified |
+| 185 | `docs/PHASE185_OIDC_DISCOVERY_JWKS_METADATA.md` | Document exists; implementation/acceptance status unverified |
+| 186 | `docs/PHASE186_OIDC_JWKS_CACHE_ROTATION.md` | Document exists; implementation/acceptance status unverified |
+| 187 | `docs/PHASE187_OAUTH_MCP_RUNTIME_CONNECTION.md` | Document exists; implementation/acceptance status unverified |
+| 188 | `docs/PHASE188_OAUTH_CONNECTION_MANAGEMENT.md` | Document exists; implementation/acceptance status unverified |
+| 189 | `docs/PHASE189_AUTHENTICATED_OAUTH_AUTHORIZATION.md` | Document exists; implementation/acceptance status unverified |
+| 190 | `docs/PHASE190_MCP_OAUTH_PROVIDER_BOOTSTRAP.md` | Document exists; implementation/acceptance status unverified |
+| 191 | `docs/PHASE191_PREPARED_OAUTH_PROVIDER_REGISTRY.md`<br>`docs/PHASE191_UPWORK_OFFICIAL_MCP_READINESS.md` | Document exists; implementation/acceptance status unverified |
+| 192 | `docs/PHASE192_PREPARED_OAUTH_RUNTIME_WIRING.md` | Document exists; implementation/acceptance status unverified |
+| 193 | `docs/PHASE193_OWNER_SCOPED_MCP_TOOL_DISCOVERY.md` | Document exists; implementation/acceptance status unverified |
+| 194 | `docs/PHASE194_TRUSTED_MCP_TOOL_POLICY.md` | Document exists; implementation/acceptance status unverified |
+| 195 | `docs/PHASE195_DURABLE_MCP_TOOL_POLICY_STORE.md` | Document exists; implementation/acceptance status unverified |
+| 196 | `docs/PHASE196_MCP_EXECUTION_AUDIT.md` | Document exists; implementation/acceptance status unverified |
+| 197 | `docs/PHASE197_MCP_APPLICATION_RUNTIME.md` | Document exists; implementation/acceptance status unverified |
+| 198 | `docs/PHASE198_AUTHENTICATED_MCP_MANAGEMENT_READS.md` | Document exists; implementation/acceptance status unverified |
+| 199 | `docs/PHASE199_AUDITED_MCP_POLICY_CONTROLS.md` | Document exists; implementation/acceptance status unverified |
+| 200 | `docs/PHASE200_LOCAL_NETWORK_DEVICE_CONTROL.md` | Document exists; implementation/acceptance status unverified |
+| 205 | `docs/PHASE205_SHARED_CONVERSATION_RUNTIME.md` | Document exists; implementation/acceptance status unverified |
+| 206 | `docs/PHASE206_PRIVATE_SQLITE_CONVERSATION_STORAGE.md` | Document exists; implementation/acceptance status unverified |
+
+### Updated conclusions
+
+- The earlier statement that Phase 162 was represented by issue #495 only is stale. Current main has `docs/PHASE162_INCOME_OPERATIONS_PLATFORM.md` and documents through Phase 206. This corrects the inventory, **not** the acceptance status: each phase still needs implementation/test/CI evidence review.
+- Phase 154 remains undocumented in the current tree. Its scope is still unknown; do not invent it or mark it reserved without historical evidence.
+- Duplicate serials now observed are Phases 62, 160, 161, 191. Reconcile scope and canonical references while preserving both documents.
+- Missing serials remain `unknown` until issue/PR/commit/release evidence is reviewed. Current gaps are 1–7, 9–45, 52, 61, 72, 94–120, 122–123, 133–135, 137, 139–140, 144, 154, 201–204.
+- The earlier Phase 162 sequencing restriction must be revisited: Phase 162 is no longer merely a queued issue, but no later phase should be declared complete based on document presence.
+
+### Full filename inventory
+
+- `docs/PHASE8_UPSTREAM_INTEGRATION_AUDIT.md`
+- `docs/PHASE46_READINESS.md`
+- `docs/PHASE47_LIVE_SMOKE_TEST.md`
+- `docs/PHASE48_CI_QUALITY_GATES.md`
+- `docs/PHASE49_PROVIDER_RUNTIME_INTEGRATION.md`
+- `docs/PHASE50_CLOUD_ENDPOINT_TRUST.md`
+- `docs/PHASE51_CLOUD_REDIRECT_PROTECTION.md`
+- `docs/PHASE53_GEMINI_CLI_RUNTIME.md`
+- `docs/PHASE54_PROVIDER_RUNTIME_HARDENING.md`
+- `docs/PHASE55_PROVIDER_SMOKE_TEST.md`
+- `docs/PHASE56_GITHUB_PLUGIN.md`
+- `docs/PHASE57_MCP_PLUGINS.md`
+- `docs/PHASE58_GITHUB_LIFECYCLE.md`
+- `docs/PHASE59_CONNECTOR_MANAGEMENT.md`
+- `docs/PHASE60_PROVIDER_MODEL_CATALOG.md`
+- `docs/PHASE62_HUGGINGFACE_DISCOVERY.md`
+- `docs/PHASE62_HUGGINGFACE_MODEL_DISCOVERY.md`
+- `docs/PHASE63_MODEL_EVALUATION.md`
+- `docs/PHASE64_MODEL_RECOMMENDATIONS.md`
+- `docs/PHASE65_HF_MODEL_SCOUT.md`
+- `docs/PHASE66_MODEL_CHANGE_DETECTION.md`
+- `docs/PHASE67_MODEL_ALERTING.md`
+- `docs/PHASE68_PROVIDER_CAPABILITY_REGISTRY.md`
+- `docs/PHASE69_DURABLE_AGENT_RUNTIME.md`
+- `docs/PHASE70_BOUNDED_AGENT_WORKER.md`
+- `docs/PHASE71_PROVIDER_WORKER_INTEGRATION.md`
+- `docs/PHASE73_JULES_INSPIRED_WORKFLOWS.md`
+- `docs/PHASE74_ISOLATED_CODING_TASK_RUNNER.md`
+- `docs/PHASE75_CODING_TASK_EXECUTION_EVIDENCE.md`
+- `docs/PHASE76_WORKFLOW_ENGINE_SAFETY.md`
+- `docs/PHASE77_DURABLE_WORKFLOW_STORE.md`
+- `docs/PHASE78_ATOMIC_WORKFLOW_CLAIMS.md`
+- `docs/PHASE79_DURABLE_APPROVAL_ENFORCEMENT.md`
+- `docs/PHASE80_AUTHENTICATED_WORKFLOW_APPROVAL.md`
+- `docs/PHASE81_BUILT_IN_AUTH.md`
+- `docs/PHASE82_CAPABILITY_CONTRACTS.md`
+- `docs/PHASE83_UNIFIED_TASK_RUNTIME.md`
+- `docs/PHASE84_SPECIALIST_AGENT_COORDINATOR.md`
+- `docs/PHASE85_SPECIALIST_HANDLER_WORKER.md`
+- `docs/PHASE86_SPECIALIST_ACTION_CONTRACT.md`
+- `docs/PHASE87_SELECTED_PROVIDER_SPECIALISTS.md`
+- `docs/PHASE88_AUTHORIZED_READ_TOOLS.md`
+- `docs/PHASE89_SUPERVISED_WORKER_RECOVERY.md`
+- `docs/PHASE90_AUTHORIZED_EXPLICIT_RETRIES.md`
+- `docs/PHASE91_SPECIALIST_READ_TOOL_INTEGRATION.md`
+- `docs/PHASE92_APPROVED_WORKSPACE_CHANGES.md`
+- `docs/PHASE93_ENGINEERING_WORKFLOW.md`
+- `docs/PHASE121_GUARDED_AGENT_SKILL_ADAPTER.md`
+- `docs/PHASE124_STATIC_EXECUTION_AUDITOR.md`
+- `docs/PHASE125_METADATA_SKILL_DISCOVERY.md`
+- `docs/PHASE126_APPROVED_SKILL_WIRING.md`
+- `docs/PHASE127_GUARDED_APPROVED_SKILL_RUNTIME.md`
+- `docs/PHASE128_CLI_SKILL_RUNTIME_INTEGRATION.md`
+- `docs/PHASE129_GUARDED_TOOL_DISPATCH.md`
+- `docs/PHASE130_ON_DEMAND_SKILL_CATALOG.md`
+- `docs/PHASE131_AGENT_SKILL_CATALOG_INTEGRATION.md`
+- `docs/PHASE132_RESILIENCE_SELF_HEALING.md`
+- `docs/PHASE136_SELF_UPGRADE_PIPELINE.md`
+- `docs/PHASE138_EVIDENCE_BACKED_SPECIALIST_CAPABILITIES.md`
+- `docs/PHASE141_BOUNDED_AGENT_EXECUTION_LOOP.md`
+- `docs/PHASE142_DURABLE_AGENT_TASK_JOURNAL.md`
+- `docs/PHASE143_WORKER_LEASE_COORDINATION.md`
+- `docs/PHASE145_PROVIDER_AGENT_LOOP_INTEGRATION.md`
+- `docs/PHASE146_LOCAL_OLLAMA_AGENT_EXECUTION.md`
+- `docs/PHASE147_SELECTED_PROVIDER_AGENT_COMPOSITION.md`
+- `docs/PHASE148_PERSISTENT_CONVERSATIONS.md`
+- `docs/PHASE149_AUTHENTICATED_CONVERSATION_API.md`
+- `docs/PHASE150_GENERATION_LEASES.md`
+- `docs/PHASE151_STREAMING_RESPONSES.md`
+- `docs/PHASE152_PROVIDER_NATIVE_STREAMING.md`
+- `docs/PHASE153_OLLAMA_NATIVE_STREAMING.md`
+- `docs/PHASE155_GENERATION_CANCELLATION.md`
+- `docs/PHASE156_DURABLE_GENERATION_RECOVERY.md`
+- `docs/PHASE157_POSTGRES_CONVERSATION_STORAGE.md`
+- `docs/PHASE158_APPLICATION_RUNTIME_WIRING.md`
+- `docs/PHASE159_AUTHENTICATED_WEB_CHAT.md`
+- `docs/PHASE160_AUTHENTICATED_DEVICE_INFERENCE_API.md`
+- `docs/PHASE160_PROVIDER_STATUS.md`
+- `docs/PHASE161_PROVIDER_SWITCHING.md`
+- `docs/PHASE161_SUPERVISED_LOCAL_INFERENCE_WORKER.md`
+- `docs/PHASE162_INCOME_OPERATIONS_PLATFORM.md`
+- `docs/PHASE163_INCOME_OPPORTUNITY_PIPELINE.md`
+- `docs/PHASE164_AUTHENTICATED_INCOME_OPPORTUNITY_API.md`
+- `docs/PHASE165_READ_ONLY_INCOME_DISCOVERY.md`
+- `docs/PHASE166_AUTHENTICATED_MCP_TRANSPORT.md`
+- `docs/PHASE167_OAUTH21_PKCE_PRIMITIVES.md`
+- `docs/PHASE168_MCP_OAUTH_METADATA_VALIDATION.md`
+- `docs/PHASE169_DURABLE_OAUTH_TRANSACTION_STORE.md`
+- `docs/PHASE170_PINNED_OAUTH_HTTP_TRANSPORT.md`
+- `docs/PHASE171_OAUTH_TOKEN_RESPONSE_VALIDATION.md`
+- `docs/PHASE172_ENCRYPTED_OAUTH_CREDENTIAL_VAULT.md`
+- `docs/PHASE173_AES_GCM_CREDENTIAL_CIPHER.md`
+- `docs/PHASE174_OS_BACKED_OAUTH_KEY_PROVIDER.md`
+- `docs/PHASE175_OAUTH_KEY_VAULT_RUNTIME_WIRING.md`
+- `docs/PHASE176_OAUTH_AUTHORIZATION_EXCHANGE.md`
+- `docs/PHASE177_OAUTH_REFRESH_LIFECYCLE.md`
+- `docs/PHASE178_MCP_PINNED_HTTP_TRANSPORT.md`
+- `docs/PHASE179_OAUTH_PROVIDER_IDENTITY.md`
+- `docs/PHASE180_OAUTH_REVOCATION_DISCONNECT.md`
+- `docs/PHASE181_MCP_STREAMABLE_HTTP_SSE.md`
+- `docs/PHASE182_OAUTH_RESPONSE_ISSUER_VALIDATION.md`
+- `docs/PHASE183_OIDC_ID_TOKEN_VERIFICATION.md`
+- `docs/PHASE184_OIDC_AUTHORIZATION_FLOW_INTEGRATION.md`
+- `docs/PHASE185_OIDC_DISCOVERY_JWKS_METADATA.md`
+- `docs/PHASE186_OIDC_JWKS_CACHE_ROTATION.md`
+- `docs/PHASE187_OAUTH_MCP_RUNTIME_CONNECTION.md`
+- `docs/PHASE188_OAUTH_CONNECTION_MANAGEMENT.md`
+- `docs/PHASE189_AUTHENTICATED_OAUTH_AUTHORIZATION.md`
+- `docs/PHASE190_MCP_OAUTH_PROVIDER_BOOTSTRAP.md`
+- `docs/PHASE191_PREPARED_OAUTH_PROVIDER_REGISTRY.md`
+- `docs/PHASE191_UPWORK_OFFICIAL_MCP_READINESS.md`
+- `docs/PHASE192_PREPARED_OAUTH_RUNTIME_WIRING.md`
+- `docs/PHASE193_OWNER_SCOPED_MCP_TOOL_DISCOVERY.md`
+- `docs/PHASE194_TRUSTED_MCP_TOOL_POLICY.md`
+- `docs/PHASE195_DURABLE_MCP_TOOL_POLICY_STORE.md`
+- `docs/PHASE196_MCP_EXECUTION_AUDIT.md`
+- `docs/PHASE197_MCP_APPLICATION_RUNTIME.md`
+- `docs/PHASE198_AUTHENTICATED_MCP_MANAGEMENT_READS.md`
+- `docs/PHASE199_AUDITED_MCP_POLICY_CONTROLS.md`
+- `docs/PHASE200_LOCAL_NETWORK_DEVICE_CONTROL.md`
+- `docs/PHASE205_SHARED_CONVERSATION_RUNTIME.md`
+- `docs/PHASE206_PRIVATE_SQLITE_CONVERSATION_STORAGE.md`
+
+### Next audit execution
+
+1. Fetch historical issues, PRs and commits for Phase 154 and each duplicate serial.
+2. For Phases 162–206, verify the documented code paths, acceptance tests, exact-head workflow results and dependencies. Preserve blockers and incomplete scope.
+3. Classify every gap serial from historical evidence; keep unsupported entries `unknown`.
+4. Update this ledger as each evidence-backed audit batch is completed.
+5. Keep production readiness separate from phase numbering: a documented feature can remain experimental, disabled, or unintegrated.
