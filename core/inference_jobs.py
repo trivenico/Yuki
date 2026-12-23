@@ -325,6 +325,8 @@ class InferenceJobService:
   if target_status is not None and (not isinstance(target_status,str) or target_status not in {"succeeded","failed"}): raise ValueError("invalid_reservation_target_status")
   if error_code is not None and (not isinstance(error_code,str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,63}",error_code)): raise ValueError("invalid_error_code")
   if lease_token is not None and (not isinstance(lease_token,str) or not re.fullmatch(r"[A-Za-z0-9_-]{40,64}",lease_token)): raise ValueError("invalid_lease_token")
+  if operation_kind in {"reserve","bind","renew"} and lease_token is None:
+   raise ValueError("reservation_operation_requires_live_job_claim")
   stamp=_stamp(self._clock_now())
   lease_hash=hashlib.sha256(lease_token.encode("ascii")).hexdigest() if lease_token is not None else None
   with self._connect() as db:
