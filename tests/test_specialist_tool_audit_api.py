@@ -34,7 +34,7 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
         self.store.append(correlation_id=str(uuid.uuid4()), event_type="invocation_started",
                           outcome="started", payload={"agent_id": "planner"})
 
-    def request(self, method, path, *, token="operator", query=b""):
+    def request(self, method, path, *, token="operator", query=b"", headers=None):
         messages = [{"type": "http.request", "body": b"", "more_body": False}]
         sent = []
 
@@ -44,9 +44,12 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
         async def send(message):
             sent.append(message)
 
+        request_headers = headers
+        if request_headers is None:
+            request_headers = [(b"authorization", f"Bearer {token}".encode())]
         asyncio.run(self.app({
             "type": "http", "method": method, "path": path, "query_string": query,
-            "headers": [(b"authorization", f"Bearer {token}".encode())],
+            "headers": request_headers,
         }, receive, send))
         return sent[0]["status"], json.loads(sent[1].get("body", b"{}") or b"{}")
 
@@ -74,6 +77,19 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
         self.assertEqual(self.request("GET", "/v1/specialist-tool-audit", token="bad")[0], 401)
         self.assertEqual(self.request("GET", "/v1/specialist-tool-audit", token="user")[0], 403)
         self.assertEqual(self.request("POST", "/v1/specialist-tool-audit")[0], 405)
+
+    def test_duplicate_or_whitespace_padded_authorization_is_rejected(self):
+        duplicate = [
+            (b"authorization", b"Bearer operator"),
+            (b"Authorization", b"Bearer admin"),
+        ]
+        self.assertEqual(self.request(
+            "GET", "/v1/specialist-tool-audit", headers=duplicate,
+        )[0], 401)
+        self.assertEqual(self.request(
+            "GET", "/v1/specialist-tool-audit",
+            headers=[(b"authorization", b"Bearer  operator")],
+        )[0], 401)
 
     def test_invalid_filters_and_unknown_routes(self):
         self.assertEqual(self.request(
