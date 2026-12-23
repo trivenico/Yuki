@@ -1394,3 +1394,38 @@ The rerun on that corrected composition completed successfully across all four f
 - Windows / Python 3.12
 
 Those runs passed module compilation and the proposal ledger, artifact store, evidence verifier, promotion gate, authenticated service and HTTP API tests. This result validates the focused suite at that corrected code head. A further runtime-composition regression test was then added to `tests/test_api_runtime.py`, and the focused workflow was extended to run it. That newer workflow is pending/in progress; its result is not yet claimed. The full Yuki quality gate also remains pending.
+
+
+## 23 December 2026 — reservation saga re-audit at `06db5c7b2ebd16a76fc99a0c5d2513d2738b8c73`
+
+This section supersedes any earlier broad statement that the reservation operation journal itself is missing. The current mainline already contains a substantial encrypted journal and reservation-ledger primitives; the missing capability is their end-to-end orchestration.
+
+### Existing mainline primitives
+
+- `core/inference_jobs.py`: encrypted `inference_reservation_operations` journal; owner/idempotency uniqueness; operation-bound AAD; encrypted reservation-secret and completion-result payloads; pending provider-outcome persistence; compare-and-set terminal transitions; bounded pending scans; fail-closed schema checks.
+- `core/device_resource_reservations.py`: independent reservation ledger; capacity admission; idempotency; fencing; `with_active_reservation` callback guard; device renewal/release; bounded expiry.
+- `automation/local_inference_worker.py`: killable provider executor and bounded job-lease heartbeat; reservation heartbeat is not implemented.
+- `api/launcher.py`: constructs the reservation ledger separately and does not inject it into `InferenceJobService`.
+- `core/device_agent.py`: device revocation invalidates active reservation leases before pairing revocation commits, but does not atomically fence associated inference jobs.
+
+### Historical recovery source
+
+PR #1087 remains open/draft and its head compares with current main as 60 ahead / 972 behind. PR #1088 remains open/draft and compares as 289 ahead / 972 behind. Both are deeply divergent. Their historical saga behavior and race tests are useful design references only; their old journal schema is incompatible with the current encrypted operation journal. Do not merge wholesale or cherry-pick a full historical file.
+
+### Implementation acceptance sequence
+
+1. Add a versioned job-to-reservation binding and validate exact owner, device, task/job identity, reservation ID and fencing generation.
+2. Build reserve/bind/reconcile/cancel/complete operations on the existing encrypted journal and reservation ledger, using provider idempotency and authoritative outcome lookup. Never replay an uncertain inference operation.
+3. Preserve lock order: pairing/jobs database first, reservation ledger second. Use the active-reservation callback guard around dependent state transitions; do not claim cross-database atomicity.
+4. Extend the worker heartbeat to renew both leases. Loss of either fence must cancel/stop provider execution and reject late output.
+5. Release or quarantine capacity idempotently on completion, cancellation, expiry and device revocation.
+6. Test reserve-before-bind crashes, bind-before-ack crashes, restart reconciliation, duplicate idempotency, stale fences, dual-lease loss, completion/cancel/heartbeat races, revocation, SQLite contention and Linux/Windows/macOS behavior.
+7. Keep reservation-backed dispatch disabled until the exact-head acceptance suite passes.
+
+### Validation snapshot
+
+- The focused skill-improvement safety matrix passed on Linux and Windows with Python 3.11 and 3.12.
+- The full Yuki quality-gates workflow for this mainline snapshot remained pending; no full-suite pass is claimed.
+- Issue #576 was refreshed with this source audit and the implementation acceptance sequence.
+
+No PR was created, merged or closed; no branch was deleted.
