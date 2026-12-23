@@ -2017,3 +2017,16 @@ The code and tests are committed, but no local test runner is available in this 
 
 
 A follow-up review also recovered the useful empty-query safety fix from the older consent/runtime work: `MemoryContextAdapter` now returns no entries when the query has no searchable tokens, before reading the memory file. This prevents punctuation/one-character prompts from receiving unrelated recent memories. Regression coverage was added to `tests/test_owner_memory_service.py`.
+
+
+## 23 December 2026 — encrypted owner-memory storage hardening
+
+A production-security review of the newly composed authenticated memory API found that the underlying `OwnerMemoryService` defaulted to plaintext JSON files. The existing `EncryptedMemoryStore` already provided AES-256-GCM with an OS-keyring-held key and fail-closed behavior, but it was not selected by the web launcher. This has now been corrected on `main`:
+
+- `OwnerMemoryService` accepts an internal store factory, validates that it returns a `MemoryStore`, and uses an encrypted filename when a secure factory is configured.
+- `api/launcher.py` now supplies `EncryptedMemoryStore` with a stable owner-specific keyring account derived from the SHA-256 owner namespace. The OS keyring is the only key source; there is no plaintext fallback.
+- The conversation context adapter is lazy: when consent is disabled it returns no entries without attempting to open/create a key or encrypted store. Enabling consent verifies that encrypted storage can be initialized before persisting the enabled state.
+- Added `tests/test_owner_memory_encrypted_storage.py` for ciphertext-at-rest and disabled-context/no-keyring behavior.
+- API-level unit tests that instantiate `OwnerMemoryService` without a store factory exercise the compatibility/default test backend; production web composition is the encrypted path. Do not interpret those unit fixtures as proving production plaintext storage is acceptable.
+
+The implementation is still awaiting exact-head CI. OS keyring availability and key backup/recovery remain deployment prerequisites; losing the key makes ciphertext unrecoverable by design. The wider PR #1599 contains distributed owner-operation fencing, Postgres consent coordination, conflict resolution, storage routing and many other changes. Only the narrowly compatible encrypted-store composition was recovered here; do not merge that large divergent branch wholesale. No PRs were created, merged, closed or retargeted.
