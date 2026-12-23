@@ -137,6 +137,27 @@ class WorkerSupervisorTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             WorkerSupervisor(other, self.worker)
 
+    def test_shutdown_skips_expiry_recovery_and_new_dispatch(self):
+        from threading import Event
+        task_id = self.create_task("shutdown-no-recovery")
+        claimed = self.store.claim_next(worker_id="crashed-before-shutdown", lease_seconds=60)
+        self.assertEqual(claimed.run_id, task_id)
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE workflow_runs SET lease_expires_at='2000-01-01T00:00:00+00:00' WHERE run_id=?",
+                (task_id,),
+            )
+        shutdown = Event()
+        self.worker.shutdown_event = shutdown
+        shutdown.set()
+
+        report = WorkerSupervisor(self.runtime, self.worker).run_cycle()
+
+        self.assertTrue(report.idle)
+        self.assertEqual(report.recovered_task_ids, ())
+        self.assertEqual(report.processed_count, 0)
+        self.assertEqual(self.store.get(task_id).state, "running")
+
     def test_empty_cycle_returns_idle(self):
         report = WorkerSupervisor(self.runtime, self.worker).run_cycle()
         self.assertTrue(report.idle)
