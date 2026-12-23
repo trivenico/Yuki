@@ -6,12 +6,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 from contextlib import nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import RLock
-from typing import Callable
+from typing import Callable, Sequence
 from uuid import uuid4
 
 from core.json_file_store import atomic_write_json, file_lock
@@ -142,14 +143,49 @@ class MemoryContextAdapter:
     def __init__(
         self, store: MemoryStore, *, enabled: bool | Callable[[], bool],
         lifecycle_path: str | Path | None = None,
+        embed: Callable[[str], Sequence[float]] | None = None,
+        lexical_weight: float = 0.35,
     ):
         if not isinstance(store, MemoryStore):
             raise TypeError("store must be a MemoryStore.")
         if type(enabled) is not bool and not callable(enabled):
             raise TypeError("enabled must be a bool or zero-argument callback.")
+        if embed is not None and not callable(embed):
+            raise TypeError("embed must be callable or None.")
+        if (isinstance(lexical_weight, bool)
+                or not isinstance(lexical_weight, (int, float))
+                or not math.isfinite(lexical_weight)
+                or not 0 <= lexical_weight <= 1):
+            raise ValueError("lexical_weight must be finite and between 0 and 1.")
         self.store = store
         self._enabled = enabled
         self.lifecycle_path = Path(lifecycle_path) if lifecycle_path is not None else None
+        self.embed = embed
+        self.lexical_weight = float(lexical_weight)
+
+    @staticmethod
+    def _embedding(value: Sequence[float]) -> tuple[float, ...]:
+        if isinstance(value, (str, bytes)) or not isinstance(value, Sequence):
+            raise ValueError("memory embedding provider must return a numeric sequence.")
+        if not 1 <= len(value) <= 8192:
+            raise ValueError("memory embedding dimension is outside the supported range.")
+        vector = []
+        for item in value:
+            if isinstance(item, bool) or not isinstance(item, (int, float)) or not math.isfinite(item):
+                raise ValueError("memory embedding values must be finite numbers.")
+            vector.append(float(item))
+        if not any(vector):
+            raise ValueError("zero memory embeddings cannot be compared.")
+        return tuple(vector)
+
+    @staticmethod
+    def _cosine(left: tuple[float, ...], right: tuple[float, ...]) -> float:
+        if len(left) != len(right):
+            raise ValueError("memory embedding dimensions do not match.")
+        dot = sum(a * b for a, b in zip(left, right))
+        left_norm = math.sqrt(sum(a * a for a in left))
+        right_norm = math.sqrt(sum(b * b for b in right))
+        return max(-1.0, min(1.0, dot / (left_norm * right_norm)))
 
     @property
     def enabled(self) -> bool:
@@ -169,14 +205,35 @@ class MemoryContextAdapter:
             return []
         entries = self.store.list(limit=200)
         ranked = []
-        for index, entry in enumerate(entries):
-            text_tokens = {token.casefold() for token in re.findall(
-                r"[^\W_]{2,}", entry.get("text", ""), flags=re.UNICODE
-            )}
-            overlap = len(tokens.intersection(text_tokens))
-            if overlap:
-                ranked.append((overlap, index, entry))
-        ranked.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        if self.embed is None:
+            for index, entry in enumerate(entries):
+                text_tokens = {token.casefold() for token in re.findall(
+                    r"[^\\W_]{2,}", entry.get("text", ""), flags=re.UNICODE
+                )}
+                overlap = len(tokens.intersection(text_tokens))
+                if overlap:
+                    ranked.append((overlap, index, entry))
+            ranked.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        else:
+            # The caller injects a local or explicitly approved embedding
+            # provider. Embeddings are computed only after consent and owner
+            # isolation have been checked, and are never persisted here.
+            query_vector = self._embedding(self.embed(query))
+            for index, entry in enumerate(entries):
+                content = entry.get("text", "")
+                content_vector = self._embedding(self.embed(content))
+                semantic = self._cosine(query_vector, content_vector)
+                text_tokens = {token.casefold() for token in re.findall(
+                    r"[^\\W_]{2,}", content, flags=re.UNICODE
+                )}
+                overlap = len(tokens.intersection(text_tokens))
+                lexical = overlap / max(1, len(tokens | text_tokens))
+                score = (
+                    self.lexical_weight * lexical
+                    + (1.0 - self.lexical_weight) * ((semantic + 1.0) / 2.0)
+                )
+                ranked.append((score, index, entry))
+            ranked.sort(key=lambda item: (item[0], item[1]), reverse=True)
         selected = [entry for _, _, entry in ranked[:limit]]
         # Re-check revocation after disk I/O so a concurrent disable does not
         # return context that was selected using a stale consent snapshot.
