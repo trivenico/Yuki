@@ -1190,3 +1190,25 @@ Branch enumeration is paginated; the first two pages have been reviewed as inven
 2. Continue reservation saga design only against current encrypted job service and reservation ledger; preserve operation-bound authenticated encryption, exact owner/device/job/reservation/fence tuple, durable intent, reconciliation, dual lease renewal and no replay.
 3. Review #1595 and #1606 by bounded dependency groups rather than file-count or PR title.
 4. Recover operational-awareness source only after the task-summary and worker-registry APIs, authorization and data-provenance contracts are verified on main.
+
+
+## Quality-gate regression triage — 2026-12-23
+
+Verified against main `851db625b6152b1e976e40ca05b54af2e075ee08` (workflow run `51243350674`). The quality-gates workflow was still in progress when inspected. Its matrix reported:
+
+- Installed CLI Python 3.11 / Ubuntu: success.
+- Installed CLI Python 3.12 / Ubuntu: success.
+- Installed CLI Python 3.10 / Ubuntu: success.
+- Installed CLI Python 3.10 / Windows: success.
+- Installed CLI Python 3.11 / Windows: success.
+- Installed CLI Python 3.12 / Windows: success.
+- Desktop Qt offscreen smoke / Ubuntu: success.
+- Isolated provider process tests / macOS: success.
+- Full suite Python 3.11 / Ubuntu: failed.
+- Full suite Python 3.12 / Ubuntu: failed.
+- Full suite Python 3.11 / Windows: failed; its log download was unavailable during triage.
+- Full suite Python 3.10 / Ubuntu: still running at inspection.
+
+The accessible Ubuntu full-suite logs contain multiple test FAIL/ERROR markers, including skill approval/discovery, CLI packaging, desktop backup, device reservations, distributed CPU scheduling, durable task/skill execution, GitHub skill import, inference API and isolated-provider cancellation coverage. The runner received a shutdown/cancellation signal before the final unittest failure summary was emitted. Therefore these markers are not yet sufficient to assign a root cause to every test; do not label them flaky or change expected behavior without reproducing the specific failure and obtaining its traceback. The Windows log artifact was unavailable, so no Windows root cause is asserted.
+
+**Triage action:** treat the full-suite gate as failed/blocked despite successful installed-CLI and desktop smoke jobs. Re-run the failing test groups independently on the affected Python/platform combinations, preserve full traceback artifacts, then fix implementation defects or genuinely platform-specific test assumptions with regression coverage. Do not weaken security assertions or merge stacked PRs to bypass the gate. No code behavior was changed by this triage note.
