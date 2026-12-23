@@ -636,6 +636,32 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
                 return ciphertext[len(prefix):]
         return TestCipher()
 
+
+    def _begin_reservation_operation(self, jobs, owner_id, job_id, **kwargs):
+        """Create provider-facing reservation intents only under a live claim."""
+        if kwargs.get("operation_kind") in {"reserve", "bind", "renew"}:
+            if kwargs.get("lease_token") is None:
+                claimed = jobs.claim_next(self.device.token)
+                self.assertIsNotNone(claimed)
+                job_id = claimed.job_id
+                kwargs["lease_token"] = claimed.lease_token
+        return jobs.begin_reservation_operation(
+            owner_id, job_id, device_id=self.device.device.device_id, **kwargs
+        )
+
+    def test_provider_reservation_intents_require_a_live_job_claim(self):
+        jobs = InferenceJobService(
+            self.database, self.pairing, cipher=self._reservation_test_cipher()
+        )
+        with self.assertRaisesRegex(
+            ValueError, "reservation_operation_requires_live_job_claim"
+        ):
+            self._begin_reservation_operation(jobs,
+                "owner", self.job.job_id, device_id=self.device.device.device_id,
+                idempotency_key="unclaimed-reserve", operation_kind="reserve",
+            )
+        self.assertEqual(jobs.list_pending_reservation_operations(), [])
+
     def test_claim_bound_reservation_intent_rejects_expired_claim_at_creation(self):
         jobs = InferenceJobService(
             self.database, self.pairing, cipher=self._reservation_test_cipher()
@@ -659,7 +685,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
             self.database, self.pairing, cipher=self._reservation_test_cipher()
         )
         claimed = jobs.claim_next(self.device.token)
-        operation = jobs.begin_reservation_operation(
+        operation = self._begin_reservation_operation(jobs,
             "owner", claimed.job_id, device_id=self.device.device.device_id,
             idempotency_key="claim-bound-redaction", operation_kind="reserve",
             lease_token=claimed.lease_token,
@@ -673,7 +699,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
             self.database, self.pairing, cipher=self._reservation_test_cipher()
         )
         claimed = jobs.claim_next(self.device.token)
-        operation = jobs.begin_reservation_operation(
+        operation = self._begin_reservation_operation(jobs,
             "owner", claimed.job_id, device_id=self.device.device.device_id,
             idempotency_key="claim-bound-reserve", operation_kind="reserve",
             lease_token=claimed.lease_token,
@@ -699,7 +725,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
             self.database, self.pairing, cipher=self._reservation_test_cipher()
         )
         claimed = jobs.claim_next(self.device.token)
-        operation = jobs.begin_reservation_operation(
+        operation = self._begin_reservation_operation(jobs,
             "owner", claimed.job_id, device_id=self.device.device.device_id,
             idempotency_key="claim-bound-reserve-2", operation_kind="reserve",
             lease_token=claimed.lease_token,
@@ -719,12 +745,12 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         jobs = InferenceJobService(
             self.database, self.pairing, cipher=self._reservation_test_cipher()
         )
-        operation = jobs.begin_reservation_operation(
+        operation = self._begin_reservation_operation(jobs,
             "owner", self.job.job_id, device_id=self.device.device.device_id,
             idempotency_key="reserve-job-1", operation_kind="reserve",
             memory_bytes=1024, cpu_millicores=250, reservation_secret="secret-value",
         )
-        replay = jobs.begin_reservation_operation(
+        replay = self._begin_reservation_operation(jobs,
             "owner", self.job.job_id, device_id=self.device.device.device_id,
             idempotency_key="reserve-job-1", operation_kind="reserve",
             memory_bytes=1024, cpu_millicores=250, reservation_secret="secret-value",
@@ -747,13 +773,13 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         jobs = InferenceJobService(
             self.database, self.pairing, cipher=self._reservation_test_cipher()
         )
-        jobs.begin_reservation_operation(
+        self._begin_reservation_operation(jobs,
             "owner", self.job.job_id, device_id=self.device.device.device_id,
             idempotency_key="reserve-job-2", operation_kind="reserve",
             memory_bytes=1024, reservation_secret="first-secret",
         )
         with self.assertRaisesRegex(ValueError, "reservation_operation_idempotency_conflict"):
-            jobs.begin_reservation_operation(
+            self._begin_reservation_operation(jobs,
                 "owner", self.job.job_id, device_id=self.device.device.device_id,
                 idempotency_key="reserve-job-2", operation_kind="reserve",
                 memory_bytes=2048, reservation_secret="first-secret",
@@ -763,12 +789,12 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         jobs = InferenceJobService(
             self.database, self.pairing, cipher=self._reservation_test_cipher()
         )
-        first = jobs.begin_reservation_operation(
+        first = self._begin_reservation_operation(jobs,
             "owner", self.job.job_id, device_id=self.device.device.device_id,
             idempotency_key="reserve-job-3", operation_kind="reserve",
             reservation_secret="secret-one",
         )
-        second = jobs.begin_reservation_operation(
+        second = self._begin_reservation_operation(jobs,
             "owner", self.job.job_id, device_id=self.device.device.device_id,
             idempotency_key="reserve-job-4", operation_kind="reserve",
             reservation_secret="secret-two",
@@ -790,7 +816,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         jobs = InferenceJobService(
             self.database, self.pairing, cipher=self._reservation_test_cipher()
         )
-        operation = jobs.begin_reservation_operation(
+        operation = self._begin_reservation_operation(jobs,
             "owner", self.job.job_id, device_id=self.device.device.device_id,
             idempotency_key="reserve-job-5", operation_kind="reserve",
             reservation_secret="secret-value",
@@ -804,7 +830,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
             self.database, self.pairing, cipher=self._reservation_test_cipher()
         )
         for index in range(3):
-            jobs.begin_reservation_operation(
+            self._begin_reservation_operation(jobs,
                 "owner", self.job.job_id, device_id=self.device.device.device_id,
                 idempotency_key=f"reserve-job-{index + 10}", operation_kind="reserve",
             )
@@ -816,7 +842,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         jobs = InferenceJobService(
             self.database, self.pairing, cipher=self._reservation_test_cipher()
         )
-        operation = jobs.begin_reservation_operation(
+        operation = self._begin_reservation_operation(jobs,
             "owner", self.job.job_id, device_id=self.device.device.device_id,
             idempotency_key="complete-job-result", operation_kind="complete",
             completion_result="private completion payload", target_status="succeeded",
@@ -836,7 +862,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         jobs = InferenceJobService(
             self.database, self.pairing, cipher=self._reservation_test_cipher()
         )
-        operation = jobs.begin_reservation_operation(
+        operation = self._begin_reservation_operation(jobs,
             "owner", self.job.job_id, device_id=self.device.device.device_id,
             idempotency_key="both-sensitive-fields", operation_kind="complete",
             reservation_secret="secret-field", completion_result="result-field",
@@ -858,7 +884,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         jobs = InferenceJobService(
             self.database, self.pairing, cipher=self._reservation_test_cipher()
         )
-        operation = jobs.begin_reservation_operation(
+        operation = self._begin_reservation_operation(jobs,
             "owner", self.job.job_id, device_id=self.device.device.device_id,
             idempotency_key="reserve-transition", operation_kind="reserve",
         )
@@ -890,7 +916,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         jobs = InferenceJobService(
             self.database, self.pairing, cipher=self._reservation_test_cipher()
         )
-        operation = jobs.begin_reservation_operation(
+        operation = self._begin_reservation_operation(jobs,
             "owner", self.job.job_id, device_id=self.device.device.device_id,
             idempotency_key="persist-provider-outcome", operation_kind="reserve",
         )
@@ -925,7 +951,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         jobs = InferenceJobService(
             self.database, self.pairing, cipher=self._reservation_test_cipher()
         )
-        operation = jobs.begin_reservation_operation(
+        operation = self._begin_reservation_operation(jobs,
             "owner", self.job.job_id, device_id=self.device.device.device_id,
             idempotency_key="conflicting-provider-outcome", operation_kind="reserve",
         )
@@ -945,7 +971,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         jobs = InferenceJobService(
             self.database, self.pairing, cipher=self._reservation_test_cipher()
         )
-        operation = jobs.begin_reservation_operation(
+        operation = self._begin_reservation_operation(jobs,
             "owner", self.job.job_id, device_id=self.device.device.device_id,
             idempotency_key="conflicting-provider-secret", operation_kind="reserve",
         )
@@ -965,7 +991,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         jobs = InferenceJobService(
             self.database, self.pairing, cipher=self._reservation_test_cipher()
         )
-        operation = jobs.begin_reservation_operation(
+        operation = self._begin_reservation_operation(jobs,
             "owner", self.job.job_id, device_id=self.device.device.device_id,
             idempotency_key="owner-scoped-provider-outcome", operation_kind="reserve",
         )
@@ -979,7 +1005,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         jobs = InferenceJobService(
             self.database, self.pairing, cipher=self._reservation_test_cipher()
         )
-        operation = jobs.begin_reservation_operation(
+        operation = self._begin_reservation_operation(jobs,
             "owner", self.job.job_id, device_id=self.device.device.device_id,
             idempotency_key="non-reservation-provider-outcome", operation_kind="complete",
         )
@@ -995,7 +1021,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         jobs = InferenceJobService(
             self.database, self.pairing, cipher=self._reservation_test_cipher()
         )
-        operation = jobs.begin_reservation_operation(
+        operation = self._begin_reservation_operation(jobs,
             "owner", self.job.job_id, device_id=self.device.device.device_id,
             idempotency_key="terminal-provider-outcome", operation_kind="reserve",
         )
@@ -1015,7 +1041,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         jobs = InferenceJobService(
             self.database, self.pairing, cipher=self._reservation_test_cipher()
         )
-        operation = jobs.begin_reservation_operation(
+        operation = self._begin_reservation_operation(jobs,
             "owner", self.job.job_id, device_id=self.device.device.device_id,
             idempotency_key="abandon-with-provider-outcome", operation_kind="reserve",
         )
@@ -1042,7 +1068,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         jobs = InferenceJobService(
             self.database, self.pairing, cipher=self._reservation_test_cipher()
         )
-        operation = jobs.begin_reservation_operation(
+        operation = self._begin_reservation_operation(jobs,
             "owner", self.job.job_id, device_id=self.device.device.device_id,
             idempotency_key="reserve-needs-fence", operation_kind="reserve",
         )
@@ -1059,7 +1085,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         jobs = InferenceJobService(
             self.database, self.pairing, cipher=self._reservation_test_cipher()
         )
-        operation = jobs.begin_reservation_operation(
+        operation = self._begin_reservation_operation(jobs,
             "owner", self.job.job_id, device_id=self.device.device.device_id,
             idempotency_key="reserve-terminal-conflict", operation_kind="reserve",
         )
@@ -1077,7 +1103,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         jobs = InferenceJobService(
             self.database, self.pairing, cipher=self._reservation_test_cipher()
         )
-        operation = jobs.begin_reservation_operation(
+        operation = self._begin_reservation_operation(jobs,
             "owner", self.job.job_id, device_id=self.device.device.device_id,
             idempotency_key="reserve-stale-state", operation_kind="cancel",
         )
@@ -1097,7 +1123,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         jobs = InferenceJobService(
             self.database, self.pairing, cipher=self._reservation_test_cipher()
         )
-        operation = jobs.begin_reservation_operation(
+        operation = self._begin_reservation_operation(jobs,
             "owner", self.job.job_id, device_id=self.device.device.device_id,
             idempotency_key="reserve-concurrent-terminal", operation_kind="reserve",
         )
@@ -1127,7 +1153,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         jobs = InferenceJobService(
             self.database, self.pairing, cipher=self._reservation_test_cipher()
         )
-        operation = jobs.begin_reservation_operation(
+        operation = self._begin_reservation_operation(jobs,
             "owner", self.job.job_id, device_id=self.device.device.device_id,
             idempotency_key="reserve-conflicting-terminal", operation_kind="reserve",
         )
