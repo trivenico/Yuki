@@ -1990,3 +1990,27 @@ A direct source-level follow-up to the narrow Brain branch audit found a more ac
 6. Verify API wrapper ordering so memory routes are intercepted before the base conversation API without bypassing existing authentication or error handling.
 
 No source code was changed in this pass. This is a confirmed composition gap from direct inspection, not a claim that memory is already enabled in web conversations. No local tests were run. No PR was created, merged, closed or retargeted; no branch was modified. Keep the feature disabled by default until the authenticated API, tests and lifecycle wiring land together.
+
+
+## 23 December 2026 — authenticated memory API composition implemented on main
+
+The previously documented authenticated-memory composition gap has now been addressed directly on current `main`, using the existing `OwnerMemoryService` and conversation callback contract rather than importing either legacy PR wholesale.
+
+### Mainline changes
+
+- Added `api/memory.py` with an authenticated ASGI wrapper for consent status/changes, bounded owner memory listing and creation, individual deletion, and explicit full erase.
+- The wrapper resolves identity only through `BuiltInAuthService.resolve_session`; it rejects missing or duplicate Authorization headers and never accepts an owner identifier in request data.
+- Consent defaults off. Memory writes require consent; opting out blocks retrieval/writes but does not silently erase saved entries. Full erase revokes consent before clearing owner entries.
+- `api/runtime.py` accepts one `OwnerMemoryService`, wires its `context_for_owner` callback into the shared conversation application runtime, and mounts the authenticated API wrapper.
+- `api/launcher.py` constructs one consent store and owner memory service under the private desktop profile root and injects the same service into both the API and conversation context.
+- Added `tests/test_api_memory.py` for authentication, default-off behavior, owner isolation, opt-in, deletion, erase, duplicate authorization headers and oversized bodies; extended `tests/test_api_runtime.py` to verify API and conversation callback composition.
+
+### Historical PR disposition
+
+- PR #1511 contains an earlier authenticated CRUD/API composition attempt and is stacked on older runtime work. Its useful behavior has been selectively reimplemented against current `OwnerMemoryService`; do not merge the stacked branch wholesale.
+- PR #1486 contains earlier consent/runtime wiring and an older memory-context factory. Current `main` already has the newer owner service and context callback, so only its useful default-off/explicit-consent behavior is retained.
+- The historical `brain/api-memory-consent-integration` branch is substantially divergent from current `main` (78 commits ahead, 913 behind at inspection); no merge or cherry-pick was performed.
+
+### Validation status and remaining work
+
+The code and tests are committed, but no local test runner is available in this workflow. Exact-head GitHub Actions were observed queued/pending immediately after the test commit; no pass result is claimed. Follow the exact-head quality gate and add an explicit launcher-composition regression test if the existing launcher suite does not already cover the newly constructed service. Continue to verify no memory lookup occurs for replayed or rejected conversation turns. No PR was created, merged, closed or retargeted; no branch was modified.
