@@ -897,12 +897,12 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         )
         completed = jobs.transition_reservation_operation(
             "owner", operation.operation_id, state="completed",
-            reservation_id="reservation-123", fencing_token=7,
+            reservation_id="00000000000000000000000000000001", fencing_token=7,
             completion_result="provider receipt",
         )
         replay = jobs.transition_reservation_operation(
             "owner", operation.operation_id, state="completed",
-            reservation_id="reservation-123", fencing_token=7,
+            reservation_id="00000000000000000000000000000001", fencing_token=7,
             completion_result="provider receipt",
         )
         self.assertEqual(completed.state, "completed")
@@ -928,15 +928,15 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
             idempotency_key="persist-provider-outcome", operation_kind="reserve",
         )
         recorded = jobs.record_reservation_operation_outcome(
-            "owner", operation.operation_id, reservation_id="reservation-durable",
+            "owner", operation.operation_id, reservation_id="00000000000000000000000000000002",
             fencing_token=11, reservation_secret="provider-秘密",
         )
         replay = jobs.record_reservation_operation_outcome(
-            "owner", operation.operation_id, reservation_id="reservation-durable",
+            "owner", operation.operation_id, reservation_id="00000000000000000000000000000002",
             fencing_token=11, reservation_secret="provider-秘密",
         )
         self.assertEqual(recorded.state, "pending")
-        self.assertEqual(recorded.reservation_id, "reservation-durable")
+        self.assertEqual(recorded.reservation_id, "00000000000000000000000000000002")
         self.assertEqual(recorded.fencing_token, 11)
         self.assertEqual(replay.reservation_secret, "provider-秘密")
         with closing(sqlite3.connect(self.database)) as db:
@@ -954,6 +954,25 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
                 "owner", operation.operation_id, state="abandoned"
             )
 
+    def test_provider_reservation_outcome_requires_canonical_reservation_id(self):
+        jobs = InferenceJobService(
+            self.database, self.pairing, cipher=self._reservation_test_cipher()
+        )
+        operation = self._begin_reservation_operation(jobs,
+            "owner", self.job.job_id, device_id=self.device.device.device_id,
+            idempotency_key="canonical-reservation-id", operation_kind="reserve",
+        )
+        with self.assertRaisesRegex(ValueError, "invalid_reservation_id"):
+            jobs.record_reservation_operation_outcome(
+                "owner", operation.operation_id,
+                reservation_id="not-a-ledger-reservation-id", fencing_token=1,
+            )
+        with self.assertRaisesRegex(ValueError, "invalid_reservation_id"):
+            jobs.transition_reservation_operation(
+                "owner", operation.operation_id, state="completed",
+                reservation_id="not-a-ledger-reservation-id", fencing_token=1,
+            )
+
     def test_provider_reservation_outcome_rejects_conflicting_replay(self):
         jobs = InferenceJobService(
             self.database, self.pairing, cipher=self._reservation_test_cipher()
@@ -963,14 +982,14 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
             idempotency_key="conflicting-provider-outcome", operation_kind="reserve",
         )
         jobs.record_reservation_operation_outcome(
-            "owner", operation.operation_id, reservation_id="reservation-first",
+            "owner", operation.operation_id, reservation_id="00000000000000000000000000000003",
             fencing_token=12,
         )
         with self.assertRaisesRegex(
             ValueError, "reservation_operation_provider_outcome_conflict"
         ):
             jobs.record_reservation_operation_outcome(
-                "owner", operation.operation_id, reservation_id="reservation-other",
+                "owner", operation.operation_id, reservation_id="00000000000000000000000000000004",
                 fencing_token=13,
             )
 
@@ -983,14 +1002,14 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
             idempotency_key="conflicting-provider-secret", operation_kind="reserve",
         )
         jobs.record_reservation_operation_outcome(
-            "owner", operation.operation_id, reservation_id="reservation-secret-bound",
+            "owner", operation.operation_id, reservation_id="00000000000000000000000000000005",
             fencing_token=14, reservation_secret="secret-first",
         )
         with self.assertRaisesRegex(
             ValueError, "reservation_operation_provider_secret_conflict"
         ):
             jobs.record_reservation_operation_outcome(
-                "owner", operation.operation_id, reservation_id="reservation-secret-bound",
+                "owner", operation.operation_id, reservation_id="00000000000000000000000000000005",
                 fencing_token=14, reservation_secret="secret-other",
             )
 
@@ -1005,7 +1024,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         with self.assertRaisesRegex(LookupError, "reservation_operation_not_found"):
             jobs.record_reservation_operation_outcome(
                 "another-owner", operation.operation_id,
-                reservation_id="reservation-owner-check", fencing_token=15,
+                reservation_id="00000000000000000000000000000006", fencing_token=15,
             )
 
     def test_provider_reservation_outcome_rejects_non_reservation_operation_kind(self):
@@ -1034,14 +1053,14 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         )
         jobs.transition_reservation_operation(
             "owner", operation.operation_id, state="completed",
-            reservation_id="reservation-terminal", fencing_token=17,
+            reservation_id="00000000000000000000000000000007", fencing_token=17,
         )
         with self.assertRaisesRegex(
             ValueError, "reservation_operation_state_conflict"
         ):
             jobs.record_reservation_operation_outcome(
                 "owner", operation.operation_id,
-                reservation_id="reservation-terminal", fencing_token=17,
+                reservation_id="00000000000000000000000000000007", fencing_token=17,
             )
 
     def test_abandoned_reservation_operation_cannot_record_provider_outcome(self):
@@ -1057,7 +1076,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         ):
             jobs.transition_reservation_operation(
                 "owner", operation.operation_id, state="abandoned",
-                reservation_id="reservation-uncertain", fencing_token=9,
+                reservation_id="00000000000000000000000000000008", fencing_token=9,
             )
         self.assertEqual(
             jobs.get_reservation_operation("owner", operation.operation_id).state,
@@ -1098,12 +1117,12 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         )
         jobs.transition_reservation_operation(
             "owner", operation.operation_id, state="completed",
-            reservation_id="reservation-abc", fencing_token=3,
+            reservation_id="00000000000000000000000000000009", fencing_token=3,
         )
         with self.assertRaisesRegex(ValueError, "reservation_operation_terminal_conflict"):
             jobs.transition_reservation_operation(
                 "owner", operation.operation_id, state="completed",
-                reservation_id="reservation-xyz", fencing_token=3,
+                reservation_id="0000000000000000000000000000000a", fencing_token=3,
             )
 
     def test_reservation_operation_stale_state_and_wrong_owner_are_rejected(self):
@@ -1140,7 +1159,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
             barrier.wait(timeout=5)
             return jobs.transition_reservation_operation(
                 "owner", operation.operation_id, state="completed",
-                reservation_id="reservation-concurrent", fencing_token=11,
+                reservation_id="0000000000000000000000000000000b", fencing_token=11,
                 completion_result="same provider receipt",
             )
 
@@ -1149,7 +1168,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
 
         self.assertEqual([item.state for item in results], ["completed", "completed"])
         self.assertEqual(
-            {item.reservation_id for item in results}, {"reservation-concurrent"}
+            {item.reservation_id for item in results}, {"0000000000000000000000000000000b"}
         )
         self.assertEqual({item.fencing_token for item in results}, {11})
         persisted = jobs.get_reservation_operation("owner", operation.operation_id)
@@ -1177,14 +1196,14 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
                 return str(exc)
 
         with ThreadPoolExecutor(max_workers=2) as pool:
-            results = list(pool.map(finish, ("reservation-left", "reservation-right")))
+            results = list(pool.map(finish, ("0000000000000000000000000000000c", "0000000000000000000000000000000d")))
 
         self.assertEqual(
-            sum(item in {"reservation-left", "reservation-right"} for item in results), 1
+            sum(item in {"0000000000000000000000000000000c", "0000000000000000000000000000000d"} for item in results), 1
         )
         self.assertEqual(results.count("reservation_operation_terminal_conflict"), 1)
         persisted = jobs.get_reservation_operation("owner", operation.operation_id)
-        self.assertIn(persisted.reservation_id, {"reservation-left", "reservation-right"})
+        self.assertIn(persisted.reservation_id, {"0000000000000000000000000000000c", "0000000000000000000000000000000d"})
         self.assertEqual(persisted.state, "completed")
 
 if __name__ == "__main__":
