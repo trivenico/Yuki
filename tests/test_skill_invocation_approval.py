@@ -325,5 +325,21 @@ class SkillInvocationApprovalTests(unittest.TestCase):
             self.issue(ttl_seconds=0)
 
 
+    def test_approval_bearer_token_is_hashed_at_rest(self):
+        binding = self.binding()
+        approval = self.issue(binding)
+        db = self.store._connect()
+        try:
+            stored = db.execute(
+                "SELECT approval_id FROM skill_invocation_approvals"
+            ).fetchone()[0]
+        finally:
+            db.close()
+        self.assertEqual(
+            stored, hashlib.sha256(approval.encode("ascii")).hexdigest()
+        )
+        self.assertNotEqual(stored, approval)
+
+
 if __name__ == "__main__":
     unittest.main()
