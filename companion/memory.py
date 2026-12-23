@@ -162,21 +162,22 @@ class MemoryContextAdapter:
             raise ValueError("memory retrieval query must be a string up to 4000 characters.")
         if not self.enabled:
             return []
-        entries = self.store.list(limit=200)
         tokens = {token.casefold() for token in re.findall(r"[^\W_]{2,}", query, flags=re.UNICODE)}
+        # An empty lexical query must not inject unrelated recent memories.
+        # Return before touching the store to keep this path bounded and quiet.
         if not tokens:
-            selected = entries[-limit:]
-        else:
-            ranked = []
-            for index, entry in enumerate(entries):
-                text_tokens = {token.casefold() for token in re.findall(
-                    r"[^\W_]{2,}", entry.get("text", ""), flags=re.UNICODE
-                )}
-                overlap = len(tokens.intersection(text_tokens))
-                if overlap:
-                    ranked.append((overlap, index, entry))
-            ranked.sort(key=lambda item: (item[0], item[1]), reverse=True)
-            selected = [entry for _, _, entry in ranked[:limit]]
+            return []
+        entries = self.store.list(limit=200)
+        ranked = []
+        for index, entry in enumerate(entries):
+            text_tokens = {token.casefold() for token in re.findall(
+                r"[^\W_]{2,}", entry.get("text", ""), flags=re.UNICODE
+            )}
+            overlap = len(tokens.intersection(text_tokens))
+            if overlap:
+                ranked.append((overlap, index, entry))
+        ranked.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        selected = [entry for _, _, entry in ranked[:limit]]
         # Re-check revocation after disk I/O so a concurrent disable does not
         # return context that was selected using a stale consent snapshot.
         return selected if self.enabled else []
