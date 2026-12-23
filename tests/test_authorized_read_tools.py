@@ -62,6 +62,31 @@ class AuthorizedReadOnlyToolsTests(unittest.TestCase):
             self.tools.execute(principal={"actor_id": "alice", "permissions": ["workspace:read"]},
                                tool_name="workspace.read", arguments={"path": "README.md"})
 
+    def test_malformed_principal_fields_are_audited_before_trust_callback(self):
+        calls = []
+        tools = AuthorizedReadOnlyTools(
+            self.root,
+            audit=self.audit_events.append,
+            principal_is_trusted=lambda principal: calls.append(principal) or True,
+        )
+        invalid_principals = (
+            (ToolPrincipal("", frozenset({"workspace:read"})), "invalid_principal_actor"),
+            (ToolPrincipal("alice", {"workspace:read"}), "invalid_principal_permissions"),
+        )
+        for principal, expected_code in invalid_principals:
+            with self.subTest(code=expected_code):
+                self.audit_events.clear()
+                with self.assertRaises(ToolAuthorizationError):
+                    tools.execute(
+                        principal=principal,
+                        tool_name="workspace.read",
+                        arguments={"path": "README.md"},
+                    )
+                self.assertEqual(len(self.audit_events), 1)
+                self.assertEqual(self.audit_events[0]["outcome"], "rejected")
+                self.assertEqual(self.audit_events[0]["code"], expected_code)
+        self.assertEqual(calls, [])
+
     def test_path_traversal_and_secret_files_are_rejected(self):
         for path in ("../outside.txt", ".env", ".env.production", ".git/config"):
             with self.subTest(path=path):
