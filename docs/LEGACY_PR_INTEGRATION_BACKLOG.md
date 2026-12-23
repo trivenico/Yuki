@@ -1920,3 +1920,38 @@ This pass compared draft PRs #1592, #1595, #1608 and #1611 with the exact curren
 - No source-code change was made in this pass because a partial reservation binding without dual-fence validation, idempotent compensation, restart reconciliation and race tests would create an unsafe dispatch path. No local tests were run. No PR was created, merged, closed or retargeted; no branch was deleted. Production readiness is not claimed.
 
 **Next code acceptance slice for #576:** implement and test the versioned job↔reservation binding and provider outcome saga against the current encrypted journal; validate both fences before provider start and completion; renew both leases during isolated execution; make cancellation/revocation release idempotent; reconcile crash windows without replaying uncertain inference; then wire the exact same reservation service through launcher/runtime composition. Keep dispatch disabled until exact-head cross-platform tests and release gates pass.
+
+
+## 23 December 2026 — Brain/runtime branch recovery and live issue #576 recheck
+
+Canonical `main` was re-read at `f57edd7d80b25f4421e2466a0e56f29c91bc3cba` (`docs: refresh exact-main reservation integration audit`). This pass compared 14 Brain/runtime branches against current main and refreshed open capability PRs, issue #576 and exact-head CI.
+
+### Exact-head CI snapshot
+
+For `f57edd7d80b25f4421e2466a0e56f29c91bc3cba`, 17 push workflows were returned: 15 successful, one pending (`Yuki quality gates`) and one in progress (`Native desktop packages`). This is not a completed release gate.
+
+### Brain/runtime branch comparison
+
+All 14 inspected branches are divergent and roughly 900 commits behind main. They are recovery sources, not merge candidates.
+
+- Narrow consent-gated conversation integration `brain/consent-gated-memory-conversation-integration`: 5 ahead / 906 behind; changes only conversation application/service and their tests. This is the narrowest candidate for a focused behavior-level port, after comparing current memory consent/provenance APIs.
+- `brain/main-entrypoint-specialist-wiring`: 2 ahead / 906 behind; changes only `main.py` (+57 lines). Do not transplant without confirming the current lazy-dispatch contract and entrypoint tests.
+- Memory/consent runtime branches (`brain/api-memory-consent-integration`, `brain/owner-memory-context-backend`, `brain/memory-context-provenance-integrity`, `brain/terminal-memory-consent-gating`) each touch overlapping conversation, memory, API, provider lifecycle and terminal code. Several replace hundreds of lines in `main.py` (current main is intentionally a lightweight dispatcher); recover individual service contracts, not their launcher rewrites.
+- `brain/dedicated-runtime-service`, `brain/local-brain-application-runtime`, `brain/idempotent-plan-submission` and `cli/brain-command-surface` share broad runtime/launcher changes and are 44–107 commits ahead but 906 behind. Their overlapping APIs need a single current-main composition contract before any port.
+- `agents/brain-specialist-intent-routing` is 118 ahead / 906 behind and includes a 347-line specialist-catalog change plus runtime and memory changes. Compare against current `automation/specialist_catalog.py` and approval contracts before recovering intent routing; profiles alone do not authorize execution.
+- `integration/canonical-launcher-with-hosted-brain` (611 ahead / 906 behind) and `integration/local-brain-approved-specialists` (591 ahead / 906 behind) carry large control-plane, API, workflow and specialist changes. Do not merge wholesale.
+- `integration/100-specialist-local-brain` is 13 ahead / 900 behind and changes launcher, specialist catalog, terminal and CLI packaging. The current mainline specialist catalog already has bounded profiles; only missing verified runtime behavior should be ported.
+
+### Current open capability PR inventory
+
+The refreshed open PR search includes owner preference learning, owner erasure/conversation integration, specialist audit ledger, secure worker deployment/process manager, 100 specialist profiles, task-bound approvals, hosted/local Brain runtime composition, specialist activation, plan idempotency, canonical launcher, trusted skill dispatch, permanent conversation deletion, cloud consent, Knowledge Core and improvement proposals. Their presence does not establish that they are safe or current. Continue to compare each head to main and inspect its actual patch/tests before deciding what to port. No PR was created, merged, closed or retargeted in this pass.
+
+### Issue #576 source-of-truth correction
+
+The live issue #576 records the current mainline encrypted inference payload implementation: chunked authenticated encryption, encrypted prompt/result columns, transactional legacy-row migration, strict OS-keyring runtime factory and web launcher integration. This corrects older stale issue text that said current main lacked payload encryption. The remaining #576 gap is reservation binding and dual-fence lifecycle: persisted reservation ID/generation, validation before execution, dual heartbeat, dual-fenced completion, idempotent release on terminal/cancel/revocation, restart reconciliation, and crash/race tests. Preserve no-replay semantics and the separate-SQLite durable saga boundary.
+
+### Work performed and guardrails
+
+This pass was inspection-only; no runtime source changes were made because branch diffs show substantial overlapping launcher/runtime rewrites and no local test execution is available through this GitHub-only workflow. No PR or branch was modified. Do not claim 100 specialist profiles are 100 live autonomous processes, and do not claim AGI/ASI capability. Continue to treat everyday learning as consent-controlled owner memory/retrieval and feedback, not silent foundation-model weight updates.
+
+**Recommended next narrow recovery:** inspect and port the five-commit consent-gated conversation service behavior onto current conversation/memory interfaces with tests, independently of the much larger historical runtime branches. In parallel, implement #576 as a separately reviewed durable saga; do not enable reservation-backed dispatch until both acceptance suites and exact-head release gates pass.
