@@ -569,6 +569,8 @@ class InferenceJobService:
   return self._job(row) if row else None
  def list_jobs(self,owner_id,*,limit=100):
   if type(limit)!=int or not 1<=limit<=100: raise ValueError("invalid_limit")
+  # Validate the injected clock on every service operation, not only writes.
+  self._clock_now()
   with self._connect() as db: rows=db.execute("SELECT * FROM inference_jobs WHERE owner_id=? ORDER BY created_at DESC LIMIT ?",(owner_id,limit)).fetchall()
   return [self._job(r) for r in rows]
 
