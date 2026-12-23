@@ -206,3 +206,10 @@ Recovered narrowly on main:
 - `tests/test_agent_execution_loop.py` now covers iterator cleanup after invalid events and callback failure, and verifies a failing close descriptor does not mask the original error.
 
 This is a focused port of the lifecycle invariant, not a branch merge. The provider adapter separately validates native stream event shapes and final tool-call envelopes. Exact-head CI must pass before treating these changes as verified.
+
+
+### Upstream provider stream ownership follow-up
+
+- `providers/agent_adapter.py` now closes the provider's underlying iterator when the normalized adapter stream is cancelled/closed, including when the agent loop closes its wrapper generator.
+- `tests/test_provider_agent_adapter.py` verifies consumer close propagates to the upstream provider iterator.
+- This complements the agent-loop `finally` cleanup: both wrapper and upstream transport lifetimes are now explicitly retired. Exact-head CI remains the verification authority.
