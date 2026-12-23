@@ -645,8 +645,10 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
                 self.assertIsNotNone(claimed)
                 job_id = claimed.job_id
                 kwargs["lease_token"] = claimed.lease_token
+        device_id = kwargs.pop("device_id", self.device.device.device_id)
+        self.assertEqual(device_id, self.device.device.device_id)
         return jobs.begin_reservation_operation(
-            owner_id, job_id, device_id=self.device.device.device_id, **kwargs
+            owner_id, job_id, device_id=device_id, **kwargs
         )
 
     def test_provider_reservation_intents_require_a_live_job_claim(self):
@@ -656,7 +658,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         with self.assertRaisesRegex(
             ValueError, "reservation_operation_requires_live_job_claim"
         ):
-            self._begin_reservation_operation(jobs,
+            jobs.begin_reservation_operation(
                 "owner", self.job.job_id, device_id=self.device.device.device_id,
                 idempotency_key="unclaimed-reserve", operation_kind="reserve",
             )
