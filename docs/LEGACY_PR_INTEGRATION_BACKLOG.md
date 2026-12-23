@@ -1251,3 +1251,21 @@ PR #1597 recovers owner-scoped permanent conversation deletion behind a generati
 The current main `main.py` is already a small lazy dispatcher. The branches `architecture/canonical-main-entrypoint`, `architecture/lightweight-canonical-launcher`, and `brain/main-entrypoint-specialist-wiring` are each heavily behind main and modify the entrypoint; do not replace the current launcher with their historical copies. `brain/local-brain-application-runtime` is also highly divergent and should be treated as a source for isolated contract comparisons only.
 
 No PR was merged or closed, and no branch was created, deleted, or force-updated by this audit.
+
+## 23 December 2026 — specialist deployment and cloud-consent PR reconciliation
+
+### PRs #1445 and #1446 — specialist process deployment
+
+The deployment-composition PR #1445 is not directly portable to current main. Its proposed module imports `automation.worker_process_manager`, `automation.worker_supervisor`, `automation.agent_activation` and `automation.agent_health`, and constructs a `SpecialistTaskWorker` with an activation-registry/heartbeat API that does not match the current mainline worker constructor. Those deployment modules are absent from the current main tree. The patch is therefore a historical architecture proposal, not a safe small merge.
+
+PR #1446's immediate-process-exit check modifies the same absent `automation/worker_process_manager.py` abstraction. Current main has a different worker lifecycle and no such process-manager module. Do not add the old manager solely to apply this check; first define the current host process adapter and readiness contract, then test startup failure and liveness against that implementation.
+
+### PR #1611 — trusted cloud-consent composition
+
+The PR's cloud authorization gateway/principal/policy-revision injection is not missing in its original form on main. Current main has a newer request/task-bound owner-consent enforcement path at the provider boundary (`HybridProvider.generate_for` and provider factory/runtime composition). The PR's older gateway signature should not be transplanted without comparing it to the current consent grant, principal, classification, destination and policy-revision contracts. Preserve the current fail-closed provider boundary; an allowlist or boolean consent flag must never authorize cloud dispatch by itself.
+
+### Current exact-head CI snapshot
+
+At main commit `719e0aa3a8690dc035f414fc7ef82a4c5e00409d`, the overall Yuki quality gate was queued, and desktop packaging plus several focused jobs were still running. Component jobs for dependency audit, workflow store, workflow engine safety, capability contract, authorized read-only tools and built-in authentication had completed successfully. This is a partial snapshot only; it is not a green release gate.
+
+No code behavior changed in this reconciliation. No PR was created, merged or closed, and no branch was deleted.
