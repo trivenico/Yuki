@@ -803,14 +803,22 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
                 ("2000-01-01T00:00:00+00:00", claimed.job_id),
             )
             db.commit()
-        with self.assertRaisesRegex(ValueError, "job_lease_expired_or_not_owned"):
-            jobs.record_reservation_operation_outcome(
-                "owner", operation.operation_id,
-                reservation_id="0000000000000000000000000000000e", fencing_token=1,
-            )
-        self.assertIsNone(
-            jobs.get_reservation_operation("owner", operation.operation_id).reservation_id
+        recorded = jobs.record_reservation_operation_outcome(
+            "owner", operation.operation_id,
+            reservation_id="0000000000000000000000000000000e", fencing_token=1,
         )
+        self.assertEqual(recorded.reservation_id, "0000000000000000000000000000000e")
+        self.assertEqual(recorded.state, "pending")
+
+        # Persisting a late provider fact does not revive the job claim, but
+        # the journal may acknowledge this exact fenced outcome for recovery.
+        completed = jobs.transition_reservation_operation(
+            "owner", operation.operation_id, state="completed",
+            reservation_id="0000000000000000000000000000000e", fencing_token=1,
+        )
+        self.assertEqual(completed.state, "completed")
+        self.assertEqual(completed.fencing_token, 1)
+        self.assertEqual(jobs.get_job("owner", claimed.job_id).status, "running")
 
     def test_claim_bound_reservation_operation_rejects_superseded_claim(self):
         jobs = InferenceJobService(
