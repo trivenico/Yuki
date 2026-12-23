@@ -7,8 +7,10 @@ from api.conversations import YukiConversationAPI
 from api.income import AuthenticatedIncomeOpportunityAPI
 from api.inference import AuthenticatedInferenceAPI
 from api.learning import AuthenticatedLearningAPI
+from api.memory import AuthenticatedMemoryAPI
 from api.skill_proposals import AuthenticatedSkillProposalAPI
 from learning.service import OwnerLearningService
+from core.owner_memory_service import OwnerMemoryService
 from api.evaluations import AuthenticatedEvaluationAPI
 from api.mcp_management import AuthenticatedMCPManagementAPI
 from api.oauth_connections import AuthenticatedOAuthConnectionAPI
@@ -103,6 +105,7 @@ def build_conversation_runtime(
     mcp_runtime: MCPRuntimeService | None = None,
     evaluation_service: EvaluationService | None = None,
     learning_service: OwnerLearningService | None = None,
+    memory_service: OwnerMemoryService | None = None,
     skill_proposal_service: AuthorizedSkillProposalService | None = None,
     owned_resources: tuple[Any, ...] = (),
 ) -> ConversationRuntime:
@@ -156,6 +159,8 @@ def build_conversation_runtime(
             raise TypeError("evaluation_service must be an EvaluationService")
         if learning_service is not None and not isinstance(learning_service, OwnerLearningService):
             raise TypeError("learning_service must be an OwnerLearningService")
+        if memory_service is not None and not isinstance(memory_service, OwnerMemoryService):
+            raise TypeError("memory_service must be an OwnerMemoryService")
         if skill_proposal_service is not None and not isinstance(skill_proposal_service, AuthorizedSkillProposalService):
             raise TypeError("skill_proposal_service must be an AuthorizedSkillProposalService")
         if skill_proposal_service is not None and skill_proposal_service.auth is not auth_service:
@@ -185,6 +190,7 @@ def build_conversation_runtime(
     try:
         application = build_conversation_application_runtime(
             config, agent_loop=agent_loop, agent_loop_for_owner=agent_loop_for_owner,
+            memory_for_owner=memory_service.context_for_owner if memory_service is not None else None,
         )
     except Exception:
         try:
@@ -204,6 +210,8 @@ def build_conversation_runtime(
             app = AuthenticatedEvaluationAPI(app, auth_service, evaluation_service)
         if learning_service is not None:
             app = AuthenticatedLearningAPI(app, auth_service, learning_service)
+        if memory_service is not None:
+            app = AuthenticatedMemoryAPI(app, auth_service, memory_service)
         if skill_proposal_service is not None:
             app = AuthenticatedSkillProposalAPI(app, skill_proposal_service)
         if device_pairing is not None:
