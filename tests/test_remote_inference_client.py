@@ -69,6 +69,7 @@ class RemoteClientTests(unittest.TestCase):
             lease_seconds=120
             def claim_next(self,token): return None
             def complete_job(self,*args,**kwargs): pass
+            def renew_job_lease(self,*args,**kwargs): pass
         class Provider:
             timeout=45
         with self.assertRaisesRegex(TypeError,"OllamaProvider"):
