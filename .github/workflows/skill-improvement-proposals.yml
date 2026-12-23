@@ -19,6 +19,7 @@ on:
       - "api/runtime.py"
       - "api/launcher.py"
       - "tests/test_skill_proposals_api.py"
+      - "tests/test_api_runtime.py"
   push:
     paths:
       - "core/skill_artifact_store.py"
