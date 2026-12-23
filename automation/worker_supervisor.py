@@ -64,6 +64,16 @@ class WorkerSupervisor:
             actor_id=self.worker.service_actor_id,
             limit=self.recovery_limit,
         )
+        # Shutdown may arrive while the bounded recovery transaction is running.
+        # Preserve the recovery journal, but never begin fresh handler execution
+        # after the host has crossed its shutdown boundary.
+        if self.worker.shutdown_event.is_set():
+            return WorkerCycleReport(
+                recovered_task_ids=tuple(record.task_id for record in recovered),
+                processed_count=0, succeeded_count=0, failed_count=0,
+                idle=not recovered,
+                recovery_batch_full=len(recovered) == self.recovery_limit,
+            )
         if self.max_workers == 1:
             results = []
             for _ in range(self.max_tasks_per_cycle):
