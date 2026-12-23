@@ -62,6 +62,13 @@ def _identifier(value: str, field: str) -> str:
     return value
 
 
+def _approval_digest(value: str) -> str:
+    """Validate and hash the one-shot bearer token before it reaches SQLite."""
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]{20,256}", value):
+        raise InvocationApprovalError("invalid approval token")
+    return hashlib.sha256(value.encode("ascii")).hexdigest()
+
+
 def _grants(values: Any, field: str) -> tuple[str, ...]:
     if not isinstance(values, (tuple, list)) or len(values) > _MAX_GRANTS:
         raise InvocationApprovalError(f"{field} must contain at most 64 paths")
@@ -240,7 +247,7 @@ class OneShotInvocationApprovalStore:
             db.execute("BEGIN IMMEDIATE")
             db.execute(
                 "INSERT INTO skill_invocation_approvals VALUES(?,?,?,?,?,?,NULL)",
-                (approval_id, binding.binding_sha256, approver_id, _iso(now + timedelta(seconds=ttl_seconds)),
+                (_approval_digest(approval_id), binding.binding_sha256, approver_id, _iso(now + timedelta(seconds=ttl_seconds)), 
                  approval_revision, _iso(now)),
             )
             db.commit()
@@ -260,9 +267,12 @@ class OneShotInvocationApprovalStore:
         Repeating the same request returns its existing intent. It never creates
         a second intent for an invocation or approval ID.
         """
-        if (not isinstance(approval_id, str) or not 20 <= len(approval_id) <= 256
-                or not isinstance(binding, SkillInvocationBinding)
+        if (not isinstance(binding, SkillInvocationBinding)
                 or not isinstance(auth_service, BuiltInAuthService)):
+            return None
+        try:
+            approval_key = _approval_digest(approval_id)
+        except InvocationApprovalError:
             return None
         try:
             _identifier(current_approval_revision, "current_approval_revision")
@@ -282,7 +292,7 @@ class OneShotInvocationApprovalStore:
                 (binding.invocation_id,),
             ).fetchone()
             if existing is not None:
-                if (existing[1] == approval_id
+                if (secrets.compare_digest(existing[1], approval_key)
                         and secrets.compare_digest(existing[2], binding.binding_sha256)):
                     db.commit()
                     return dict(zip(
@@ -295,7 +305,7 @@ class OneShotInvocationApprovalStore:
             approval = db.execute(
                 """SELECT binding_sha256, expires_at, approval_revision, consumed_at
                    FROM skill_invocation_approvals WHERE approval_id=?""",
-                (approval_id,),
+                (approval_key,),
             ).fetchone()
             if (approval is None or approval[3] is not None
                     or approval[0] != binding.binding_sha256
@@ -317,7 +327,7 @@ class OneShotInvocationApprovalStore:
                 """INSERT INTO skill_invocation_launch_intents
                    (invocation_id, approval_id, binding_sha256, state, created_at, updated_at)
                    VALUES(?,?,?,'launch_intent',?,?)""",
-                (binding.invocation_id, approval_id, binding.binding_sha256, now, now),
+                (binding.invocation_id, approval_key, binding.binding_sha256, now, now),
             )
             db.commit()
             return {
@@ -423,8 +433,11 @@ class OneShotInvocationApprovalStore:
         current_approval_revision: str,
     ) -> bool:
         """Revalidate the bound actor's live session, then atomically consume approval."""
-        if (not isinstance(approval_id, str) or not 20 <= len(approval_id) <= 256
-                or not isinstance(binding, SkillInvocationBinding)):
+        if not isinstance(binding, SkillInvocationBinding):
+            return False
+        try:
+            approval_key = _approval_digest(approval_id)
+        except InvocationApprovalError:
             return False
         if not isinstance(auth_service, BuiltInAuthService):
             return False
@@ -442,7 +455,7 @@ class OneShotInvocationApprovalStore:
             row = db.execute(
                 """SELECT binding_sha256, expires_at, approval_revision, consumed_at
                    FROM skill_invocation_approvals WHERE approval_id=?""",
-                (approval_id,),
+                (approval_key,),
             ).fetchone()
             if (row is None or row[3] is not None or row[0] != binding.binding_sha256
                     or row[1] <= now or row[2] != current_approval_revision):
