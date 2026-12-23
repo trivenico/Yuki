@@ -9,7 +9,7 @@ import hashlib
 import os
 import stat
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
 
 from companion.memory import MemoryConsentStore, MemoryStore
 from core.portable_paths import ensure_private_directory
@@ -22,7 +22,7 @@ class OwnerMemoryService:
     def __init__(
         self, root: str | Path, consent_store: MemoryConsentStore, *,
         store_factory: Callable[[Path, str], MemoryStore] | None = None,
-        embedding_provider: Callable[[str], list[float] | tuple[float, ...]] | None = None,
+        embedding_provider: Callable[[str], Sequence[float]] | None = None,
     ):
         if not isinstance(consent_store, MemoryConsentStore):
             raise TypeError("consent_store must be a MemoryConsentStore.")
