@@ -493,6 +493,9 @@ class InferenceJobService:
     and state=="completed"
     and current.reservation_id is not None
     and current.fencing_token is not None
+    and completion_result is None
+    and target_status is None
+    and error_code is None
    )
    if not late_provider_ack:
     self._assert_operation_claim_live(db,current,stamp)
