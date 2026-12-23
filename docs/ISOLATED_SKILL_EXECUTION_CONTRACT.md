@@ -135,3 +135,12 @@ This contract does not authorize general shell access, arbitrary plugin executio
 Keep experimental until manifest/approval tests, isolated staging tests, real-Docker adversarial Linux tests, Windows VM/WSL2 verification (or explicit unsupported status), crash/restart non-replay tests, audit-start/terminal-failure tests, image provenance/signature/scanning and independent security review all pass.
 
 Until then, `DurableSkillWorker` remains in-process and must not be described as sandboxed. General autonomous skill execution remains disabled.
+
+
+## 8. Persistent one-shot invocation approval foundation (implemented, not runtime-enabled)
+
+Main now includes `core.skill_invocation_approval`, a SQLite-backed approval primitive for the data-only manifest above. It binds the authenticated actor, tenant, task, invocation ID, manifest digest, artifact digest, immutable runtime image, entrypoint, canonical argument digest, input schema, capabilities, resource limits, staging digest and bounded relative read/write grants. It stores argument digests rather than raw arguments.
+
+Issuance requires a live approver session with `workflow:approve`; approvals are revision-bound and expire within a bounded TTL. Launch authorization revalidates the actor session and exact binding, consumes the approval atomically and creates one durable launch intent. The intent state machine is one-way; interrupted `launching`/`running` intents become `uncertain` on recovery and are never automatically replayed. The SQLite path is prepared through the private-file/symlink/hardlink guard.
+
+This is an authorization and recovery primitive only. It does **not** launch a process, create a sandbox, validate staged bytes against the supplied digest by itself, or make the existing in-process skill runtime isolated. It is not yet composed into the launcher or durable skill worker. Do not expose it as an executable skill feature until an independently reviewed isolated executor verifies artifact/staging digests, enforces the manifest limits and mounts/network policy, validates bounded output, and consumes the approval at the execution boundary. The current state is therefore safer authorization groundwork, not completed isolated execution.
