@@ -70,6 +70,7 @@ class SpecialistReadToolAdapterTests(unittest.TestCase):
         store = SpecialistToolAuditStore(str(self.root / "specialist-audit.sqlite3"))
         handler = build_audited_read_tool_specialist_handler(
             self.provider, str(self.root),
+            agent_id="reviewer",
             audit_store=store,
             principal_resolver=lambda: self.principal,
             principal_is_trusted=lambda principal: principal.actor_id == "worker-service",
@@ -81,6 +82,8 @@ class SpecialistReadToolAdapterTests(unittest.TestCase):
         self.assertEqual([event["outcome"] for event in events], ["started", "completed"])
         self.assertEqual(len({event["correlation_id"] for event in events}), 1)
         self.assertEqual(events[0]["payload"]["tool"], "workspace.read")
+        self.assertEqual(events[0]["payload"]["agent_id"], "reviewer")
+        self.assertEqual(len(store.list_events(agent_id="reviewer", limit=10)), 2)
         self.assertTrue(store.verify_integrity()["valid"])
 
     def test_search_tool_is_available_to_specialist(self):
