@@ -180,3 +180,16 @@ The Yuki quality gate remained pending and Native desktop packages remained in p
 ### Next safe implementation boundary
 
 Do not create a dispatch shortcut or copy #1088. First design and test a narrow trusted in-process provider adapter contract that binds one-shot outcomes to the exact pending operation and immutable owner/job/device/claim identity. The adapter must not let arbitrary API input or worker-returned dictionaries become provider facts. Then build a bounded coordinator around the existing encrypted journal and reservation ledger callbacks, with explicit saga states and recovery decisions for each crash point. Only then add reservation-bound claims and dual-lease heartbeat, followed by terminal release/quarantine and exact-fence completion. Keep all runtime enablement fail-closed until the acceptance suite passes.
+
+
+## Provider adapter contract hardening — 2026-12-23
+
+Commits on main:
+- `bf335e8dd9541f50613e578c0571bf1743b13f7e` — `fix(agent): validate provider tool-call envelopes`
+- `1b270bcf1e63a09dd0f08419761dd897e1da6d1e` — `test(agent): cover malformed provider tool calls`
+
+`providers/agent_adapter.py` now reuses one input validator for normal and streaming adapter paths, bounds provider response text to the agent-loop limit, validates optional finish-reason shape, serializes tool-call proposals as strict finite JSON, applies the existing structured tool protocol parser before returning proposals, and rejects malformed/oversized/duplicate-ID tool-call envelopes before they reach the agent loop. It still does not execute tools; `StructuredToolProtocol` and `GuardedToolRuntime` remain the only execution/authorization path.
+
+Regression coverage added for malformed envelopes, duplicate IDs, invalid call shapes, oversized text, invalid finish-reason values and non-finite JSON arguments.
+
+This is a bounded model/provider boundary improvement, not a trusted provider reservation outcome adapter. It does not close issue #576, authenticate external reservation facts, add cross-store reconciliation or enable reservation-backed dispatch. Exact-head CI must confirm the new tests before claiming pass.
