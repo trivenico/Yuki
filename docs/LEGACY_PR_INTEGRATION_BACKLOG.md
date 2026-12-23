@@ -2898,3 +2898,28 @@ No PR was created, merged, closed or retargeted. No branch was deleted or force-
 - Specialist worker lease-heartbeat correctness is now separately verified; the distinct PR #1445 host deployment composition remains blocked on trusted manifest activation/grants, host-owned process management, audited tool routing and app-lifespan lifecycle. Closing #558 does not enable hosted specialist execution.
 
 No PR was created or merged. No branch was deleted. Keep production release blocked until repository-wide quality gates and all release acceptance evidence complete.
+
+## Reservation saga implementation checkpoint — 2026-12-23 (fresh main inspection)
+
+**Canonical main head at inspection:** `24efb459c769d9ca729fc48abb38979f5453f8db`.
+
+### Current code verified
+
+- `core/inference_jobs.py` now contains an encrypted reservation-operation journal colocated with pairing/job state. `begin_reservation_operation` requires a live job-lease token for reserve/bind/renew, verifies owner/job/device binding and current lease, stores only the lease-token hash, and encrypts reservation secrets and completion payloads with operation-bound AAD.
+- Provider reservation identity is accepted only for reserve/bind/renew pending operations, with exact original job claim token, owner, operation identity, reservation ID and positive fencing token. Late persistence/acknowledgement is a recovery record only and does not revive job execution. Conflicting identities/fences are rejected.
+- Terminal journal transitions are compare-and-set and require a fenced reservation identity for completed provider operations. Cancellation enqueues a release intent but fails closed while reserve/bind/renew remains unresolved without a known provider identity.
+- The existing `LocalInferenceWorker` still renews only the inference-job lease. It does not acquire/bind/renew/validate a resource reservation, and launcher composition still has not wired a reservation saga into inference execution.
+
+### Why dispatch remains disabled
+
+The journal is a durable intent/outcome record, not a provider adapter or saga coordinator. There is still no integrated trusted provider executor, no authenticated/correlated provider response proof at the adapter boundary, no bounded dual-store reconciler, no dual job+reservation lease heartbeat, no exact-fence release/quarantine path, and no startup/polling lifecycle composition. Pairing/jobs and reservation state use separate SQLite databases; use a documented lock order and idempotent recovery, never claim distributed atomicity. Keep reservation-backed inference dispatch disabled and issue #576 open.
+
+### Legacy branch/PR decision
+
+Fresh comparison of `fix/inference-cancel-releases-reservation-20261121` against current main reports 289 commits ahead / 1,194 behind, with a broad 13-file change set. PR #1088 remains draft. Its design describes useful saga invariants (durable intent before ledger mutation, stale-operation reconciliation, orphan release, cancellation recovery and dual-lease renewal), but it predates current mainline encrypted payload and journal contracts. The branch is a design/reference source only; do not merge or cherry-pick wholesale. Port and test invariants against current APIs one bounded vertical slice at a time.
+
+### Exact-head CI snapshot
+
+For `24efb459...`, at the time of inspection: workflow engine safety, execution evidence staging, dependency manifest audit, built-in authentication security tests, durable workflow store tests, and authorized read-only tools had completed successfully. The Yuki quality-gates workflow was pending; Phase 90 retries, Phase 82 capability contract, Phase 85 specialist worker, Phase 89 recovery, Phase 83 task runtime, Phase 91 read-tool integration, Phase 93 engineering workflow, Phase 84 coordinator, desktop packaging were still in progress, and Phase 92 workspace changes was queued. This is not a full-suite pass.
+
+No PR was created or merged and no branch was deleted. Next implementation slice should be the bounded reconciliation service and its crash-point tests, without enabling provider dispatch until dual-fence enforcement is integrated into the worker and launcher.
