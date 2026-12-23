@@ -3,6 +3,9 @@ import unittest
 from pathlib import Path
 
 from api.runtime import build_conversation_runtime
+from api.memory import AuthenticatedMemoryAPI
+from companion.memory import MemoryConsentStore
+from core.owner_memory_service import OwnerMemoryService
 from api.skill_proposals import AuthenticatedSkillProposalAPI
 from core.authorized_skill_proposals import AuthorizedSkillProposalService
 from core.skill_improvement_proposals import SkillImprovementProposalStore
@@ -33,6 +36,22 @@ def _loop():
 
 
 class ConversationRuntimeTests(unittest.TestCase):
+    def test_runtime_composes_owner_memory_api_and_conversation_context(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            memory = OwnerMemoryService(root / "memory", MemoryConsentStore(root / "consent.json"))
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(), memory_service=memory,
+            )
+            self.assertIsInstance(runtime.app, AuthenticatedMemoryAPI)
+            self.assertIs(runtime.app.memory, memory)
+            callback = runtime.application.conversations.memory_for_owner
+            self.assertIs(callback.__self__, memory)
+            self.assertEqual(callback.__func__, OwnerMemoryService.context_for_owner)
+            runtime.close()
+
     def test_runtime_uses_configured_store_and_closes_idempotently(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
