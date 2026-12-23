@@ -1429,3 +1429,45 @@ PR #1087 remains open/draft and its head compares with current main as 60 ahead 
 - Issue #576 was refreshed with this source audit and the implementation acceptance sequence.
 
 No PR was created, merged or closed; no branch was deleted.
+
+## 23 December 2026 — exact-head CI and branch recheck
+
+Rechecked the repository after the reservation source audit. The canonical `main` head at the time of inspection was `d063c9e489c5307b0a7a6e44412786fbc1f4dea9`.
+
+### Exact-head CI snapshot
+
+The push-triggered workflow query returned these completed successes:
+- Built-in authentication security tests
+- Phase 82 capability contract gate
+- Phase 83 unified task runtime
+- Phase 84 specialist agent coordinator
+- Phase 85 specialist handler worker
+- Phase 88 authorized read-only tools
+- Phase 89 supervised worker recovery
+- Phase 90 authorized task retries
+- Workflow engine safety tests
+- Durable workflow store tests
+- Execution evidence staging tests
+- Dependency manifest audit
+
+The following remained pending or queued when checked:
+- Full Yuki quality gates (workflow run `51253329800`; job list had not yet materialized)
+- Phase 91 specialist read-tool integration (run `51253329937`; Ubuntu and Windows jobs queued)
+- Phase 92 approved workspace changes (run `51253329884`; job list had not yet materialized)
+- Phase 93 engineering workflow (run `51253329955`; job list had not yet materialized)
+- Native desktop packages (queued)
+
+This is a point-in-time status only. No full-suite pass or release acceptance is claimed.
+
+### Branch comparison refresh
+
+Against current `main`:
+- Reservation-binding PR #1087 head: 60 commits ahead / 973 behind; 12 changed files.
+- Reservation-cancellation PR #1088 head: 289 ahead / 973 behind; 13 changed files.
+- Preference-learning branch: 1,554 ahead / 866 behind, with broad runtime and workflow divergence.
+- Owner-memory-erasure branch: 1,692 ahead / 866 behind, with broad API/runtime divergence.
+- Canonical-entrypoint branch: 3 ahead / 866 behind; only `main.py`, `pyproject.toml` and CLI packaging tests differ in the compare result.
+
+The reservation branches remain specification/test references, not merge candidates. The preference and erasure branches need capability-by-capability comparison against the newer mainline consent, memory and conversation contracts. The small canonical-entrypoint branch still requires patch review before any recovery; its age alone does not establish correctness.
+
+No branch was pulled, force-updated or deleted. No PR was created, merged or closed. Reservation-backed dispatch remains gated off pending end-to-end acceptance.
