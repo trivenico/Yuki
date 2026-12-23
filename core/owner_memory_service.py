@@ -19,7 +19,11 @@ from core.json_file_store import file_lock
 class OwnerMemoryService:
     """Expose explicit CRUD operations over the existing per-owner memory store."""
 
-    def __init__(self, root: str | Path, consent_store: MemoryConsentStore, *, store_factory: Callable[[Path, str], MemoryStore] | None = None):
+    def __init__(
+        self, root: str | Path, consent_store: MemoryConsentStore, *,
+        store_factory: Callable[[Path, str], MemoryStore] | None = None,
+        embedding_provider: Callable[[str], list[float] | tuple[float, ...]] | None = None,
+    ):
         if not isinstance(consent_store, MemoryConsentStore):
             raise TypeError("consent_store must be a MemoryConsentStore.")
         requested = Path(root).expanduser()
@@ -29,8 +33,11 @@ class OwnerMemoryService:
         self._assert_private_directory(self.root, "owner_memory_root_unsafe")
         if store_factory is not None and not callable(store_factory):
             raise TypeError("store_factory must be callable")
+        if embedding_provider is not None and not callable(embedding_provider):
+            raise TypeError("embedding_provider must be callable or None")
         self.consent = consent_store
         self._store_factory = store_factory
+        self._embedding_provider = embedding_provider
 
     @staticmethod
     def _assert_private_directory(path: Path, error_code: str) -> None:
@@ -145,6 +152,7 @@ class OwnerMemoryService:
                     store,
                     enabled=lambda: service.consent.is_enabled(owner_id),
                     lifecycle_path=store.path.parent / ".lifecycle",
+                    embed=service._embedding_provider,
                 )
                 with file_lock(store.path.parent / ".lifecycle"):
                     return adapter.context_entries(query=query, limit=limit)
