@@ -45,9 +45,15 @@ class SpecialistToolAuditStoreTests(unittest.TestCase):
 
     def test_tampered_payload_is_detected(self):
         self.append()
-        with sqlite3.connect(self.path) as db:
-            db.execute("UPDATE specialist_tool_audit SET payload_json=? WHERE sequence=1",
-                       ('{"agent_id":"changed","tool":"workspace.read"}',))
+        db = sqlite3.connect(self.path)
+        try:
+            db.execute(
+                "UPDATE specialist_tool_audit SET payload_json=? WHERE sequence=1",
+                ('{"agent_id":"changed","tool":"workspace.read"}',),
+            )
+            db.commit()
+        finally:
+            db.close()
         result = self.store.verify_integrity()
         self.assertFalse(result["valid"])
         self.assertEqual(result["reason"],"entry_hash_invalid")
