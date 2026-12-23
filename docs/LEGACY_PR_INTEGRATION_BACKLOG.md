@@ -1227,3 +1227,27 @@ PR #1541 is therefore not a safe candidate for wholesale integration: its patch 
 **Remaining integration question:** verify whether the current launcher/application composition creates and owns the audit database, injects the same store into the audited specialist handler and authenticated audit API, and closes it through the host lifecycle. The presence of the ledger and API modules alone does not prove they are exposed in a live runtime. Until this is verified and tested, describe the audit API as implemented but do not claim it is mounted in production.
 
 No code behavior was changed in this reconciliation. PR #1541 remains open and unmerged; no PR or branch was created, merged, closed, or deleted.
+
+## 23 December 2026 — reservation saga and conversation deletion branch audit
+
+### Reservation-bound inference PR #1088
+
+A fresh review of the open draft PR #1088 and its current patch confirms that it contains a substantial cross-store reservation saga: durable reserve/bind intents, owner idempotency, cancellation/completion intents, exact reservation/device/job/fencing checks, startup and worker-poll reconciliation, expired-lease recovery, revocation fencing, and crash/race regressions.
+
+It is not safe to merge or transplant wholesale onto current main:
+
+- Current main's `InferenceJobService` has a newer operation journal whose reservation secret and completion result are encrypted with operation-bound AAD; PR #1088's visible patch adds legacy plaintext `result_text` / `error_code` journal columns and an older schema shape. Importing those columns would regress the encrypted-journal contract.
+- Current main does not inject a `DeviceResourceReservationService` into `InferenceJobService`; the launcher constructs the reservation ledger separately and supplies it only to `DeviceAgentService`. Reservation-bound job claims, renewals, completions, cancellation and worker polling are therefore not proven end-to-end on main.
+- PR #1088 is a large, long-lived stack (229 commits) and its patch spans inference API, runtime, reservation ledger and job state. GitHub currently reports it mergeable, but that is not evidence of semantic compatibility or a passing current-main quality gate.
+
+**Recovery direction:** use #1088 as a behavioral/specification source, not as a merge candidate. Port the smallest missing transitions into the current encrypted operation journal, preserve authenticated encryption and no-plaintext persistence, then add crash-boundary, lock-order, dual-lease and concurrency tests. Do not enable reservation-backed dispatch until those tests and exact-head CI pass.
+
+### Permanent conversation deletion PR #1597
+
+PR #1597 recovers owner-scoped permanent conversation deletion behind a generation-lease barrier, with authenticated DELETE API and linked-history cascade tests. It is draft, targets an intermediate integration base, and GitHub reports it non-mergeable. Review the store transaction and active-generation barrier against current main before selective recovery; preserve explicit cross-store, backup and retention limitations. Do not transplant its API/store changes wholesale.
+
+### Runtime and canonical launcher branch review
+
+The current main `main.py` is already a small lazy dispatcher. The branches `architecture/canonical-main-entrypoint`, `architecture/lightweight-canonical-launcher`, and `brain/main-entrypoint-specialist-wiring` are each heavily behind main and modify the entrypoint; do not replace the current launcher with their historical copies. `brain/local-brain-application-runtime` is also highly divergent and should be treated as a source for isolated contract comparisons only.
+
+No PR was merged or closed, and no branch was created, deleted, or force-updated by this audit.
