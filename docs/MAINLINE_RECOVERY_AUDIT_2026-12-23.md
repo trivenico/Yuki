@@ -80,3 +80,40 @@ Focused workflow successes are not a full-suite pass and do not establish releas
 6. Recover additional learning, specialist and intelligence slices only after file-level compatibility and authorization review.
 
 Everyday learning remains consent-controlled memory, retrieval and strategy improvement; it is not silent foundation-model weight training. AGI/ASI remain research ambitions, not capabilities this repository can currently substantiate.
+
+
+## Follow-up engineering refresh — 2026-12-23 (HEAD `0912e8fbd3b229ef553f3a3d4ca80281ffa4d367`)
+
+### Inference lifecycle source review
+
+Re-read `automation/local_inference_worker.py`, `core/device_resource_reservations.py`, `core/inference_jobs.py`, `api/launcher.py` and the corresponding worker/reservation tests.
+
+Confirmed:
+- The worker renews only the exact inference-job lease. It does not carry a reservation ID/fencing generation or renew the resource lease.
+- The reservation service has exact owner/device/task/reservation/fence checks and callback-based active/renew/release transitions. Callers must hold the pairing/jobs authority first, then acquire the reservation ledger.
+- The launcher constructs the reservation service and expires a bounded batch of stale reservations, but does not inject a reservation-aware worker lifecycle.
+- The job operation journal can list a bounded batch of pending reservation operations. No app-owned cross-store reconciler is composed.
+- No trusted provider adapter currently binds authenticated provider outcomes to a specific durable operation intent.
+
+Do not add a dispatch shortcut or partial reservation columns. The safe implementation sequence is: trusted adapter/outcome contract; durable coordinator; dual-lease heartbeat and fence checks; terminal release/quarantine; bounded reconciliation; crash/race/restart tests; then gated rollout. Keep dispatch disabled until all are in place.
+
+### Open PR review refresh
+
+Selected draft PRs were rechecked:
+- #1606: 272 changed files; broad divergent integration stack. Do not merge wholesale.
+- #1595: 41 changed files, including learning reconciliation/supervision candidates. Review individual files and consent/runtime contracts before porting.
+- #1608: 6 changed files for OAuth erasure/runtime composition. Narrower scope, but still requires source review and erasure race tests.
+- #1492: 8 changed files for specialist profiles/runtime. Mainline already contains a bounded specialist catalog; compare only any genuinely missing tests or integration behavior.
+- #1583: 5 changed files for specialist activation. Review the activation/grant boundary independently.
+- #1591: 6 changed files for release evidence gate. Mainline already contains a release gate; compare evidence semantics before porting.
+- #1602: 15 changed files for quality-gate fixtures and skill metadata. Candidate for test-only selective recovery after exact comparison with current fixtures.
+
+All are drafts; no PR was merged or modified by this review. No branch was deleted.
+
+### Issue tracking
+
+The exact current findings and next implementation boundary were added to issue #576. The issue remains open.
+
+### Exact-head CI
+
+For `0912e8f`, durable workflow store tests completed successfully. The other observed component workflows were queued or in progress; the overall Yuki quality gate was pending. No full-suite or release pass is claimed.
