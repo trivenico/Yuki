@@ -2100,3 +2100,13 @@ These are narrow ports, not a wholesale integration of PR #1602. No PR was creat
 - PR #1423 remains open and unmerged. The resulting main head is `292f13e601c088d7cd2d2e11f8abfb08bc447e36`. Exact-head Actions were newly queued/pending at the time of this note; no test pass is claimed.
 - PR #1429 recurring schedules was reviewed but not ported: its branch compares as 71 ahead / 1,005 behind and changes 29 files, including scheduler persistence/runtime, API, UI, deployment and test changes; it also deletes `tests/test_execution_receipt_store.py`. Reconcile its current contracts and test deletion before considering a narrow recovery.
 - No PR was created, merged, closed or retargeted; no branch was deleted. No local tests were run.
+
+
+## 23 December 2026 — selective skill invocation approval recovery
+
+- Reviewed `feat/atomic-skill-launch-intent` (21 commits ahead / 1,780 behind main) and the narrower `feat/skill-invocation-approval-binding` (7 ahead / 1,780 behind). Neither branch was merged.
+- The canonical manifest validator already exists on main and is byte-identical to the manifest file on the reviewed branch. The missing independent capability was the persistent one-shot approval and launch-intent state machine.
+- Selectively added `core/skill_invocation_approval.py` and `tests/test_skill_invocation_approval.py` to main. The SQLite store now uses `prepare_private_sqlite_path` rather than relying on a late chmod, so private-parent, regular-file, symlink and hard-link checks are shared with other sensitive stores.
+- The binding includes authenticated actor, tenant/task/invocation IDs, manifest/artifact/runtime/entrypoint digests, canonical argument digest, staging digest, capability/resource constraints and bounded read/write grants. Issuance requires `workflow:approve`; authorization consumes one exact, unexpired, current-revision approval and persists a unique launch intent. Restart recovery marks interrupted launches uncertain; it never replays them.
+- Scope boundary: this module authorizes metadata only. It is not wired into the launcher/durable skill worker, does not launch a process or enforce a sandbox, and does not prove staged content hashes. External/untrusted skills remain non-executable through this addition. Isolated execution still requires a separately reviewed executor and end-to-end integration tests.
+- No local tests were run. Exact-head GitHub Actions are the acceptance check; no pass is claimed. No PR was created/merged/closed/retargeted and no branch was deleted.
