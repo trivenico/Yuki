@@ -208,7 +208,7 @@ class MemoryContextAdapter:
         if self.embed is None:
             for index, entry in enumerate(entries):
                 text_tokens = {token.casefold() for token in re.findall(
-                    r"[^\\W_]{2,}", entry.get("text", ""), flags=re.UNICODE
+                    r"[^\W_]{2,}", entry.get("text", ""), flags=re.UNICODE
                 )}
                 overlap = len(tokens.intersection(text_tokens))
                 if overlap:
@@ -224,7 +224,7 @@ class MemoryContextAdapter:
                 content_vector = self._embedding(self.embed(content))
                 semantic = self._cosine(query_vector, content_vector)
                 text_tokens = {token.casefold() for token in re.findall(
-                    r"[^\\W_]{2,}", content, flags=re.UNICODE
+                    r"[^\W_]{2,}", content, flags=re.UNICODE
                 )}
                 overlap = len(tokens.intersection(text_tokens))
                 lexical = overlap / max(1, len(tokens | text_tokens))
