@@ -1735,3 +1735,15 @@ or branches were created, merged, closed or deleted in this recovery.
 - The latest reviewed main SHA for this audit is `d529fe3f13aecde54ea2056d06209c68eb55a392`.
 - No historical PR was merged, no branch was deleted, and no new PR was created.
 - These are compatibility findings, not evidence that the respective features are complete. Exact-head CI and full lifecycle tests remain required.
+
+
+## 23 December 2026 — owner-erasure write-fence primitive
+
+- Added `core/owner_erasure_fence.py` and `tests/test_owner_erasure_fence.py` on main.
+- The primitive stores SHA-256 digests of owner and request identifiers, creates a permanent idempotent tombstone, and exposes `owner_write_guard`.
+- The guard holds a SQLite `BEGIN IMMEDIATE` transaction across one bounded local owner-data operation. Tombstone creation uses the same write lock, so a guarded operation either commits before the tombstone or observes the tombstone and is rejected.
+- Tests cover owner isolation, idempotency, tombstone rejection and a two-thread writer/tombstone race.
+- This is deliberately **not** represented as complete account erasure. It is not yet injected into conversation, memory, learning, OAuth, device, export, backup/restore or external-index writers. Until every relevant writer and restore path uses the same fence, account-wide write prevention and deletion remain incomplete.
+- The historical #1598 stage ledger remains a separate candidate. Its raw stage lease-token persistence must be migrated to hash-only fencing before any stage worker implementation is ported.
+- Mainline commits: `49b2d7169be31a2470b772936dc1e436a14a203f` (primitive), `b12693569858b447261a9125d1d7fff2b132f812` (tests).
+- No PR was created or merged; no branch was deleted. The GitHub workflow-run lookup returned no runs for the test commit at audit time, and no local test execution was performed.
