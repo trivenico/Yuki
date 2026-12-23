@@ -2090,3 +2090,13 @@ A renewed review of PR #1602 compared its patch against the current canonical `m
 The previous inference clock-read regression was also fixed in `core/inference_jobs.py`: `list_jobs()` now validates the injected timezone-aware clock consistently with other service operations.
 
 These are narrow ports, not a wholesale integration of PR #1602. No PR was created, merged, closed or retargeted. The current commit's exact-head CI is pending; tests have not been run locally in this workflow, so no pass is claimed.
+
+
+## 23 December 2026 — selective CI deduplication recovery from PR #1423
+
+- PR #1423's 19-workflow patch was reviewed against current main. Its branch is 19 commits ahead / 1,006 behind, so it was not merged or cherry-picked wholesale.
+- The narrow concurrency-group behavior was selectively applied to the same 19 workflow files on main: groups now distinguish the pull-request source repository and source branch, preventing duplicate push/PR runs for the same source branch while preserving workflow isolation.
+- Existing `cancel-in-progress` values were preserved exactly; in particular, `.github/workflows/tests.yml` retains its current `false` setting rather than being changed to match the older branch's claim.
+- PR #1423 remains open and unmerged. The resulting main head is `292f13e601c088d7cd2d2e11f8abfb08bc447e36`. Exact-head Actions were newly queued/pending at the time of this note; no test pass is claimed.
+- PR #1429 recurring schedules was reviewed but not ported: its branch compares as 71 ahead / 1,005 behind and changes 29 files, including scheduler persistence/runtime, API, UI, deployment and test changes; it also deletes `tests/test_execution_receipt_store.py`. Reconcile its current contracts and test deletion before considering a narrow recovery.
+- No PR was created, merged, closed or retargeted; no branch was deleted. No local tests were run.
