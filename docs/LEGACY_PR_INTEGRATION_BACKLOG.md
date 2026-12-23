@@ -2736,3 +2736,28 @@ Exact-head GitHub check-runs for `0871272d98521f9136d2de34654f5ef7d1c649b4` were
 - `architecture/canonical-main-entrypoint` remains an old branch; current `main.py` already provides lazy dispatch for terminal, desktop, web and CLI. Keep the canonical entry point lightweight.
 
 No PR was created, merged, closed, retargeted or deleted. No branch was deleted or force-updated.
+
+
+## Mainline branch and legacy-PR re-audit — 2026-12-23 (current main e7a70d3)
+
+This review rechecked current source and selected open PR/branch candidates against canonical main `e7a70d38f2dad824faf2ff20ce32354aabea22d4`. It is a targeted security/runtime review, not a claim that every historical branch has been exhaustively ported.
+
+### Mainline wins over stale narrow branches
+
+- PR #1514 / branch `security/private-sqlite-parent-permissions` is 3 commits ahead / 1,004 behind and changes only SQLite parent-directory permissions plus tests. Its original patch chmods an existing caller-owned directory to 0700. Current main has the safer policy: create new private directories, but reject an existing permissive or foreign-owned parent without mutating it. Current main also tests refusal and sidecar containment. Do not port the older chmod behavior.
+- PR #1513 / branch `integration/restore-bounded-agent-awareness` is 2 commits ahead / 1,004 behind. Current main already contains the bounded execution-spec and awareness modules, with stricter JSON depth/node/string limits, metadata validation and operational awareness. The branch is not a safe merge candidate.
+- The old manifest-authorized specialist branches remain very divergent: `security/manifest-authorized-specialist-read-tools` is 444 ahead / 1,010 behind; `integration/manifest-scoped-specialist-authority` is 431 ahead / 1,010 behind. Their activation and manifest-gateway files are absent from main. Recovering those modules still requires their catalog, activation/grant registry, authorization semantics and host lifecycle as one tested dependency slice; do not cherry-pick a single gateway or compose an untrusted principal.
+- PR #1512 persistent skill review and its later agent-boundary successor are highly divergent (289 and 298 commits ahead respectively). They are not candidates for branch integration. Review only the narrow current-main invocation boundary and tests before any further source change.
+- PR #1429 recurring automation remains 71 ahead / 1,076 behind. Its changed-file set still includes removal/modification of the existing execution-receipt test contract. No scheduler code was ported in this pass.
+- Owner-erasure branches remain extremely divergent (PR #1599 branch 1,692 ahead; PR #1598 branch 1,871 ahead). No launcher/runtime/backup stack was copied; token hashing, durable deletion ordering, writer fencing, restore tombstones and remote revocation must be reviewed as separate invariants before composition.
+
+### Open work and CI snapshot
+
+- GitHub's current open-issues endpoint returned no standalone open issues in the first 100 entries; the entries were open draft pull requests. This is not a claim that no older/paginated issue exists.
+- Open draft PRs #1540/#1539 contain the missing manifest gateway and activation foundations, but their base chain is deeply divergent. PRs #1541 and #1550–#1555 layer audit, operator controls, UI and deployment on top. These are recovery references, not a merge queue.
+- Exact-head push workflows for `e7a70d38...`: specialist audit/read-tool integration, supervised worker recovery, authorized retries, native desktop packaging and the Yuki quality-gates workflow were not all complete at inspection. Completed component workflows included execution-evidence staging, workflow-engine safety, dependency-manifest audit, coordinator, durable workflow store, authorized read-only tools, built-in authentication, capability contract, engineering workflow, specialist handler worker and unified task runtime. No full-green quality-gate or production sign-off is claimed.
+- GitHub reports `main.protected=false`. Required branch protection/status checks are therefore not enforced by the repository at this snapshot; repository administration must enable them before release.
+
+### Decision
+
+No stale branch was merged or cherry-picked. No PR was created, merged, closed or retargeted; no branch was deleted or force-updated. No source code was changed in this re-audit. Hosted specialist execution remains disabled until trusted principal derivation, manifest-scoped grants, audit-through-worker enforcement, host-owned worker start/stop and cancellation/restart tests are integrated on main. Keep `main.py` as the lightweight composition/dispatch entry point.
