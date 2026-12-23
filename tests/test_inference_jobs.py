@@ -721,7 +721,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "job_lease_expired_or_not_owned"):
             jobs.record_reservation_operation_outcome(
                 "owner", operation.operation_id,
-                reservation_id="reservation-after-expiry", fencing_token=1,
+                reservation_id="0000000000000000000000000000000e", fencing_token=1,
             )
         self.assertIsNone(
             jobs.get_reservation_operation("owner", operation.operation_id).reservation_id
@@ -1040,7 +1040,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         ):
             jobs.record_reservation_operation_outcome(
                 "owner", operation.operation_id,
-                reservation_id="not-allowed", fencing_token=16,
+                reservation_id="0000000000000000000000000000000f", fencing_token=16,
             )
 
     def test_provider_reservation_outcome_rejects_terminal_operation(self):
