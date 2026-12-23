@@ -125,6 +125,42 @@ class AuthenticatedLearningAPITests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status, 200)
         self.assertEqual(body["total_comparisons"], 1)
 
+    async def test_revoking_consent_erases_owner_learning_signals(self):
+        await self.request(
+            "/v1/learning/consent", method="PUT",
+            payload={"local_learning": True, "model_training": False, "confirm": True},
+            token=self.one.token,
+        )
+        await self.request(
+            "/v1/learning/feedback", method="POST",
+            payload={"task_type": "writing", "rating": 4, "corrected": False},
+            token=self.one.token,
+        )
+        self.assertEqual(self.learning.summary(self.one.user)["total"], 1)
+        status, body = await self.request(
+            "/v1/learning/consent", method="PUT",
+            payload={"local_learning": False, "model_training": False, "confirm": True},
+            token=self.one.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(self.learning.summary(self.one.user)["total"], 0)
+        self.assertEqual(body["consent"]["local_learning"], False)
+
+    async def test_preference_route_rejects_non_string_identifiers(self):
+        await self.request(
+            "/v1/learning/consent", method="PUT",
+            payload={"local_learning": True, "model_training": False, "confirm": True},
+            token=self.one.token,
+        )
+        status, body = await self.request(
+            "/v1/learning/preferences", method="POST",
+            payload={
+                "task_type": [], "preferred_strategy": "one", "rejected_strategy": "two",
+                "criterion": "accuracy", "confirm": True,
+            }, token=self.one.token,
+        )
+        self.assertEqual((status, body["error"]), (400, "invalid_explicit_preference_feedback"))
+
     async def test_malformed_types_are_rejected_without_server_error(self):
         status, body = await self.request(
             "/v1/learning/feedback", method="POST",
