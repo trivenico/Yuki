@@ -10,6 +10,7 @@ from dataclasses import dataclass
 import json
 from pathlib import Path
 import re
+from uuid import uuid4
 from typing import Any, Callable, Mapping
 
 _MAX_ARGUMENT_BYTES = 16 * 1024
@@ -91,6 +92,7 @@ class AuthorizedReadOnlyTools:
         arguments: Mapping[str, Any],
     ) -> ToolResult:
         """Authorize and run one read-only tool; all denials fail closed."""
+        correlation_id = str(uuid4())
         if not isinstance(principal, ToolPrincipal):
             raise ToolAuthorizationError("trusted authenticated principal required.")
         if not callable(self._principal_is_trusted):
@@ -100,7 +102,7 @@ class AuthorizedReadOnlyTools:
         except Exception:
             trusted = False
         if not trusted:
-            self._record_audit(principal, str(tool_name), "denied", "untrusted_principal")
+            self._record_audit(principal, str(tool_name), "denied", "untrusted_principal", correlation_id)
             raise ToolAuthorizationError("trusted authenticated principal required.")
         if not isinstance(principal.actor_id, str) or not principal.actor_id.strip() or len(principal.actor_id) > 200:
             raise ToolAuthorizationError("authenticated principal is invalid.")
@@ -108,10 +110,10 @@ class AuthorizedReadOnlyTools:
             raise ToolAuthorizationError("principal permissions are invalid.")
         tool = self._tools.get(tool_name) if isinstance(tool_name, str) else None
         if tool is None:
-            self._record_audit(principal, str(tool_name)[:100], "denied", "unknown_tool")
+            self._record_audit(principal, str(tool_name)[:100], "denied", "unknown_tool", correlation_id)
             raise ToolAuthorizationError("tool is not registered.")
         if tool.permission not in principal.permissions:
-            self._record_audit(principal, tool_name, "denied", "missing_permission")
+            self._record_audit(principal, tool_name, "denied", "missing_permission", correlation_id)
             raise ToolAuthorizationError("tool permission is required.")
         if not isinstance(arguments, Mapping):
             raise ToolInputError("arguments must be an object.")
@@ -123,21 +125,28 @@ class AuthorizedReadOnlyTools:
             raise ToolInputError("arguments exceed the size limit.")
 
         # The audit preflight must succeed before the handler is invoked.
-        self._record_audit(principal, tool_name, "started", "authorized")
+        self._record_audit(principal, tool_name, "started", "authorized", correlation_id)
         try:
             result = tool.handler(arguments)
         except (ToolInputError, FileNotFoundError, IsADirectoryError, PermissionError):
-            self._record_audit(principal, tool_name, "rejected", "input_or_path_rejected")
+            self._record_audit(principal, tool_name, "rejected", "input_or_path_rejected", correlation_id)
             raise
         except Exception as exc:
-            self._record_audit(principal, tool_name, "failed", type(exc).__name__)
+            self._record_audit(principal, tool_name, "failed", type(exc).__name__, correlation_id)
             raise RuntimeError("workspace tool failed safely.") from exc
-        self._record_audit(principal, tool_name, "succeeded", "read_only")
+        self._record_audit(principal, tool_name, "succeeded", "read_only", correlation_id)
         return ToolResult(tool_name=tool_name, data=result)
 
-    def _record_audit(self, principal: ToolPrincipal, tool_name: str, outcome: str, code: str) -> None:
+    def _record_audit(
+        self, principal: ToolPrincipal, tool_name: str, outcome: str,
+        code: str, correlation_id: str,
+    ) -> None:
         actor = principal.actor_id if isinstance(principal, ToolPrincipal) and isinstance(principal.actor_id, str) else "unknown"
-        event = {"actor_id": actor[:200], "tool": tool_name[:100], "outcome": outcome, "code": code[:100]}
+        event = {
+            "actor_id": actor[:200], "tool": tool_name[:100],
+            "outcome": outcome, "code": code[:100],
+            "correlation_id": correlation_id,
+        }
         try:
             self._audit(event)
         except Exception as exc:
