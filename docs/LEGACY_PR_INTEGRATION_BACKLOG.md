@@ -2854,3 +2854,35 @@ These are advisory heuristics, not semantic truth. They do not edit, merge, dele
 For `72a73f969b5d74cce8143d7329a33f52b5ba0a5a`, GitHub Actions had just queued the exact-head push workflows. The quality-gate workflow and component jobs were pending/queued; no test pass is claimed for the newly added memory-intelligence tests. Recheck exact-head workflow results before relying on this feature in a release.
 
 No PR was created, merged, closed or retargeted, and no branch was deleted. `main.py` remains the lightweight lazy dispatcher; memory analysis is composed through the existing owner-memory service and authenticated API.
+
+
+## Mainline reconciliation — 2026-12-23 (latest exact-head review)
+
+**Verified canonical main commit:** `cfd97c6b2e6d4f46adb4b5089e70d9a794f05604`.
+
+### Current runtime and CI evidence
+
+- `main.py` remains the import-safe, lightweight lazy dispatcher for terminal, desktop, web/API and CLI. The fetched source is unchanged in shape: domain composition stays in service/runtime modules.
+- `api/launcher.py` constructs `DeviceResourceReservationService` and the encrypted `InferenceJobService` separately. It does not yet inject a reservation-aware job lifecycle into the worker/runtime.
+- `core/inference_jobs.py` now contains an encrypted durable reservation-operation journal with owner/idempotency binding, operation kinds, hashed original job-lease credentials, provider reservation identity/fencing-token recording, encrypted reservation secrets/completion receipts, compare-and-set terminal transitions, and a cancellation release-intent enqueue. Cancellation fails closed if reserve/bind/renew is unresolved and has no durable reservation identity.
+- This is meaningful saga groundwork, **not** a complete reservation executor/reconciler. No provider executor is wired into launcher/worker, no bounded startup reconciler is composed, no dual job+reservation lease heartbeat exists, and no reservation validation fences inference dispatch/completion. The provider outcome recorder documents a trusted-adapter caller contract, but the code inspected here does not itself cryptographically authenticate a provider response. Do not treat a job-lease token as provider attestation. Keep reservation-backed dispatch disabled.
+- Issue #576 remains open and records the complete crash/race/dual-fencing acceptance requirements. Preserve the separate SQLite transaction boundary; do not claim cross-database atomicity or automatic replay.
+- Exact-head push workflow snapshot for `cfd97c6...`: 17 runs observed; 14 completed successfully, Yuki quality gates remained pending, and native desktop packages remained in progress. No completed failure appeared in this response, but this is not a full-green quality gate or release acceptance.
+
+### Refreshed open PR candidates (first 100 search results)
+
+- **#1429 recurring schedules:** open; preserve the execution-receipt test contract removed by its legacy diff. Review DST, catch-up, restart idempotency, tenant authorization and scheduler lifecycle before selective recovery.
+- **#1445 specialist-worker deployment:** open draft. Its stated host composition is still dependent on activation, health and process-manager seams. Do not enable hosted execution without trusted host principal derivation, manifest-scoped grants, audit-through-worker enforcement and app-owned start/stop lifecycle.
+- **#1595 consent-aware preference learning:** open draft; the core owner-scoped preference/consent capability is already present on main. Compare only concrete missing tests/surfaces; no foundation-model weight training is implied.
+- **#1593 intelligence/ASI assessment:** open draft; main already has the benchmark catalog and capability status surfaces. Retain evidence-based reporting; AGI/ASI remain research aspirations, not product claims.
+- **#1599/#1606 owner erasure:** open drafts; neither branch should be treated as complete account erasure. Require durable writer fences, ordered deletion across all stores/credentials/backups, restore tombstones and platform-safe cleanup.
+- **#1602 quality-gate fixtures:** open draft. Its fixture and bounded skill-metadata changes should be checked against exact-head failures and applied narrowly; do not weaken runtime authorization or fail-closed behavior.
+- **#1423 CI deduplication** and **#1427 host-preflight** remain open; #1427's core execution-boundary preflight has already been selectively recovered on main. Review exact remaining diff before deciding if anything is missing.
+
+### Branch and backlog inventory limits
+
+- The open-PR search returned its 100-result cap; it is not exhaustive. Older PRs require additional date/number-partitioned searches.
+- Branch discovery has paginated through 300 branch names and returned another continuation cursor. Many branches remain uninspected by diff; branch names alone do not establish recoverable code. Continue comparing candidates to current main in dependency groups rather than merging whole historical branches.
+- Standalone open issues include #576 reservation/job binding, #558 specialist lease renewal, #562 inference deadlines/worker lease renewal, #561 stale-worker fencing, #568 atomic capacity reservation, #573 fractional CPU placement, #570 cgroup quota handling, #367 desktop packaging, and #368 safe Agent Skills installation. These remain issue-level work; this inventory does not claim all issue acceptance criteria are satisfied.
+
+No PR was created, merged, closed or retargeted. No branch was deleted or force-updated. No local test run is claimed. Keep `main.py` lightweight and keep production release blocked until exact-head quality gates, desktop platform acceptance, security review, fresh-install and recovery drills pass.
