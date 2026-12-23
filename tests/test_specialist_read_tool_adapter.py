@@ -86,6 +86,27 @@ class SpecialistReadToolAdapterTests(unittest.TestCase):
         self.assertEqual(len(store.list_events(agent_id="reviewer", limit=10)), 2)
         self.assertTrue(store.verify_integrity()["valid"])
 
+    def test_audit_persistence_failure_prevents_workspace_read_and_provider_call(self):
+        class FailingAuditStore(SpecialistToolAuditStore):
+            def append(self, **_kwargs):
+                raise OSError("audit storage unavailable")
+
+        store = FailingAuditStore(
+            str(Path(self.tmp.name) / "failing-specialist-audit.sqlite3")
+        )
+        handler = build_audited_read_tool_specialist_handler(
+            self.provider, str(self.root),
+            agent_id="reviewer",
+            audit_store=store,
+            principal_resolver=lambda: self.principal,
+            principal_is_trusted=lambda principal: principal.actor_id == "worker-service",
+        )
+        with self.assertRaisesRegex(OSError, "audit storage unavailable"):
+            handler(self.request(calls=[
+                {"name": "workspace.read", "arguments": {"path": "README.md"}},
+            ]))
+        self.assertEqual(self.provider.prompts, [])
+
     def test_search_tool_is_available_to_specialist(self):
         self.handler(self.request(calls=[
             {"name": "workspace.search", "arguments": {"query": "greet", "path": "src"}},
