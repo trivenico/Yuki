@@ -387,6 +387,40 @@ class WorkflowRunStoreTests(unittest.TestCase):
                 result={"huge": "x" * 20_000}, expected_lease_owner="w",
             )
 
+
+    def test_non_finite_numbers_are_rejected_before_workflow_persistence(self):
+        for invalid in (float("nan"), float("inf"), float("-inf")):
+            with self.subTest(value=invalid):
+                with self.assertRaisesRegex(ValueError, "JSON-serializable"):
+                    self.store.create(
+                        idempotency_key=f"non-finite-{str(invalid)}",
+                        workflow_name="invalid-number",
+                        definition=[{
+                            "name": "x", "action": "emit", "argument": {"value": invalid},
+                        }],
+                    )
+        self.assertEqual(self.store.list_runs(), [])
+
+    def test_non_finite_numbers_are_rejected_in_terminal_results(self):
+        run = self.create(key="non-finite-result")
+        run = self.store.approve(
+            run.run_id, actor_id="reviewer-1", session_id="session-1",
+            expected_version=run.version,
+        )
+        running = self.store.transition(
+            run.run_id, expected_version=run.version, to_state="running",
+            lease_owner="worker",
+        )
+        for invalid in (float("nan"), float("inf"), float("-inf")):
+            with self.subTest(value=invalid):
+                with self.assertRaisesRegex(ValueError, "JSON-serializable"):
+                    self.store.transition(
+                        run.run_id, expected_version=running.version,
+                        to_state="succeeded", result={"score": invalid},
+                        expected_lease_owner="worker",
+                    )
+        self.assertEqual(self.store.get(run.run_id).state, "running")
+
     def test_list_state_and_limits(self):
         self.create()
         self.assertEqual(len(self.store.list_runs(state="queued")), 1)
