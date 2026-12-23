@@ -2196,3 +2196,38 @@ A fresh file-level comparison was performed between current `main` and the head 
 7. Keep reservation-backed inference dispatch disabled until the complete acceptance suite passes.
 
 No code was copied from PR #1088 in this review. No PR or branch state was changed. No local tests were run; exact-head CI remains unverified.
+
+
+## 23 December 2026 — focused open-PR recovery review and exact-head CI refresh
+
+This review uses the current canonical main commit `c2e07d9acdf861822f40a4cc09f6d76d30e4b1d3`. It is a selective compatibility assessment; open PR state is preserved.
+
+### Open PRs inspected
+
+- **#1429 recurring schedules** — open, 29 changed files, 2,654 additions / 85 deletions, GitHub reports not mergeable. The earlier review found the patch removes execution-receipt tests and carries a broad scheduler/API/UI integration. Do not merge wholesale; recover recurrence rules and durable scheduling only after DST, missed-run, idempotency, restart and authorization tests are independently reconciled.
+- **#1595 consent-gated owner learning** — open draft, 41 changed files, 4,135 additions / 87 deletions, not mergeable. The patch is a broad integration across task runtime, workflow persistence, learning reconciliation, auth, launcher and supervisor lifecycle. Current main already has the owner learning service and task-runtime pieces, but consent semantics and reconciliation must be checked against the live APIs before porting. Do not copy the stack or silently train model weights from conversation data.
+- **#1606 owner-erasure/citation runtime integration** — open draft, 272 changed files, 42,068 additions / 971 deletions, mergeable according to GitHub metadata. Mergeability is not compatibility or security approval. This branch bundles cloud consent/routing, device client, memory erasure, inference encryption, runtime and other changes. Current main already has encrypted inference and memory primitives; inspect each missing lifecycle invariant separately. Do not merge the 272-file stack.
+- **#1541 specialist invocation audit** — open draft, 7 changed files, 641 additions / 58 deletions, mergeable according to GitHub metadata. It adds a durable audit store and read-tool adapter integration. Main has related audit primitives, but production composition still needs one lifecycle-owned store shared by the actual worker producer and authenticated API. Do not create a disconnected store/API.
+- **#1577 canonical launcher / Brain runtime** — open draft, 14 changed files, 735 additions / 1,691 deletions, not mergeable. It changes launcher/runtime architecture substantially. Preserve current lightweight `main.py`; reconcile the modular runtime composition rather than replacing the entrypoint or importing the large stack.
+- **#1583 approved specialist activation** — open draft, 5 changed files, 104 additions / 8 deletions. It expects hosted-specialist runtime/health-store contracts that must be checked against current worker construction before selective recovery.
+- **#1476/#1477 launcher history** — both remain open drafts and are not mergeable. They document the migration toward a canonical dispatcher and modular terminal runtime; current `main.py` already remains the lightweight dispatcher. Avoid duplicating or reverting that architecture.
+
+### Current-main implementation facts rechecked
+
+- Inference prompts/results and reservation-operation secrets/results are encrypted when production composition supplies the initialized OS-keyring-backed cipher; missing keys fail closed.
+- The reservation operation journal is durable and encrypted, but it is not yet a complete cross-database saga: the job row/claim is not bound to a reservation ID and fencing generation.
+- The local inference worker renews only the job lease. Reservation validation and renewal are not coupled to provider start, result publication or terminal release.
+- The web launcher constructs the reservation service for device-agent APIs, but does not inject a reservation-aware inference lifecycle.
+- Specialist audit and skill approval primitives exist in separate modules; capability presence does not prove the actual worker/runtime consumes them.
+- `main.py` stays a dispatcher. Python remains the orchestration/control plane; TypeScript is the UI; Rust/C++/CUDA/Triton/JAX/Mojo/MAX remain optional until a measured workload justifies them.
+
+### Exact-head Actions snapshot
+
+For `c2e07d9acdf861822f40a4cc09f6d76d30e4b1d3`, the push workflow query returned:
+- Yuki quality gates: pending.
+- Phase 89 supervised worker recovery and native desktop packages: in progress.
+- Phase 82–85, Phase 88, Phase 90–93, workflow engine safety, durable workflow store, dependency manifest audit, execution evidence staging, built-in authentication and specialist read-tool integration: completed successfully in the returned run snapshot.
+
+This is not a green release gate while quality gates remain pending and desktop/worker jobs are still running. No local test run is claimed.
+
+No PR was created, merged, closed, retargeted or converted. No branch was created, updated or deleted. No production-readiness claim is made.
