@@ -228,6 +228,7 @@ class SpecialistTaskWorker:
                 lease_seconds=self.lease_seconds,
                 lease_renew_interval=self.lease_renew_interval,
                 heartbeat_join_timeout=self.heartbeat_join_timeout,
+                shutdown_event=self.shutdown_event,
             )
             while permits.acquire(blocking=False):
                 result = worker.run_once()
