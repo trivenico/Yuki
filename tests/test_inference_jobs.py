@@ -236,6 +236,51 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
             )
         self.assertEqual(self.jobs.get_job("owner", self.job.job_id).status, "cancelled")
 
+    def test_cancel_atomically_journals_encrypted_release_for_known_reservation(self):
+        jobs = InferenceJobService(
+            self.database, self.pairing, cipher=self._reservation_test_cipher()
+        )
+        claimed = jobs.claim_next(self.device.token)
+        operation = jobs.begin_reservation_operation(
+            "owner", claimed.job_id, device_id=self.device.device.device_id,
+            idempotency_key="cancel-bound-reservation", operation_kind="reserve",
+            memory_bytes=4096, cpu_millicores=500, gpu_memory_bytes=2048,
+            lease_token=claimed.lease_token,
+        )
+        jobs.record_reservation_operation_outcome(
+            "owner", operation.operation_id,
+            reservation_id="00000000000000000000000000000021",
+            fencing_token=17, reservation_secret="release-secret-value",
+        )
+        jobs.transition_reservation_operation(
+            "owner", operation.operation_id, state="completed",
+        )
+
+        self.assertTrue(jobs.cancel_job("owner", claimed.job_id))
+        self.assertFalse(jobs.cancel_job("owner", claimed.job_id))
+
+        pending = [
+            item for item in jobs.list_pending_reservation_operations()
+            if item.job_id == claimed.job_id and item.operation_kind == "release"
+        ]
+        self.assertEqual(len(pending), 1)
+        release = pending[0]
+        self.assertEqual(release.reservation_id, "00000000000000000000000000000021")
+        self.assertEqual(release.fencing_token, 17)
+        self.assertEqual(release.reservation_secret, "release-secret-value")
+        self.assertEqual(release.memory_bytes, 4096)
+        self.assertNotIn("reservation_secret", release.public_dict())
+
+        with closing(sqlite3.connect(self.database)) as db:
+            row = db.execute(
+                "SELECT reservation_secret_ciphertext FROM inference_reservation_operations "
+                "WHERE operation_id=?", (release.operation_id,),
+            ).fetchone()
+        self.assertNotIn(b"release-secret-value", row[0])
+        self.assertEqual(
+            jobs.get_job("owner", claimed.job_id).status, "cancelled"
+        )
+
     def test_wrong_lease_token_cannot_complete_job(self):
         claimed = self.jobs.claim_next(self.device.token)
         with self.assertRaisesRegex(ValueError, "not_owned"):
