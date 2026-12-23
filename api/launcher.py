@@ -13,7 +13,7 @@ from api.runtime import build_conversation_runtime
 from core.agent_execution_loop import AgentExecutionLoop
 from core.auth import BuiltInAuthService
 from core.config import load_config
-from core.portable_paths import desktop_data_root, workspace_path
+from core.portable_paths import desktop_data_root, workspace_path, ensure_private_directory
 from ui.desktop.storage import prepare_private_desktop_root
 from core.guarded_tool_runtime import GuardedToolRuntime
 from core.device_pairing import DevicePairingService
@@ -23,6 +23,11 @@ from core.income_opportunities import SQLiteIncomeOpportunityStore
 from core.inference_runtime import build_inference_job_service
 from core.structured_tool_protocol import StructuredToolProtocol
 from core.resource_lifecycle import ResourceLifecycle
+from core.skill_improvement_proposals import SkillImprovementProposalStore
+from core.skill_artifact_store import ImmutableSkillArtifactStore
+from core.skill_proposal_evidence import SkillProposalEvidenceVerifier
+from core.skill_proposal_promotion_gate import SkillProposalPromotionGate
+from core.authorized_skill_proposals import AuthorizedSkillProposalService
 from learning.service import OwnerLearningService
 from providers.agent_adapter import ProviderAgentAdapter
 from providers.factory import create_provider
@@ -103,6 +108,21 @@ def create_app():
             str(workspace / "income-opportunities.sqlite3")
         )
         learning_service = OwnerLearningService(profile_root / "learning")
+    # Candidate skill revisions remain inert: the proposal API stores metadata,
+    # immutable bytes and evidence digests but never registers or executes code.
+    skill_proposal_store = SkillImprovementProposalStore(profile_root / "skill-proposals.sqlite3")
+    skill_artifact_store = ImmutableSkillArtifactStore(
+        ensure_private_directory(profile_root / "skill-artifacts")
+    )
+    skill_evidence_root = ensure_private_directory(profile_root / "skill-evidence")
+    skill_evidence_verifier = SkillProposalEvidenceVerifier(skill_evidence_root)
+    skill_promotion_gate = SkillProposalPromotionGate(
+        skill_proposal_store, skill_evidence_verifier,
+        artifact_store=skill_artifact_store,
+    )
+    skill_proposal_service = AuthorizedSkillProposalService(
+        auth, skill_proposal_store, skill_promotion_gate,
+    )
         runtime = build_conversation_runtime(
             config, auth_service=auth, agent_loop=agent_loop,
             provider_catalog=provider_manager.catalog,
@@ -111,6 +131,7 @@ def create_app():
             device_agent=device_agent,
             income_opportunities=income_opportunities,
             learning_service=learning_service,
+            skill_proposal_service=skill_proposal_service,
             owned_resources=owned_resources,
         )
         # Transfer ownership only after composition succeeds. If the runtime
