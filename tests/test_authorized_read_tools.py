@@ -107,6 +107,30 @@ class AuthorizedReadOnlyToolsTests(unittest.TestCase):
             self.tools.execute(principal=self.principal, tool_name="workspace.read",
                                arguments={"path": "outside-link.txt"})
 
+
+    def test_rejected_arguments_are_audited_without_recording_argument_values(self):
+        cases = (
+            (None, "invalid_arguments"),
+            ({"path": object()}, "arguments_not_json"),
+            ({"path": "x" * 20_000}, "arguments_too_large"),
+        )
+        for arguments, expected_code in cases:
+            with self.subTest(code=expected_code):
+                self.audit_events.clear()
+                with self.assertRaises(ToolInputError):
+                    self.tools.execute(
+                        principal=self.principal,
+                        tool_name="workspace.read",
+                        arguments=arguments,
+                    )
+                self.assertEqual(len(self.audit_events), 1)
+                event = self.audit_events[0]
+                self.assertEqual(event["outcome"], "rejected")
+                self.assertEqual(event["code"], expected_code)
+                self.assertEqual(event["actor_id"], "alice")
+                self.assertTrue(event["correlation_id"])
+                self.assertNotIn("path", event)
+
     def test_audit_events_are_bounded_and_recorded(self):
         self.tools.execute(principal=self.principal, tool_name="workspace.read",
                            arguments={"path": "README.md"})
