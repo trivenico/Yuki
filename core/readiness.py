@@ -97,6 +97,31 @@ def _probe_ollama(base_url: str, timeout: float = 1.0, opener: Callable | None =
         return Capability("unavailable", f"Ollama endpoint probe failed ({type(exc).__name__}).")
 
 
+
+def _module_capability(module_name: str, label: str, finder: Callable) -> Capability:
+    """Report import discoverability without importing or initializing a backend."""
+    if _module_available(module_name, finder):
+        return Capability("detected", f"{label} is import-discoverable; runtime execution not verified.")
+    return Capability("unavailable", f"{label} is not import-discoverable.")
+
+
+def _executable_capability(name: str, label: str, finder: Callable) -> Capability:
+    """Report PATH discoverability without launching an external process."""
+    if finder(name):
+        return Capability("detected", f"{label} executable is on PATH; compilation/execution not verified.")
+    return Capability("unavailable", f"{label} executable was not found on PATH.")
+
+
+def _first_executable_capability(
+    names: tuple[str, ...], label: str, finder: Callable,
+) -> Capability:
+    """Detect one of a bounded set of equivalent compiler command names."""
+    for name in names:
+        if finder(name):
+            return Capability("detected", f"{label} executable '{name}' is on PATH; compilation not verified.")
+    return Capability("unavailable", f"No supported {label} executable was found on PATH.")
+
+
 def build_readiness_report(
     *,
     environ: dict[str, str] | None = None,
@@ -133,6 +158,17 @@ def build_readiness_report(
             if _module_available("onnxruntime", module_finder)
             else Capability("unavailable", "ONNX Runtime is not import-discoverable.")
         ),
+        "jax": _module_capability("jax", "JAX", module_finder),
+        "triton": _module_capability("triton", "Triton", module_finder),
+        "cuda_toolkit": _executable_capability("nvcc", "CUDA compiler", executable_finder),
+        "cuda_driver_tools": _executable_capability("nvidia-smi", "NVIDIA driver utility", executable_finder),
+        "rust_compiler": _executable_capability("rustc", "Rust compiler", executable_finder),
+        "rust_package_manager": _executable_capability("cargo", "Cargo package manager", executable_finder),
+        "cpp_compiler": _first_executable_capability(
+            ("c++", "clang++", "g++"), "C++ compiler", executable_finder,
+        ),
+        "mojo_compiler": _executable_capability("mojo", "Mojo compiler", executable_finder),
+        "max_runtime": _executable_capability("max", "MAX runtime CLI", executable_finder),
     }
     return ReadinessReport(
         python=platform.python_version(),
