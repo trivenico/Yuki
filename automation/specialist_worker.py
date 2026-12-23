@@ -254,6 +254,11 @@ class SpecialistTaskWorker:
         )
         if claimed is None:
             return None
+        # Shutdown can race with the atomic claim itself. If the lease was
+        # acquired after the host began shutting down, do not start a handler;
+        # leave the claim fenced for ordinary expiry recovery on the next run.
+        if self.shutdown_event.is_set():
+            return None
 
         agent_id = self._agent_id(claimed.workflow_name, self.handlers.keys())
         handler = self.handlers.get(agent_id)
