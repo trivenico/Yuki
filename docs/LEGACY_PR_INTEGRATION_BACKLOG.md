@@ -2293,3 +2293,34 @@ Current branch search focused on inference work found historical reservation and
 ### Validation
 
 The modified source and test files were fetched again from main. Exact-head Actions and status checks must be inspected before considering this change validated. No local test execution or passing CI result is claimed. No PR was created, merged, closed, or retargeted.
+
+
+## 23 December 2026 — CI correction and inference branch re-audit
+
+### CI regression-test correction
+
+- GitHub Actions for commit `63d67b0de9959d08805bd1c98855a043f8a17c58` exposed a shared test-fixture defect: `test_non_finite_numbers_are_rejected_before_workflow_persistence` passed a dictionary as a workflow step argument, but the public workflow schema correctly requires NUL-free text. The test therefore failed at step validation before reaching the bounded JSON serializer.
+- Updated `tests/test_workflow_store.py` to test `_bounded_json` directly for NaN, positive infinity and negative infinity. The terminal-result tests continue exercising the public store transition path.
+- This changes the test boundary, not the production validation rules.
+
+### Historical inference branch comparison
+
+Compared each branch against current `main` (commit `63d67b0de9959d08805bd1c98855a043f8a17c58`):
+- `feat/inference-job-reservation-binding-20261121`: 60 ahead / 1,088 behind; divergent.
+- `feat/inference-reservation-lease-fencing-20261121`: 46 ahead / 1,088 behind; divergent.
+- `fix/inference-cancel-releases-reservation-20261121`: 289 ahead / 1,088 behind; divergent and very broad.
+- `fix/inference-claim-fencing`: 28 ahead / 1,801 behind; divergent.
+- These are not safe merge candidates. Current main has since evolved encrypted inference payloads, the isolated provider executor and other claim/no-replay protections. Recover only reviewed invariants and tests.
+
+### Remaining inference lifecycle boundary
+
+- Current `InferenceJobService` and `DeviceResourceReservationService` use separate SQLite databases. The reservation journal records encrypted intent/outcome data and a hash of the claim token, but job rows do not yet persist reservation ID/fencing generation.
+- The local worker renews only the job lease; it does not yet own a paired job+reservation heartbeat lifecycle.
+- Job cancellation and result completion are not yet composed with idempotent reservation release under a durable cross-store recovery protocol.
+- Do not enable reservation-backed provider dispatch until dual-fence validation, cancellation/revocation release, restart reconciliation and race tests are integrated.
+
+### Validation
+
+- The CI logs showed the same malformed test fixture failing several suites; the test was corrected on main in commit `62c51ec8e9621e930f906f9b90bfa4242727b74e`.
+- Fresh Actions for that exact commit are required to establish whether the correction resolves the failures. No test pass is claimed yet.
+- No PR was created, merged, closed, retargeted or deleted. No branch was deleted.
