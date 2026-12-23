@@ -2163,3 +2163,36 @@ PR #1570 (`Fix specialist provider health failure accounting`) is an open draft 
 - Branch search returned two pages (200 branch names) and a continuation cursor, so the branch inventory is larger than 200. Namespaced families include architecture, Brain/memory, CI, security-audit, specialist/agent execution, knowledge/retrieval, device/inference and documentation branches.
 - This is an inventory signal, not permission to merge. Branches remain unchanged unless a specific patch has been compared against current main and passes the relevant contracts.
 - No PR was created, merged, closed, retargeted or converted; no branch was created, updated or deleted. No local tests were run in this review. Exact-head GitHub Actions remain the validation source; no production-readiness claim is made.
+
+
+## 23 December 2026 — deeper source comparison of reservation cancellation branch
+
+A fresh file-level comparison was performed between current `main` and the head of PR #1088 (`9eec350b48be4ea1797a8f28be7fb1f108b47c52`). This supersedes any inference that the branch is a drop-in patch.
+
+### Current main contracts verified
+
+- `core/inference_jobs.py` currently has 593 lines and uses encrypted inference input/result columns plus the encrypted `inference_reservation_operations` journal. The journal rejects legacy plaintext `result_text` and `reservation_secret` columns rather than silently accepting them.
+- `InferenceJob` currently has no `reservation_id` or reservation fencing generation fields. The operation journal can record a reservation identity/fence, but that is not the same as binding the active job claim to it.
+- Current `claim_next`, `renew_job_lease`, and `complete_job` enforce the job lease hash only. `cancel_job` transitions the job and clears its job lease but does not release a reservation through a durable reservation saga.
+- `automation/local_inference_worker.py` renews only the job lease while the isolated provider operation runs.
+- `api/launcher.py` constructs `DeviceResourceReservationService` for the device-agent runtime; it does not inject a shared reservation service into an `InferenceJobService`/worker lifecycle.
+- `main.py` remains the lazy dispatcher for terminal, desktop, web and CLI. Keep application composition in runtime modules.
+
+### PR #1088 is not safe to merge wholesale
+
+- The PR branch adds reservation ID/fence columns to `InferenceJob`, dual-fence worker operations, cancellation/completion/expiry journals, recovery and device-revocation integration. These are useful lifecycle requirements.
+- Its branch schema includes plaintext `result_text` and plaintext reservation operation fields. Current main explicitly enforces encrypted operation payload columns and rejects that legacy schema. The branch implementation also uses a different service API and runtime composition.
+- The branch is materially divergent and stacks multiple historical reservation/revocation changes. Do not cherry-pick the whole `core/inference_jobs.py` or replace the current encrypted service with it.
+- Recover the lifecycle invariants in small, separately reviewed changes while retaining current authenticated encryption, token-hash-only persistence, exact claim binding, bounded recovery, and fail-closed behavior. Add migration and restart/race tests before any dispatch enablement.
+
+### Next acceptance sequence
+
+1. Version and migrate the current encrypted schema to persist reservation ID and fencing generation on the job claim.
+2. Bind the operation journal to the exact job claim and reservation tuple; reject stale/mismatched generations.
+3. Implement a single reservation-aware worker lifecycle with dual-fence validation before provider start and result publication, plus dual heartbeat.
+4. Make cancellation, completion, lease expiry and device revocation release capacity through durable, idempotent operations.
+5. Reconcile crash windows before accepting worker traffic; never replay uncertain provider execution.
+6. Prove the shared database lock order (pairing/jobs DB → reservation ledger), failure rollback behavior, bounded recovery, and concurrent claim/cancel/complete/revoke races.
+7. Keep reservation-backed inference dispatch disabled until the complete acceptance suite passes.
+
+No code was copied from PR #1088 in this review. No PR or branch state was changed. No local tests were run; exact-head CI remains unverified.
