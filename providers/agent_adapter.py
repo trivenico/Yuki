@@ -35,31 +35,40 @@ class ProviderAgentAdapter:
         total_text = 0
         event_count = 0
         response_seen = False
-        for event in events:
-            event_count += 1
-            if event_count > 1024:
-                raise ValueError("provider stream exceeded the event limit.")
-            if not isinstance(event, Mapping):
-                raise ValueError("provider stream event must be an object.")
-            event_type = event.get("type")
-            if event_type == "text_delta":
-                if set(event) != {"type", "text"}:
-                    raise ValueError("provider stream text event has an invalid shape.")
-                delta = event["text"]
-                if not isinstance(delta, str) or not delta or len(delta) > 4096:
-                    raise ValueError("provider stream text delta is invalid.")
-                total_text += len(delta)
-                if total_text > 24_000:
-                    raise ValueError("provider streamed text exceeds the agent limit.")
-                yield {"type": "text_delta", "text": delta}
-            elif event_type == "response":
-                if response_seen or set(event) != {"type", "response"}:
-                    raise ValueError("provider stream response event is invalid.")
-                response_seen = True
-                normalized = self._normalize_response(event["response"])
-                yield {"type": "response", "response": normalized}
-            else:
-                raise ValueError("provider stream event type is unsupported.")
+        try:
+            for event in events:
+                event_count += 1
+                if event_count > 1024:
+                    raise ValueError("provider stream exceeded the event limit.")
+                if not isinstance(event, Mapping):
+                    raise ValueError("provider stream event must be an object.")
+                event_type = event.get("type")
+                if event_type == "text_delta":
+                    if set(event) != {"type", "text"}:
+                        raise ValueError("provider stream text event has an invalid shape.")
+                    delta = event["text"]
+                    if not isinstance(delta, str) or not delta or len(delta) > 4096:
+                        raise ValueError("provider stream text delta is invalid.")
+                    total_text += len(delta)
+                    if total_text > 24_000:
+                        raise ValueError("provider streamed text exceeds the agent limit.")
+                    yield {"type": "text_delta", "text": delta}
+                elif event_type == "response":
+                    if response_seen or set(event) != {"type", "response"}:
+                        raise ValueError("provider stream response event is invalid.")
+                    response_seen = True
+                    normalized = self._normalize_response(event["response"])
+                    yield {"type": "response", "response": normalized}
+                else:
+                    raise ValueError("provider stream event type is unsupported.")
+        finally:
+            try:
+                close_stream = getattr(events, "close", None)
+                if callable(close_stream):
+                    close_stream()
+            except Exception:
+                # Preserve the provider/consumer failure during cleanup.
+                pass
 
     @staticmethod
     def _validate_inputs(messages, tools, tool_choice):
