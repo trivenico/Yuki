@@ -1760,3 +1760,12 @@ or branches were created, merged, closed or deleted in this recovery.
 - Updated issue #576 with the corrected source inventory and exact remaining integration gaps.
 - Exact-main CI snapshot for `20d34cf7af094ac80fb9d1fa604ce04eecdcf825`: 17 workflow runs; 15 completed successfully, 1 in progress (Native desktop packages), and 1 queued (Yuki quality gates). This is not a complete green result.
 - No PR created or merged; no branch deleted; reservation-backed inference dispatch remains disabled pending full saga integration and crash/race/restart acceptance.
+
+## 23 December 2026 — exact-main CI and branch-governance refresh
+
+- Revalidated the canonical `main` ref at `17203cf49425bf5dbb2bea94223741b44bbe425e`.
+- Exact-head push workflow lookup returned 17 runs: 15 completed successfully, `Yuki quality gates` is pending, and `Native desktop packages` is queued. The head is therefore not fully green; neither pending run is evidence of success.
+- The GitHub branch endpoint reports `main` as unprotected, with required status-check enforcement disabled. This is a material release-governance gap: configure branch protection/rulesets and required checks before treating main as a production release gate. This audit did not change repository settings.
+- Rechecked open draft PRs #1519 (persistent skill review integration) and #1593 (evidence-based intelligence assessment / ASI research catalog). Both remain open drafts based on the old `integration/...` base rather than current `main`; do not merge or retarget blindly. Review their complete diffs and ancestry against current main, then selectively port compatible changes directly to main under the no-new-PR workflow.
+- Specialist audit primitives and the worker factory exist, but the production runtime still needs a confirmed lifecycle-owned audit-store composition and real event producer before an audit API can safely be exposed.
+- No PR was created, merged or closed; no branch was deleted; no branch-protection setting was changed. No local tests were run in this environment.
