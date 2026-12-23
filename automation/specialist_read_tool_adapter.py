@@ -14,6 +14,38 @@ from automation.authorized_read_tools import (
     ToolInputError,
     ToolPrincipal,
 )
+from automation.specialist_tool_audit import (
+    SpecialistToolAuditStore,
+    build_authorized_read_tool_audit_callback,
+)
+
+def build_audited_read_tool_specialist_handler(
+    provider,
+    workspace: str,
+    *,
+    audit_store: SpecialistToolAuditStore,
+    principal_resolver: Callable[[], ToolPrincipal],
+    principal_is_trusted: Callable[[ToolPrincipal], bool],
+    allowed_tool_names: tuple[str, ...] = ("workspace.list", "workspace.read", "workspace.search"),
+) -> Callable[[str], str]:
+    """Compose a read-only specialist whose every tool attempt is durably audited.
+
+    The trusted principal resolver and validator are supplied by application
+    authentication/service configuration, never by task or model output.
+    Ledger failure prevents the underlying workspace handler from running.
+    """
+    if not isinstance(audit_store, SpecialistToolAuditStore):
+        raise TypeError("audit_store must be a SpecialistToolAuditStore")
+    tools = AuthorizedReadOnlyTools(
+        workspace,
+        audit=build_authorized_read_tool_audit_callback(audit_store),
+        principal_is_trusted=principal_is_trusted,
+    )
+    return build_read_tool_specialist_handler(
+        provider, tools, principal_resolver=principal_resolver,
+        allowed_tool_names=allowed_tool_names,
+    )
+
 
 _MAX_REQUEST_CHARS = 8_000
 _MAX_TASK_CHARS = 2_000
