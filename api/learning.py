@@ -162,7 +162,7 @@ class AuthenticatedLearningAPI:
                         criterion=payload["criterion"], source_event_id=event_id,
                     )
                 except PreferenceStoreError as exc:
-                    if "source_event_id_conflicts_with_existing_signal" in str(exc):
+                    if "source_event_id_conflicts_with_existing_comparison" in str(exc):
                         return await self._respond(send, 409, {"error": "preference_event_conflict"})
                     return await self._respond(send, 400, {"error": "invalid_explicit_preference_feedback"})
                 except ValueError:
