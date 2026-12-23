@@ -1,7 +1,7 @@
+"""Regression tests for the current evidence-based operational awareness contract."""
 from dataclasses import dataclass
 from datetime import datetime, timezone, timedelta
-
-import pytest
+import unittest
 
 from core.proactive_awareness import build_operational_awareness
 
@@ -22,53 +22,95 @@ class Worker:
     metadata: dict | None = None
 
 
-def test_builds_operational_snapshot_and_flags_expired_leases():
-    now = datetime(2026, 11, 23, 12, tzinfo=timezone.utc)
-    tasks = [
-        Task("t-running", "Build", "running", (now - timedelta(seconds=1)).isoformat(),
-             result={"private": "must not leak"}),
-        Task("t-queued", "Research", "queued"),
-        Task("t-failed", "Deploy", "failed"),
-    ]
-    workers = [
-        Worker("worker-a", "active", {"secret": "must not leak"}),
-        Worker("worker-b", "stale"),
-    ]
-
-    result = build_operational_awareness(
-        current_goal="Finish Yuki safely", tasks=tasks, workers=workers, now=now,
-    )
-
-    assert result.snapshot.mode == "background"
-    assert result.snapshot.uncertainty == "medium"
-    assert any("expired worker lease" in item for item in result.attention_items)
-    assert any("is failed" in item for item in result.attention_items)
-    assert any("worker-b is stale" in item for item in result.attention_items)
-    rendered = " ".join(result.snapshot.known_context + result.snapshot.recent_events)
-    assert "must not leak" not in rendered
-    assert "worker-a" not in rendered
-
-
-def test_empty_snapshot_reports_unknown_confidence():
-    result = build_operational_awareness(current_goal="", tasks=[], workers=[])
-    assert result.snapshot.uncertainty == "unknown"
-    assert result.attention_items == ()
-
-
-@pytest.mark.parametrize("tasks,workers", [
-    ([Task("x", "name", "unknown")], []),
-    ([], [Worker("x", "broken")]),
-    ([Task("x", "name", "running", "not-a-date")], []),
-])
-def test_rejects_invalid_operational_observations(tasks, workers):
-    with pytest.raises(ValueError):
-        build_operational_awareness(current_goal="goal", tasks=tasks, workers=workers)
-
-
-def test_bounds_snapshot_sizes():
-    with pytest.raises(ValueError):
-        build_operational_awareness(
-            current_goal="goal",
-            tasks=[Task(str(i), "task", "queued") for i in range(101)],
-            workers=[],
+class OperationalAwarenessTests(unittest.TestCase):
+    def test_snapshot_flags_expired_failed_and_stale_without_copying_private_payloads(self):
+        now = datetime(2026, 11, 23, 12, tzinfo=timezone.utc)
+        tasks = [
+            Task("task-1", "Build", "running",
+                 (now - timedelta(seconds=1)).isoformat(),
+                 result={"secret": "private-task-result"}),
+            Task("task-2", "Deploy", "failed",
+                 result={"secret": "another-private-result"}),
+            Task("task-3", "Research", "queued"),
+        ]
+        workers = [
+            Worker("worker-active", "active", {"secret": "private-worker-metadata"}),
+            Worker("worker-stale", "stale"),
+        ]
+        result = build_operational_awareness(
+            current_goal="Finish Yuki safely", tasks=tasks, workers=workers, now=now,
         )
+        self.assertEqual(result.snapshot.mode, "background")
+        self.assertEqual(result.snapshot.current_goal, "Finish Yuki safely")
+        self.assertEqual(result.snapshot.uncertainty, "medium")
+        self.assertTrue(any("expired worker lease" in item for item in result.attention_items))
+        self.assertTrue(any("failed" in item for item in result.attention_items))
+        self.assertTrue(any("worker-stale" in item for item in result.attention_items))
+        rendered = " ".join(
+            result.snapshot.known_context + result.snapshot.recent_events
+            + result.attention_items
+        )
+        for private_value in (
+            "private-task-result", "another-private-result",
+            "private-worker-metadata", "worker-active",
+        ):
+            self.assertNotIn(private_value, rendered)
+
+    def test_empty_snapshot_is_idle_and_unknown(self):
+        result = build_operational_awareness(current_goal="", tasks=[], workers=[])
+        self.assertEqual(result.snapshot.mode, "background")
+        self.assertEqual(result.snapshot.uncertainty, "unknown")
+        self.assertEqual(result.snapshot.current_goal, "")
+        self.assertEqual(result.attention_items, ())
+
+    def test_accepts_generator_inputs_within_bounds(self):
+        now = datetime(2026, 11, 23, 12, tzinfo=timezone.utc)
+        tasks = (Task(str(i), f"Task {i}", "queued") for i in range(3))
+        workers = (Worker(f"worker-{i}", "active") for i in range(2))
+        result = build_operational_awareness(
+            current_goal="Review", tasks=tasks, workers=workers, now=now,
+        )
+        self.assertIn("3 tasks", result.snapshot.known_context[0])
+        self.assertIn("2 workers", result.snapshot.known_context[1])
+
+    def test_rejects_invalid_task_and_worker_observations(self):
+        invalid = (
+            ([Task("x", "name", "unknown")], []),
+            ([], [Worker("x", "broken")]),
+            ([Task("x", "name", "running", "not-a-date")], []),
+            ([Task("x", "name", "running", "2026-11-23T12:00:00")], []),
+            ([Task("", "name", "queued")], []),
+            ([], [Worker("", "active")]),
+        )
+        for tasks, workers in invalid:
+            with self.subTest(tasks=tasks, workers=workers):
+                with self.assertRaises(ValueError):
+                    build_operational_awareness(
+                        current_goal="goal", tasks=tasks, workers=workers,
+                    )
+
+    def test_rejects_oversized_observation_sets_and_goal(self):
+        with self.assertRaises(ValueError):
+            build_operational_awareness(
+                current_goal="goal",
+                tasks=[Task(str(i), "task", "queued") for i in range(101)],
+                workers=[],
+            )
+        with self.assertRaises(ValueError):
+            build_operational_awareness(
+                current_goal="goal",
+                tasks=[],
+                workers=[Worker(str(i), "active") for i in range(101)],
+            )
+        with self.assertRaises(ValueError):
+            build_operational_awareness(current_goal="x" * 2001, tasks=[], workers=[])
+
+    def test_rejects_naive_clock(self):
+        with self.assertRaises(ValueError):
+            build_operational_awareness(
+                current_goal="", tasks=[], workers=[], now=datetime(2026, 11, 23),
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
