@@ -7,6 +7,7 @@ from api.conversations import YukiConversationAPI
 from api.income import AuthenticatedIncomeOpportunityAPI
 from api.inference import AuthenticatedInferenceAPI
 from api.learning import AuthenticatedLearningAPI
+from api.skill_proposals import AuthenticatedSkillProposalAPI
 from learning.service import OwnerLearningService
 from api.evaluations import AuthenticatedEvaluationAPI
 from api.mcp_management import AuthenticatedMCPManagementAPI
@@ -28,6 +29,7 @@ from core.oauth_provider_registry import PreparedOAuthProviderRegistry
 from core.mcp_runtime import MCPRuntimeService
 from evaluation.service import EvaluationService
 from core.resource_lifecycle import ResourceLifecycle
+from core.authorized_skill_proposals import AuthorizedSkillProposalService
 
 
 class ConversationRuntime:
@@ -101,6 +103,7 @@ def build_conversation_runtime(
     mcp_runtime: MCPRuntimeService | None = None,
     evaluation_service: EvaluationService | None = None,
     learning_service: OwnerLearningService | None = None,
+    skill_proposal_service: AuthorizedSkillProposalService | None = None,
     owned_resources: tuple[Any, ...] = (),
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
@@ -153,6 +156,10 @@ def build_conversation_runtime(
             raise TypeError("evaluation_service must be an EvaluationService")
         if learning_service is not None and not isinstance(learning_service, OwnerLearningService):
             raise TypeError("learning_service must be an OwnerLearningService")
+        if skill_proposal_service is not None and not isinstance(skill_proposal_service, AuthorizedSkillProposalService):
+            raise TypeError("skill_proposal_service must be an AuthorizedSkillProposalService")
+        if skill_proposal_service is not None and skill_proposal_service.auth is not auth_service:
+            raise ValueError("skill_proposal_service must use the exact configured auth_service")
         if mcp_runtime is not None and oauth_connections is None:
             raise ValueError("MCP management requires the OAuth connection registry")
         if (oauth_connections is None) != (oauth_disconnect_service_for_provider is None):
@@ -197,6 +204,8 @@ def build_conversation_runtime(
             app = AuthenticatedEvaluationAPI(app, auth_service, evaluation_service)
         if learning_service is not None:
             app = AuthenticatedLearningAPI(app, auth_service, learning_service)
+        if skill_proposal_service is not None:
+            app = AuthenticatedSkillProposalAPI(app, skill_proposal_service)
         if device_pairing is not None:
             app = AuthenticatedInferenceAPI(
                 app, auth_service, device_pairing, inference_jobs, device_agent=device_agent,
