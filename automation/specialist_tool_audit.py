@@ -28,7 +28,7 @@ _MAX_PAYLOAD_BYTES = 8_000
 _DEFAULT_MAX_ENTRIES = 100_000
 
 
-def build_authorized_read_tool_audit_callback(audit_store):
+def build_authorized_read_tool_audit_callback(audit_store, *, agent_id: str):
     """Adapt workspace-tool audit events into the durable specialist ledger.
 
     The callback is deliberately fail-closed: a ledger write failure propagates
@@ -36,6 +36,10 @@ def build_authorized_read_tool_audit_callback(audit_store):
     """
     if not isinstance(audit_store, SpecialistToolAuditStore):
         raise TypeError("audit_store must be a SpecialistToolAuditStore")
+    if not isinstance(agent_id, str) or not re.fullmatch(
+        r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}", agent_id
+    ):
+        raise ValueError("specialist_tool_audit_agent_id_invalid")
 
     outcomes = {
         "started": "started",
@@ -60,7 +64,10 @@ def build_authorized_read_tool_audit_callback(audit_store):
             correlation_id=correlation_id,
             event_type="tool_execution",
             outcome=outcome,
-            payload={"actor_id": actor_id[:200], "tool": tool_name[:100], "code": code[:100]},
+            payload={
+                "agent_id": agent_id, "actor_id": actor_id[:200],
+                "tool": tool_name[:100], "code": code[:100],
+            },
         )
 
     return record
