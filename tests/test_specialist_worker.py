@@ -510,6 +510,32 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertIsNone(worker.run_once())
         self.assertEqual(self.store.get(task_id).state, "queued")
 
+    def test_shutdown_arriving_during_claim_prevents_handler_dispatch(self):
+        task_id = self.create_task()
+        shutdown = Event()
+        handler_calls = []
+        original_claim = self.store.claim_next
+
+        def claim_then_shutdown(**kwargs):
+            claimed = original_claim(**kwargs)
+            shutdown.set()
+            return claimed
+
+        self.store.claim_next = claim_then_shutdown
+        worker = SpecialistTaskWorker(
+            self.runtime, worker_id="claim-race-worker",
+            service_actor_id="worker-service",
+            handlers={"code-review": lambda argument: handler_calls.append(argument) or "must not run"},
+            shutdown_event=shutdown,
+        )
+
+        self.assertIsNone(worker.run_once())
+        self.assertEqual(handler_calls, [])
+        current = self.store.get(task_id)
+        self.assertEqual(current.state, "running")
+        self.assertEqual(current.lease_owner, "claim-race-worker")
+        self.assertIsNone(current.result)
+
     def test_parallel_worker_pool_propagates_shutdown_before_claiming(self):
         task_id = self.create_task()
         shutdown = Event()
