@@ -1794,3 +1794,30 @@ Reviewed the complete patch surfaces and compared the historical heads against c
 - No new PR created; no existing PR merged or closed; no historical branch deleted.
 - No cherry-pick performed because the reviewed core capabilities are already present on main and both heads are substantially divergent.
 - Current canonical main before this note: `0d6b2c8a3709d43f0c523a1a8d309f7c46bf575a`.
+
+## 23 December 2026 — reservation saga historical recovery comparison
+
+A targeted comparison was completed against the current canonical main and historical reservation branches. This is a source compatibility audit, not a merge approval.
+
+### Current mainline invariants to preserve
+
+- `core/inference_jobs.py` now contains an encrypted reservation-operation journal with owner-scoped idempotency, authenticated associated data, hash-only job-lease binding, durable provider outcome recording and compare-and-set terminal transitions.
+- `automation/local_inference_worker.py` executes providers through `IsolatedOllamaExecutor` and a parent-owned job-lease heartbeat. It discards late provider output after lease loss/deadline and does not automatically replay uncertain operations.
+- `api/launcher.py` currently constructs `DeviceResourceReservationService` and injects it into `DeviceAgentService`, but does not inject it into `InferenceJobService` or `LocalInferenceWorker`. Reservation-backed dispatch therefore remains disabled.
+- The reservation ledger exposes `with_active_reservation`, `renew_active_reservation` and `release_active_reservation` callbacks. Callers must acquire the pairing/jobs DB transaction first and the separate reservation DB second. These callbacks can couple one local transition under the ordered locks but do not make the two SQLite databases a general distributed atomic transaction.
+
+### Historical recovery candidates
+
+- `feat/inference-job-reservation-binding-20261121`: 60 commits ahead / 1,006 behind current main.
+- `feat/inference-reservation-lease-fencing-20261121`: 46 ahead / 1,006 behind.
+- `fix/inference-cancel-releases-reservation-20261121`: 289 ahead / 1,006 behind.
+- `feat/wi-6u14-p-dispatch-reservation-recovery`: 766 ahead / 981 behind; too broad for wholesale integration.
+- Draft PR #1606 (`integration/conversation-erasure-knowledge-dec19`) contains a 150+ file integration candidate, including `core/inference_reservation_scheduler.py`, reservation intent reconciliation/binding in `core/inference_jobs.py`, worker reservation heartbeat tests and lifecycle composition tests. Its head is based on `fix/knowledge-runtime-protocol-contracts-dec19`, not current main.
+
+### Compatibility/security decision
+
+The #1606 candidate demonstrates useful lifecycle semantics: durable reserve intent, idempotency lookup after uncertain provider outcomes, owner/device/job binding, fenced renewal, cancellation/release, bounded recovery and runtime-owned scheduler lifecycle. But its job-service implementation uses an older reservation-intent schema and its worker source predates current main's isolated subprocess executor. Replacing current `core/inference_jobs.py` or `automation/local_inference_worker.py` with those files would regress the current encrypted operation journal and provider isolation. Do not cherry-pick these files wholesale.
+
+Next safe implementation must adapt the lifecycle to the current encrypted journal rather than introduce a parallel plaintext/legacy intent ledger: persist the resource reservation ID and fencing generation against the exact job claim; validate both fences before provider start and result publication; renew both leases during bounded isolated execution; release idempotently on terminal cancellation/completion; and reconcile pending encrypted operations after restart. Preserve pairing/jobs DB → reservation DB lock order. Add migration, dual-lease heartbeat, cancellation/revocation race, stale fence, crash-window, restart and late-result tests before enabling dispatch. Until those pass, do not advertise reservation-backed inference as active.
+
+No historical branch was merged, cherry-picked, retargeted or deleted. No PR was created or closed. No local test run is claimed.
