@@ -9,7 +9,7 @@ import hashlib
 import os
 import stat
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from companion.memory import MemoryConsentStore, MemoryStore
 from core.portable_paths import ensure_private_directory
@@ -19,7 +19,7 @@ from core.json_file_store import file_lock
 class OwnerMemoryService:
     """Expose explicit CRUD operations over the existing per-owner memory store."""
 
-    def __init__(self, root: str | Path, consent_store: MemoryConsentStore):
+    def __init__(self, root: str | Path, consent_store: MemoryConsentStore, *, store_factory: Callable[[Path, str], MemoryStore] | None = None):
         if not isinstance(consent_store, MemoryConsentStore):
             raise TypeError("consent_store must be a MemoryConsentStore.")
         requested = Path(root).expanduser()
@@ -27,7 +27,10 @@ class OwnerMemoryService:
             raise ValueError("owner_memory_root_must_not_be_symlink")
         self.root = ensure_private_directory(requested)
         self._assert_private_directory(self.root, "owner_memory_root_unsafe")
+        if store_factory is not None and not callable(store_factory):
+            raise TypeError("store_factory must be callable")
         self.consent = consent_store
+        self._store_factory = store_factory
 
     @staticmethod
     def _assert_private_directory(path: Path, error_code: str) -> None:
@@ -57,7 +60,7 @@ class OwnerMemoryService:
         self._assert_private_directory(namespace, "owner_memory_namespace_unsafe")
         if namespace.parent != self.root:
             raise RuntimeError("owner_memory_namespace_unsafe")
-        database = namespace / "memory.json"
+        database = namespace / ("memory.enc.json" if self._store_factory is not None else "memory.json")
         if database.is_symlink():
             raise RuntimeError("owner_memory_file_unsafe")
         if database.exists():
@@ -67,7 +70,10 @@ class OwnerMemoryService:
             if os.name == "posix":
                 if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077:
                     raise RuntimeError("owner_memory_file_permissions_unsafe")
-        return MemoryStore(database)
+        store = self._store_factory(database, user_id) if self._store_factory is not None else MemoryStore(database)
+        if not isinstance(store, MemoryStore):
+            raise TypeError("owner memory store factory must return a MemoryStore")
+        return store
 
     def status(self, user: Any) -> dict[str, bool]:
         return {"enabled": self.consent.is_enabled(self._user_id(user))}
@@ -76,8 +82,12 @@ class OwnerMemoryService:
         if type(enabled) is not bool:
             raise ValueError("memory_consent_must_be_boolean")
         user_id = self._user_id(user)
-        store = self._store(user)
-        with file_lock(store.path.parent / ".lifecycle"):
+        # Verify secure storage is available before enabling model-context consent.
+        if enabled:
+            self._store(user)
+        key = hashlib.sha256(user_id.encode("utf-8")).hexdigest()
+        namespace = self.root / key
+        with file_lock(namespace / ".lifecycle"):
             self.consent.set_enabled(user_id, enabled)
         return {"enabled": enabled}
 
@@ -120,14 +130,23 @@ class OwnerMemoryService:
         return {"deleted": deleted}
 
     def context_for_owner(self, owner_id: str):
-        """Return the existing consent-gated adapter for a verified owner ID."""
-        from companion.memory import MemoryContextAdapter
+        """Return a lazy consent-gated adapter; disabled memory needs no keyring."""
+        owner_id = self._user_id(type("VerifiedOwner", (), {"user_id": owner_id})())
+        service = self
 
-        identity = type("VerifiedOwner", (), {"user_id": owner_id})()
-        owner_id = self._user_id(identity)
-        store = self._store(identity)
-        return MemoryContextAdapter(
-            store,
-            enabled=lambda: self.consent.is_enabled(owner_id),
-            lifecycle_path=store.path.parent / ".lifecycle",
-        )
+        class LazyOwnerMemoryContext:
+            def context_entries(self, *, query: str = "", limit: int = 10) -> list[dict]:
+                if not service.consent.is_enabled(owner_id):
+                    return []
+                identity = type("VerifiedOwner", (), {"user_id": owner_id})()
+                store = service._store(identity)
+                from companion.memory import MemoryContextAdapter
+                adapter = MemoryContextAdapter(
+                    store,
+                    enabled=lambda: service.consent.is_enabled(owner_id),
+                    lifecycle_path=store.path.parent / ".lifecycle",
+                )
+                with file_lock(store.path.parent / ".lifecycle"):
+                    return adapter.context_entries(query=query, limit=limit)
+
+        return LazyOwnerMemoryContext()
