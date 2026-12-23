@@ -68,6 +68,30 @@ class SpecialistWorkerFactoryTests(unittest.TestCase):
         self.assertEqual(set(worker.handlers), {"reviewer"})
         self.assertEqual(worker.handlers["reviewer"]("Review this"), "bounded specialist result")
 
+    def test_explicit_read_tool_handler_override_is_bound_to_registered_agent(self):
+        worker = build_registered_specialist_worker(
+            coordinator=self.coordinator,
+            runtime=self.runtime,
+            actor_id="owner",
+            worker_id="worker-override",
+            service_actor_id="worker-service",
+            provider_manager=FakeProviderManager(),
+            agent_roles={"reviewer": "coding"},
+            handler_overrides={"reviewer": lambda _request: "audited read result"},
+        )
+        self.assertEqual(worker.handlers["reviewer"]("request"), "audited read result")
+        with self.assertRaises(ValueError):
+            build_registered_specialist_worker(
+                coordinator=self.coordinator,
+                runtime=self.runtime,
+                actor_id="owner",
+                worker_id="worker-override",
+                service_actor_id="worker-service",
+                provider_manager=FakeProviderManager(),
+                agent_roles={"reviewer": "coding"},
+                handler_overrides={"unregistered": lambda _request: "unsafe"},
+            )
+
     def test_rejects_unregistered_agent(self):
         with self.assertRaises(PermissionError):
             self.build({"not-registered": "coding"})
