@@ -17,7 +17,8 @@ class FakeProvider:
 
 
 class FakeProviderManager:
-    def create_selected_adapter(self):
+    def create_selected_adapter(self, *, allow_cloud=False):
+        self.allow_cloud = allow_cloud
         return FakeProvider()
 
 
