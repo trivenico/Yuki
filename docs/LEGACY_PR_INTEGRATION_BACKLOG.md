@@ -2115,7 +2115,7 @@ These are narrow ports, not a wholesale integration of PR #1602. No PR was creat
 
 ## 23 December 2026 — refreshed mainline and historical integration review
 
-Canonical main remains `d691954c923f4e498bda078d03e87025ab851316`. The review below is a source/branch assessment, not a merge or release approval.
+Source comparison baseline before this documentation-only commit: `d691954c923f4e498bda078d03e87025ab851316`. The review below is a source/branch assessment, not a merge or release approval. The audit record itself is committed on the resulting main head.
 
 ### Focused PR comparisons against current main
 
