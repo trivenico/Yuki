@@ -85,6 +85,23 @@ class WebLauncherTests(unittest.TestCase):
                     run_web.create_app()
             self.assertTrue(provider.closed)
 
+    def test_startup_expiry_failure_closes_provider_resources(self):
+        with tempfile.TemporaryDirectory() as directory:
+            provider = _Provider()
+            with patch.object(run_web, "load_config", return_value={
+                "workspace": directory, "storage_backend": "sqlite",
+                "provider": "openai",
+            }), patch.object(run_web, "desktop_data_root", return_value=Path(directory) / ".yuki"), patch.object(
+                run_web, "create_provider", return_value=provider
+            ), patch.object(run_web, "build_inference_job_service", side_effect=_build_test_inference_jobs), patch.object(
+                run_web.DeviceResourceReservationService,
+                "expire_stale_reservations",
+                side_effect=RuntimeError("simulated reservation recovery failure"),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "simulated reservation recovery failure"):
+                    run_web.create_app()
+            self.assertTrue(provider.closed)
+
     def test_default_tool_policy_denies_all_tools(self):
         self.assertFalse(run_web.DenyAllTools.authorize_tool("anything"))
 
