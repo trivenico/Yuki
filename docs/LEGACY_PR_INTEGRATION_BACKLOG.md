@@ -2532,3 +2532,16 @@ Therefore reservation-backed dispatch remains disabled. Do not add partial reser
 - PR #1598 remains a broad account-erasure stack. Its lease-token persistence and cross-store restore/reconciliation requirements need review before any selective port.
 
 No PR was created, merged, closed, retargeted or otherwise modified. No branch was moved or deleted. Issue #576 remains open. This refresh is an audit record, not an implementation-complete milestone; it makes no production-readiness or AGI/ASI capability claim.
+
+
+## Inference reservation identifier contract hardening — 2026-12-23
+
+Pushed directly to `main` in:
+- `547076e417c474ce38e36a6b7bac28eb2ce908af` — validate reservation IDs in the inference operation journal.
+- `67301e86bc768713baf9e0db225367dfeeef0d57` and `5e8d5f5ba1dbb9ee6395c041c98607c360e537df` — align reservation fixtures with the reservation ledger's canonical identifier format and add malformed-ID regression coverage.
+
+The reservation ledger generates `secrets.token_hex(16)` IDs and its fence helpers accept exactly 32 lowercase hexadecimal characters. The inference journal previously accepted arbitrary non-empty strings up to 256 characters in both `record_reservation_operation_outcome` and `transition_reservation_operation`. Both entry points now enforce the ledger's canonical 32-character lowercase hexadecimal contract, so malformed provider outcomes fail before being persisted as apparently valid reservation identities.
+
+This is a contract-validation fix only. It does not bind reservation IDs/fencing generations to inference job rows, add a dual-fence worker, coordinate cross-database transactions, or enable reservation-backed dispatch. Issue #576 remains open and dispatch must remain disabled until its full lifecycle acceptance criteria pass. The exact-head push workflow query for `5e8d5f5ba1dbb9ee6395c041c98607c360e537df` returned no workflow runs at query time; no local test execution is claimed.
+
+Historical branch comparison against current `main` reconfirmed that `feat/inference-job-reservation-binding-20261121` is 60 ahead / 1,102 behind, `feat/inference-reservation-lease-fencing-20261121` is 46 ahead / 1,102 behind, and `fix/inference-cancel-releases-reservation-20261121` is 289 ahead / 1,102 behind. The learning and specialist-audit candidate branches are also divergent. No branch is a fast-forward candidate in this sample; no branch or PR was modified, merged, or deleted.
