@@ -151,12 +151,18 @@ class SpecialistWorkerTests(unittest.TestCase):
         thread.start()
         self.assertTrue(started.wait(timeout=5), "worker did not start handler")
         expired_at = (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()
-        with sqlite3.connect(self.store.database_path) as db:
+        # sqlite3.Connection's context manager commits/rolls back but does
+        # not close the handle. Close explicitly so Windows can remove the
+        # TemporaryDirectory database after this race test completes.
+        db = sqlite3.connect(self.store.database_path)
+        try:
             db.execute(
                 "UPDATE workflow_runs SET lease_expires_at=? WHERE run_id=?",
                 (expired_at, task_id),
             )
             db.commit()
+        finally:
+            db.close()
 
         recovered = self.store.recover_expired_with_events(
             actor_id="worker-service", limit=10,
