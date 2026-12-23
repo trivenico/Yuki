@@ -206,6 +206,8 @@ class MemoryContextAdapter:
         if not tokens:
             return []
         entries = self.store.list(limit=200)
+        if not entries:
+            return []
         ranked = []
         if self.embed is None:
             for index, entry in enumerate(entries):
