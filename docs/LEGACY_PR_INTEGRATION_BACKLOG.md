@@ -1340,3 +1340,44 @@ The PR's historical description and patch define a separate owner-scoped workflo
 - Integrate the API only through the current runtime composition and owned-resource lifecycle. Do not add another launcher or bypass `main.py`.
 
 This is a genuine capability gap worth recovering selectively; it is not a reason to merge the non-mergeable draft PR. No source code was changed in this audit, and no PR or branch operation was performed.
+
+
+## 23 December 2026 — selective recovery of skill improvement governance
+
+### Implementation pushed directly to main
+
+Recovered the isolated skill-improvement governance capability from the useful parts of draft PR #1592, adapting it to the current mainline security helper, authenticated identity service and API runtime rather than merging its divergent branch.
+
+New core modules:
+- `core/skill_improvement_proposals.py`: owner-scoped, versioned proposal ledger; bounded rationale/evidence schemas; independent reviewer separation; transactional state transitions; immutable append-only SQLite audit events.
+- `core/skill_artifact_store.py`: bounded SHA-256 content-addressed staging, exclusive file creation, fsync durability and re-hashing on reads.
+- `core/skill_proposal_evidence.py`: bounded read-only evidence/artifact digest verification under an operator-configured root; rejects traversal, symlinks and non-regular/oversized files.
+- `core/skill_proposal_promotion_gate.py`: revalidates the approved base manifest, immutable artifact and evidence digests; returns a verification receipt only and explicitly reports `registered=false`, `activated=false`, `execution_permitted=false`.
+- `core/authorized_skill_proposals.py`: derives owner/author/reviewer identity from live `BuiltInAuthService` sessions and enforces the current `workflow:approve` permission for review/operator preflight.
+
+Runtime/API integration:
+- `api/skill_proposals.py`: bounded session-authenticated owner-scoped proposal API; rejects duplicate JSON keys, unknown request fields and malformed payloads; review identity is server-derived; rollback route returns 409 until trusted registry revocation can be made atomic.
+- `api/runtime.py`: composes the optional API wrapper and validates that the service uses the exact runtime auth instance.
+- `api/launcher.py`: creates the ledger, artifact store and evidence root beneath the existing private profile directory, then injects the authorized service into the canonical runtime.
+- `main.py` remains unchanged and continues to dispatch the web runtime lazily.
+
+Tests added:
+- proposal ledger lifecycle, owner isolation and immutable audit;
+- artifact staging, concurrent idempotency and tamper detection;
+- evidence traversal/symlink/size rejection;
+- promotion digest revalidation and no-activation contract;
+- session, role and reviewer separation;
+- authenticated HTTP API and disabled rollback route.
+
+A focused GitHub Actions workflow was added for Python 3.11/3.12 on Linux and Windows. At the time of this entry, its four matrix jobs were queued/in progress and no test conclusion had been returned. The full Yuki quality-gates workflow was also pending. These changes are therefore implemented but not yet accepted as passing CI.
+
+### Remaining limitations
+
+- Candidate artifact ingestion is a trusted in-process/operator operation; there is no public upload or self-modification endpoint.
+- Evidence must be staged by a trusted operator under the private evidence root.
+- An approved proposal is not a trusted skill, is not installed, and cannot execute. The current persistent skill review and per-invocation approval controls remain mandatory.
+- Proposal-ledger rollback is not deployment rollback and remains disabled until exact registry revocation is atomically composed and audited.
+- The filesystem verifier documents a residual concurrent-mutation limitation; it is not an OS sandbox or a substitute for isolated CI.
+- No AGI/ASI capability is claimed; this feature provides a governed mechanism for recording and reviewing proposed skill improvements.
+
+No PR was created, merged or closed; no branch was deleted. The historical #1592 draft remains open and unmerged.
