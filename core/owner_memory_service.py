@@ -105,6 +105,20 @@ class OwnerMemoryService:
         with file_lock(store.path.parent / ".lifecycle"):
             return store.delete(memory_id)
 
+    def erase(self, user: Any) -> dict[str, int]:
+        """Revoke memory consent before clearing all saved entries for this owner.
+
+        The owner lifecycle lock serializes this operation with writes, reads,
+        and consent changes. If clearing fails, consent remains disabled so
+        future writes and retrieval stay blocked; retrying erase is safe.
+        """
+        user_id = self._user_id(user)
+        store = self._store(user)
+        with file_lock(store.path.parent / ".lifecycle"):
+            self.consent.set_enabled(user_id, False)
+            deleted = store.clear()
+        return {"deleted": deleted}
+
     def context_for_owner(self, owner_id: str):
         """Return the existing consent-gated adapter for a verified owner ID."""
         from companion.memory import MemoryContextAdapter
