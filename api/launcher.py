@@ -24,7 +24,6 @@ from core.inference_runtime import build_inference_job_service
 from core.structured_tool_protocol import StructuredToolProtocol
 from core.resource_lifecycle import ResourceLifecycle
 from learning.service import OwnerLearningService
-from learning.service import OwnerLearningService
 from providers.agent_adapter import ProviderAgentAdapter
 from providers.factory import create_provider
 from providers.runtime_manager import ProviderRuntimeManager
