@@ -1212,3 +1212,18 @@ Verified against main `851db625b6152b1e976e40ca05b54af2e075ee08` (workflow run `
 The accessible Ubuntu full-suite logs contain multiple test FAIL/ERROR markers, including skill approval/discovery, CLI packaging, desktop backup, device reservations, distributed CPU scheduling, durable task/skill execution, GitHub skill import, inference API and isolated-provider cancellation coverage. The runner received a shutdown/cancellation signal before the final unittest failure summary was emitted. Therefore these markers are not yet sufficient to assign a root cause to every test; do not label them flaky or change expected behavior without reproducing the specific failure and obtaining its traceback. The Windows log artifact was unavailable, so no Windows root cause is asserted.
 
 **Triage action:** treat the full-suite gate as failed/blocked despite successful installed-CLI and desktop smoke jobs. Re-run the failing test groups independently on the affected Python/platform combinations, preserve full traceback artifacts, then fix implementation defects or genuinely platform-specific test assumptions with regression coverage. Do not weaken security assertions or merge stacked PRs to bypass the gate. No code behavior was changed by this triage note.
+
+## 23 December 2026 — specialist audit PR #1541 reconciliation
+
+A fresh comparison of draft PR #1541 against main confirms that its core audit capability is no longer missing:
+
+- `automation/specialist_tool_audit.py` is present on main with bounded append-only SQLite storage, correlated events, hash-chain verification, capacity refusal, payload bounds, and an audited read-tool callback.
+- `automation/specialist_read_tool_adapter.py` already composes the audit callback into the authorized read-only workspace tool path.
+- `api/specialist_tool_audit.py` and `tests/test_specialist_tool_audit_api.py` are present on main for authenticated, read-only audit access.
+- The main Phase 91 workflow already compiles and exercises the newer adapter, ledger, API, and worker surfaces.
+
+PR #1541 is therefore not a safe candidate for wholesale integration: its patch modifies the older `automation/manifest_authorized_read_tools.py` path, which is absent from current main, while current main uses `specialist_read_tool_adapter.py` and the newer authorized-read-tool contract. Recreating the old path would duplicate authorization and audit logic.
+
+**Remaining integration question:** verify whether the current launcher/application composition creates and owns the audit database, injects the same store into the audited specialist handler and authenticated audit API, and closes it through the host lifecycle. The presence of the ledger and API modules alone does not prove they are exposed in a live runtime. Until this is verified and tested, describe the audit API as implemented but do not claim it is mounted in production.
+
+No code behavior was changed in this reconciliation. PR #1541 remains open and unmerged; no PR or branch was created, merged, closed, or deleted.
