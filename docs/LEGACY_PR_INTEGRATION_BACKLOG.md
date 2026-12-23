@@ -2576,3 +2576,31 @@ Fresh inspection of `core/inference_jobs.py` and `tests/test_inference_jobs.py` 
 - Required tests include provider success before receipt persistence, claim expiry during provider call, reconciler restart/replay, conflicting receipt, expired/released reservation, cancellation/revocation races, and concurrent reconciliation.
 
 The finding was recorded in issue #576 in a follow-up comment (GitHub comment ID `7986819308`). No source code or PR state was changed in this audit. Reservation-backed dispatch remains disabled.
+
+## Follow-up audit — 2026-12-23: expired-claim reservation receipt recovery and scheduler PR
+
+### Reservation operation journal: confirmed current-main contract
+
+A fresh source inspection of `core/inference_jobs.py`, `core/device_resource_reservations.py`, `automation/local_inference_worker.py`, `api/launcher.py`, and `api/runtime.py` confirms:
+
+- `begin_reservation_operation` persists encrypted, idempotent intent and binds reserve/bind/renew intents to a SHA-256 hash of the live job lease token.
+- `record_reservation_operation_outcome` verifies canonical 32-character lowercase-hex reservation IDs, positive fencing generations, immutable replay identity, and the original live job claim via `_assert_operation_claim_live`.
+- `transition_reservation_operation` also requires the original claim to remain live. `list_pending_reservation_operations` provides a bounded scan (1–100), but there is no trusted stale-claim reconciliation entry point.
+- Therefore, if a provider operation succeeds and the worker claim expires before the receipt is committed, the ordinary worker-facing API correctly refuses the stale write but cannot recover the provider outcome. Removing that check would restore stale worker authority and is not an acceptable fix.
+- The launcher currently constructs the reservation ledger separately from the encrypted inference job service. The worker's heartbeat renews the job claim, not a coupled reservation lease. The reservation-aware worker path is not ready to be enabled.
+- The reservation ledger's callback-under-fence methods are the intended primitive for validating/renewing/releasing a known reservation under its ledger write lock. They do not create a transaction spanning the separate jobs and reservation SQLite databases.
+
+### Required reconciler contract before implementation can be enabled
+
+1. A distinct trusted reconciler must use the original durable provider idempotency key to query authoritative operation outcome. It must not replay an uncertain reserve/renew/provider mutation.
+2. It must verify the provider receipt against the reservation ledger: owner, device, stable task/job binding, canonical reservation ID, fencing generation, active/expiry state, and any required reservation secret.
+3. It must persist a verified receipt through a reconciler-only journal transition that does not grant the expired worker claim new authority. Preserve jobs-database-then-reservation-ledger lock ordering; do not hold a jobs transaction across provider/device RPC.
+4. If the job is terminal, cancelled, or revoked, the reconciler must idempotently release or quarantine the verified reservation and durably record the outcome. It must never restore a claim, re-run inference, or publish a late result.
+5. Add deterministic tests for provider-success/receipt-write crash, claim expiry during provider call, reconciler restart/replay, conflicting receipts, missing/expired/released ledger rows, cancellation/revocation races, and concurrent reconciliation.
+6. Keep reservation-backed dispatch disabled until dual-fence validation, heartbeat/renewal, terminal release, startup recovery, and the complete race/restart acceptance suite are integrated through one launcher/runtime-owned lifecycle.
+
+### Recurring automation PR #1429: selective-port decision
+
+PR #1429 (`feat(automation): add timezone-aware recurring schedule rules`) remains open and is 71 commits ahead / 1,067 behind current `main` in the latest comparison. Its candidate includes recurrence rules, a durable occurrence/job store, bounded scheduler worker, idempotent workflow dispatch, approval-gated workflow definitions, service settings, health snapshots, and UI/API integration. The patch also removes `tests/test_execution_receipt_store.py` (73 lines), so the branch is not a safe merge candidate. Recover only the recurrence/domain contracts into current architecture and preserve the existing execution-receipt tests and workflow authorization boundaries.
+
+No source implementation or dispatch behavior was changed by this audit. No PR was created, merged, closed, or retargeted; no branch was moved or deleted.
