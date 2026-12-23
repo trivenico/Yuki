@@ -571,9 +571,16 @@ class InferenceJobService:
    changed=db.execute("UPDATE inference_jobs SET status='cancelled',lease_expires_at=NULL,lease_token_hash=NULL,updated_at=? WHERE owner_id=? AND job_id=? AND status IN ('queued','running')",(stamp,owner_id,job_id)).rowcount
    return changed==1
  def get_job(self,owner_id,job_id):
+  if not isinstance(owner_id,str) or not owner_id.strip() or len(owner_id)>128:
+   raise ValueError("invalid_owner")
+  if not isinstance(job_id,str) or not re.fullmatch(r"[0-9a-f]{32}",job_id):
+   raise ValueError("invalid_job_id")
+  self._clock_now()
   with self._connect() as db: row=db.execute("SELECT * FROM inference_jobs WHERE owner_id=? AND job_id=?",(owner_id,job_id)).fetchone()
   return self._job(row) if row else None
  def list_jobs(self,owner_id,*,limit=100):
+  if not isinstance(owner_id,str) or not owner_id.strip() or len(owner_id)>128:
+   raise ValueError("invalid_owner")
   if type(limit)!=int or not 1<=limit<=100: raise ValueError("invalid_limit")
   # Validate the injected clock on every service operation, not only writes.
   self._clock_now()
