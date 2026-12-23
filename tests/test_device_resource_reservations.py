@@ -734,6 +734,84 @@ class AuthenticatedReservationTests(unittest.TestCase):
         self.assertTrue(all(statuses[item.reservation_id] == "expired" for item in expired))
         self.assertEqual(statuses[live.reservation_id], "active")
 
+    def test_fenced_renewal_extends_lease_and_runs_dependent_transition(self):
+        reservation = self.reserve(task="renew-task", key="renew-key")
+        observed = []
+        with sqlite3.connect(self.pairing.database_path) as jobs_db:
+            jobs_db.execute("BEGIN IMMEDIATE")
+            expiry = self.service.renew_active_reservation(
+                self.session.user.user_id, self.device.device.device_id,
+                "renew-task", reservation.reservation_id,
+                reservation.fencing_token,
+                lambda row: observed.append(row["expires_at"]) or "committed",
+            )
+        self.assertEqual(expiry, "committed")
+        with sqlite3.connect(self.service.path) as db:
+            row = db.execute(
+                "SELECT expires_at,status FROM resource_reservations WHERE reservation_id=?",
+                (reservation.reservation_id,),
+            ).fetchone()
+        self.assertEqual(row[0], observed[0])
+        self.assertEqual(row[1], "active")
+        self.assertGreater(datetime.fromisoformat(row[0]), datetime.fromisoformat(reservation.expires_at))
+
+    def test_fenced_renewal_rolls_back_when_dependent_transition_fails(self):
+        reservation = self.reserve(task="renew-rollback", key="renew-rollback")
+        with self.assertRaisesRegex(RuntimeError, "dependent_transition_failed"):
+            with sqlite3.connect(self.pairing.database_path) as jobs_db:
+                jobs_db.execute("BEGIN IMMEDIATE")
+                self.service.renew_active_reservation(
+                    self.session.user.user_id, self.device.device.device_id,
+                    "renew-rollback", reservation.reservation_id,
+                    reservation.fencing_token,
+                    lambda _row: (_ for _ in ()).throw(RuntimeError("dependent_transition_failed")),
+                )
+        with sqlite3.connect(self.service.path) as db:
+            row = db.execute(
+                "SELECT expires_at,status FROM resource_reservations WHERE reservation_id=?",
+                (reservation.reservation_id,),
+            ).fetchone()
+        self.assertEqual(row, (reservation.expires_at, "active"))
+
+    def test_fenced_release_rolls_back_when_dependent_transition_fails(self):
+        reservation = self.reserve(task="release-rollback", key="release-rollback")
+        with self.assertRaisesRegex(RuntimeError, "dependent_transition_failed"):
+            with sqlite3.connect(self.pairing.database_path) as jobs_db:
+                jobs_db.execute("BEGIN IMMEDIATE")
+                self.service.release_active_reservation(
+                    self.session.user.user_id, self.device.device.device_id,
+                    "release-rollback", reservation.reservation_id,
+                    reservation.fencing_token,
+                    lambda _row: (_ for _ in ()).throw(RuntimeError("dependent_transition_failed")),
+                )
+        with sqlite3.connect(self.service.path) as db:
+            status = db.execute(
+                "SELECT status FROM resource_reservations WHERE reservation_id=?",
+                (reservation.reservation_id,),
+            ).fetchone()[0]
+        self.assertEqual(status, "active")
+
+    def test_fenced_release_rejects_wrong_identity_or_fencing_generation(self):
+        reservation = self.reserve(task="release-fence", key="release-fence")
+        with sqlite3.connect(self.pairing.database_path) as jobs_db:
+            jobs_db.execute("BEGIN IMMEDIATE")
+            with self.assertRaises(StaleReservation):
+                self.service.release_active_reservation(
+                    self.session.user.user_id, self.device.device.device_id,
+                    "different-task", reservation.reservation_id,
+                    reservation.fencing_token,
+                    lambda _row: self.fail("dependent transition must not run"),
+                )
+        with sqlite3.connect(self.pairing.database_path) as jobs_db:
+            jobs_db.execute("BEGIN IMMEDIATE")
+            with self.assertRaises(StaleReservation):
+                self.service.release_active_reservation(
+                    self.session.user.user_id, self.device.device.device_id,
+                    "release-fence", reservation.reservation_id,
+                    reservation.fencing_token + 1,
+                    lambda _row: self.fail("dependent transition must not run"),
+                )
+
 
 if __name__ == "__main__":
     unittest.main()
