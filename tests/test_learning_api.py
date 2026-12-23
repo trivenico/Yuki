@@ -1,0 +1,138 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from api.learning import AuthenticatedLearningAPI
+from core.auth import BuiltInAuthService
+from learning.service import OwnerLearningService
+
+
+class _Downstream:
+    def __init__(self):
+        self.calls = 0
+
+    async def __call__(self, scope, receive, send):
+        self.calls += 1
+        body = b'{"downstream":true}'
+        await send({"type": "http.response.start", "status": 200, "headers": [
+            (b"content-type", b"application/json"),
+        ]})
+        await send({"type": "http.response.body", "body": body})
+
+
+class AuthenticatedLearningAPITests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        root = Path(self.temp.name)
+        self.auth = BuiltInAuthService(str(root / "auth.sqlite3"))
+        self.auth.create_account("owner-one", "a-long-test-password-123")
+        self.auth.create_account("owner-two", "another-long-test-password-456")
+        self.one = self.auth.authenticate("owner-one", "a-long-test-password-123")
+        self.two = self.auth.authenticate("owner-two", "another-long-test-password-456")
+        self.learning = OwnerLearningService(root / "learning")
+        self.downstream = _Downstream()
+        self.app = AuthenticatedLearningAPI(self.downstream, self.auth, self.learning)
+
+    async def asyncTearDown(self):
+        self.temp.cleanup()
+
+    async def request(self, path, method="GET", payload=None, token=None):
+        body = json.dumps(payload or {}).encode("utf-8")
+        events = [{"type": "http.request", "body": body, "more_body": False}]
+        sent = []
+
+        async def receive():
+            return events.pop(0) if events else {"type": "http.disconnect"}
+
+        async def send(event):
+            sent.append(event)
+
+        headers = []
+        if token is not None:
+            headers.append((b"authorization", f"Bearer {token}".encode("ascii")))
+        await self.app({
+            "type": "http", "method": method, "path": path,
+            "headers": headers, "query_string": b"",
+        }, receive, send)
+        start = next(event for event in sent if event["type"] == "http.response.start")
+        response_body = next(event for event in reversed(sent)
+                             if event["type"] == "http.response.body")["body"]
+        return start["status"], json.loads(response_body)
+
+    async def test_learning_routes_require_authentication_and_other_routes_pass_through(self):
+        status, body = await self.request("/v1/learning/consent")
+        self.assertEqual((status, body["error"]), (401, "authentication_required"))
+        status, body = await self.request("/v1/conversations", token=self.one.token)
+        self.assertEqual(status, 200)
+        self.assertTrue(body["downstream"])
+        self.assertEqual(self.downstream.calls, 1)
+
+    async def test_feedback_is_opt_in_and_owner_scoped(self):
+        status, body = await self.request(
+            "/v1/learning/consent", token=self.one.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(body["consent"], {
+            "local_learning": False, "model_training": False,
+        })
+        status, body = await self.request(
+            "/v1/learning/feedback", method="POST",
+            payload={"task_type": "coding", "rating": 5, "corrected": False},
+            token=self.one.token,
+        )
+        self.assertEqual((status, body["error"]), (403, "local_learning_consent_required"))
+
+        status, body = await self.request(
+            "/v1/learning/consent", method="PUT",
+            payload={"local_learning": True, "model_training": False, "confirm": True},
+            token=self.one.token,
+        )
+        self.assertEqual(status, 200)
+        status, body = await self.request(
+            "/v1/learning/feedback", method="POST",
+            payload={"task_type": "coding", "rating": 5, "corrected": False},
+            token=self.one.token,
+        )
+        self.assertEqual(status, 201)
+        self.assertEqual(body["outcome"], "success")
+        self.assertEqual(self.learning.summary(self.one.user)["total"], 1)
+        self.assertEqual(self.learning.summary(self.two.user)["total"], 0)
+
+    async def test_pairwise_preference_requires_explicit_confirmation_and_consent(self):
+        payload = {
+            "task_type": "research", "preferred_strategy": "cite_sources",
+            "rejected_strategy": "freeform", "criterion": "accuracy", "confirm": True,
+        }
+        status, body = await self.request(
+            "/v1/learning/preferences", method="POST",
+            payload=payload, token=self.one.token,
+        )
+        self.assertEqual((status, body["error"]), (403, "local_learning_consent_required"))
+        await self.request(
+            "/v1/learning/consent", method="PUT",
+            payload={"local_learning": True, "model_training": False, "confirm": True},
+            token=self.one.token,
+        )
+        status, body = await self.request(
+            "/v1/learning/preferences", method="POST",
+            payload=payload, token=self.one.token,
+        )
+        self.assertEqual((status, body["recorded"]), (201, True))
+        status, body = await self.request(
+            "/v1/learning/preferences", token=self.one.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(body["total_comparisons"], 1)
+
+    async def test_malformed_types_are_rejected_without_server_error(self):
+        status, body = await self.request(
+            "/v1/learning/feedback", method="POST",
+            payload={"task_type": [], "rating": 4, "corrected": False},
+            token=self.one.token,
+        )
+        self.assertEqual((status, body["error"]), (400, "invalid_structured_feedback"))
+
+
+if __name__ == "__main__":
+    unittest.main()
