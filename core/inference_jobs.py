@@ -409,6 +409,10 @@ class InferenceJobService:
    ).fetchone()
    if row is None: raise LookupError("reservation_operation_not_found")
    current=self._reservation_operation_from_row(row)
+   # Reject non-provider operations before checking the provider capability;
+   # these operations can never legitimately carry a provider result.
+   if current.operation_kind not in {"reserve","bind","renew"}:
+    raise ValueError("reservation_operation_kind_cannot_bind_provider_reservation")
    if (current.lease_token_hash is None
        or not hmac.compare_digest(current.lease_token_hash,supplied_lease_hash)):
     raise PermissionError("reservation_provider_outcome_not_authorized")
@@ -416,8 +420,6 @@ class InferenceJobService:
    # definitive provider fact. Recording that fact is recovery bookkeeping,
    # not permission for the expired worker to continue executing. The
    # operation's owner/job/device binding and pending state are still checked.
-   if current.operation_kind not in {"reserve","bind","renew"}:
-    raise ValueError("reservation_operation_kind_cannot_bind_provider_reservation")
    if current.state!="pending":
     raise ValueError("reservation_operation_state_conflict")
    if current.reservation_id is not None and (
