@@ -26,6 +26,7 @@ Only registered tool names explicitly present in the adapter's allow-list are ac
 
 For durable specialist audit evidence, construct the handler with
 `build_audited_read_tool_specialist_handler`, passing:
+- the registered specialist `agent_id` (used for event filtering);
 - the already-selected provider;
 - the configured workspace root;
 - a `SpecialistToolAuditStore`;
