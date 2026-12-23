@@ -139,6 +139,44 @@ class OwnerMemoryServiceTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "embedding service unavailable"):
             adapter.context_entries(query="search memories", limit=2)
 
+    def test_memory_insights_detect_exact_duplicates_without_mutation(self):
+        self.service.set_enabled(self.owner, True)
+        first = self.service.remember(self.owner, "The release pipeline uses signed artifacts.")
+        second = self.service.remember(self.owner, "The release pipeline uses signed artifacts.")
+        before = self.service.list(self.owner)
+        findings = self.service.insights(self.owner)
+        after = self.service.list(self.owner)
+        self.assertEqual(after, before)
+        self.assertEqual(findings[0]["kind"], "exact_duplicate")
+        self.assertEqual(
+            {findings[0]["left_memory_id"], findings[0]["right_memory_id"]},
+            {first["id"], second["id"]},
+        )
+        self.assertTrue(findings[0]["requires_human_review"])
+
+    def test_memory_insights_flag_possible_contradictions(self):
+        self.service.set_enabled(self.owner, True)
+        self.service.remember(self.owner, "The feature flag is enabled for production.")
+        self.service.remember(self.owner, "The feature flag is disabled for production.")
+        findings = self.service.insights(self.owner)
+        self.assertTrue(any(item["kind"] == "possible_contradiction" for item in findings))
+
+    def test_memory_insights_are_hidden_without_consent(self):
+        self.assertEqual(self.service.insights(self.owner), [])
+
+    def test_memory_insights_are_owner_isolated(self):
+        self.service.set_enabled(self.owner, True)
+        self.service.set_enabled(self.other, True)
+        self.service.remember(self.owner, "Private owner memory.")
+        self.service.remember(self.other, "Private owner memory.")
+        findings = self.service.insights(self.owner)
+        self.assertEqual(len(findings), 0)
+        self.assertEqual(self.service.insights(self.other), [])
+
+    def test_memory_insight_limit_is_bounded(self):
+        with self.assertRaisesRegex(ValueError, "memory_insight_limit_invalid"):
+            self.service.insights(self.owner, limit=0)
+
     def test_repeated_erase_is_idempotent(self):
         self.service.set_enabled(self.owner, True)
         self.service.remember(self.owner, "erase once")
