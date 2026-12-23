@@ -108,21 +108,21 @@ def create_app():
             str(workspace / "income-opportunities.sqlite3")
         )
         learning_service = OwnerLearningService(profile_root / "learning")
-    # Candidate skill revisions remain inert: the proposal API stores metadata,
-    # immutable bytes and evidence digests but never registers or executes code.
-    skill_proposal_store = SkillImprovementProposalStore(profile_root / "skill-proposals.sqlite3")
-    skill_artifact_store = ImmutableSkillArtifactStore(
-        ensure_private_directory(profile_root / "skill-artifacts")
-    )
-    skill_evidence_root = ensure_private_directory(profile_root / "skill-evidence")
-    skill_evidence_verifier = SkillProposalEvidenceVerifier(skill_evidence_root)
-    skill_promotion_gate = SkillProposalPromotionGate(
-        skill_proposal_store, skill_evidence_verifier,
-        artifact_store=skill_artifact_store,
-    )
-    skill_proposal_service = AuthorizedSkillProposalService(
-        auth, skill_proposal_store, skill_promotion_gate,
-    )
+        # Candidate skill revisions remain inert: the proposal API stores metadata,
+        # immutable bytes and evidence digests but never registers or executes code.
+        skill_proposal_store = SkillImprovementProposalStore(profile_root / "skill-proposals.sqlite3")
+        skill_artifact_store = ImmutableSkillArtifactStore(
+            ensure_private_directory(profile_root / "skill-artifacts")
+        )
+        skill_evidence_root = ensure_private_directory(profile_root / "skill-evidence")
+        skill_evidence_verifier = SkillProposalEvidenceVerifier(skill_evidence_root)
+        skill_promotion_gate = SkillProposalPromotionGate(
+            skill_proposal_store, skill_evidence_verifier,
+            artifact_store=skill_artifact_store,
+        )
+        skill_proposal_service = AuthorizedSkillProposalService(
+            auth, skill_proposal_store, skill_promotion_gate,
+        )
         runtime = build_conversation_runtime(
             config, auth_service=auth, agent_loop=agent_loop,
             provider_catalog=provider_manager.catalog,
