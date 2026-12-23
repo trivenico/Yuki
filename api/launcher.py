@@ -103,8 +103,7 @@ def create_app():
             str(workspace / "income-opportunities.sqlite3")
         )
         learning_service = OwnerLearningService(profile_root / "learning")
-        ownership_transferred = True
-        return build_conversation_runtime(
+        runtime = build_conversation_runtime(
             config, auth_service=auth, agent_loop=agent_loop,
             provider_catalog=provider_manager.catalog,
             provider_selector=provider_manager.select,
@@ -114,6 +113,10 @@ def create_app():
             learning_service=learning_service,
             owned_resources=owned_resources,
         )
+        # Transfer ownership only after composition succeeds. If the runtime
+        # builder raises, the launcher remains responsible for closing providers.
+        ownership_transferred = True
+        return runtime
     except Exception:
         if not ownership_transferred:
             try:
