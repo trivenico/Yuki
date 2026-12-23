@@ -1842,3 +1842,36 @@ This pass checked the current main tree, exact-head push workflows, selected old
 - The inference reservation operation journal remains encrypted and idempotent, but the production launcher does not yet compose reservation binding and dual-lease renewal into the isolated inference worker. Reservation-backed dispatch must remain disabled until that lifecycle and its crash/revocation/race tests are implemented.
 - Exact push workflows for main e5dc0cc44d8d365c53573475227215fade0a0eef: 15 completed successfully, one pending (Yuki quality gates), and one in progress (Native desktop packages). This is not a fully green exact-head result.
 - No local test run was performed in this pass. No new PR was created. No production-readiness claim is made.
+## 23 December 2026 — learning, skill governance, OAuth erasure and cloud-consent PR audit
+
+This pass compared draft PRs #1592, #1595, #1608 and #1611 with the exact current main runtime and module tree. Findings below distinguish code already integrated from capabilities that remain absent or deliberately disabled.
+
+### PR #1592 — skill improvement proposals
+
+- The core proposal ledger, immutable artifact store, evidence verifier, promotion gate and owner-authenticated API already exist on main: core/skill_improvement_proposals.py, core/skill_artifact_store.py, core/skill_proposal_evidence.py, core/skill_proposal_promotion_gate.py, core/authorized_skill_proposals.py and api/skill_proposals.py.
+- Current api/launcher.py constructs the stores and service, then passes skill_proposal_service into build_conversation_runtime. Current api/runtime.py validates that the service uses the exact configured auth service and mounts AuthenticatedSkillProposalAPI.
+- The safety boundary is intentionally proposal-only: candidate artifacts are not imported, executed, registered or activated. The old PR's runtime wiring is already present on main; no wholesale import is justified.
+
+### PR #1595 — consent-aware preference learning
+
+- Main already contains learning/consent.py, learning/experience_store.py, learning/preference_store.py and learning/service.py. The API/runtime launcher composes OwnerLearningService and the authenticated learning API.
+- The historical PR also proposes automation/learning_reconciliation.py and automation/learning_reconciliation_supervisor.py, plus a maintenance lease and task-runtime integration. Those reconciliation worker modules are absent from main. Do not claim background reconciliation or offline model training is active.
+- Preference/experience capture is structured, consent-controlled application data. It is not continuous foundation-model weight training. Any future reconciliation worker must be lifecycle-owned, bounded, idempotent, auditable and disabled by default until its lease/recovery tests pass.
+
+### PR #1608 — host-owned OAuth erasure
+
+- Main has owner-scoped OAuth connection metadata, encrypted credential-vault/authorization primitives, and an authenticated owner-initiated disconnect API. It does not contain core/oauth_erasure_service.py or the candidate account_erasure_ledger.py.
+- The PR proposes a durable provider-revocation attempt journal and runtime composition fenced to the exact conversation store. This is not equivalent to ordinary disconnect: uncertain remote revocation outcomes must not be retried automatically, and local credential deletion must be verified before declaring erasure complete.
+- The candidate is based on the historical conversation-erasure integration branch. Do not merge its launcher/runtime files wholesale. First adapt the service to the current owner tombstone/write-fence authority and verify the current OAuth vault/registry contracts, then add restart and ambiguous-outcome tests.
+
+### PR #1611 — trusted cloud provider consent
+
+- Current providers/hybrid.py explicitly disables cloud dispatch: allowlisted cloud tasks raise until authenticated, one-shot, task-bound owner consent is enforced at the provider boundary. providers/factory.py documents the same fail-closed behavior.
+- The historical PR proposes threading a cloud authorization gateway, principal and policy revision through local-brain, Yuki and provider runtimes, including provider-switch reconstruction. Current main does not expose that gateway contract in the provider runtime, so the PR cannot be safely reduced to changing HybridProvider alone.
+- Keep cloud inference disabled on main until a current-main authorization/consent contract can bind the exact owner, task classification, prompt digest, destination, policy revision, expiry and one-shot consumption at dispatch. Task allowlists and booleans are not consent.
+
+### Exact-head CI snapshot and next safe work
+
+- Main head at audit start: fb642943acb0b4140550d2970eff5ba9476d5697. Its push workflows showed 8 completed successes, 8 in progress and 1 pending; no failures were reported in that snapshot. This is not a fully completed CI run.
+- The highest-value integration work is now the reservation-backed inference lifecycle in issue #576, followed by adapting durable OAuth erasure to the current owner fence and adding the missing consent-gated learning reconciliation only after current-main lifecycle contracts are established.
+- No PR was created, merged, closed or retargeted; no branch was deleted. No local tests were run in this pass. Production readiness is not claimed.
