@@ -2267,3 +2267,29 @@ A current-main source inspection confirms that the useful core of PR #1595 is al
 - The push workflow query for the test commit returned no runs at query time; combined status checks were empty. No local test execution is claimed.
 - No PR was created, merged, closed, retargeted or converted. No branch was created, updated or deleted.
 - No AGI/ASI claim is made; local learning remains explicit-consent, structured-signal retrieval/strategy analysis, not automatic foundation-model weight training.
+
+
+## 23 December 2026 — reservation operation claim binding tightened
+
+### Mainline code change
+
+- `core/inference_jobs.py`: provider-facing reservation intents of kind `reserve`, `bind` and `renew` now require a live job-claim token at creation. A missing token fails with `reservation_operation_requires_live_job_claim`.
+- `tests/test_inference_jobs.py`: added a regression asserting an unclaimed reservation intent is rejected before any journal row is created. Existing journal tests now create provider-facing intents through a helper that acquires and reuses a live claim for the job; explicit stale/superseded claim tests continue to pass the original token directly.
+- The operation journal still stores only encrypted reservation secrets/completion results and a hash of the lease token. The change does not add a job-row reservation ID/fencing-generation binding, dual heartbeat, provider dispatch gate, or release/recovery saga.
+
+### Remaining issue #576 acceptance gaps
+
+- Persist the reservation ID and reservation fencing generation on the exact job claim.
+- Validate both fences before provider start and before result publication.
+- Renew the job and reservation leases as one worker heartbeat lifecycle.
+- Release reservation idempotently on completion, cancellation, revocation and failed preflight.
+- Reconcile pending operation intents after restart without replaying an uncertain provider operation.
+- Compose one reservation-aware worker lifecycle into the launcher/runtime, and keep dispatch disabled until race/restart acceptance tests pass.
+
+### Branch and PR boundary
+
+Current branch search focused on inference work found historical reservation and worker branches including `feat/inference-job-reservation-binding-20261121`, `feat/inference-reservation-lease-fencing-20261121`, `fix/inference-cancel-releases-reservation-20261121`, and multiple claim/no-replay branches. They remain divergent recovery references; no branch was pulled into main or deleted. PR #1088 remains open against its historical reservation-binding base and is not safe to merge wholesale.
+
+### Validation
+
+The modified source and test files were fetched again from main. Exact-head Actions and status checks must be inspected before considering this change validated. No local test execution or passing CI result is claimed. No PR was created, merged, closed, or retargeted.
