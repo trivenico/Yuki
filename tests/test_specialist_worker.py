@@ -1,5 +1,7 @@
+import sqlite3
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from threading import Barrier, Event, Lock, Thread, enumerate as enumerate_threads
 from pathlib import Path
 
@@ -119,6 +121,58 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(result.task_id, task_id)
         self.assertEqual(result.state, "succeeded")
         self.assertGreater(result.version, 2)
+
+    def test_expiry_recovery_wins_race_against_blocked_specialist_handler(self):
+        task_id = self.create_task()
+        started = Event()
+        release = Event()
+        outcome = {}
+
+        def slow_handler(_argument):
+            started.set()
+            if not release.wait(timeout=5):
+                raise TimeoutError("test handler timed out")
+            return "must not be committed after recovery"
+
+        worker = SpecialistTaskWorker(
+            self.runtime, worker_id="recovery-race-worker",
+            service_actor_id="worker-service",
+            handlers={"code-review": slow_handler},
+            lease_seconds=2, lease_renew_interval=0.2,
+        )
+
+        def run_worker():
+            try:
+                outcome["result"] = worker.run_once()
+            except Exception as exc:
+                outcome["error"] = exc
+
+        thread = Thread(target=run_worker)
+        thread.start()
+        self.assertTrue(started.wait(timeout=5), "worker did not start handler")
+        expired_at = (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()
+        with sqlite3.connect(self.store.database_path) as db:
+            db.execute(
+                "UPDATE workflow_runs SET lease_expires_at=? WHERE run_id=?",
+                (expired_at, task_id),
+            )
+            db.commit()
+
+        recovered = self.store.recover_expired_with_events(
+            actor_id="worker-service", limit=10,
+        )
+        self.assertEqual([item.run_id for item in recovered], [task_id])
+        self.assertEqual(self.store.get(task_id).state, "interrupted")
+
+        release.set()
+        thread.join(timeout=5)
+        self.assertFalse(thread.is_alive(), "stale specialist handler did not exit")
+        self.assertIn("error", outcome)
+        self.assertNotIn("result", outcome)
+        final = self.store.get(task_id)
+        self.assertEqual(final.state, "interrupted")
+        self.assertIsNone(final.result)
+        self.assertIsNone(final.lease_owner)
 
     def test_worker_lease_configuration_is_bounded(self):
         with self.assertRaises(ValueError):
