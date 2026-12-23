@@ -79,7 +79,8 @@ class AuthenticatedLearningAPI:
                 payload = await self._body(receive)
                 required = {"task_type", "rating", "corrected"}
                 if (set(payload) != required
-                        or not isinstance(payload.get("task_type"), str)\n                        or payload.get("task_type") not in _TASK_TYPES
+                        or not isinstance(payload.get("task_type"), str)
+                        or payload.get("task_type") not in _TASK_TYPES
                         or type(payload.get("rating")) is not int
                         or not 1 <= payload["rating"] <= 5
                         or type(payload.get("corrected")) is not bool):
@@ -116,7 +117,9 @@ class AuthenticatedLearningAPI:
                     "criterion", "confirm",
                 }
                 if (set(payload) != required or payload.get("confirm") is not True
+                        or not isinstance(payload.get("task_type"), str)
                         or payload.get("task_type") not in _TASK_TYPES
+                        or not isinstance(payload.get("criterion"), str)
                         or payload.get("criterion") not in _CRITERIA
                         or any(not isinstance(payload.get(key), str)
                                or not _IDENTIFIER.fullmatch(payload[key])
