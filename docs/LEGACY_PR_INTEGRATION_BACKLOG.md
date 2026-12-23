@@ -1955,3 +1955,38 @@ The live issue #576 records the current mainline encrypted inference payload imp
 This pass was inspection-only; no runtime source changes were made because branch diffs show substantial overlapping launcher/runtime rewrites and no local test execution is available through this GitHub-only workflow. No PR or branch was modified. Do not claim 100 specialist profiles are 100 live autonomous processes, and do not claim AGI/ASI capability. Continue to treat everyday learning as consent-controlled owner memory/retrieval and feedback, not silent foundation-model weight updates.
 
 **Recommended next narrow recovery:** inspect and port the five-commit consent-gated conversation service behavior onto current conversation/memory interfaces with tests, independently of the much larger historical runtime branches. In parallel, implement #576 as a separately reviewed durable saga; do not enable reservation-backed dispatch until both acceptance suites and exact-head release gates pass.
+
+
+## 23 December 2026 — authenticated conversation memory composition gap
+
+A direct source-level follow-up to the narrow Brain branch audit found a more actionable integration gap than copying the historical branch:
+
+### Already present on current main
+
+- `companion/memory.py` contains bounded local memory storage, hashed-owner consent state, and a consent-aware context adapter. Consent defaults to disabled.
+- `core/owner_memory_service.py` provides authenticated-owner scoped CRUD, explicit consent changes, erase semantics (revoke first, then clear), and `context_for_owner(owner_id)`.
+- `core/memory_context.py` builds bounded, explicitly untrusted memory context.
+- `core/conversation_service.py` already accepts `memory_for_owner`, retrieves context only after owner/version/replay checks, and does not query memory for rejected or replayed turns.
+- `core/conversation_application_runtime.py` already accepts and forwards a `memory_for_owner` callback.
+
+### Missing composition on current main
+
+- `api/runtime.py` does not accept an `OwnerMemoryService` and calls `build_conversation_application_runtime` without `memory_for_owner`.
+- `api/launcher.py` does not construct an `OwnerMemoryService` or `MemoryConsentStore` for the authenticated web runtime.
+- The current API wrapper stack has learning controls, but no authenticated memory-consent/CRUD API wrapper; `api/conversations.py` does not expose memory settings.
+- Consequently, the service-level memory feature and owner-scoped service exist, but the authenticated web conversation path does not use them.
+
+### Historical branch disposition
+
+`brain/consent-gated-memory-conversation-integration` (5 ahead / 906 behind) is not a complete runtime integration. Its core conversation service/runtime changes substantially overlap current main, which already contains those callback seams and replay-order protections. Do not merge or cherry-pick the branch. Its useful tests are design references; the actual next change belongs in current API composition and authenticated memory controls.
+
+### Required narrow implementation
+
+1. Add an authenticated memory API wrapper with strict bounded JSON bodies and owner identity derived exclusively from `BuiltInAuthService.resolve_session`; never accept owner IDs from payloads.
+2. Expose consent status and explicit opt-in/out, bounded list/add/delete, and explicit erase. Keep missing consent disabled; disabling consent must stop retrieval/writes without pretending stored memories were erased.
+3. Construct one `MemoryConsentStore` and `OwnerMemoryService` under the private desktop profile root in `api/launcher.py`; pass that exact service through `api/runtime.py`.
+4. Wire `memory_for_owner=owner_memory_service.context_for_owner` into the shared conversation application runtime. Ensure the memory service/store lifecycle is closed or remains file-backed with no leaked handles.
+5. Add tests for unauthenticated requests, cross-owner isolation, consent default-off, opt-in/out, memory erase, malformed/oversized requests, no memory access on replay/rejected turns, and API composition/lifecycle.
+6. Verify API wrapper ordering so memory routes are intercepted before the base conversation API without bypassing existing authentication or error handling.
+
+No source code was changed in this pass. This is a confirmed composition gap from direct inspection, not a claim that memory is already enabled in web conversations. No local tests were run. No PR was created, merged, closed or retargeted; no branch was modified. Keep the feature disabled by default until the authenticated API, tests and lifecycle wiring land together.
