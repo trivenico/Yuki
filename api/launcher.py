@@ -22,7 +22,9 @@ from core.device_resource_reservations import DeviceResourceReservationService
 from core.income_opportunities import SQLiteIncomeOpportunityStore
 from core.inference_runtime import build_inference_job_service
 from core.structured_tool_protocol import StructuredToolProtocol
-from core.resource_lifecycle import ResourceLifecycle\nfrom learning.service import OwnerLearningService
+from core.resource_lifecycle import ResourceLifecycle
+from learning.service import OwnerLearningService
+from learning.service import OwnerLearningService
 from providers.agent_adapter import ProviderAgentAdapter
 from providers.factory import create_provider
 from providers.runtime_manager import ProviderRuntimeManager
@@ -97,6 +99,7 @@ def create_app():
         income_opportunities = SQLiteIncomeOpportunityStore(
             str(workspace / "income-opportunities.sqlite3")
         )
+        learning_service = OwnerLearningService(profile_root / "learning")
         ownership_transferred = True
         return build_conversation_runtime(
             config, auth_service=auth, agent_loop=agent_loop,
@@ -105,6 +108,7 @@ def create_app():
             device_pairing=device_pairing, inference_jobs=inference_jobs,
             device_agent=device_agent,
             income_opportunities=income_opportunities,
+            learning_service=learning_service,
             owned_resources=owned_resources,
         )
     except Exception:
