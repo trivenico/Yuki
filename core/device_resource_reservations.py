@@ -20,7 +20,7 @@ _MAX = 2**60
 
 
 def _stamp(value: datetime) -> str:
-    if value.tzinfo is None:
+    if value.tzinfo is None or value.utcoffset() is None:
         raise ValueError("clock_must_return_timezone_aware_datetime")
     return value.astimezone(timezone.utc).isoformat(timespec="microseconds")
 
