@@ -268,3 +268,35 @@ Yuki's measurable near-term evolution path remains consent-controlled owner memo
 ### Next implementation gate
 
 Proceed on the reservation lifecycle only after defining a host-owned trusted provider adapter interface and its correlation/idempotency guarantees. Then implement the bounded saga coordinator, dual-fence worker lifecycle, launcher ownership and crash/race/restart acceptance suite. Keep the dispatch path disabled until all evidence is green. In parallel, recover only self-contained learning and specialist vertical slices whose principal, grant, consent and shutdown contracts can be proven against current main.
+
+
+## Current-head refresh — 2026-12-23 (HEAD `b4377b4ee327b62a7a9475410e463d62415e91ed`)
+
+### Inference deadline follow-up
+
+- `core/inference_jobs.py` now performs an explicit monotonic deadline check immediately before SQL `COMMIT` in `renew_job_lease`. This makes the intended rollback boundary explicit rather than relying on the connection context manager's implicit commit.
+- `tests/test_inference_jobs.py` now rejects boolean, non-finite, non-positive and non-numeric deadline values, alongside the existing SQLite lock-contention test proving that a delayed renewal cannot extend the lease after its deadline.
+- Commits: `64db854fe309705df0614463ee44b479d9040d02`, `b4377b4ee327b62a7a9475410e463d62415e91ed`.
+- Issue #562 was updated. It remains open for full process lifecycle, cross-platform shutdown and hard wall-clock acceptance.
+
+### Additional historical branch comparisons
+
+The following branches were compared against current `main`; none was merged:
+
+- `learning/preference-feedback-clean`: 1,554 ahead / 1,119 behind. Large, highly divergent stack; recover only individually reviewed, consent- and owner-scoped capabilities.
+- `fix/close-agent-streams-on-all-exits`: 765 ahead / 1,865 behind. Existing stream-lifecycle fixes have already been selectively ported; do not merge the branch.
+- `security/require-gate-first-host-preflight-v1`: 7 ahead / 1,186 behind. Mainline already has the host preflight contract and tests; no wholesale merge.
+- `fix/inference-cancel-releases-reservation-20261121`: 289 ahead / 1,226 behind. Large reservation/API/device-agent changes are not safe to merge as a unit; use the current #576 lifecycle blockers as acceptance criteria.
+- `fix/phase143-approval-binding-on-current-main`: 3 ahead / 2,033 behind. Mainline approval architecture is already stronger; no port indicated by this comparison.
+
+### Exact-head CI snapshot
+
+For `b4377b4ee327b62a7a9475410e463d62415e91ed`, observed successful workflow runs include Phase 82 capability contracts, Phase 88 authorized read-only tools, Phase 93 engineering workflow, durable workflow store, dependency manifest audit and execution evidence staging.
+
+At the query time, Yuki quality gates, workflow engine safety, built-in authentication security and native desktop packaging were pending or in progress; Phases 83–85, 89–92 and 91 were also not all complete. This is not a full-suite pass and does not establish release readiness.
+
+### Reservation saga trust boundary reaffirmed
+
+Source inspection confirms that `record_reservation_operation_outcome` accepts a job-lease-bound result under a documented trusted-adapter caller contract. The method itself cannot prove that the supplied reservation identity originated from the provider. Do not expose it as an ordinary user/API mutation or accept arbitrary worker dictionaries as authoritative provider facts. A host-owned adapter must authenticate/correlate the provider response, enforce provider idempotency, and persist the result before a reconciler may acknowledge the journal. Reservation-backed dispatch remains disabled until dual job/reservation lease fencing, bounded recovery, cancellation/revocation race tests and launcher lifecycle ownership are complete.
+
+No PR or branch was created, merged, closed, deleted, force-updated or retargeted in this refresh.
