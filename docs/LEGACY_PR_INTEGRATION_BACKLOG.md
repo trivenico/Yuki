@@ -2469,3 +2469,35 @@ The reservation branches share merge base `e808d18b16eef1ce6c6f60233c407a79cb369
 - This entry records a source/CI/branch audit; it does not claim issue #576 is fixed.
 - No PR was created, merged, closed, retargeted or otherwise modified.
 - No local test pass, production readiness, AGI or ASI capability is claimed.
+
+
+## 23 December 2026 — current main refresh (12:56 UTC+04)
+
+### Exact repository state
+
+- The live Git ref reports `main` at `3fc171c0e95200d6ee43b120fd67cf8d00e54067`. This supersedes the earlier `ef7318e` snapshot in this document.
+- `main.py` remains a lightweight lazy dispatcher for terminal, desktop, web and CLI surfaces. Keep feature/domain logic modular and preserve this entrypoint contract.
+- Fresh source reads reconfirmed the reservation integration boundary in `core/inference_jobs.py`, `core/device_resource_reservations.py`, `automation/local_inference_worker.py`, `api/launcher.py`, and `api/runtime.py`.
+
+### Reservation lifecycle source findings
+
+- Pairing and inference jobs share one SQLite database; the resource reservation ledger is a separate SQLite database. Do not describe this as a single-store transaction.
+- The reservation service provides `with_active_reservation`, `renew_active_reservation`, and `release_active_reservation` helpers. They hold the reservation-ledger transaction around a callback and require callers to acquire pairing/jobs authority first. This is a lock-order/fencing aid, not a distributed atomic commit.
+- The worker constructor currently accepts the job service, device token and provider map; it has no reservation-service dependency. Its heartbeat renews only the job lease.
+- The inference job schema/claim object still has no persisted reservation ID and reservation fencing generation. The launcher constructs the reservation service separately, and the conversation runtime signature has no reservation-aware worker coordinator parameter.
+- The operation journal records encrypted intent/outcome material, but it is not yet a complete worker-bound saga: it does not by itself bind a durable reservation fence to the claim, gate provider start/result publication, renew both leases, release on every terminal path, or reconcile uncertain cross-store outcomes.
+- Keep reservation-backed inference dispatch disabled until a versioned migration, durable saga/reconciler, dual-fence worker lifecycle, exact-fence release and crash/race tests are integrated.
+
+### Current exact-head Actions snapshot
+
+For `3fc171c0e95200d6ee43b120fd67cf8d00e54067`, component workflows reported successful for workflow-engine safety, dependency manifest audit, execution evidence staging, durable workflow store, built-in authentication security, Phase 82, Phase 83, Phase 84, Phase 88, Phase 89, Phase 90, Phase 91, Phase 92 and Phase 93. At inspection time, `Yuki quality gates` (run 51291412585) was pending and `Native desktop packages` (run 51291412624) was in progress. This is not a complete CI pass or release acceptance. No local tests were run in this session.
+
+### Branch and PR handling
+
+- The targeted inference branch search returned 34 matching branch names and a continuation cursor. These are historical candidates for individual invariant/test review, not automatic merge candidates. No branch was changed or deleted.
+- PR #1088 remains a design reference only because its historical journal contract is incompatible with the current encrypted operation journal; do not merge or cherry-pick it wholesale.
+- PR #1541 still requires one lifecycle-owned audit store shared by the real worker producer and authenticated API before its audit path is complete.
+- PR #1595 and PR #1429 remain broad divergent stacks; recover only isolated behavior after reconciling current runtime, consent, authorization and test-runner contracts.
+- Issue #576 remains open. No PR was created, merged, closed, retargeted or otherwise modified.
+
+This is a source/CI/branch audit update, not an implementation-complete milestone. It makes no production-readiness or AGI/ASI capability claim.
