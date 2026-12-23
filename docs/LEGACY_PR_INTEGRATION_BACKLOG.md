@@ -1,5 +1,21 @@
 # Legacy PR integration backlog
 
+
+## Mainline reconciliation update — 2026-12-23
+
+**Verified main HEAD:** `00749beff752f74d480522bd1719005996609489` (2026-12-23). This update records a selective review; it is not a claim that every historical PR or branch has been audited.
+
+- Exact-head push workflows: 17 observed; 15 succeeded, 0 failed, 1 remained in progress, and 1 remained pending. Native desktop packages had a successful Ubuntu job while the Windows job was still running. The Yuki quality-gates run was pending and had not exposed jobs. Do not treat this as a full-green release.
+- The open-PR search returned its 100-result cap. Branch discovery has inspected three pages (300 branch names) and still returned a continuation cursor. Neither inventory is exhaustive.
+- PR #1519 is not a safe merge candidate. Its base branch is 289 commits ahead / 834 behind current main, and its 9-commit patch is stacked on that divergent base. Main already injects `ApprovedSkillRuntime` into `YukiCoreAgent`, requires persistent review for managed skills plus fresh argument-bound invocation approval, and has dedicated regression coverage in `tests/test_persistent_skill_review_boundary.py`. Re-review the exact diff for any genuinely missing test, but do not duplicate the already-present execution boundary or merge the stack wholesale.
+- PR #1541 is also stacked on a divergent base (436 ahead / 834 behind main). Its 12-commit patch introduces the durable specialist-tool audit ledger and wires it through a manifest-authorized read gateway. Current main has the authorized read-tool adapter, but not the manifest-authorized gateway file on which this PR depends. Porting only the ledger would leave it disconnected; recover this as a coherent, selectively rebased integration after the gateway and host-owned audit-store lifecycle are reviewed.
+- PR #1088 remains a design reference for the reservation saga, not a merge candidate. Preserve mainline encrypted payload/journal semantics and require exact owner/device/job/reservation/fence binding, dual lease renewal, reconciliation, compensation and crash/race/restart evidence before reservation-backed dispatch.
+- Other current draft capability clusters include consent-gated learning (#1595), evidence-based intelligence assessment (#1593), owner erasure/conversation lifecycle (#1597–#1608), and trusted cloud-consent composition (#1610–#1611). Review each against current main and its full dependency chain before selective recovery; do not infer readiness from a mergeable flag.
+- `main.py` was rechecked and remains the lightweight lazy dispatcher for terminal, desktop, web and CLI. Keep domain logic in modular runtime/service modules.
+- No PR was created, merged or closed; no branch was deleted; no local test execution is claimed.
+
+**Next integration gate:** finish one coherent, testable vertical slice at a time. Highest-risk active integration remains the inference reservation saga; specialist audit must be rebased together with its manifest-authorized gateway and explicit host lifecycle. Keep release status blocked until exact-head quality gates and platform packaging complete.
+
 **Audit snapshot:** 2026-12-13  
 **Purpose:** Preserve the existing Yuki capability backlog, identify dependency order, and prevent duplicate implementations while the local MVP is integrated through `main.py`.
 
