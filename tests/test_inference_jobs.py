@@ -624,9 +624,6 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
             self.assertNotEqual(renewed.status, "cancelled")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
     def _reservation_test_cipher(self):
         class TestCipher:
             def encrypt(self, plaintext, *, associated_data):
@@ -1124,3 +1121,6 @@ if __name__ == "__main__":
         persisted = jobs.get_reservation_operation("owner", operation.operation_id)
         self.assertIn(persisted.reservation_id, {"reservation-left", "reservation-right"})
         self.assertEqual(persisted.state, "completed")
+
+if __name__ == "__main__":
+    unittest.main()
