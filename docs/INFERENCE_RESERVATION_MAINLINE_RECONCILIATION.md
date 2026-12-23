@@ -375,3 +375,87 @@ For `5eee72a`, the latest queried workflow snapshot showed successful completion
 - Commit `00749be` adds a deterministic regression test for bounded, idempotent expiry recovery while preserving a live lease. It is committed, but no local test result is claimed.
 - Exact-head push CI snapshot: 15 of 17 workflows succeeded, 0 failed, native desktop packaging remained in progress (Ubuntu job succeeded; Windows job running), and the overall Yuki quality gate remained pending. This is not release sign-off.
 - PR #1088 remains stacked on a divergent base; do not merge or cherry-pick its full inference-job implementation because it predates current encrypted payload integration. Selectively adapt the saga only after preserving the current cipher and domain-separated AAD guarantees.
+
+## 23 December exact-mainline re-audit
+
+**Audited main HEAD:** `e27bb338df8404133820ce354ac8074d7c32ea63`
+
+The following current-main files were fetched directly from `main` for this
+re-audit (blob SHAs are recorded to make the inspection reproducible):
+
+- `core/inference_jobs.py`: `363b618b03b42d47205a80a2090f914b987edbb3`
+- `core/device_resource_reservations.py`: `d57c4048210317a0cbe1d293ee24c1c77c4bcb86`
+- `automation/local_inference_worker.py`: fetched from the audited main HEAD
+- `api/launcher.py`: `c68aab308d9ce1b94a735ccfa861399fac590c7b`
+- `api/inference.py`: `a42a74216f76c72953239b43c61d881b69a6413f`
+- `core/inference_runtime.py`: `3141e3448999b6364f549136df7fd485cb27d52d`
+
+### Confirmed current state
+
+- The encrypted operation journal exists in `InferenceJobService`, with
+  encrypted reservation-secret and completion-result payloads, operation-bound
+  AAD, idempotency, claim-hash fencing, provider-outcome persistence, and
+  compare-and-set terminal transitions.
+- The reservation service exposes lock-held active-reservation validation,
+  renewal, and release callbacks. The intended lock order remains jobs/pairing
+  database → reservation ledger.
+- `InferenceJobService.__init__` has no reservation-service dependency.
+  `claim_next`, `renew_job_lease`, `complete_job`, and `cancel_job` do not
+  coordinate a reservation fence.
+- `LocalInferenceWorker` heartbeats only the inference-job lease.
+- `api/launcher.py` constructs `DeviceResourceReservationService` separately
+  from the encrypted inference-job factory; it does not inject the same
+  reservation-service instance into that factory.
+- The authenticated inference API therefore has no complete
+  reserve/bind/reconcile/cancel lifecycle to expose. The journal primitives
+  alone are not an enabled saga.
+- Reservation-backed dispatch must remain gated. No partial binding should be
+  introduced that allows a worker to run without validating both leases.
+
+### Historical PR and branch recheck
+
+- PR #1087 remains an open draft and mergeable according to GitHub metadata;
+  its reservation binding patch is not a safe wholesale port.
+- PR #1088 remains an open draft stacked on the old reservation-binding
+  branch. Its broader saga is useful design material, but the historical
+  implementation must be reconciled with the current encrypted journal,
+  AAD, claim-hash fencing, and current revocation path.
+- PR #1595 (consent-gated preference learning) and PR #1598 (account-erasure
+  ledger) remain open drafts marked non-mergeable. They require independent
+  integration/review and are not prerequisites for enabling inference
+  reservations.
+- PR #1541 (specialist tool audit) remains an open draft marked mergeable.
+  Mergeability metadata is not review or acceptance evidence; audit producer,
+  gateway, API, authorization, and lifecycle must be verified together.
+- Targeted branch searches still find multiple reservation, learning, and
+  memory branches. Branch names are discovery hints only; no branch was
+  merged, rebased, force-updated, or deleted during this audit.
+
+### Exact-head CI observation
+
+For the audited `main` commit, the push-triggered runs observed:
+
+- Successful: execution evidence staging, dependency manifest audit,
+  workflow engine safety, Phase 92 approved workspace changes, Phase 88
+  authorized read-only tools, durable workflow store, Phase 82 capability
+  contract, built-in authentication security, Phase 91 specialist read-tool
+  integration, Phase 90 task retries, Phase 93 engineering workflow, Phase 83
+  unified task runtime, Phase 84 specialist coordinator, Phase 89 supervised
+  worker recovery, and Phase 85 specialist handler worker.
+- Pending at observation: Yuki quality gates (workflow run
+  `51257711774`; job listing returned no jobs at that time).
+- Native desktop packages (run `51257711612`): Ubuntu completed successfully;
+  Windows remained in progress.
+
+This is not a full-green CI result. No local tests were run as part of this
+audit. Re-query exact-head workflows before any release decision.
+
+### Next safe implementation slice
+
+Port the binding state machine into the encrypted mainline service as one
+coherent change: validate the exact owner/device/job/task/reservation/fence
+tuple under the established lock order; persist and reconcile reserve/bind and
+terminal-release intents; make worker heartbeat renew both leases; fence
+completion, cancellation, and revocation; and prove crash/race recovery with
+focused tests. Keep dispatch disabled until that complete slice is integrated
+and exact-head CI plus release evidence pass.
