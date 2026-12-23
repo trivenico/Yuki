@@ -641,8 +641,13 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         """Create provider-facing reservation intents only under a live claim."""
         if kwargs.get("operation_kind") in {"reserve", "bind", "renew"}:
             if kwargs.get("lease_token") is None:
-                claimed = jobs.claim_next(self.device.token)
-                self.assertIsNotNone(claimed)
+                claims = getattr(self, "_reservation_claims", {})
+                claimed = claims.get(id(jobs))
+                if claimed is None:
+                    claimed = jobs.claim_next(self.device.token)
+                    self.assertIsNotNone(claimed)
+                    claims[id(jobs)] = claimed
+                    self._reservation_claims = claims
                 job_id = claimed.job_id
                 kwargs["lease_token"] = claimed.lease_token
         device_id = kwargs.pop("device_id", self.device.device.device_id)
