@@ -696,5 +696,40 @@ class AuthenticatedReservationTests(unittest.TestCase):
             )
 
 
+    def test_expiry_recovery_is_bounded_idempotent_and_preserves_live_leases(self):
+        expired = []
+        for index in range(3):
+            expired.append(self.reserve(
+                task=f"expiry-task-{index}",
+                key=f"expiry-key-{index}",
+            ))
+            self.clock.advance(1)
+
+        live = self.reserve(task="still-live", key="still-live")
+        # All three earlier leases have elapsed; the final lease has not.
+        self.clock.advance(27)
+
+        self.assertEqual(
+            self.service.expire_stale_reservations(limit=2),
+            2,
+        )
+        self.assertEqual(
+            self.service.expire_stale_reservations(limit=2),
+            1,
+        )
+        self.assertEqual(
+            self.service.expire_stale_reservations(limit=2),
+            0,
+        )
+
+        with sqlite3.connect(self.service.path) as db:
+            statuses = dict(db.execute(
+                "SELECT reservation_id,status FROM resource_reservations"
+            ).fetchall())
+
+        self.assertTrue(all(statuses[item.reservation_id] == "expired" for item in expired))
+        self.assertEqual(statuses[live.reservation_id], "active")
+
+
 if __name__ == "__main__":
     unittest.main()
