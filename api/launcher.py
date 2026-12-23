@@ -30,6 +30,7 @@ from core.skill_proposal_evidence import SkillProposalEvidenceVerifier
 from core.skill_proposal_promotion_gate import SkillProposalPromotionGate
 from core.authorized_skill_proposals import AuthorizedSkillProposalService
 from learning.service import OwnerLearningService
+from automation.specialist_tool_audit import SpecialistToolAuditStore
 from companion.memory import MemoryConsentStore
 from companion.secure_memory import EncryptedMemoryStore
 from core.owner_memory_service import OwnerMemoryService
@@ -112,6 +113,11 @@ def create_app():
             str(workspace / "income-opportunities.sqlite3")
         )
         learning_service = OwnerLearningService(profile_root / "learning")
+        # Persistent audit evidence is host-owned and mounted behind the same
+        # BuiltInAuthService as the rest of the authenticated API surface.
+        specialist_tool_audit_store = SpecialistToolAuditStore(
+            str(profile_root / "specialist-tool-audit.sqlite3"),
+        )
         memory_consent = MemoryConsentStore(profile_root / "memory-consent.json")
         def encrypted_owner_memory_store(path: Path, owner_id: str):
             owner_key = hashlib.sha256(owner_id.encode("utf-8")).hexdigest()
@@ -146,6 +152,7 @@ def create_app():
             device_agent=device_agent,
             income_opportunities=income_opportunities,
             learning_service=learning_service,
+            specialist_tool_audit_store=specialist_tool_audit_store,
             memory_service=memory_service,
             skill_proposal_service=skill_proposal_service,
             owned_resources=owned_resources,
