@@ -37,7 +37,7 @@ class AuthenticatedLearningAPITests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         self.temp.cleanup()
 
-    async def request(self, path, method="GET", payload=None, token=None):
+    async def request(self, path, method="GET", payload=None, token=None, extra_headers=None):
         body = json.dumps(payload or {}).encode("utf-8")
         events = [{"type": "http.request", "body": body, "more_body": False}]
         sent = []
@@ -51,6 +51,8 @@ class AuthenticatedLearningAPITests(unittest.IsolatedAsyncioTestCase):
         headers = []
         if token is not None:
             headers.append((b"authorization", f"Bearer {token}".encode("ascii")))
+        if extra_headers:
+            headers.extend(extra_headers)
         await self.app({
             "type": "http", "method": method, "path": path,
             "headers": headers, "query_string": b"",
@@ -67,6 +69,21 @@ class AuthenticatedLearningAPITests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status, 200)
         self.assertTrue(body["downstream"])
         self.assertEqual(self.downstream.calls, 1)
+
+    async def test_duplicate_or_ambiguous_authorization_headers_are_rejected(self):
+        token = self.one.token.encode("ascii")
+        for headers in (
+            [(b"authorization", b"Bearer " + token),
+             (b"Authorization", b"Bearer " + token)],
+            [(b"authorization", b"Bearer " + token + b" ")],
+            [(b"authorization", b"Bearer  " + token)],
+            [(b"authorization", b"Bearer\\t" + token)],
+        ):
+            with self.subTest(headers=headers):
+                status, body = await self.request(
+                    "/v1/learning/consent", extra_headers=headers,
+                )
+                self.assertEqual((status, body["error"]), (401, "authentication_required"))
 
     async def test_feedback_is_opt_in_and_owner_scoped(self):
         status, body = await self.request(
