@@ -24,13 +24,42 @@ class ProviderAgentAdapter:
         self, *, messages: Sequence[Mapping[str, str]],
         tools: Sequence[dict[str, Any]], tool_choice: str = "auto",
     ):
-        """Expose provider streaming through the agent loop's normalized event contract."""
+        """Validate native stream events and the final response envelope."""
         stream = getattr(self.provider, "generate_chat_stream", None)
         if not callable(stream):
             raise RuntimeError("configured provider does not support native streaming.")
-        # Reuse the same input contract as the non-streaming adapter.
         self._validate_inputs(messages, tools, tool_choice)
-        return stream(messages=list(messages), tools=list(tools), tool_choice=tool_choice)
+        events = stream(messages=list(messages), tools=list(tools), tool_choice=tool_choice)
+        if events is None or not callable(getattr(events, "__iter__", None)):
+            raise ValueError("provider stream must be iterable.")
+        total_text = 0
+        event_count = 0
+        response_seen = False
+        for event in events:
+            event_count += 1
+            if event_count > 1024:
+                raise ValueError("provider stream exceeded the event limit.")
+            if not isinstance(event, Mapping):
+                raise ValueError("provider stream event must be an object.")
+            event_type = event.get("type")
+            if event_type == "text_delta":
+                if set(event) != {"type", "text"}:
+                    raise ValueError("provider stream text event has an invalid shape.")
+                delta = event["text"]
+                if not isinstance(delta, str) or not delta or len(delta) > 4096:
+                    raise ValueError("provider stream text delta is invalid.")
+                total_text += len(delta)
+                if total_text > 24_000:
+                    raise ValueError("provider streamed text exceeds the agent limit.")
+                yield {"type": "text_delta", "text": delta}
+            elif event_type == "response":
+                if response_seen or set(event) != {"type", "response"}:
+                    raise ValueError("provider stream response event is invalid.")
+                response_seen = True
+                normalized = self._normalize_response(event["response"])
+                yield {"type": "response", "response": normalized}
+            else:
+                raise ValueError("provider stream event type is unsupported.")
 
     @staticmethod
     def _validate_inputs(messages, tools, tool_choice):
@@ -51,18 +80,8 @@ class ProviderAgentAdapter:
         if not isinstance(tool_choice, str) or tool_choice not in {"auto", "none", "required"}:
             raise ValueError("tool_choice is invalid.")
 
-    def __call__(
-        self, *, messages: Sequence[Mapping[str, str]],
-        tools: Sequence[dict[str, Any]], tool_choice: str = "auto",
-    ) -> Mapping[str, Any]:
-        self._validate_inputs(messages, tools, tool_choice)
-        normalized = [
-            {"role": message["role"], "content": message["content"]}
-            for message in messages
-        ]
-        response = self.provider.generate_chat(
-            messages=normalized, tools=list(tools), tool_choice=tool_choice,
-        )
+    @staticmethod
+    def _normalize_response(response: Any) -> Mapping[str, Any]:
         if not isinstance(response, Mapping) or set(response) - {"text", "tool_calls", "finish_reason"}:
             raise ValueError("provider returned an unsupported response envelope.")
         text = response.get("text", "")
@@ -81,8 +100,7 @@ class ProviderAgentAdapter:
                 dict(calls), ensure_ascii=False, separators=(",", ":"),
                 allow_nan=False,
             )
-            encoded_size = len(encoded_calls.encode("utf-8"))
-            if encoded_size > 24_000:
+            if len(encoded_calls.encode("utf-8")) > 24_000:
                 raise ValueError("provider tool-call envelope exceeds the protocol limit.")
             parse_tool_calls(encoded_calls)
         except (TypeError, UnicodeEncodeError, ValueError) as exc:
@@ -92,3 +110,17 @@ class ProviderAgentAdapter:
             "tool_calls": dict(calls),
             "finish_reason": finish_reason,
         }
+
+    def __call__(
+        self, *, messages: Sequence[Mapping[str, str]],
+        tools: Sequence[dict[str, Any]], tool_choice: str = "auto",
+    ) -> Mapping[str, Any]:
+        self._validate_inputs(messages, tools, tool_choice)
+        normalized = [
+            {"role": message["role"], "content": message["content"]}
+            for message in messages
+        ]
+        response = self.provider.generate_chat(
+            messages=normalized, tools=list(tools), tool_choice=tool_choice,
+        )
+        return self._normalize_response(response)
