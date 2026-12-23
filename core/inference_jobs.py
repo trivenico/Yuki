@@ -403,7 +403,10 @@ class InferenceJobService:
    ).fetchone()
    if row is None: raise LookupError("reservation_operation_not_found")
    current=self._reservation_operation_from_row(row)
-   self._assert_operation_claim_live(db,current,stamp)
+   # This method is called by the trusted provider adapter to persist a
+   # definitive provider fact. Recording that fact is recovery bookkeeping,
+   # not permission for the expired worker to continue executing. The
+   # operation's owner/job/device binding and pending state are still checked.
    if current.operation_kind not in {"reserve","bind","renew"}:
     raise ValueError("reservation_operation_kind_cannot_bind_provider_reservation")
    if current.state!="pending":
@@ -475,7 +478,18 @@ class InferenceJobService:
    row=db.execute("SELECT * FROM inference_reservation_operations WHERE owner_id=? AND operation_id=?",(owner_id,operation_id)).fetchone()
    if row is None: raise LookupError("reservation_operation_not_found")
    current=self._reservation_operation_from_row(row)
-   self._assert_operation_claim_live(db,current,stamp)
+   # A reserve/bind/renew operation may be acknowledged after the job claim
+   # expires only when its fenced provider identity was already durably
+   # recorded. This closes the late-response cleanup window without allowing
+   # a stale worker to publish a job result or start another provider action.
+   late_provider_ack=(
+    current.operation_kind in {"reserve","bind","renew"}
+    and state=="completed"
+    and current.reservation_id is not None
+    and current.fencing_token is not None
+   )
+   if not late_provider_ack:
+    self._assert_operation_claim_live(db,current,stamp)
    if current.state==state:
     same=(current.reservation_id==(reservation_id if reservation_id is not None else current.reservation_id)
       and current.fencing_token==(fencing_token if fencing_token is not None else current.fencing_token)
