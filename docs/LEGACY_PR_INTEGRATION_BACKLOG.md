@@ -2424,3 +2424,48 @@ The remaining worker, remote-client, HTTP API, telemetry, resource-aware schedul
 - Exact-head CI for `db09fead40e07c06638ed93a0c18dbf7c6054d33` had the overall quality gate pending and native desktop packaging in progress. Component successes do not constitute a release pass.
 - The 34-branch comparison is scoped to branches returned by the inference search, not the entire repository branch inventory.
 - No PR was created, merged, closed, retargeted or converted. No branch was modified or deleted. Issue #576 remains open; reservation-backed dispatch remains disabled.
+
+
+## 23 December 2026 — latest mainline inference and CI refresh
+
+### Mainline snapshot
+
+- Verified `main` at `ef7318e38e565ad3680c90eea6f9e5ed23dbd8d5`.
+- `main.py` remains a lightweight lazy dispatcher for terminal, desktop, web and CLI surfaces. Keep domain logic in modular packages; do not turn the entrypoint into a monolith.
+- Freshly fetched the current `core/inference_jobs.py`, `core/device_resource_reservations.py`, `automation/local_inference_worker.py`, `api/launcher.py`, `api/runtime.py` and `tests/test_inference_jobs.py`.
+
+### Issue #576 implementation boundary
+
+- The inference-job store and pairing service share one SQLite database; the resource reservation ledger is deliberately separate.
+- The current inference job schema still has no authoritative reservation ID plus reservation fencing generation bound to the exact job claim.
+- The worker heartbeat renews only the job lease. The worker does not validate a reservation fence before provider start or before result publication.
+- The reservation service exposes fenced active-reservation callbacks, renewal and release helpers. Those helpers do not make two SQLite files atomically commit.
+- The launcher constructs the reservation service independently; the shared reservation-aware worker lifecycle is not yet composed into the launcher/runtime.
+- Completion, cancellation and revocation still need to be integrated with exact-fence idempotent release and bounded restart reconciliation.
+- Therefore reservation-backed provider dispatch remains disabled. Do not add a partial schema/dispatch shortcut. Preserve jobs DB -> reservation ledger lock order, encrypted saga payloads, and no replay after uncertain provider execution.
+
+### Exact-head Actions
+
+For `ef7318e38e565ad3680c90eea6f9e5ed23dbd8d5`, the following component runs were completed successfully: dependency manifest audit, execution evidence staging, durable workflow store, workflow engine safety, Phase 82 capability contracts, Phase 83 unified task runtime, Phase 84 specialist coordinator, Phase 85 specialist handler worker, Phase 88 authorized read-only tools, Phase 89 supervised worker recovery, Phase 90 authorized task retries, Phase 91 specialist read-tool integration, Phase 92 approved workspace changes, Phase 93 engineering workflow, built-in authentication security and native desktop packages.
+
+The overall `Yuki quality gates` run (ID `51288932610`) was still pending when inspected; its job list was not yet available. This is not a complete CI pass or release acceptance. No local test suite was executed during this refresh.
+
+### Historical branch comparison against current main
+
+Fresh comparisons confirmed these candidates are divergent, not fast-forwardable:
+
+| Branch | Ahead | Behind | Changed files | Decision |
+|---|---:|---:|---:|---|
+| `feat/inference-job-reservation-binding-20261121` | 60 | 1,094 | 12 | Review individual invariants/tests only |
+| `feat/inference-reservation-lease-fencing-20261121` | 46 | 1,094 | 12 | Review individual invariants/tests only |
+| `fix/inference-cancel-releases-reservation-20261121` | 289 | 1,094 | 13 | Too broad/divergent for wholesale recovery |
+| `feat/inference-lease-renewal-after-no-replay-20261121` | 12 | 1,094 | 6 | Review behavior against current encrypted contracts |
+| `feat/local-inference-worker-v2` | 7 | 1,785 | 5 | Historical worker/supervisor ideas; compare tests, do not merge |
+
+The reservation branches share merge base `e808d18b16eef1ce6c6f60233c407a79cb369e36`; worker-v2 has merge base `57619f9ee888c7c0ab5dbaaf3d5b8dfe90c36c8c`. The branch search's next page returned no further inference matches. No branch was changed, merged, deleted or force-pushed.
+
+### Change boundary
+
+- This entry records a source/CI/branch audit; it does not claim issue #576 is fixed.
+- No PR was created, merged, closed, retargeted or otherwise modified.
+- No local test pass, production readiness, AGI or ASI capability is claimed.
