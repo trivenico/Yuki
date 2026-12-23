@@ -1769,3 +1769,28 @@ or branches were created, merged, closed or deleted in this recovery.
 - Rechecked open draft PRs #1519 (persistent skill review integration) and #1593 (evidence-based intelligence assessment / ASI research catalog). Both remain open drafts based on the old `integration/...` base rather than current `main`; do not merge or retarget blindly. Review their complete diffs and ancestry against current main, then selectively port compatible changes directly to main under the no-new-PR workflow.
 - Specialist audit primitives and the worker factory exist, but the production runtime still needs a confirmed lifecycle-owned audit-store composition and real event producer before an audit API can safely be exposed.
 - No PR was created, merged or closed; no branch was deleted; no branch-protection setting was changed. No local tests were run in this environment.
+
+## 23 December 2026 — historical skill and intelligence PR reconciliation
+
+Reviewed the complete patch surfaces and compared the historical heads against current main.
+
+### PR #1519 — persistent skill review at agent execution boundary
+
+- Historical head: `security/enforce-approved-skill-runtime-at-agent-boundary`; base: `security/require-persistent-skill-approval`.
+- Current comparison against main is heavily diverged: 298 commits ahead and 898 behind. Do not merge or cherry-pick the branch wholesale.
+- The security contract is already present on main in a stronger/current form: `core/agent.py` checks the exact registry-bound `ApprovedSkillRuntime`, obtains a fresh human approval, then requires persistent review and exact-argument one-shot approval for managed skills. `core/approved_skill_runtime.py` verifies current manifest, approval and exact registered instance; `skills/registry.py` snapshots constructor-time trusted built-in instances so later registrations cannot inherit trust by name.
+- Conclusion: no code port from #1519 is currently justified by the reviewed patch. Keep the draft open for historical traceability; do not close it or change its base without explicit direction.
+
+### PR #1593 — evidence-based intelligence and ASI research catalog
+
+- Historical head: `intelligence/evidence-catalog-clean`; base: `integration/approval-bound-sandbox-execution-foundation`.
+- Current comparison against main is heavily diverged: 1,403 commits ahead and 898 behind. Do not merge or cherry-pick the branch wholesale.
+- Current main already contains `intelligence/status.py`, `intelligence/benchmark_catalog.py`, and `docs/INTELLIGENCE_AND_AGI_ROADMAP.md`. The status module is read-only and avoids provider probes; the benchmark catalog defines measurable dimensions without assigning unsupported scores or claiming AGI/ASI.
+- The PR's proposed CI workflow change reduces the interpreter matrix to Python 3.11, whereas current project metadata and prior CI design support a wider Python range. Do not port that workflow change without resolving the compatibility and test-sharding tradeoff.
+- Conclusion: the core model-independent intelligence catalog and roadmap are already on main; the divergent PR is not a safe merge candidate. Keep open for review/history; do not close or retarget automatically.
+
+### Reconciliation decision
+
+- No new PR created; no existing PR merged or closed; no historical branch deleted.
+- No cherry-pick performed because the reviewed core capabilities are already present on main and both heads are substantially divergent.
+- Current canonical main before this note: `0d6b2c8a3709d43f0c523a1a8d309f7c46bf575a`.
