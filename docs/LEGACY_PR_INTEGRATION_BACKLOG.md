@@ -1679,3 +1679,27 @@ runs had completed successfully at the latest observation. The Windows
 unsigned desktop bundle job was still in progress; the Ubuntu desktop bundle
 and the other listed checks had succeeded. This is not a final all-green
 release result, and no local test execution is claimed.
+
+#### Follow-up recovery — 23 December 2026
+
+A narrow owner-memory erasure operation is now present on main:
+`OwnerMemoryService.erase(user)" obtains the per-owner lifecycle lock,
+disables that owner's memory consent first, then clears the owner's memory
+store. A failed clear leaves consent disabled, so later writes and retrieval
+remain blocked; a repeated erase is safe. Regression tests cover isolation
+from another owner, write denial after erasure and idempotent repeated erase.
+
+This closes only the local owner-memory store lifecycle. It is **not** the
+durable account-wide erasure ledger described above: conversation history,
+learning data, backups, exports, external provider data and restore-time
+tombstone enforcement still require separately reviewed adapters.
+
+The specialist read-tool argument rejection audit fix and regression tests
+were also pushed to main immediately before this memory change. Rejected
+malformed, non-JSON and oversized argument attempts now produce bounded
+reason-coded audit events without storing submitted argument values.
+
+Do not treat the historical candidate branches as safe to merge. Continue
+diffing reservation, erasure, specialist, memory and skill branches against
+current main, then port only isolated, compatible changes with tests. No PRs
+or branches were created, merged, closed or deleted in this recovery.
