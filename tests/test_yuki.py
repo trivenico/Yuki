@@ -178,12 +178,15 @@ class TaskTests(unittest.TestCase):
                 self.assertEqual(yuki_tasks.complete_task(tasks, 1), "Task completed.")
                 self.assertTrue(yuki_tasks.load_tasks()[0]["completed"])
 
-    def test_corrupt_task_file_returns_empty_list(self):
+    def test_corrupt_task_file_fails_closed_without_overwriting_data(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "tasks.json"
-            path.write_text("{broken", encoding="utf-8")
+            corrupt = "{broken"
+            path.write_text(corrupt, encoding="utf-8")
             with patch.object(yuki_tasks, "TASKS_FILE", path):
-                self.assertEqual(yuki_tasks.load_tasks(), [])
+                with self.assertRaisesRegex(RuntimeError, "no data was overwritten"):
+                    yuki_tasks.load_tasks()
+            self.assertEqual(path.read_text(encoding="utf-8"), corrupt)
 
 
 class LearningTests(unittest.TestCase):
