@@ -707,7 +707,7 @@ class AuthenticatedReservationTests(unittest.TestCase):
 
         live = self.reserve(task="still-live", key="still-live")
         # All three earlier leases have elapsed; the final lease has not.
-        self.clock.advance(27)
+        self.clock.advance(29)
 
         self.assertEqual(
             self.service.expire_stale_reservations(limit=2),
