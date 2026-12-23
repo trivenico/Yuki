@@ -46,3 +46,15 @@ The application launcher does not configure an embedding provider by default.
 Until a local/approved provider is supplied, Yuki uses its existing lexical
 retrieval path. This avoids silently sending private memory to an external
 embedding service.
+
+
+## Advisory memory intelligence
+
+The authenticated memory API exposes `GET /v1/memory/insights`. It analyzes
+at most the latest 50 entries belonging to the authenticated owner and returns
+exact-duplicate, high-overlap duplicate, and heuristic contradiction candidates.
+The operation is read-only, serialized with the owner's lifecycle lock, hidden
+when memory consent is disabled, and returns memory identifiers rather than
+memory text. Every finding requires human review. Similarity and contradiction
+heuristics are not authoritative and must never trigger automatic deletion,
+merging, or memory promotion.
