@@ -30,6 +30,32 @@ class BuiltInAuthServiceTests(unittest.TestCase):
         self.assertEqual(user.role, "user")
         self.assertNotIn("workflow:approve", user.permissions)
 
+    def test_specialist_permissions_are_role_scoped(self):
+        admin = self.auth.bootstrap_admin("root.user", "Correct horse battery staple 9!")
+        self.assertIn("agents:read", admin.permissions)
+        self.assertIn("agents:manage", admin.permissions)
+
+        self.auth.create_account("operator.user", "Another secure password 4!")
+        with self.auth._connect() as db:
+            db.execute(
+                "UPDATE auth_users SET role='operator' WHERE username=?",
+                ("operator.user",),
+            )
+        operator_session = self.auth.authenticate(
+            "operator.user", "Another secure password 4!"
+        )
+        operator = self.auth.resolve_session(operator_session.token)
+        self.assertIn("agents:read", operator.permissions)
+        self.assertNotIn("agents:manage", operator.permissions)
+
+        self.auth.create_account("normal.user", "A third secure password 5!")
+        user_session = self.auth.authenticate(
+            "normal.user", "A third secure password 5!"
+        )
+        user = self.auth.resolve_session(user_session.token)
+        self.assertNotIn("agents:read", user.permissions)
+        self.assertNotIn("agents:manage", user.permissions)
+
     def test_login_stores_only_session_hash_and_logout_revokes(self):
         self.auth.create_account("alice.user", "A sufficiently long password 3!")
         session = self.auth.authenticate("ALICE.USER", "A sufficiently long password 3!")
