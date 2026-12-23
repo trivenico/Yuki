@@ -2714,3 +2714,25 @@ Fresh PR metadata and patch inspection against current main:
 No source patch from these PRs is safe to apply as a standalone commit on this audit alone. The specialist stack needs manifest grants + activation + audit + authenticated host lifecycle; the learning/erasure stack needs account-wide deletion ordering, maintenance fencing and backup/restore tombstone semantics; scheduler recovery needs durable occurrence idempotency and timezone/DST/restart evidence. The next code change should be made only after those contracts are inspected in the current mainline modules and a focused integration test can prove the complete path.
 
 No PR state or branch was changed. No tests were run locally.
+
+
+## Mainline integration update — 2026-12-23 (authenticated audit API composition)
+
+Commits on `main`:
+- `3cc28d3` mounts `AuthenticatedSpecialistToolAuditAPI` as the outer HTTP wrapper in `api/runtime.py`. The wrapper delegates non-audit routes and ASGI lifespan traffic to the existing application stack and uses the exact configured `BuiltInAuthService`.
+- `1f57893` creates the persistent `SpecialistToolAuditStore` at the private desktop profile root in `api/launcher.py` and passes it into runtime composition.
+- `0871272` adds runtime composition regression tests for the mounted wrapper, exact store/auth wiring and invalid-store rejection.
+
+This closes the previously identified gap where the authenticated audit API existed but was not reachable through the composed application. It does **not** activate hosted specialist execution. No trusted host principal resolver, manifest activation/grant registry, worker supervisor or application-owned worker start/stop lifecycle has been composed. The read-tool worker path remains disabled; the audit API is read-only and requires the existing authenticated user's `agents:read` permission.
+
+Exact-head GitHub check-runs for `0871272d98521f9136d2de34654f5ef7d1c649b4` were still queued/in progress when inspected; no CI pass is claimed and no local test run was performed.
+
+### Current branch comparison (against main)
+
+- `brain/consent-gated-memory-conversation-integration`: 5 commits ahead, 1,009 behind; small conversation-memory integration delta, suitable for a focused contract review, not a merge.
+- `feat/recurring-schedule-rules`: 71 ahead, 1,075 behind; adds scheduler stack but removes `tests/test_execution_receipt_store.py`. Preserve the receipt contract and rebase/reimplement only after reviewing all recurrence code.
+- `privacy/account-erasure-contract-clean`: 1,871 ahead, 1,009 behind; too divergent for wholesale integration.
+- `integration/specialist-tool-audit-ledger`: 448 ahead, 1,009 behind; includes manifest authorization, activation, worker process and event infrastructure dependencies absent from the narrow API composition commit. Do not cherry-pick its launcher/runtime as a unit.
+- `architecture/canonical-main-entrypoint` remains an old branch; current `main.py` already provides lazy dispatch for terminal, desktop, web and CLI. Keep the canonical entry point lightweight.
+
+No PR was created, merged, closed, retargeted or deleted. No branch was deleted or force-updated.
