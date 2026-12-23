@@ -23,6 +23,7 @@ def build_audited_read_tool_specialist_handler(
     provider,
     workspace: str,
     *,
+    agent_id: str,
     audit_store: SpecialistToolAuditStore,
     principal_resolver: Callable[[], ToolPrincipal],
     principal_is_trusted: Callable[[ToolPrincipal], bool],
@@ -38,7 +39,7 @@ def build_audited_read_tool_specialist_handler(
         raise TypeError("audit_store must be a SpecialistToolAuditStore")
     tools = AuthorizedReadOnlyTools(
         workspace,
-        audit=build_authorized_read_tool_audit_callback(audit_store),
+        audit=build_authorized_read_tool_audit_callback(audit_store, agent_id=agent_id),
         principal_is_trusted=principal_is_trusted,
     )
     return build_read_tool_specialist_handler(
