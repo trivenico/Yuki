@@ -162,6 +162,9 @@ class OwnerMemoryServiceTests(unittest.TestCase):
         self.assertTrue(any(item["kind"] == "possible_contradiction" for item in findings))
 
     def test_memory_insights_are_hidden_without_consent(self):
+        self.service.set_enabled(self.owner, True)
+        self.service.remember(self.owner, "A saved private memory.")
+        self.service.set_enabled(self.owner, False)
         self.assertEqual(self.service.insights(self.owner), [])
 
     def test_memory_insights_are_owner_isolated(self):
