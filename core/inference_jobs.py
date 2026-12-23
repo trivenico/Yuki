@@ -385,7 +385,7 @@ class InferenceJobService:
    raise ValueError("invalid_owner")
   if not isinstance(operation_id,str) or not re.fullmatch(r"[0-9a-f]{32}",operation_id):
    raise ValueError("invalid_reservation_operation_id")
-  if not isinstance(reservation_id,str) or not reservation_id.strip() or len(reservation_id)>256:
+  if not isinstance(reservation_id,str) or not re.fullmatch(r"[0-9a-f]{32}",reservation_id):
    raise ValueError("invalid_reservation_id")
   if type(fencing_token)!=int or fencing_token<=0:
    raise ValueError("invalid_reservation_fencing_token")
@@ -455,7 +455,7 @@ class InferenceJobService:
    raise ValueError("invalid_reservation_operation_id")
   if not isinstance(expected_state,str) or expected_state!="pending": raise ValueError("invalid_expected_reservation_operation_state")
   if not isinstance(state,str) or state not in {"completed","abandoned"}: raise ValueError("invalid_reservation_operation_state")
-  if reservation_id is not None and (not isinstance(reservation_id,str) or not reservation_id.strip() or len(reservation_id)>256):
+  if reservation_id is not None and (not isinstance(reservation_id,str) or not re.fullmatch(r"[0-9a-f]{32}",reservation_id)):
    raise ValueError("invalid_reservation_id")
   if fencing_token is not None and (type(fencing_token)!=int or fencing_token<=0):
    raise ValueError("invalid_reservation_fencing_token")
