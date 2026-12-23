@@ -317,7 +317,7 @@ class OneShotInvocationApprovalStore:
             consumed = db.execute(
                 """UPDATE skill_invocation_approvals SET consumed_at=?
                    WHERE approval_id=? AND consumed_at IS NULL""",
-                (now, approval_id),
+                (now, approval_key),
             )
             if consumed.rowcount != 1:
                 db.rollback()
@@ -464,7 +464,7 @@ class OneShotInvocationApprovalStore:
             updated = db.execute(
                 """UPDATE skill_invocation_approvals SET consumed_at=?
                    WHERE approval_id=? AND consumed_at IS NULL""",
-                (now, approval_id),
+                (now, approval_key),
             )
             if updated.rowcount != 1:
                 db.rollback()
