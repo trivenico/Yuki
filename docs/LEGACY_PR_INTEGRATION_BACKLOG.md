@@ -2501,3 +2501,34 @@ For `3fc171c0e95200d6ee43b120fd67cf8d00e54067`, component workflows reported suc
 - Issue #576 remains open. No PR was created, merged, closed, retargeted or otherwise modified.
 
 This is a source/CI/branch audit update, not an implementation-complete milestone. It makes no production-readiness or AGI/ASI capability claim.
+
+
+## Mainline source and historical PR refresh — 2026-12-23 (commit `35ece6d5264aa93a5517304fae1074c434354f5d`)
+
+### Current exact-head CI snapshot
+
+A fresh query against the exact `main` head found the overall `Yuki quality gates` workflow still pending and `Native desktop packages` still in progress. The following component workflows had completed successfully at query time: dependency manifest audit, execution evidence staging, durable workflow store, workflow engine safety, Phase 82 capability contract, Phase 88 authorized read-only tools, Phase 89 supervised worker recovery, Phase 90 authorized task retries, Phase 91 specialist read-tool integration, Phase 92 approved workspace changes, Phase 93 engineering workflow, built-in authentication security, Phase 83 unified task runtime, Phase 84 specialist agent coordinator, and Phase 85 specialist handler worker. Component successes do not substitute for the pending full quality gate or desktop packaging. No local tests were run as part of this refresh.
+
+### Inference reservation source verification
+
+Current `main` has an encrypted inference payload and operation-intent journal foundation, but not a complete reservation-aware execution lifecycle:
+
+- `InferenceJobService` has encrypted input/result storage and encrypted reservation-operation intent/outcome primitives. Its job row and claimed `InferenceJob` still have no authoritative reservation ID plus fencing generation binding.
+- `begin_reservation_operation` requires the exact live job lease for reserve/bind/renew intents; the journal remains a persistence primitive and does not itself call the reservation ledger or coordinate the complete saga.
+- `DeviceResourceReservationService` has callback-under-fence helpers for active validation, renewal and exact-fence release. These acquire the reservation ledger after the caller has acquired the pairing/jobs transaction; they do not create atomic commits across the two SQLite databases.
+- `LocalInferenceWorker` renews the job claim during bounded provider execution but has no reservation validator or reservation heartbeat.
+- `api/launcher.py` creates the reservation service separately; `build_conversation_runtime` does not compose a reservation-aware worker lifecycle.
+
+Therefore reservation-backed dispatch remains disabled. Do not add partial reservation columns or a direct reserve call to `claim_next`. The next implementation must include a versioned binding migration, durable reserve/bind/release saga and recovery, exact job-plus-reservation fence checks before provider start and result publication, paired heartbeat, idempotent terminal release, revocation handling, and crash/race/restart tests. No cross-database atomicity claim is valid.
+
+### Historical PR triage refresh
+
+- PR #1087 (`feat(inference): bind job claims to resource reservation fences`) is a four-file, 149-addition narrow historical change, but it is based on a non-main feature branch. Its concepts require reimplementation against the current encrypted journal and lock-order contracts; do not merge the branch directly.
+- PR #1088 (`fix(inference): release resource reservation on job cancellation`) is a 12-file, 3,929-addition draft stacked on PR #1087. Its large diff includes lifecycle/API/worker changes and must not be merged or cherry-picked wholesale. Reuse only reviewed invariant-level behavior after checking every crash window against current main.
+- PR #1541 still needs the real specialist worker event producer and authenticated API to share one lifecycle-owned audit store; a disconnected audit database/API is not sufficient.
+- PR #1595 remains a broad 41-file consent-learning stack; recover only isolated behavior after reconciling current consent, auth, workflow and memory contracts.
+- PR #1602 contains bounded nested skill metadata validation and quality-gate fixture changes; the validator behavior is already present on main, so avoid duplicating it.
+- PR #1603 remains a broad Knowledge Core stack; current-main tests and APIs are the compatibility authority, not its historical branch assumptions.
+- PR #1598 remains a broad account-erasure stack. Its lease-token persistence and cross-store restore/reconciliation requirements need review before any selective port.
+
+No PR was created, merged, closed, retargeted or otherwise modified. No branch was moved or deleted. Issue #576 remains open. This refresh is an audit record, not an implementation-complete milestone; it makes no production-readiness or AGI/ASI capability claim.
