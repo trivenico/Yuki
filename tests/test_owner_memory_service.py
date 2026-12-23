@@ -62,6 +62,24 @@ class OwnerMemoryServiceTests(unittest.TestCase):
         results = adapter.context_entries(query="ship the app", limit=2)
         self.assertEqual(results[0]["text"], "container orchestration deployment")
 
+    def test_semantic_retrieval_supports_queries_without_lexical_tokens(self):
+        vectors = {
+            "?": (1.0, 0.0),
+            "deployment and orchestration": (0.99, 0.01),
+            "sourdough bread recipe": (-1.0, 0.0),
+        }
+        service = OwnerMemoryService(
+            Path(self.temp.name) / "semantic-only-memory",
+            MemoryConsentStore(Path(self.temp.name) / "semantic-only-consent.json"),
+            embedding_provider=lambda text: vectors[text],
+        )
+        service.set_enabled(self.owner, True)
+        service.remember(self.owner, "deployment and orchestration")
+        service.remember(self.owner, "sourdough bread recipe")
+        adapter = service.context_for_owner(self.owner.user_id)
+        results = adapter.context_entries(query="?", limit=2)
+        self.assertEqual(results[0]["text"], "deployment and orchestration")
+
     def test_embedding_provider_is_not_called_without_memory_consent(self):
         calls = []
         service = OwnerMemoryService(
