@@ -1703,3 +1703,35 @@ Do not treat the historical candidate branches as safe to merge. Continue
 diffing reservation, erasure, specialist, memory and skill branches against
 current main, then port only isolated, compatible changes with tests. No PRs
 or branches were created, merged, closed or deleted in this recovery.
+
+
+
+## 23 December 2026 — exact-main compatibility refresh
+
+### Inference reservation stack (#1086 / #1087 / #1088)
+
+- Rechecked `feat/inference-job-reservation-binding-20261121` against current `main` at `d529fe3f13aecde54ea2056d06209c68eb55a392`.
+- GitHub compare reports the branch as **diverged**, 60 commits ahead and 999 behind, with a merge base far behind current main. Its tree includes substantial historical device-agent, pairing and reservation files that already exist in main but have since evolved. This is not a safe cherry-pick or merge candidate.
+- PR #1086 contributes a useful lock-held `with_active_reservation` primitive; PR #1087 adds job claim/renew/complete binding on top. Both are drafts. Their design's pairing/jobs database → reservation ledger lock order remains relevant, but code must be ported against the current encrypted inference journal, current pairing API and current reservation schema.
+- Main currently has the authenticated reservation ledger and device agent, but `InferenceJobService` is not yet composed with a reservation service in the canonical launcher. Reservation-backed dispatch must remain disabled until job bind/claim/renew/cancel/complete/revoke and restart reconciliation are implemented together.
+- Do not import the old branch's full `core/inference_jobs.py`, `core/device_pairing.py`, `core/device_resource_reservations.py`, or `api/runtime.py` over current main. The compare shows broad divergence, not a small isolated patch.
+
+### Account erasure (#1598 / #1606)
+
+- PR #1598 remains a 64-file draft on `privacy/account-erasure-contract-clean`; PR #1606 remains a 272-file draft on `integration/conversation-erasure-knowledge-dec19`. Neither is approved for merge.
+- The #1598 candidate `core/account_erasure_ledger.py` is not present on main. Its stage model, owner scoping, idempotency and explicit worker-fence receipts are useful design material.
+- Before porting that ledger, adapt its stage lease persistence: the candidate stores the raw random `lease_token` in SQLite. Mainline inference leases use hash-only fencing; erasure worker leases should likewise store a digest and compare it in constant time rather than persist bearer tokens.
+- Its `owner_data_access_guard` serializes backup/restore work against erasure-request creation only when callers explicitly use that guard. It does not automatically fence normal conversation, memory, learning, OAuth or device writes. Do not describe the candidate as a complete account-wide tombstone until every writer and restore path is composed with the same durable authority.
+- External OAuth revocation, exports, logs/audit, backups/replicas, remote device wipe, external indexes and restore-time tombstone replay remain deployment-specific adapters/evidence requirements. Preserve the PR's own explicit NOT READY boundary.
+
+### Specialist tool audit (#1541)
+
+- Main has the append-only audit store, audited read-tool adapter, and authenticated read API.
+- Current `api/runtime.py` does not accept or compose the audit store/API, and `api/launcher.py` does not create a lifecycle-owned audit store or wire the actual specialist worker producer to it.
+- Do not mount the read API with a newly created but unconnected database. First identify the exact production worker handler registry, inject one shared audit store into the trusted producer, then wrap the authenticated API and close the store through the same runtime lifecycle. Audit-write failure must remain fail-closed.
+
+### Validation boundary
+
+- The latest reviewed main SHA for this audit is `d529fe3f13aecde54ea2056d06209c68eb55a392`.
+- No historical PR was merged, no branch was deleted, and no new PR was created.
+- These are compatibility findings, not evidence that the respective features are complete. Exact-head CI and full lifecycle tests remain required.
