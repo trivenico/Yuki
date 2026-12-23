@@ -57,7 +57,10 @@ def _now() -> str:
 
 def _bounded_json(value: Any, limit: int, field: str) -> str:
     try:
-        encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        encoded = json.dumps(
+            value, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False,
+        )
     except (TypeError, ValueError) as exc:
         raise ValueError(f"{field} must be JSON-serializable.") from exc
     if len(encoded.encode("utf-8")) > limit:
