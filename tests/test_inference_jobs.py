@@ -1215,5 +1215,18 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         self.assertIn(persisted.reservation_id, {"0000000000000000000000000000000c", "0000000000000000000000000000000d"})
         self.assertEqual(persisted.state, "completed")
 
+    def test_job_reads_reject_invalid_owner_and_job_identifiers(self):
+        with self.assertRaisesRegex(ValueError, "invalid_owner"):
+            self.jobs.get_job(" ", self.job.job_id)
+        with self.assertRaisesRegex(ValueError, "invalid_job_id"):
+            self.jobs.get_job("owner", "../not-a-job")
+        with self.assertRaisesRegex(ValueError, "invalid_owner"):
+            self.jobs.list_jobs(" ")
+
+    def test_job_reads_remain_owner_scoped(self):
+        self.assertIsNone(self.jobs.get_job("another-owner", self.job.job_id))
+        self.assertEqual(self.jobs.list_jobs("another-owner"), [])
+
+
 if __name__ == "__main__":
     unittest.main()
