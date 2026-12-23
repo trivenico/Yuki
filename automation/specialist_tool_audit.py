@@ -28,6 +28,44 @@ _MAX_PAYLOAD_BYTES = 8_000
 _DEFAULT_MAX_ENTRIES = 100_000
 
 
+def build_authorized_read_tool_audit_callback(audit_store):
+    """Adapt workspace-tool audit events into the durable specialist ledger.
+
+    The callback is deliberately fail-closed: a ledger write failure propagates
+    to AuthorizedReadOnlyTools, which refuses to execute the read handler.
+    """
+    if not isinstance(audit_store, SpecialistToolAuditStore):
+        raise TypeError("audit_store must be a SpecialistToolAuditStore")
+
+    outcomes = {
+        "started": "started",
+        "succeeded": "completed",
+        "failed": "failed",
+        "rejected": "denied",
+    }
+
+    def record(event: dict) -> None:
+        if type(event) is not dict:
+            raise ValueError("specialist_tool_audit_event_invalid")
+        correlation_id = event.get("correlation_id")
+        outcome = outcomes.get(event.get("outcome"))
+        actor_id = event.get("actor_id")
+        tool_name = event.get("tool")
+        code = event.get("code")
+        if (not isinstance(actor_id, str) or not actor_id
+                or not isinstance(tool_name, str) or not tool_name
+                or not isinstance(code, str) or not code or outcome is None):
+            raise ValueError("specialist_tool_audit_event_invalid")
+        audit_store.append(
+            correlation_id=correlation_id,
+            event_type="tool_execution",
+            outcome=outcome,
+            payload={"actor_id": actor_id[:200], "tool": tool_name[:100], "code": code[:100]},
+        )
+
+    return record
+
+
 class SpecialistToolAuditCapacityError(RuntimeError):
     """The audit ledger reached fixed capacity; new operations fail closed."""
 
