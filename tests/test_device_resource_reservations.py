@@ -813,6 +813,53 @@ class AuthenticatedReservationTests(unittest.TestCase):
                     lambda _row: self.fail("dependent transition must not run"),
                 )
 
+    def test_fenced_release_commits_dependent_transition_and_releases_exact_lease(self):
+        reservation = self.reserve(task="release-commit", key="release-commit")
+        observed = []
+        with sqlite3.connect(self.pairing.database_path) as jobs_db:
+            jobs_db.execute("BEGIN IMMEDIATE")
+            outcome = self.service.release_active_reservation(
+                self.session.user.user_id, self.device.device.device_id,
+                "release-commit", reservation.reservation_id,
+                reservation.fencing_token,
+                lambda row: observed.append(dict(row)) or "job-transition-committed",
+            )
+        self.assertEqual(outcome, "job-transition-committed")
+        self.assertEqual(observed[0]["reservation_id"], reservation.reservation_id)
+        with sqlite3.connect(self.service.path) as db:
+            status = db.execute(
+                "SELECT status FROM resource_reservations WHERE reservation_id=?",
+                (reservation.reservation_id,),
+            ).fetchone()[0]
+        self.assertEqual(status, "released")
+        with sqlite3.connect(self.pairing.database_path) as jobs_db:
+            jobs_db.execute("BEGIN IMMEDIATE")
+            with self.assertRaises(StaleReservation):
+                self.service.release_active_reservation(
+                    self.session.user.user_id, self.device.device.device_id,
+                    "release-commit", reservation.reservation_id,
+                    reservation.fencing_token, lambda _row: self.fail("released lease reused"),
+                )
+
+    def test_fenced_renewal_rejects_expired_lease_without_running_callback(self):
+        reservation = self.reserve(task="renew-expired", key="renew-expired")
+        self.clock.advance(31)
+        with sqlite3.connect(self.pairing.database_path) as jobs_db:
+            jobs_db.execute("BEGIN IMMEDIATE")
+            with self.assertRaises(StaleReservation):
+                self.service.renew_active_reservation(
+                    self.session.user.user_id, self.device.device.device_id,
+                    "renew-expired", reservation.reservation_id,
+                    reservation.fencing_token,
+                    lambda _row: self.fail("expired lease must not authorize transition"),
+                )
+        with sqlite3.connect(self.service.path) as db:
+            status = db.execute(
+                "SELECT status FROM resource_reservations WHERE reservation_id=?",
+                (reservation.reservation_id,),
+            ).fetchone()[0]
+        self.assertEqual(status, "active")
+
 
 if __name__ == "__main__":
     unittest.main()
