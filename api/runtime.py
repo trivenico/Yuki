@@ -15,6 +15,8 @@ from api.evaluations import AuthenticatedEvaluationAPI
 from api.mcp_management import AuthenticatedMCPManagementAPI
 from api.oauth_connections import AuthenticatedOAuthConnectionAPI
 from api.oauth_authorization import AuthenticatedOAuthAuthorizationAPI
+from api.specialist_tool_audit import AuthenticatedSpecialistToolAuditAPI
+from automation.specialist_tool_audit import SpecialistToolAuditStore
 from api.web import YukiWebApplication
 from core.agent_execution_loop import AgentExecutionLoop
 from core.auth import BuiltInAuthService
@@ -107,6 +109,7 @@ def build_conversation_runtime(
     learning_service: OwnerLearningService | None = None,
     memory_service: OwnerMemoryService | None = None,
     skill_proposal_service: AuthorizedSkillProposalService | None = None,
+    specialist_tool_audit_store: SpecialistToolAuditStore | None = None,
     owned_resources: tuple[Any, ...] = (),
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
@@ -163,6 +166,8 @@ def build_conversation_runtime(
             raise TypeError("memory_service must be an OwnerMemoryService")
         if skill_proposal_service is not None and not isinstance(skill_proposal_service, AuthorizedSkillProposalService):
             raise TypeError("skill_proposal_service must be an AuthorizedSkillProposalService")
+        if specialist_tool_audit_store is not None and not isinstance(specialist_tool_audit_store, SpecialistToolAuditStore):
+            raise TypeError("specialist_tool_audit_store must be a SpecialistToolAuditStore")
         if skill_proposal_service is not None and skill_proposal_service.auth is not auth_service:
             raise ValueError("skill_proposal_service must use the exact configured auth_service")
         if mcp_runtime is not None and oauth_connections is None:
@@ -234,6 +239,12 @@ def build_conversation_runtime(
         if mcp_runtime is not None:
             app = AuthenticatedMCPManagementAPI(
                 app, auth_service, oauth_connections, mcp_runtime,
+            )
+        # Mount last so the audit API intercepts only its own routes and
+        # delegates all other HTTP and ASGI lifespan traffic to the app stack.
+        if specialist_tool_audit_store is not None:
+            app = AuthenticatedSpecialistToolAuditAPI(
+                app, auth_service, specialist_tool_audit_store,
             )
         return ConversationRuntime(app, application, lifecycle=lifecycle)
     except Exception:
