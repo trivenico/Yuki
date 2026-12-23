@@ -53,6 +53,13 @@ class WorkerSupervisor:
 
     def run_cycle(self) -> WorkerCycleReport:
         """Recover expired leases and process at most the configured number of tasks."""
+        # A shutting-down host must not begin another recovery or dispatch cycle.
+        # In-flight work is left to the lease-expiry recovery path on next startup.
+        if self.worker.shutdown_event.is_set():
+            return WorkerCycleReport(
+                recovered_task_ids=(), processed_count=0, succeeded_count=0,
+                failed_count=0, idle=True, recovery_batch_full=False,
+            )
         recovered = self.runtime.recover_expired(
             actor_id=self.worker.service_actor_id,
             limit=self.recovery_limit,
