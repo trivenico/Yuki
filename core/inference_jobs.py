@@ -2,7 +2,7 @@
 from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-import hashlib, hmac, json, re, secrets, sqlite3, uuid
+import hashlib, hmac, json, re, secrets, sqlite3, uuid, time
 from pathlib import Path
 from core.device_pairing import DevicePairingService
 from core.inference_payload_cipher import inference_reservation_operation_aad
@@ -211,21 +211,32 @@ class InferenceJobService:
    if db.execute("UPDATE inference_jobs SET status='running',lease_expires_at=?,lease_token_hash=?,updated_at=? WHERE job_id=? AND status='queued'",(expiry,lease_token_hash,stamp,row["job_id"])).rowcount!=1: return None
    claimed=db.execute("SELECT * FROM inference_jobs WHERE job_id=?",(row["job_id"],)).fetchone()
   return self._job(claimed, lease_token=lease_token)
- def renew_job_lease(self,device_token,job_id,*,lease_token):
+ def renew_job_lease(self,device_token,job_id,*,lease_token,deadline_monotonic=None):
   """Extend a live claim without changing its fencing credential.
 
   Renewal is serialized with device authentication/revocation in the shared
-  pairing/jobs database. Expired, cancelled, terminal, or superseded claims
-  cannot be resurrected.
+  pairing/jobs database. When supplied, the monotonic deadline is checked
+  after acquiring the write lock and again before transaction commit, so a
+  delayed renewal cannot resurrect work after its provider operation deadline.
   """
   if not isinstance(job_id,str) or not re.fullmatch(r"[0-9a-f]{32}",job_id):
    raise ValueError("invalid_job_id")
   if not isinstance(lease_token,str) or not re.fullmatch(r"[A-Za-z0-9_-]{40,64}",lease_token):
    raise ValueError("invalid_lease_token")
+  if deadline_monotonic is not None and (
+      isinstance(deadline_monotonic,bool)
+      or not isinstance(deadline_monotonic,(int,float))
+      or not __import__("math").isfinite(deadline_monotonic)
+      or deadline_monotonic<=0):
+   raise ValueError("invalid_lease_renewal_deadline")
+  def check_deadline():
+   if deadline_monotonic is not None and time.monotonic()>=deadline_monotonic:
+    raise TimeoutError("job_lease_renewal_deadline_exceeded")
   now=self._clock_now(); stamp=_stamp(now); expiry=_stamp(now+timedelta(seconds=self.lease_seconds))
   supplied_hash=hashlib.sha256(lease_token.encode("ascii")).hexdigest()
   with self._connect() as db:
    db.execute("BEGIN IMMEDIATE")
+   check_deadline()
    device=self.pairing.authenticate_device_in_transaction(db, device_token)
    if device is None: raise PermissionError("invalid_device_credential")
    row=db.execute("SELECT * FROM inference_jobs WHERE job_id=? AND device_id=?",(job_id,device.device_id)).fetchone()
@@ -235,11 +246,13 @@ class InferenceJobService:
        or row["lease_expires_at"]<=stamp
        or not hmac.compare_digest(stored_hash,supplied_hash)):
     raise ValueError("job_lease_expired_or_not_owned")
+   check_deadline()
    changed=db.execute(
     "UPDATE inference_jobs SET lease_expires_at=?,updated_at=? WHERE job_id=? AND device_id=? AND status='running' AND lease_expires_at>? AND lease_token_hash=?",
     (expiry,stamp,job_id,device.device_id,stamp,supplied_hash),
    ).rowcount
    if changed!=1: raise ValueError("job_lease_expired_or_not_owned")
+   check_deadline()
    updated=db.execute("SELECT * FROM inference_jobs WHERE job_id=?",(job_id,)).fetchone()
   return self._job(updated,lease_token=lease_token)
  def complete_job(self,device_token,job_id,*,lease_token,result_text=None,error_code=None):
