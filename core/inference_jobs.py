@@ -372,19 +372,25 @@ class InferenceJobService:
       or not hmac.compare_digest(job["lease_token_hash"] or "",operation.lease_token_hash)):
    raise ValueError("job_lease_expired_or_not_owned")
 
- def record_reservation_operation_outcome(self,owner_id,operation_id,*,reservation_id,
-                                                fencing_token,reservation_secret=None):
+ def record_reservation_operation_outcome(self,owner_id,operation_id,*,lease_token,
+                                                reservation_id,fencing_token,reservation_secret=None):
   """Persist a provider reservation identity while the operation remains pending.
 
   This closes the crash window between a successful provider reserve/bind/renew
-  and the later terminal journal acknowledgement. The provider call must use
-  its own idempotency key; this method never invokes or retries that call.
+  and the later terminal journal acknowledgement. The caller must present the
+  exact original job-lease credential used to create the operation. Its hash is
+  checked against the immutable journal claim binding, even after lease expiry.
+  The provider call must use its own idempotency key; this method never invokes
+  or retries that call.
   """
   if self._cipher is None: raise RuntimeError("inference_payload_cipher_required")
   if not isinstance(owner_id,str) or not owner_id.strip() or len(owner_id)>128:
    raise ValueError("invalid_owner")
   if not isinstance(operation_id,str) or not re.fullmatch(r"[0-9a-f]{32}",operation_id):
    raise ValueError("invalid_reservation_operation_id")
+  if not isinstance(lease_token,str) or not re.fullmatch(r"[A-Za-z0-9_-]{40,64}",lease_token):
+   raise ValueError("invalid_lease_token")
+  supplied_lease_hash=hashlib.sha256(lease_token.encode("ascii")).hexdigest()
   if not isinstance(reservation_id,str) or not re.fullmatch(r"[0-9a-f]{32}",reservation_id):
    raise ValueError("invalid_reservation_id")
   if type(fencing_token)!=int or fencing_token<=0:
@@ -403,6 +409,9 @@ class InferenceJobService:
    ).fetchone()
    if row is None: raise LookupError("reservation_operation_not_found")
    current=self._reservation_operation_from_row(row)
+   if (current.lease_token_hash is None
+       or not hmac.compare_digest(current.lease_token_hash,supplied_lease_hash)):
+    raise PermissionError("reservation_provider_outcome_not_authorized")
    # This method is called by the trusted provider adapter to persist a
    # definitive provider fact. Recording that fact is recovery bookkeeping,
    # not permission for the expired worker to continue executing. The
