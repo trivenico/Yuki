@@ -399,6 +399,61 @@ class SpecialistWorkerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.worker({"code-review": lambda _: "ok"}).run_concurrently(max_tasks=101)
 
+    def test_shutdown_signal_fences_late_handler_result_for_expiry_recovery(self):
+        task_id = self.create_task()
+        started = Event()
+        release = Event()
+        shutdown = Event()
+        outcome = {}
+
+        def slow_handler(_argument):
+            started.set()
+            if not release.wait(timeout=5):
+                raise TimeoutError("test handler timed out")
+            return "must not be committed after shutdown"
+
+        worker = SpecialistTaskWorker(
+            self.runtime, worker_id="shutdown-worker",
+            service_actor_id="worker-service", handlers={"code-review": slow_handler},
+            shutdown_event=shutdown,
+        )
+
+        def execute():
+            try:
+                outcome["result"] = worker.run_once()
+            except Exception as exc:
+                outcome["error"] = exc
+
+        thread = Thread(target=execute)
+        thread.start()
+        self.assertTrue(started.wait(timeout=5), "worker did not start handler")
+        shutdown.set()
+        release.set()
+        thread.join(timeout=5)
+
+        self.assertFalse(thread.is_alive(), "worker did not return after handler released")
+        self.assertRegex(str(outcome.get("error")), "shutdown requested")
+        current = self.store.get(task_id)
+        self.assertEqual(current.state, "running")
+        self.assertEqual(current.lease_owner, "shutdown-worker")
+        self.assertIsNone(current.result)
+        self.assertFalse(any(
+            thread.name == "yuki-task-lease-renewal" and thread.is_alive()
+            for thread in enumerate_threads()
+        ))
+
+    def test_shutdown_signal_prevents_new_task_claims(self):
+        task_id = self.create_task()
+        shutdown = Event()
+        shutdown.set()
+        worker = SpecialistTaskWorker(
+            self.runtime, worker_id="stopped-worker",
+            service_actor_id="worker-service", handlers={"code-review": lambda _: "no"},
+            shutdown_event=shutdown,
+        )
+        self.assertIsNone(worker.run_once())
+        self.assertEqual(self.store.get(task_id).state, "queued")
+
     def test_invalid_handler_registry_rejected(self):
         with self.assertRaises(ValueError):
             self.worker({})
