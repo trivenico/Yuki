@@ -158,6 +158,7 @@ class SpecialistTaskWorker:
         lease_seconds: int = 60,
         lease_renew_interval: float = 20.0,
         heartbeat_join_timeout: float = 5.0,
+        shutdown_event: Event | None = None,
     ):
         if not isinstance(runtime, TaskRuntime):
             raise TypeError("runtime must be a TaskRuntime.")
@@ -193,6 +194,9 @@ class SpecialistTaskWorker:
         self.lease_seconds = lease_seconds
         self.lease_renew_interval = float(lease_renew_interval)
         self.heartbeat_join_timeout = float(heartbeat_join_timeout)
+        if shutdown_event is not None and not isinstance(shutdown_event, Event):
+            raise TypeError("shutdown_event must be a threading.Event or None.")
+        self.shutdown_event = shutdown_event if shutdown_event is not None else Event()
 
     def run_concurrently(
         self, *, max_workers: int = 4, max_tasks: int = 20,
@@ -241,6 +245,8 @@ class SpecialistTaskWorker:
 
     def run_once(self) -> TaskRecord | None:
         """Claim and execute at most one task; returns None if no approved task is ready."""
+        if self.shutdown_event.is_set():
+            return None
         claimed = self.runtime.store.claim_next(
             worker_id=self.worker_id, lease_seconds=self.lease_seconds,
             require_owner=True,
@@ -309,6 +315,8 @@ class SpecialistTaskWorker:
             # Stop renewal before the final read so a concurrent cancellation
             # cannot land between the state check and the completion CAS.
             stop_heartbeat_thread()
+            if self.shutdown_event.is_set():
+                raise RuntimeError("specialist worker shutdown requested; task left for recovery.")
             current = self.runtime.store.get(claimed.run_id)
             if current is None:
                 raise RuntimeError("claimed task disappeared.")
@@ -336,6 +344,10 @@ class SpecialistTaskWorker:
                 # Cancellation may win the final compare-and-swap after the
                 # pre-completion read; treat that expected race as a normal result.
                 return self.runtime._record(current)
+            if self.shutdown_event.is_set():
+                raise RuntimeError(
+                    "specialist worker shutdown requested; task left for recovery."
+                ) from None
             if heartbeat_lost.is_set():
                 # A failed renewal is ambiguous: the store may be temporarily
                 # unavailable. Do not convert infrastructure uncertainty into
