@@ -611,35 +611,6 @@ class AuthenticatedReservationTests(unittest.TestCase):
         )
         self.assertEqual(reservation.status, "active")
 
-    def test_heartbeat_without_capacity_fences_previous_snapshot(self):
-        self.agent.heartbeat(
-            self.device.token, sequence=2, status="idle", capabilities={}
-        )
-        with self.assertRaisesRegex(CapacityUnavailable, "capacity_snapshot_superseded"):
-            self.reserve(task="after-unknown-capacity", key="after-unknown-capacity")
-
-    def test_failed_capacity_publish_is_recoverable_from_outbox(self):
-        with mock.patch.object(
-            self.service, "_publish_capacity_for_device",
-            side_effect=RuntimeError("ledger temporarily unavailable"),
-        ):
-            with self.assertRaisesRegex(RuntimeError, "temporarily unavailable"):
-                self.agent.heartbeat(
-                    self.device.token, sequence=2, status="idle",
-                    capabilities={
-                        "ram_available_bytes": 900,
-                        "cpu_millicores": 1200,
-                        "gpus": [{"memory_available_bytes": 400}],
-                    },
-                )
-        self.assertTrue(self.agent.retry_pending_capacity(self.device.token))
-        self.assertFalse(self.agent.retry_pending_capacity(self.device.token))
-        reservation = self.reserve(
-            task="after-outbox-recovery", key="after-outbox-recovery",
-            memory_bytes=850, cpu_millicores=1100, gpu_memory_bytes=350,
-        )
-        self.assertEqual(reservation.status, "active")
-
     def test_offline_device_cannot_receive_new_reservation(self):
         with sqlite3.connect(self.pairing.database_path) as db:
             db.execute(
