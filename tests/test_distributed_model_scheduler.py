@@ -192,6 +192,30 @@ class DistributedModelSchedulerTests(unittest.TestCase):
         self.assertNotIn("command", result)
         self.assertNotIn("execution_id", result)
 
+    def test_malformed_fractional_cpu_values_fail_closed(self):
+        requirements = ModelRequirements("org/model", 1000, cpu_millicores=250)
+        for value in (True, False, -1, 0, 1.5, "250", 4_096_001, None):
+            with self.subTest(cpu_millicores=value):
+                record = device("malformed")
+                record["capabilities"]["cpu_millicores"] = value
+                result = self.scheduler.plan(requirements, [record])
+                self.assertIsNone(result.device_id)
+                self.assertEqual(
+                    result.rejected[0]["reason"],
+                    "insufficient_or_unknown_cpu",
+                )
+
+    def test_fractional_cpu_field_never_falls_back_to_legacy_cores(self):
+        requirements = ModelRequirements("org/model", 1000, cpu_millicores=250)
+        record = device("legacy-only", cpu=64)
+        record["capabilities"].pop("cpu_millicores")
+        result = self.scheduler.plan(requirements, [record])
+        self.assertIsNone(result.device_id)
+        self.assertEqual(
+            result.rejected[0]["reason"],
+            "insufficient_or_unknown_cpu",
+        )
+
     def test_boolean_resource_values_are_not_accepted_as_integers(self):
         record = device("bool-resource")
         record["capabilities"]["cpu_millicores"] = True
