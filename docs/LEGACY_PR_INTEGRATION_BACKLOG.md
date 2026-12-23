@@ -2112,3 +2112,28 @@ These are narrow ports, not a wholesale integration of PR #1602. No PR was creat
 - No local tests were run. Exact-head GitHub Actions are the acceptance check; no pass is claimed. No PR was created/merged/closed/retargeted and no branch was deleted.
 
 - Follow-up hardening before acceptance: the returned one-shot approval bearer is now validated as URL-safe token material and SHA-256 hashed before persistence; launch-intent references store only that digest. Added a regression test asserting the raw bearer is absent from the approval table.
+
+## 23 December 2026 — refreshed mainline and historical integration review
+
+Canonical main remains `d691954c923f4e498bda078d03e87025ab851316`. The review below is a source/branch assessment, not a merge or release approval.
+
+### Focused PR comparisons against current main
+
+- PR #1429 (recurring schedules): 71 commits ahead / 1,034 behind; 29 changed files. Its patch spans recurrence rules, durable scheduling, API, UI and deployment, and removes `tests/test_execution_receipt_store.py`. Do not merge wholesale; preserve the existing execution-receipt coverage and recover the scheduler as a separately reviewed feature with migration, time-zone/DST, idempotency and restart tests.
+- PR #1593 (intelligence assessment / ASI research catalog): 35 commits ahead / 968 behind. The current mainline already contains `intelligence/status.py`, `intelligence/benchmark_catalog.py` and `docs/INTELLIGENCE_AND_AGI_ROADMAP.md`; the roadmap already translates learning, memory, speed, decision quality, problem solving, creativity and human benefit into measurable evidence. No duplicate intelligence catalog or AGI/ASI claim should be added merely to recover the branch.
+- PR #1602 (quality-gate fixtures and skill metadata): 1,710 commits ahead / 968 behind; 300 changed files. This is a heavily stacked integration lineage, not a safe direct merge.
+- PR #1599 (owner-memory erasure/security bootstrap): 1,692 commits ahead / 968 behind; 300 changed files. Review individual erasure stages against current owner-write fences, memory consent and encrypted storage; do not merge the stack wholesale.
+- PR #1519 (persistent skill review at agent boundary): 298 commits ahead / 968 behind; 103 changed files. Current main has persistent one-shot skill invocation approval metadata, but not an isolated executor wired to consume it. Keep untrusted skill execution disabled until the executor, staged-artifact verification and worker boundary are integrated.
+- PR #1552 (specialist invocation audit): 462 commits ahead / 968 behind; 154 changed files. Recover only after identifying the actual worker event producer and composing one lifecycle-owned audit store shared by worker and authenticated API; avoid a disconnected audit database/API.
+
+### Reservation lifecycle — issue #576
+
+The current mainline contains the encrypted, idempotent reservation-operation journal and isolated provider execution with a parent-owned job-lease heartbeat. It still does not persist reservation ID plus fencing generation on the inference job/claim, renew both job and reservation leases, validate the reservation before provider start and result publication, or release the reservation idempotently on terminal/cancel/revocation. The web launcher constructs the reservation service separately from the inference-job service.
+
+The historical reservation-binding branch compares as 60 commits ahead / 1,075 behind. It is a divergent reference, not a safe merge candidate. Keep reservation-backed dispatch disabled. The implementation must preserve pairing/jobs database → reservation ledger lock order, use the encrypted journal for a durable separate-database saga, reconcile crash windows without replaying uncertain provider work, and pass the crash/race/revocation/restart acceptance cases in issue #576.
+
+### Entry-point and technology policy
+
+`main.py` remains a lightweight canonical dispatcher; runtime composition belongs in domain/runtime modules. Python remains the control plane, TypeScript the UI, and Rust/C++/CUDA/Triton/JAX/Mojo/MAX are optional implementation tools only when a measured bottleneck or concrete platform requirement justifies them. No mandatory accelerator dependency should be added without a tested fallback and reproducible benchmark.
+
+No PR was created, merged, closed or retargeted; no branch was deleted. No local tests were run in this review. Exact-head GitHub Actions remain the acceptance source; component presence and documentation are not production-readiness evidence.
