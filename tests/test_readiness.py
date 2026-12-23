@@ -140,3 +140,32 @@ class RuntimeReadinessTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_optional_ai_and_native_toolchains_are_detected_without_execution(self):
+        from core.readiness import build_readiness_report
+
+        modules = {"jax", "triton"}
+        executables = {"nvcc", "nvidia-smi", "rustc", "cargo", "clang++", "mojo", "max"}
+        report = build_readiness_report(
+            environ={},
+            executable_finder=lambda name: f"/tools/{name}" if name in executables else None,
+            module_finder=lambda name: object() if name in modules else None,
+        )
+        capabilities = report.to_dict()["capabilities"]
+        for name in ("jax", "triton", "cuda_toolkit", "cuda_driver_tools",
+                     "rust_compiler", "rust_package_manager", "cpp_compiler",
+                     "mojo_compiler", "max_runtime"):
+            self.assertEqual(capabilities[name]["status"], "detected", name)
+            self.assertIn("not verified" if name in {"jax", "triton"} else "not verified" if name in {"cuda_toolkit", "cuda_driver_tools", "rust_compiler", "rust_package_manager", "mojo_compiler", "max_runtime"} else "not verified", capabilities[name]["detail"])
+
+    def test_optional_toolchain_absence_is_explicit_and_never_verified(self):
+        report = build_readiness_report(
+            environ={},
+            executable_finder=lambda name: None,
+            module_finder=lambda name: None,
+        ).to_dict()["capabilities"]
+        for name in ("jax", "triton", "cuda_toolkit", "cuda_driver_tools",
+                     "rust_compiler", "rust_package_manager", "cpp_compiler",
+                     "mojo_compiler", "max_runtime"):
+            self.assertEqual(report[name]["status"], "unavailable", name)
+            self.assertNotEqual(report[name]["status"], "verified", name)
