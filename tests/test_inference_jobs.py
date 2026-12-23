@@ -153,6 +153,18 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         self.assertEqual(renewed.lease_token, claimed.lease_token)
         self.assertGreater(renewed.lease_expires_at, original_expiry)
 
+    def test_renewal_rejects_invalid_monotonic_deadlines(self):
+        claimed = self.jobs.claim_next(self.device.token)
+        for deadline in (True, float("nan"), float("inf"), float("-inf"), 0, -1, "later"):
+            with self.subTest(deadline=deadline):
+                with self.assertRaisesRegex(ValueError, "invalid_lease_renewal_deadline"):
+                    self.jobs.renew_job_lease(
+                        self.device.token,
+                        claimed.job_id,
+                        lease_token=claimed.lease_token,
+                        deadline_monotonic=deadline,
+                    )
+
     def test_renewal_waiting_on_database_lock_cannot_commit_after_deadline(self):
         import time
 
