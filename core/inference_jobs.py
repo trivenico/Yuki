@@ -562,6 +562,10 @@ class InferenceJobService:
    created=db.execute("SELECT * FROM inference_jobs WHERE job_id=?",(retry_id,)).fetchone()
   return self._job(created)
  def cancel_job(self,owner_id,job_id):
+  if not isinstance(owner_id,str) or not owner_id.strip() or len(owner_id)>128:
+   raise ValueError("invalid_owner")
+  if not isinstance(job_id,str) or not re.fullmatch(r"[0-9a-f]{32}",job_id):
+   raise ValueError("invalid_job_id")
   stamp=_stamp(self._clock_now())
   with self._connect() as db:
    changed=db.execute("UPDATE inference_jobs SET status='cancelled',lease_expires_at=NULL,lease_token_hash=NULL,updated_at=? WHERE owner_id=? AND job_id=? AND status IN ('queued','running')",(stamp,owner_id,job_id)).rowcount
