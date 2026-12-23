@@ -399,6 +399,9 @@ class TaskRuntime:
                 "error_code": error_code,
                 "state_version": expected_version + 1,
                 "learning_consent_epoch": consent_epoch,
+                "learning_owner_digest": (
+                    self.store._learning_owner_digest(owner_id) if owner_id is not None else None
+                ),
                 "learning_eligible": learning_eligible,
             },
             expected_lease_owner=worker_id.strip(),
