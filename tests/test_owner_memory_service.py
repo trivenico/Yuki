@@ -44,6 +44,47 @@ class OwnerMemoryServiceTests(unittest.TestCase):
         self.assertEqual(adapter.context_entries(query="tea morning", limit=10)[0]["text"],
                          "tea is my preferred morning drink")
 
+    def test_hybrid_retrieval_ranks_semantically_related_encrypted_owner_memory(self):
+        vectors = {
+            "ship the app": (1.0, 0.0),
+            "container orchestration deployment": (0.99, 0.01),
+            "recipe for sourdough bread": (-1.0, 0.0),
+        }
+        service = OwnerMemoryService(
+            Path(self.temp.name) / "semantic-memory",
+            MemoryConsentStore(Path(self.temp.name) / "semantic-consent.json"),
+            embedding_provider=lambda text: vectors[text],
+        )
+        service.set_enabled(self.owner, True)
+        service.remember(self.owner, "container orchestration deployment")
+        service.remember(self.owner, "recipe for sourdough bread")
+        adapter = service.context_for_owner(self.owner.user_id)
+        results = adapter.context_entries(query="ship the app", limit=2)
+        self.assertEqual(results[0]["text"], "container orchestration deployment")
+
+    def test_embedding_provider_is_not_called_without_memory_consent(self):
+        calls = []
+        service = OwnerMemoryService(
+            Path(self.temp.name) / "no-consent-memory",
+            MemoryConsentStore(Path(self.temp.name) / "no-consent.json"),
+            embedding_provider=lambda text: calls.append(text) or (1.0, 0.0),
+        )
+        adapter = service.context_for_owner(self.owner.user_id)
+        self.assertEqual(adapter.context_entries(query="private topic"), [])
+        self.assertEqual(calls, [])
+
+    def test_invalid_embedding_fails_closed_without_partial_context(self):
+        service = OwnerMemoryService(
+            Path(self.temp.name) / "invalid-embedding-memory",
+            MemoryConsentStore(Path(self.temp.name) / "invalid-embedding-consent.json"),
+            embedding_provider=lambda text: (float("nan"), 0.0),
+        )
+        service.set_enabled(self.owner, True)
+        service.remember(self.owner, "private memory entry")
+        adapter = service.context_for_owner(self.owner.user_id)
+        with self.assertRaisesRegex(ValueError, "finite numbers"):
+            adapter.context_entries(query="private memory")
+
     def test_repeated_erase_is_idempotent(self):
         self.service.set_enabled(self.owner, True)
         self.service.remember(self.owner, "erase once")
