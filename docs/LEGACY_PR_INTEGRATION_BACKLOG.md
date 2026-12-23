@@ -2659,3 +2659,42 @@ These are component workflow results only. No overall quality-gate pass or produ
 The branch metadata returned by GitHub reports `main.protected=false` and `required_status_checks.enforcement_level=off`. The connected GitHub integration denied the branch-protection endpoint with HTTP 403, so this session cannot configure required checks or protection rules. Repository administration must enable protection and required CI checks before production release. The latest commit metadata also reports an unsigned commit.
 
 No source files were changed in this audit; no local tests were executed. No PR was created, merged, closed or retargeted, and no branch was deleted.
+
+
+## Mainline reconciliation update — 2026-12-23 (specialist and learning composition audit)
+
+**Verified base before this documentation update:** `3d29f10549d2a94af703a707955453aa455813e2`.
+
+### Specialist audit PR #1541 — components present, host composition incomplete
+
+Fresh source inspection confirms current `main` now contains:
+- `automation/specialist_tool_audit.py`: bounded SQLite append-only hash-chained audit ledger, integrity verification, capacity refusal and a fail-closed callback for authorized read tools.
+- `automation/specialist_read_tool_adapter.py`: explicit read-only tool bridge that requires the audit store and trusted principal resolver.
+- `api/specialist_tool_audit.py`: authenticated, read-only audit API with operator permission checks, bounded pagination, correlation lookup and integrity/status endpoints.
+- Focused store/API/worker-factory tests and the specialist worker factory.
+
+However, the current production web composition is not complete:
+- `api/launcher.py` does not instantiate a lifecycle-owned `SpecialistToolAuditStore`, does not create the specialist task runtime/coordinator/worker, and does not inject an audited read-tool handler.
+- `api/runtime.py` does not wrap the application with `AuthenticatedSpecialistToolAuditAPI`.
+- `automation/specialist_worker_factory.py` only constructs a worker; its own contract says the caller must separately start it. There is no demonstrated host-owned start/stop lifecycle in the launcher.
+- Consequently, the API and callback building blocks are not evidence that production specialist tasks are running with correlated audit. Keep the hosted specialist execution surface disabled until one lifecycle owns the store, authenticated API, task runtime, registered worker, trusted principal resolution, worker supervision, cancellation and graceful shutdown. Add launcher/runtime integration tests, audit fail-closed tests through the actual worker path, and restart/shutdown coverage before enabling it.
+
+PR #1541 remains open/draft and based on a divergent integration branch. Its core audit components are already present on main; do not merge the branch. The remaining work is host composition and end-to-end lifecycle verification, not another copy of the ledger.
+
+### Intelligence assessment PR #1593
+
+The read-only `intelligence/status.py`, `intelligence/benchmark_catalog.py`, CLI dispatch in `yuki_cli.py`, and nine unscored capability dimensions are present on main. They explicitly make no AGI/ASI claim and do not promote models or permissions from scores. PR #1593 is therefore not a missing-feature merge candidate; compare only for a demonstrated test/documentation gap.
+
+### Owner preference learning PR #1595
+
+Main contains pairwise preference storage, consent-gated service methods, aggregate-only authenticated preference endpoints, advisory strategy recommendations, and launcher/runtime composition. Main also has consent-epoch fencing in the learning service/task reconciliation path. PR #1595 is a 186-commit divergent draft and must not be merged wholesale. Verify any claimed missing CLI or erasure surface against the actual current command handlers and tests before selectively porting it.
+
+### Recurring schedule PR #1429
+
+The recurring-schedule branch remains a separate 71-commit draft with a substantial scheduler/store/worker stack. It is not a safe fast-forward candidate. Before selectively recovering recurrence code, inspect the exact changed files and retain current execution-receipt tests; require IANA timezone/DST behavior, idempotent occurrence creation, bounded catch-up, lease fencing, restart recovery, authorization and failure-injection tests. A scheduler must enqueue approved workflow definitions only; it must not auto-approve consequential actions.
+
+### Current exact-head validation snapshot
+
+For base commit `3d29f10549d2a94af703a707955453aa455813e2`, the push event returned 17 workflows: 14 completed successfully, Yuki quality gates remained pending, and native desktop packaging remained in progress. No completed failure appeared in this snapshot, but it is not a full-green release or production sign-off. No local test run is claimed.
+
+`main.py` remains the import-safe lazy dispatcher; retain that boundary. No PR was created, merged, closed or retargeted, and no branch was deleted. The next source-code slice should be the specialist audit/worker host lifecycle, but only after the complete trusted principal and worker-supervision contracts are wired and tested together.
