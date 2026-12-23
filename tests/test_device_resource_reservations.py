@@ -695,6 +695,23 @@ class AuthenticatedReservationTests(unittest.TestCase):
                 clock=lambda: datetime(2026, 12, 22),
             )
 
+    def test_clock_with_undefined_utc_offset_is_rejected(self):
+        from datetime import tzinfo
+
+        class UndefinedOffset(tzinfo):
+            def utcoffset(self, dt):
+                return None
+
+            def dst(self, dt):
+                return None
+
+        with self.assertRaisesRegex(ValueError, "clock_must_return_timezone_aware_datetime"):
+            DeviceResourceReservationService(
+                Path(self.tmp.name) / "undefined-offset.sqlite",
+                self.auth, self.pairing,
+                clock=lambda: datetime(2026, 12, 22, tzinfo=UndefinedOffset()),
+            )
+
 
     def test_expiry_recovery_is_bounded_idempotent_and_preserves_live_leases(self):
         expired = []
