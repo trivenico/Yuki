@@ -61,7 +61,7 @@ class SpecialistToolAuditStoreTests(unittest.TestCase):
 
     def test_authorized_read_tool_callback_persists_correlated_events(self):
         correlation = str(uuid.uuid4())
-        record = build_authorized_read_tool_audit_callback(self.store)
+        record = build_authorized_read_tool_audit_callback(self.store, agent_id="research")
         record({
             "correlation_id": correlation, "actor_id": "worker-service",
             "tool": "workspace.read", "outcome": "started", "code": "authorized",
@@ -73,10 +73,12 @@ class SpecialistToolAuditStoreTests(unittest.TestCase):
         events = self.store.list_events(correlation_id=correlation, limit=10)
         self.assertEqual([event["outcome"] for event in events], ["started", "completed"])
         self.assertTrue(all(event["event_type"] == "tool_execution" for event in events))
+        self.assertTrue(all(event["payload"]["agent_id"] == "research" for event in events))
+        self.assertEqual(len(self.store.list_events(agent_id="research", limit=10)), 2)
         self.assertTrue(self.store.verify_integrity()["valid"])
 
     def test_authorized_read_tool_callback_rejects_invalid_events(self):
-        record = build_authorized_read_tool_audit_callback(self.store)
+        record = build_authorized_read_tool_audit_callback(self.store, agent_id="research")
         with self.assertRaises(ValueError):
             record({"actor_id": "worker-service", "tool": "workspace.read",
                     "outcome": "unknown", "code": "bad", "correlation_id": str(uuid.uuid4())})
