@@ -77,7 +77,7 @@ class AuthenticatedLearningAPITests(unittest.IsolatedAsyncioTestCase):
              (b"Authorization", b"Bearer " + token)],
             [(b"authorization", b"Bearer " + token + b" ")],
             [(b"authorization", b"Bearer  " + token)],
-            [(b"authorization", b"Bearer\\t" + token)],
+            [(b"authorization", b"Bearer\t" + token)],
         ):
             with self.subTest(headers=headers):
                 status, body = await self.request(
