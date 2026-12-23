@@ -126,6 +126,22 @@ class ProviderAgentAdapterTests(unittest.TestCase):
                     messages=[{"role": "user", "content": "run"}], tools=[]
                 ))
 
+    def test_closing_adapter_stream_closes_upstream_provider_iterator(self):
+        closed = []
+        class StreamingProvider(FakeChatProvider):
+            def generate_chat_stream(self, *, messages, tools, tool_choice):
+                try:
+                    yield {"type": "text_delta", "text": "partial"}
+                    yield {"type": "text_delta", "text": "unreachable"}
+                finally:
+                    closed.append(True)
+        events = ProviderAgentAdapter(StreamingProvider()).stream_model(
+            messages=[{"role": "user", "content": "Hello"}], tools=[]
+        )
+        self.assertEqual(next(events), {"type": "text_delta", "text": "partial"})
+        events.close()
+        self.assertEqual(closed, [True])
+
     def test_stream_model_fails_closed_when_provider_has_no_streaming(self):
         adapter = ProviderAgentAdapter(FakeChatProvider())
         with self.assertRaises(RuntimeError):
