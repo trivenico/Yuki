@@ -153,6 +153,35 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         self.assertEqual(renewed.lease_token, claimed.lease_token)
         self.assertGreater(renewed.lease_expires_at, original_expiry)
 
+    def test_renewal_waiting_on_database_lock_cannot_commit_after_deadline(self):
+        import time
+
+        claimed = self.jobs.claim_next(self.device.token)
+        lock = sqlite3.connect(self.database, timeout=1)
+        lock.execute("BEGIN IMMEDIATE")
+        try:
+            deadline = time.monotonic() + 0.05
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                future = pool.submit(
+                    self.jobs.renew_job_lease,
+                    self.device.token,
+                    claimed.job_id,
+                    lease_token=claimed.lease_token,
+                    deadline_monotonic=deadline,
+                )
+                time.sleep(0.1)
+                lock.rollback()
+                with self.assertRaisesRegex(
+                    TimeoutError, "job_lease_renewal_deadline_exceeded"
+                ):
+                    future.result(timeout=2)
+        finally:
+            lock.close()
+
+        # The delayed attempt must not extend the original lease.
+        current = self.jobs.get_job("owner", claimed.job_id)
+        self.assertEqual(current.lease_expires_at, claimed.lease_expires_at)
+
     def test_expired_claim_cannot_be_renewed_or_resurrected(self):
         from datetime import datetime, timedelta, timezone
 
