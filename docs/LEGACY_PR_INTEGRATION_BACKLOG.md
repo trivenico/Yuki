@@ -2923,3 +2923,36 @@ Fresh comparison of `fix/inference-cancel-releases-reservation-20261121` against
 For `24efb459...`, at the time of inspection: workflow engine safety, execution evidence staging, dependency manifest audit, built-in authentication security tests, durable workflow store tests, and authorized read-only tools had completed successfully. The Yuki quality-gates workflow was pending; Phase 90 retries, Phase 82 capability contract, Phase 85 specialist worker, Phase 89 recovery, Phase 83 task runtime, Phase 91 read-tool integration, Phase 93 engineering workflow, Phase 84 coordinator, desktop packaging were still in progress, and Phase 92 workspace changes was queued. This is not a full-suite pass.
 
 No PR was created or merged and no branch was deleted. Next implementation slice should be the bounded reconciliation service and its crash-point tests, without enabling provider dispatch until dual-fence enforcement is integrated into the worker and launcher.
+
+## Branch and PR re-audit — 2026-12-23 (16:13 UTC)
+
+Refreshed repository state:
+- Default branch remains `main`; HEAD at audit time: `aa64afc5edc53f8325c361aa7737237e059307dc`.
+- GitHub branch listing returned its first 100 entries; this is a page, not proof that the repository has only 100 branches.
+- Open-PR listing returned its first 100 entries. No PR was created, merged, closed, retargeted, or force-updated during this audit.
+- `main.py` remains a small lazy dispatcher for terminal, desktop, web/API and CLI. Do not move application/domain logic into it.
+
+Selected legacy branch comparisons against current `main` (GitHub compare endpoint; counts are commits unique to each ref, not a merge recommendation):
+- `integration/cloud-consent-provider-composition-dec19`: 1,892 ahead / 1,088 behind.
+- `fix/quality-gate-skill-and-desktop-contracts`: 1,710 ahead / 1,088 behind.
+- `learning/preference-feedback-clean`: 1,554 ahead / 1,088 behind.
+- `intelligence/evidence-catalog-clean`: 1,403 ahead / 1,088 behind.
+- `integration/activation-gated-provider-health-workers`: 601 ahead / 1,088 behind.
+- `integration/canonical-launcher-with-hosted-brain`: 611 ahead / 1,088 behind.
+- `agents/100-specialist-catalog`: 112 ahead / 1,088 behind.
+
+These are divergent historical stacks, not fast-forward updates. Do not merge or push their branch heads into `main`. Recover only reviewed, missing vertical slices after comparing individual files and tests against current mainline contracts. In particular, the 100-specialist branch rewrites `main.py` substantially; preserve the current lightweight dispatcher.
+
+Current open PR queue includes newer cloud-consent composition (#1611/#1610), owner-erasure and knowledge/runtime integration (#1608/#1606/#1604/#1603), quality-gate fixes (#1602), consent-aware learning (#1595), intelligence evidence (#1593), trusted skills (#1592), production release evidence (#1591), specialist activation (#1583), and canonical Brain launcher integration (#1577). Their bases form stacked historical integration branches; review each against `main` before any selective recovery. No wholesale merges are authorized by this audit.
+
+Inference reservation findings reconfirmed:
+- `core/inference_jobs.py` already has a bounded pending-operation scan (1–100) and tests for its bound; do not duplicate this API.
+- `core/device_resource_reservations.py` exposes callback-based active/renew/release fence operations. Its documented lock order requires the pairing/jobs transaction first and reservation ledger second.
+- `automation/local_inference_worker.py` still renews only the job claim; it does not yet carry a reservation identity/fence or renew the reservation lease.
+- The journal outcome writer's original job-claim credential is not, by itself, cryptographic proof of a provider response. A trusted correlated adapter and application-owned saga/reconciler remain required before dispatch can be enabled.
+- Keep reservation-backed dispatch disabled; do not claim cross-database atomicity or automatic replay.
+
+CI snapshot for exact HEAD `aa64afc5edc53f8325c361aa7737237e059307dc` at 16:13 UTC:
+- Completed successfully: Phase 88 authorized read-only tools, Phase 93 engineering workflow, workflow engine safety, durable workflow store, dependency manifest audit, Phase 82 capability contract, execution evidence staging, built-in authentication security, Phase 89 supervised worker recovery, Phase 92 approved workspace changes, Phase 84 specialist coordinator, Phase 83 unified task runtime, Phase 91 specialist read-tool integration.
+- Still running/pending at snapshot: Native desktop packages (in progress) and Yuki quality gates (pending).
+- These results are for the exact documented HEAD only; do not infer full-suite or release readiness from the successful focused workflows.
