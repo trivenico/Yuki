@@ -562,7 +562,22 @@ class InferenceJobService:
    created=db.execute("SELECT * FROM inference_jobs WHERE job_id=?",(retry_id,)).fetchone()
   return self._job(created)
  def _enqueue_cancel_reservation_release(self,db,owner_id,job_id,device_id,stamp):
-  """Persist release intent for the latest known reservation in the cancel transaction."""
+  """Persist a safe release intent, refusing unresolved provider outcomes.
+
+  A pending reserve/bind/renew without a recorded provider identity is
+  ambiguous: the provider may have created or renewed capacity even though
+  the response was lost. Releasing an older known reservation in that state
+  could orphan the newer allocation. Keep cancellation atomic and fail closed
+  until an authoritative reconciliation records or rules out that outcome.
+  """
+  unresolved=db.execute("""SELECT operation_id FROM inference_reservation_operations
+   WHERE owner_id=? AND job_id=? AND device_id=?
+     AND operation_kind IN ('reserve','bind','renew')
+     AND state='pending' AND reservation_id IS NULL
+   ORDER BY created_at,operation_id LIMIT 1""",
+   (owner_id,job_id,device_id)).fetchone()
+  if unresolved is not None:
+   raise RuntimeError("cancel_blocked_by_unresolved_reservation_operation")
   source=db.execute("""SELECT * FROM inference_reservation_operations
    WHERE owner_id=? AND job_id=? AND device_id=?
      AND operation_kind IN ('reserve','bind','renew')
