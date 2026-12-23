@@ -1821,3 +1821,24 @@ The #1606 candidate demonstrates useful lifecycle semantics: durable reserve int
 Next safe implementation must adapt the lifecycle to the current encrypted journal rather than introduce a parallel plaintext/legacy intent ledger: persist the resource reservation ID and fencing generation against the exact job claim; validate both fences before provider start and result publication; renew both leases during bounded isolated execution; release idempotently on terminal cancellation/completion; and reconcile pending encrypted operations after restart. Preserve pairing/jobs DB → reservation DB lock order. Add migration, dual-lease heartbeat, cancellation/revocation race, stale fence, crash-window, restart and late-result tests before enabling dispatch. Until those pass, do not advertise reservation-backed inference as active.
 
 No historical branch was merged, cherry-picked, retargeted or deleted. No PR was created or closed. No local test run is claimed.
+## 23 December 2026 — focused open-PR recovery and runtime wiring audit
+
+This pass checked the current main tree, exact-head push workflows, selected old branches, and open draft PR metadata. It is not a blanket approval of the remaining draft stack.
+
+### Small direct-to-main candidates
+
+- Draft PR #1513 (bounded agent execution specs and operational awareness) adds automation/agent_execution_spec.py, core/awareness.py, and core/proactive_awareness.py. All three modules and the execution-spec tests already exist on current main with expanded implementations. No cherry-pick is needed; the old PR is functionally superseded on main and should remain open until its owner decides how to reconcile the historical draft.
+- Draft PR #1514 proposes tightening permissions on an existing SQLite parent directory with chmod(0o700). Current core/sqlite_file_security.py deliberately avoids chmod on caller-owned/shared directories. Applying this patch would reintroduce a potentially destructive permission change to a directory the application may not own. Do not port it. The current helper and its tests remain the authoritative implementation.
+- The canonical main.py is already a lightweight lazy dispatcher for terminal, desktop, web and CLI surfaces. Historical main-entrypoint branches are substantially behind current main and do not justify replacing the dispatcher.
+
+### Older runtime and feature branches
+
+- Brain conversation/memory and specialist-intent branches were compared against current main. Their histories are divergent (hundreds of commits behind); the narrow consent-gated conversation candidate's runtime file is already represented on main. Do not merge their launchers or runtime trees wholesale.
+- The open draft stack includes specialist governance/audit, owner erasure/OAuth, cloud consent, preference learning, trusted skills, production release evidence, and knowledge integration. Their bases are mostly historical integration branches rather than current main. Each must be reviewed as a bounded feature against current main before any direct port; a PR title or branch existence is not proof of current compatibility.
+- The existing PRs remain untouched: no PR created, merged, closed, retargeted or force-updated; no branch deleted.
+
+### Current implementation blocker and CI
+
+- The inference reservation operation journal remains encrypted and idempotent, but the production launcher does not yet compose reservation binding and dual-lease renewal into the isolated inference worker. Reservation-backed dispatch must remain disabled until that lifecycle and its crash/revocation/race tests are implemented.
+- Exact push workflows for main e5dc0cc44d8d365c53573475227215fade0a0eef: 15 completed successfully, one pending (Yuki quality gates), and one in progress (Native desktop packages). This is not a fully green exact-head result.
+- No local test run was performed in this pass. No new PR was created. No production-readiness claim is made.
