@@ -1,5 +1,19 @@
 # Legacy PR integration backlog
 
+## Mainline reconciliation update — 2026-12-23 (latest exact-head refresh)
+
+**Verified canonical main HEAD:** `6967475adccdd61985be597f950725b1b9e500e4`.
+
+- Exact-head push workflow snapshot: 17 runs observed; 14 completed successfully, 2 remained pending (Yuki quality gates and durable workflow store tests), and 1 remained in progress (native desktop packages). No completed failure was reported in this snapshot. This is not a full-suite pass or production sign-off.
+- The native desktop workflow had Windows dependency installation in progress; Ubuntu had passed dependency consistency and was building the unsigned package. Platform smoke tests, SBOM/checksum generation and artifact upload had not yet completed.
+- The exact-head quality-gate and durable-workflow runs had not exposed jobs when queried. Recheck their run states before making any release decision.
+- `main.py` was fetched from canonical main and remains a small, import-safe, lazy dispatcher for terminal, desktop, web and CLI surfaces. Keep business logic and service lifecycle in modular runtime modules.
+- The open-PR API returned its first 100 results (all drafts in that page); this is not an exhaustive PR inventory. The branch search returned 100 integration branches and a continuation cursor; it is not an exhaustive branch audit.
+- Open PRs #1610–#1611 remain stacked on the conversation-erasure/cloud-consent lineage, not directly on main. Review their full dependency chains and compare each capability against current main before selectively porting. No branch was merged or deleted.
+- Issue #576 remains open. Current main still needs a durable reservation/job saga with dual fencing, dual lease renewal, restart reconciliation and late-result rejection before reservation-backed dispatch can be enabled. Preserve no-replay semantics and do not claim cross-database atomicity.
+- No PR was created, merged, closed or retargeted; no branch was deleted. No local test execution is claimed.
+
+**Next integration gate:** recheck exact-head quality and desktop workflows; then recover one coherent high-risk vertical slice (reservation saga, trusted cloud-consent host composition, or owner-erasure lifecycle) with migration, fail-closed behavior and crash/race/restart tests. Keep release blocked until exact-head quality gates and all supported platform acceptance checks pass.
 
 ## Mainline reconciliation update — 2026-12-23
 
