@@ -1747,3 +1747,16 @@ or branches were created, merged, closed or deleted in this recovery.
 - The historical #1598 stage ledger remains a separate candidate. Its raw stage lease-token persistence must be migrated to hash-only fencing before any stage worker implementation is ported.
 - Mainline commits: `49b2d7169be31a2470b772936dc1e436a14a203f` (primitive), `b12693569858b447261a9125d1d7fff2b132f812` (tests).
 - No PR was created or merged; no branch was deleted. The GitHub workflow-run lookup returned no runs for the test commit at audit time, and no local test execution was performed.
+
+
+## 23 December 2026 — reservation saga and historical integration refresh
+
+- Re-inspected exact mainline sources: `core/inference_jobs.py`, `core/device_resource_reservations.py`, `automation/local_inference_worker.py`, `api/inference.py`, `api/launcher.py`, `api/runtime.py`, and specialist audit modules.
+- Main already contains an encrypted `inference_reservation_operations` intent journal in `core/inference_jobs.py`. It uses operation/owner/job/kind/field-bound AAD for reservation secrets and completion payloads, owner-scoped idempotency, and SHA-256 job lease-token hashes. This corrects any older blanket statement that no operation journal exists.
+- The journal is not yet a complete saga: inference job rows/claims are not reservation-bound; the authenticated inference API has no reserve/bind lifecycle; `LocalInferenceWorker` renews only the job lease; and `api/launcher.py` constructs the reservation service for device-agent capacity/revocation but does not inject it into inference jobs or the local inference worker.
+- The reservation ledger remains a separate SQLite database. Maintain pairing/jobs DB → reservation ledger lock order and explicit durable recovery; do not claim cross-database atomicity.
+- Reviewed draft PR #1088 and its cancellation/recovery saga contract. Its branch is heavily diverged from current main (current compare: 60 commits ahead, 1,003 behind; 12 changed-file entries returned). Treat it as a design reference, not a merge/cherry-pick candidate.
+- Reviewed draft PR #1606 integration branch. It is 2,756 commits ahead and 896 behind current main in the current compare, with a large divergent history. Do not merge wholesale.
+- Updated issue #576 with the corrected source inventory and exact remaining integration gaps.
+- Exact-main CI snapshot for `20d34cf7af094ac80fb9d1fa604ce04eecdcf825`: 17 workflow runs; 15 completed successfully, 1 in progress (Native desktop packages), and 1 queued (Yuki quality gates). This is not a complete green result.
+- No PR created or merged; no branch deleted; reservation-backed inference dispatch remains disabled pending full saga integration and crash/race/restart acceptance.
