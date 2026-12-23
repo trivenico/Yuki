@@ -2231,3 +2231,39 @@ For `c2e07d9acdf861822f40a4cc09f6d76d30e4b1d3`, the push workflow query returned
 This is not a green release gate while quality gates remain pending and desktop/worker jobs are still running. No local test run is claimed.
 
 No PR was created, merged, closed, retargeted or converted. No branch was created, updated or deleted. No production-readiness claim is made.
+
+
+## 23 December 2026 — workflow JSON canonicalization hardening and learning PR reconciliation
+
+### Code change on main
+
+- `automation/workflow_store.py` now serializes persisted workflow definitions and terminal results with `json.dumps(..., allow_nan=False)`.
+- Python's default JSON encoder otherwise emits `NaN` and `Infinity` tokens, which are not valid RFC 8259 JSON and can produce non-portable or inconsistent persisted task records.
+- `tests/test_workflow_store.py` now covers NaN, positive infinity and negative infinity in both workflow definitions and terminal results, including asserting that rejected input does not create a workflow or transition a running task.
+- This is input/persistence hardening only; no workflow state or execution semantics were changed.
+
+### Learning integration status correction
+
+A current-main source inspection confirms that the useful core of PR #1595 is already selectively present:
+- `learning/service.py` includes consent-epoch fencing, owner lifecycle locking, pairwise preferences, deterministic recommendation-only scoring and erasure of both learning ledgers.
+- `automation/task_runtime.py` captures owner identity through the host-injected resolver, records only structured terminal outcomes, and exposes bounded, explicitly authorized `reconcile_learning_events`.
+- `automation/workflow_store.py` has owner-digest keyed reconciliation cursors with compare-and-swap and bounded ordered event paging.
+- `yuki_cli.py` exposes an explicit bounded `learning reconcile --limit` command without initializing a provider.
+- This is an operator-invoked maintenance pass, not a background scheduler or continuous learning loop. The older PR's broad worker/supervisor/auth/launcher changes are not required to duplicate these existing mainline capabilities.
+
+### Historical PR and branch snapshot
+
+- PR #1429 remains open against main, 29 files, 2,654 additions / 85 deletions, GitHub reports not mergeable.
+- PR #1541 remains open draft against a non-main integration base; 7 files, 641 additions / 58 deletions.
+- PR #1606 remains open draft against a non-main integration base; 272 files, 42,068 additions / 971 deletions. GitHub's mergeable flag is not a compatibility or security approval.
+- PR #1577 remains open draft against a non-main integration base; 14 files, 735 additions / 1,691 deletions, not mergeable.
+- PR #1583 remains open draft against a non-main integration base; 5 files, 104 additions / 8 deletions.
+- PR #1088 remains open draft against its reservation-binding feature branch; 12 files, 3,929 additions / 161 deletions. It remains a design reference only because it predates the current encrypted job/operation contract.
+- Branch inventory has at least 300 names across three pages, with a continuation cursor beyond the third page. No branch was changed or deleted.
+
+### Validation and boundaries
+
+- The source and regression-test files were re-fetched from main after the commits.
+- The push workflow query for the test commit returned no runs at query time; combined status checks were empty. No local test execution is claimed.
+- No PR was created, merged, closed, retargeted or converted. No branch was created, updated or deleted.
+- No AGI/ASI claim is made; local learning remains explicit-consent, structured-signal retrieval/strategy analysis, not automatic foundation-model weight training.
