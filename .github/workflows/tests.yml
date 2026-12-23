@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: yuki-ci-${{ github.workflow }}-${{ github.ref }}
+  group: yuki-ci-${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}
   # Do not kill an in-flight full-suite run when a follow-up main commit lands.
   # GitHub retains only the newest pending run for this group.
   cancel-in-progress: false
