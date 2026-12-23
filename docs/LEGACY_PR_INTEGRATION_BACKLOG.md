@@ -2014,3 +2014,6 @@ The previously documented authenticated-memory composition gap has now been addr
 ### Validation status and remaining work
 
 The code and tests are committed, but no local test runner is available in this workflow. Exact-head GitHub Actions were observed queued/pending immediately after the test commit; no pass result is claimed. Follow the exact-head quality gate and add an explicit launcher-composition regression test if the existing launcher suite does not already cover the newly constructed service. Continue to verify no memory lookup occurs for replayed or rejected conversation turns. No PR was created, merged, closed or retargeted; no branch was modified.
+
+
+A follow-up review also recovered the useful empty-query safety fix from the older consent/runtime work: `MemoryContextAdapter` now returns no entries when the query has no searchable tokens, before reading the memory file. This prevents punctuation/one-character prompts from receiving unrelated recent memories. Regression coverage was added to `tests/test_owner_memory_service.py`.
