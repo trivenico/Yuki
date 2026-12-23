@@ -2,7 +2,7 @@
 from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-import hashlib, hmac, json, re, secrets, sqlite3, uuid, time
+import hashlib, hmac, json, math, re, secrets, sqlite3, uuid, time
 from pathlib import Path
 from core.device_pairing import DevicePairingService
 from core.inference_payload_cipher import inference_reservation_operation_aad
@@ -226,17 +226,17 @@ class InferenceJobService:
   if deadline_monotonic is not None and (
       isinstance(deadline_monotonic,bool)
       or not isinstance(deadline_monotonic,(int,float))
-      or not __import__("math").isfinite(deadline_monotonic)
+      or not math.isfinite(deadline_monotonic)
       or deadline_monotonic<=0):
    raise ValueError("invalid_lease_renewal_deadline")
   def check_deadline():
    if deadline_monotonic is not None and time.monotonic()>=deadline_monotonic:
     raise TimeoutError("job_lease_renewal_deadline_exceeded")
-  now=self._clock_now(); stamp=_stamp(now); expiry=_stamp(now+timedelta(seconds=self.lease_seconds))
   supplied_hash=hashlib.sha256(lease_token.encode("ascii")).hexdigest()
   with self._connect() as db:
    db.execute("BEGIN IMMEDIATE")
    check_deadline()
+   now=self._clock_now(); stamp=_stamp(now); expiry=_stamp(now+timedelta(seconds=self.lease_seconds))
    device=self.pairing.authenticate_device_in_transaction(db, device_token)
    if device is None: raise PermissionError("invalid_device_credential")
    row=db.execute("SELECT * FROM inference_jobs WHERE job_id=? AND device_id=?",(job_id,device.device_id)).fetchone()
