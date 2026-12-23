@@ -95,6 +95,12 @@ class AuthorizedReadOnlyTools:
         correlation_id = str(uuid4())
         if not isinstance(principal, ToolPrincipal):
             raise ToolAuthorizationError("trusted authenticated principal required.")
+        if not isinstance(principal.actor_id, str) or not principal.actor_id.strip() or len(principal.actor_id) > 200:
+            self._record_audit(principal, str(tool_name)[:100], "rejected", "invalid_principal_actor", correlation_id)
+            raise ToolAuthorizationError("authenticated principal is invalid.")
+        if not isinstance(principal.permissions, frozenset):
+            self._record_audit(principal, str(tool_name)[:100], "rejected", "invalid_principal_permissions", correlation_id)
+            raise ToolAuthorizationError("principal permissions are invalid.")
         if not callable(self._principal_is_trusted):
             raise ToolAuthorizationError("principal validation is unavailable.")
         try:
@@ -104,10 +110,6 @@ class AuthorizedReadOnlyTools:
         if not trusted:
             self._record_audit(principal, str(tool_name), "denied", "untrusted_principal", correlation_id)
             raise ToolAuthorizationError("trusted authenticated principal required.")
-        if not isinstance(principal.actor_id, str) or not principal.actor_id.strip() or len(principal.actor_id) > 200:
-            raise ToolAuthorizationError("authenticated principal is invalid.")
-        if not isinstance(principal.permissions, frozenset):
-            raise ToolAuthorizationError("principal permissions are invalid.")
         tool = self._tools.get(tool_name) if isinstance(tool_name, str) else None
         if tool is None:
             self._record_audit(principal, str(tool_name)[:100], "denied", "unknown_tool", correlation_id)
