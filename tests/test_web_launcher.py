@@ -65,12 +65,17 @@ class WebLauncherTests(unittest.TestCase):
             self.assertEqual(expire_reservations.call_args.kwargs, {"limit": 1000})
             self.assertIsInstance(app, ConversationRuntime)
             self.assertTrue((Path(directory) / ".yuki" / "auth.sqlite3").exists())
-            self.assertIsInstance(app.app, AuthenticatedMemoryAPI)
-            self.assertFalse(app.app.memory.status(app.app.auth.list_users()[0])["enabled"])
+            memory_api = app.app
+            while not isinstance(memory_api, AuthenticatedMemoryAPI):
+                memory_api = memory_api.app
+            self.assertFalse(memory_api.memory.status(memory_api.auth.list_users()[0])["enabled"])
             callback = app.application.conversations.memory_for_owner
-            self.assertIs(callback.__self__, app.app.memory)
-            self.assertTrue(callable(app.app.app.provider_selector))
-            self.assertTrue(callable(app.app.app.provider_catalog))
+            self.assertIs(callback.__self__, memory_api.memory)
+            base_api = memory_api.app
+            while not hasattr(base_api, "provider_selector"):
+                base_api = base_api.app
+            self.assertTrue(callable(base_api.provider_selector))
+            self.assertTrue(callable(base_api.provider_catalog))
             app.close()
             self.assertTrue(provider.closed)
 
