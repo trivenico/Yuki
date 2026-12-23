@@ -2324,3 +2324,38 @@ Compared each branch against current `main` (commit `63d67b0de9959d08805bd1c9885
 - The CI logs showed the same malformed test fixture failing several suites; the test was corrected on main in commit `62c51ec8e9621e930f906f9b90bfa4242727b74e`.
 - Fresh Actions for that exact commit are required to establish whether the correction resolves the failures. No test pass is claimed yet.
 - No PR was created, merged, closed, retargeted or deleted. No branch was deleted.
+
+
+## 23 December 2026 — exact-head CI and reservation lifecycle refresh
+
+### Mainline and CI snapshot
+
+- The inspected mainline head at the start of this refresh was `0430f8a62214b65eff1ee6118bed35ad6275df43`.
+- Exact-head push Actions included successful runs for workflow-engine safety, durable workflow-store, built-in authentication security, Phase 88 authorized read-only tools, execution evidence staging, Phase 92 approved workspace changes, Phase 83 unified task runtime, Phase 85 specialist handler worker, Phase 91 specialist read-tool integration, Phase 90 authorized task retries, Phase 84 specialist coordinator, Phase 82 capability contracts, Phase 93 engineering workflow and dependency manifest audit.
+- The overall Yuki quality-gates run was still pending at inspection time; native desktop packaging was still in progress. These results do not establish a fully green release gate. The quality-gates run had not yet exposed jobs to the job-list query.
+- No local test runner was executed in this session. Do not infer a full test pass from component workflow successes.
+
+### Current issue #576 source audit
+
+Fresh mainline source inspection confirms:
+
+- `core/inference_jobs.py` now includes the encrypted reservation-operation journal, authenticated encryption for reservation secrets and completion payloads, and hash-only binding of the exact job-lease credential to provider-facing `reserve`, `bind` and `renew` intents. Creation of those provider-facing intents rejects a missing job-claim token.
+- The inference job row and returned claim still do not persist a reservation ID plus reservation fencing generation as part of the job's authoritative claim state.
+- `core/device_resource_reservations.py` has a separate SQLite ledger and exposes callback-under-fence helpers for active reservation validation, renewal and release. These helpers preserve the documented pairing/jobs database → reservation ledger lock order; they do not create a cross-database atomic transaction.
+- `automation/local_inference_worker.py` renews the job lease, but does not own a paired job+reservation heartbeat or validate the reservation fence before provider start and result publication.
+- `api/launcher.py` constructs the reservation service separately from the inference-job service. `api/runtime.py` composes the inference API but does not inject a shared reservation-aware worker lifecycle.
+- Completion, cancellation and device revocation are not yet tied to idempotent reservation release and durable restart reconciliation. A pending/uncertain provider operation must never be replayed merely because a process restarted.
+
+Therefore issue #576 remains open and reservation-backed provider dispatch must remain disabled. Do not add reservation columns or a dispatch shortcut until a versioned migration, encrypted durable saga/outbox, exact dual-fence checks, paired heartbeat, idempotent compensation/release, bounded restart reconciliation and crash/race tests are implemented together.
+
+### Historical branch inventory refresh
+
+- A targeted GitHub branch search for `inference` returned 34 matching branch names and a continuation cursor. The historical reservation-binding, reservation-fencing, cancellation/release, claim-fencing and no-replay branches remain candidates for invariant-level review only.
+- No wholesale branch merge was attempted. The earlier ahead/behind comparisons remain the basis for treating the reservation branches as divergent rather than safe fast-forward candidates.
+- The open PR inventory still includes substantial stacked work (for example #1606, #1595, #1541, #1577 and #1088). Review and recover small compatible invariants; do not infer that GitHub's mergeable metadata proves runtime, security or migration compatibility.
+
+### Change and validation boundary
+
+- This refresh records verified CI and source findings only; it does not claim issue #576 is fixed.
+- No PR was created, merged, closed or retargeted. No branch was created, moved or deleted.
+- No production-readiness or AGI/ASI capability claim is made. Consent-aware memory/learning and measurable research milestones remain the practical implementation boundary.
