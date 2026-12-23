@@ -157,3 +157,26 @@ The review findings were recorded on draft PR #1595. No PR was merged or modifie
 ### Latest CI snapshot
 
 For exact main commit `c404d1014da8e7b1ab389fb64a247a47791a3f76`, the observed workflow results included successful durable workflow store tests, workflow engine safety tests, dependency manifest audit and execution evidence staging tests. Authentication, specialist worker/coordinator, Phase 88/92/93 and native desktop packaging were still running or queued; Yuki quality gates were pending. No complete suite or release pass is claimed.
+
+
+## Reservation recovery branch re-review — 2026-12-23 (HEAD `75d902d`)
+
+Compared draft PR #1088 / branch `fix/inference-cancel-releases-reservation-20261121` against current main:
+- Branch is 289 commits ahead and 1,205 behind; merge base `e808d18b16eef1ce6c6f60233c407a79cb369e36`. It is a divergent historical stack, not a safe merge candidate.
+- Its patch contains useful saga invariants: durable intent before touching the reservation ledger; idempotent operations; stale-operation reconciliation; cancellation and completion ordering; exact owner/device/task/fencing tuple checks; device-revocation intent; and crash repair for already-revoked devices.
+- Its journal schema stores completion `result_text` in plaintext and predates the current encrypted reservation-operation journal. Do not copy that schema or the implementation wholesale.
+- Its proposed reservation ID/fence job columns and claim/renew/completion integration must be redesigned against current encrypted `InferenceJobService` contracts. Main currently has no reservation-bound worker claim result or dual job/reservation heartbeat.
+- The current main journal already stores encrypted reservation secrets/completion payloads, operation-bound AAD, hashed original job-lease credentials, idempotent intent, and compare-and-set operation transitions. Keep those invariants.
+- A trusted provider outcome adapter, bounded cross-store coordinator/reconciler, exact-fence terminal release, dual-lease renewal/completion fencing and launcher-owned lifecycle are still absent. Reservation-backed dispatch stays disabled.
+
+No PR was merged, changed, or closed. No branch was deleted.
+
+### Exact-head workflow snapshot
+
+For `75d902d719c7dc9aed0430b3cf25c7213a94b2a6`, the latest push workflow query reported successful component runs for workflow engine safety, durable workflow store, authorized task retries, specialist agent coordinator, execution evidence staging, dependency manifest audit, built-in authentication security, capability contract, authorized read-only tools, Phase 83 unified task runtime, Phase 92 approved workspace changes, Phase 85 specialist handler worker, Phase 89 supervised worker recovery, Phase 91 specialist read-tool integration and Phase 93 engineering workflow.
+
+The Yuki quality gate remained pending and Native desktop packages remained in progress. This is not a complete quality-gate or release pass.
+
+### Next safe implementation boundary
+
+Do not create a dispatch shortcut or copy #1088. First design and test a narrow trusted in-process provider adapter contract that binds one-shot outcomes to the exact pending operation and immutable owner/job/device/claim identity. The adapter must not let arbitrary API input or worker-returned dictionaries become provider facts. Then build a bounded coordinator around the existing encrypted journal and reservation ledger callbacks, with explicit saga states and recovery decisions for each crash point. Only then add reservation-bound claims and dual-lease heartbeat, followed by terminal release/quarantine and exact-fence completion. Keep all runtime enablement fail-closed until the acceptance suite passes.
