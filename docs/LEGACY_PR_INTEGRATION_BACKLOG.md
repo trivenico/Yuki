@@ -1559,3 +1559,19 @@ Verified repository HEAD: `a266cf8190decdbaedabd2a891bcc4a08e622b33`.
 - `main.py` remains unchanged and is the lightweight lazy dispatcher. Keep application composition in modular services/runtimes. No local test execution is claimed; no PR was created, merged or closed, and no branch was deleted.
 
 Next implementation slice: make the reservation journal authoritative for a single job-to-reservation binding, then wire one lifecycle transition at a time with exact identity/fence checks and deterministic rollback/reconciliation tests. Do not enable dispatch until both lease authorities are enforced through provider execution and exact-head cross-platform CI passes.
+
+## 23 December 2026 — claim-bound reservation journal fencing
+
+Selective implementation has started on current main without enabling reservation-backed dispatch:
+
+- `InferenceJobService.begin_reservation_operation(..., lease_token=...)` can now bind a reservation intent to the exact live inference-job claim. It verifies the job owner/device, running state, unexpired lease and supplied claim token before recording the intent.
+- The journal stores only the SHA-256 lease-token hash in its existing `lease_token_hash` column. The raw lease token is not added to the operation record or public representation.
+- Provider reservation outcome persistence and terminal operation transitions re-check that the same job claim remains live and current when a claim-bound operation is used. Expired or superseded claims fail closed.
+- Added regressions for lease expiry and claim supersession. Also moved the test module's `unittest.main()` guard to the end: the previous mid-file guard had placed the later indented reservation-journal test methods inside the guard block rather than the test class, making them undiscoverable by normal test collection.
+
+Commits:
+- `853251d3d30fb1163a2da6c118e2a7dbb0921ca6` — claim-bound reservation journal fencing.
+- `76946453dcfe6dab29cd4a498ac8dd460eb8cae6` — expired/superseded claim regressions.
+- `76f220ae0ef0a11b4500e014912ce687e2bd2bc3` — restore regression test class scope.
+
+Issue #576 was updated with the implementation boundary and remaining acceptance work. This is not full reservation saga integration: the API launcher still does not inject the reservation service into `InferenceJobService`, the local worker still renews only the inference-job lease, and reservation-backed dispatch remains disabled. Exact-head workflows for the latest commit were queued/pending at inspection; no local tests or full CI pass are claimed.
