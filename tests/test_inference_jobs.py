@@ -249,8 +249,8 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         )
         jobs.record_reservation_operation_outcome(
             "owner", operation.operation_id,
-            lease_token=self._reservation_claims[id(jobs)].lease_token,
-                reservation_id="00000000000000000000000000000021",
+            lease_token=claimed.lease_token,
+            reservation_id="00000000000000000000000000000021",
             fencing_token=17, reservation_secret="release-secret-value",
         )
         jobs.transition_reservation_operation(
