@@ -605,6 +605,34 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
             jobs.get_job("owner", self.job.job_id)
 
 
+    def test_cancellation_fails_closed_while_provider_reservation_outcome_is_unknown(self):
+        jobs = InferenceJobService(
+            self.database, self.pairing, cipher=self._reservation_test_cipher()
+        )
+        operation = self._begin_reservation_operation(
+            jobs, "owner", self.job.job_id,
+            device_id=self.device.device.device_id,
+            idempotency_key="cancel-with-unknown-provider-outcome",
+            operation_kind="reserve",
+        )
+        claimed = self._reservation_claims[id(jobs)]
+
+        # The provider may have allocated capacity, but its identity has not
+        # been durably recorded. Cancelling must not release an older/no
+        # reservation and must not revoke the live job claim.
+        with self.assertRaisesRegex(
+            RuntimeError, "cancel_blocked_by_unresolved_reservation_operation"
+        ):
+            jobs.cancel_job("owner", claimed.job_id)
+
+        persisted = jobs.get_job("owner", claimed.job_id)
+        self.assertEqual(persisted.status, "running")
+        self.assertEqual(persisted.lease_token, claimed.lease_token)
+        unresolved = jobs.get_reservation_operation("owner", operation.operation_id)
+        self.assertEqual(unresolved.state, "pending")
+        self.assertIsNone(unresolved.reservation_id)
+        self.assertIsNone(unresolved.fencing_token)
+
     def test_cancellation_and_completion_race_has_one_terminal_winner(self):
         claimed = self.jobs.claim_next(self.device.token)
         barrier = Barrier(2)
