@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from itertools import islice
 from typing import Iterable
+import unicodedata
 
 from core.awareness import AwarenessSnapshot
 
@@ -18,6 +19,17 @@ from core.awareness import AwarenessSnapshot
 class OperationalAwareness:
     snapshot: AwarenessSnapshot
     attention_items: tuple[str, ...]
+
+
+def _bounded_label(value: object, field: str, *, limit: int, allow_empty: bool = False) -> str:
+    if not isinstance(value, str) or len(value) > limit:
+        raise ValueError(f"{field} must be bounded text.")
+    if any(unicodedata.category(char) in {"Cc", "Cf"} for char in value):
+        raise ValueError(f"{field} must not contain control or formatting characters.")
+    cleaned = value.strip()
+    if not allow_empty and not cleaned:
+        raise ValueError(f"{field} must not be empty.")
+    return cleaned
 
 
 def _timestamp(value: object, field: str) -> datetime | None:
@@ -47,10 +59,9 @@ def build_operational_awareness(
     Worker objects need only expose status and worker_id. No task payload,
     result, worker metadata, credential, or raw event content is copied.
     """
-    if not isinstance(current_goal, str) or len(current_goal) > 2000:
-        raise ValueError("current_goal must be bounded text.")
+    goal = _bounded_label(current_goal, "current_goal", limit=2000, allow_empty=True)
     current = now or datetime.now(timezone.utc)
-    if not isinstance(current, datetime) or current.tzinfo is None:
+    if not isinstance(current, datetime) or current.tzinfo is None or current.utcoffset() is None:
         raise ValueError("now must be a timezone-aware datetime.")
     if not isinstance(tasks, Iterable) or not isinstance(workers, Iterable):
         raise ValueError("tasks and workers must be iterable.")
@@ -69,9 +80,10 @@ def build_operational_awareness(
         task_id = getattr(task, "task_id", None)
         name = getattr(task, "name", None)
         state = getattr(task, "state", None)
-        if not all(isinstance(value, str) and value.strip() for value in (task_id, name, state)):
-            raise ValueError("task summaries must include bounded task_id, name, and state.")
-        if len(task_id) > 200 or len(name) > 200 or state not in {
+        task_id = _bounded_label(task_id, "task_id", limit=200)
+        name = _bounded_label(name, "task name", limit=200)
+        state = _bounded_label(state, "task state", limit=40)
+        if state not in {
             "queued", "waiting_approval", "running", "succeeded",
             "failed", "cancelled", "interrupted", "blocked",
         }:
@@ -92,8 +104,7 @@ def build_operational_awareness(
     for worker in worker_rows:
         worker_id = getattr(worker, "worker_id", None)
         status = getattr(worker, "status", None)
-        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200:
-            raise ValueError("worker summaries must include a valid worker_id.")
+        worker_id = _bounded_label(worker_id, "worker_id", limit=200)
         if status not in {"active", "stopping", "stopped", "stale"}:
             raise ValueError("worker summary contains an invalid status.")
         if status in {"stale", "stopped"}:
@@ -117,7 +128,7 @@ def build_operational_awareness(
     return OperationalAwareness(
         snapshot=AwarenessSnapshot(
             mode="background",
-            current_goal=current_goal.strip(),
+            current_goal=goal,
             known_context=tuple(known),
             recent_events=tuple(events),
             uncertainty=uncertainty,
