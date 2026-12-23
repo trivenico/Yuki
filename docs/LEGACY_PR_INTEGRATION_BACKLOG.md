@@ -1595,3 +1595,87 @@ The earlier test-discovery correction remains in place: the unittest.main guard 
 - PR #1519 and #1592 overlap newer mainline approved-skill runtime and proposal-governance code; compare exact contracts before recovering any remaining tests or behavior.
 
 The open-PR search is capped at 100 results; this list is a targeted review of known relevant PRs, not a complete repository-wide inventory. Current main has not yet wired DeviceResourceReservationService into InferenceJobService or the local worker. The latest test-only commit had no push workflow runs visible at the time of the check. No local tests are claimed as executed. Keep reservation-backed inference dispatch disabled.
+
+### 23 December focused capability recovery audit
+
+Audited against main HEAD `c344605e524580c3066f8268ac236c7e03556020`.
+This is a targeted source audit, not an exhaustive review of every open PR or
+branch.
+
+#### Consent-gated learning — PR #1595
+
+The useful preference-learning foundation is already present on main:
+
+- `learning/preference_store.py` (blob
+  `9157db7734a8749a99b6506e04a102df5d960d454`) implements bounded
+  pairwise preference signals and explicitly does not train model weights.
+- `learning/service.py` composes owner-scoped consent, experience and
+  preference stores.
+- `learning/experience_store.py` is already schema-versioned and
+  privacy-minimizing.
+
+Therefore, do not copy PR #1595's preference ledger or service wholesale.
+The remaining PR patch also changes authentication to single-owner mode,
+conversation API contracts, worker/runtime composition, background
+reconciliation and CLI wiring. These changes need separate compatibility and
+authorization review; in particular, a background owner enumerator must not
+become a cross-owner data access path. Next review should compare current-main
+consent revocation/deletion semantics with the PR's reconciliation worker,
+then add only missing owner-authorized lifecycle behavior and tests.
+
+#### Durable account erasure — PR #1598 and PR #1606
+
+The inspected main paths do not contain
+`core/account_erasure_ledger.py` or
+`core/account_backup_service.py`; PR #1606's patch shows these are part of
+its broader account-erasure/backup integration. PR #1598 remains a 64-file
+non-mergeable draft; PR #1606 remains a 272-file draft and spans many unrelated
+runtime, API, memory, backup and conversation surfaces.
+
+Do not merge either stack wholesale. The next safe recovery is a narrow
+account-owner tombstone/fencing ledger with explicit stage transitions and
+bounded recovery, followed by individually reviewed deletion adapters for
+conversation, memory, learning, backups and exports. A tombstone must fence
+new writes before cleanup begins. Every adapter needs idempotent deletion,
+crash recovery, owner isolation and tests for concurrent writes, stale owner
+epochs, partial failure and restart. Backup restore must consult the same
+durable erasure authority before restoring owner data. Until that exists,
+mainline must not claim complete account-wide erasure.
+
+#### Specialist tool audit — PR #1541
+
+Main already contains:
+
+- `automation/specialist_tool_audit.py`, a bounded append-only hash-chained
+  audit store and callback factory;
+- `automation/specialist_read_tool_adapter.py`, which can build an audited
+  read-tool handler;
+- `api/specialist_tool_audit.py`, an authenticated read-only API; and
+- focused store/API tests.
+
+The inspected `api/launcher.py` has no audit-store or audit-API composition.
+The historical PR #1541 adds a manifest-authorized read gateway, producer
+correlation and related tests, but the gateway file from that patch is not
+present at its historical path on current main. Do not create an empty audit
+database/API that is disconnected from worker invocations. Next step is to
+trace the current registered specialist handler factory and compose one
+lifecycle-owned audit-store instance into the actual trusted producer and
+authenticated read API; fail closed if required audit writes fail. Verify
+correlation from invocation start through terminal outcome and shutdown
+ownership before enabling the route.
+
+#### Branch discovery and handling
+
+Targeted branch searches returned multiple candidate branches under
+`learning/*`, `brain/*`, `feat/*memory*`, `privacy/*`,
+`integration/*specialist*` and `security/*specialist*`. These are discovery
+hints only; they were not all individually diffed in this pass. No branch was
+merged, rebased, force-updated or deleted. No PR was created, merged or closed.
+
+#### Current exact-head CI observation
+
+For main HEAD `c344605e524580c3066f8268ac236c7e03556020`, 27 of 28 check
+runs had completed successfully at the latest observation. The Windows
+unsigned desktop bundle job was still in progress; the Ubuntu desktop bundle
+and the other listed checks had succeeded. This is not a final all-green
+release result, and no local test execution is claimed.
