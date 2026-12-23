@@ -158,6 +158,36 @@ class WorkerSupervisorTests(unittest.TestCase):
         self.assertEqual(report.processed_count, 0)
         self.assertEqual(self.store.get(task_id).state, "running")
 
+    def test_shutdown_during_expiry_recovery_prevents_new_dispatch(self):
+        from threading import Event
+        expired_task = self.create_task("shutdown-during-recovery-expired")
+        queued_task = self.create_task("shutdown-during-recovery-queued")
+        claimed = self.store.claim_next(worker_id="crashed-during-recovery", lease_seconds=60)
+        self.assertEqual(claimed.run_id, expired_task)
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE workflow_runs SET lease_expires_at='2000-01-01T00:00:00+00:00' WHERE run_id=?",
+                (expired_task,),
+            )
+
+        shutdown = Event()
+        self.worker.shutdown_event = shutdown
+        recover_expired = self.runtime.recover_expired
+
+        def recover_then_shutdown(*, actor_id, limit):
+            recovered = recover_expired(actor_id=actor_id, limit=limit)
+            shutdown.set()
+            return recovered
+
+        self.runtime.recover_expired = recover_then_shutdown
+        report = WorkerSupervisor(self.runtime, self.worker).run_cycle()
+
+        self.assertEqual(report.recovered_task_ids, (expired_task,))
+        self.assertEqual(report.processed_count, 0)
+        self.assertEqual(report.succeeded_count, 0)
+        self.assertEqual(self.store.get(expired_task).state, "interrupted")
+        self.assertEqual(self.store.get(queued_task).state, "queued")
+
     def test_empty_cycle_returns_idle(self):
         report = WorkerSupervisor(self.runtime, self.worker).run_cycle()
         self.assertTrue(report.idle)
