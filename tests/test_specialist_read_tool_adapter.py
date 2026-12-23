@@ -9,7 +9,11 @@ from automation.authorized_read_tools import (
     ToolInputError,
     ToolPrincipal,
 )
-from automation.specialist_read_tool_adapter import build_read_tool_specialist_handler
+from automation.specialist_read_tool_adapter import (
+    build_audited_read_tool_specialist_handler,
+    build_read_tool_specialist_handler,
+)
+from automation.specialist_tool_audit import SpecialistToolAuditStore
 
 
 class FakeProvider:
@@ -61,6 +65,23 @@ class SpecialistReadToolAdapterTests(unittest.TestCase):
         self.assertIn("untrusted", prompt.lower())
         self.assertIn("Never claim files were changed", prompt)
         self.assertEqual([event["outcome"] for event in self.audit_events], ["started", "succeeded"])
+
+    def test_audited_handler_persists_real_correlated_tool_invocations(self):
+        store = SpecialistToolAuditStore(str(self.root / "specialist-audit.sqlite3"))
+        handler = build_audited_read_tool_specialist_handler(
+            self.provider, str(self.root),
+            audit_store=store,
+            principal_resolver=lambda: self.principal,
+            principal_is_trusted=lambda principal: principal.actor_id == "worker-service",
+        )
+        handler(self.request(calls=[
+            {"name": "workspace.read", "arguments": {"path": "README.md"}},
+        ]))
+        events = store.list_events(limit=10)
+        self.assertEqual([event["outcome"] for event in events], ["started", "completed"])
+        self.assertEqual(len({event["correlation_id"] for event in events}), 1)
+        self.assertEqual(events[0]["payload"]["tool"], "workspace.read")
+        self.assertTrue(store.verify_integrity()["valid"])
 
     def test_search_tool_is_available_to_specialist(self):
         self.handler(self.request(calls=[
