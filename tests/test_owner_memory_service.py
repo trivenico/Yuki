@@ -85,6 +85,42 @@ class OwnerMemoryServiceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "finite numbers"):
             adapter.context_entries(query="private memory")
 
+    def test_embedding_dimension_mismatch_aborts_retrieval(self):
+        calls = {"count": 0}
+        def embed(_text):
+            calls["count"] += 1
+            return (1.0, 0.0) if calls["count"] < 3 else (1.0, 0.0, 0.0)
+        service = OwnerMemoryService(
+            Path(self.temp.name) / "dimension-memory",
+            MemoryConsentStore(Path(self.temp.name) / "dimension-consent.json"),
+            embedding_provider=embed,
+        )
+        service.set_enabled(self.owner, True)
+        service.remember(self.owner, "first stored memory")
+        service.remember(self.owner, "second stored memory")
+        adapter = service.context_for_owner(self.owner.user_id)
+        with self.assertRaisesRegex(ValueError, "dimensions do not match"):
+            adapter.context_entries(query="search memories", limit=2)
+
+    def test_embedding_provider_failure_aborts_without_partial_results(self):
+        calls = {"count": 0}
+        def embed(_text):
+            calls["count"] += 1
+            if calls["count"] == 3:
+                raise RuntimeError("embedding service unavailable")
+            return (1.0, 0.0)
+        service = OwnerMemoryService(
+            Path(self.temp.name) / "provider-failure-memory",
+            MemoryConsentStore(Path(self.temp.name) / "provider-failure-consent.json"),
+            embedding_provider=embed,
+        )
+        service.set_enabled(self.owner, True)
+        service.remember(self.owner, "first stored memory")
+        service.remember(self.owner, "second stored memory")
+        adapter = service.context_for_owner(self.owner.user_id)
+        with self.assertRaisesRegex(RuntimeError, "embedding service unavailable"):
+            adapter.context_entries(query="search memories", limit=2)
+
     def test_repeated_erase_is_idempotent(self):
         self.service.set_enabled(self.owner, True)
         self.service.remember(self.owner, "erase once")
