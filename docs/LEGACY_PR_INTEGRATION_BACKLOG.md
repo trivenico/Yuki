@@ -1307,3 +1307,36 @@ Main already contains the hash-chained bounded audit store, audited read-tool ad
 Keep `main.py` as the lightweight canonical dispatcher. Continue modular composition through runtime factories and owned-resource lifecycles. The next implementation gate is the reservation saga, followed by specialist audit runtime ownership and exact-head cross-platform quality-gate completion. Do not enable remote reservation-backed inference or declare production readiness until their acceptance suites and the overall release gate pass.
 
 No PR was created, merged or closed, and no branch was deleted.
+
+
+## 23 December 2026 — skill-governance capability gap correction
+
+A direct source-path comparison against current `main` found that the historical skill-governance work needs to be split into two distinct capabilities; treating the entire PR #1592 as already superseded would be inaccurate.
+
+### Existing on main: execution authorization
+
+- `core/approved_skill_runtime.py` exists and requires persistent review for non-built-in skills, exact registered-instance trust for built-ins, and fresh one-shot invocation authorization.
+- PR #1519 and the trusted-built-in-dispatch portion of PR #1592 are not safe wholesale merge candidates because their integration lineage and call contracts differ from current main. Preserve the stricter current execution boundary.
+
+### Missing on main: skill-improvement proposal governance
+
+The following source paths from the #1592 lineage are absent on current main (404 on the exact main ref):
+- `core/skill_improvement_proposals.py`
+- `core/authorized_skill_proposals.py`
+- `core/skill_artifact_store.py`
+- `core/skill_proposal_evidence.py`
+- `core/skill_proposal_promotion_gate.py`
+- `api/skill_proposals.py`
+
+The PR's historical description and patch define a separate owner-scoped workflow for proposing skill improvements, storing immutable candidate artifacts, verifying evidence digests, and requiring an independent review before promotion preflight. This is distinct from approving a skill for execution. The old API/runtime composition is tied to an intermediate integration base and must not be copied wholesale.
+
+### Safe recovery requirements
+
+- Recover the metadata-only proposal ledger, immutable artifact staging, evidence verifier and promotion preflight as isolated modules with current private-SQLite path protections and current owner identity.
+- Bind submit/read operations to the authenticated owner; bind review/rollback operations to explicit administrative authorization and durable audit.
+- Treat a promotion receipt as a handoff only. It must not import, register, activate or execute candidate code.
+- Keep rollback fail-closed until it is atomically composed with the trusted registry's revocation mechanism.
+- Add cross-owner isolation, malformed/duplicate JSON, evidence path traversal, digest mismatch, immutable artifact, reviewer separation, audit failure, crash durability and Windows/Linux tests.
+- Integrate the API only through the current runtime composition and owned-resource lifecycle. Do not add another launcher or bypass `main.py`.
+
+This is a genuine capability gap worth recovering selectively; it is not a reason to merge the non-mergeable draft PR. No source code was changed in this audit, and no PR or branch operation was performed.
