@@ -24,6 +24,10 @@ class _LeaseLost(RuntimeError):
     """The worker can no longer prove ownership of its inference claim."""
 
 
+class _ProviderOperationError(RuntimeError):
+    """A provider failure, kept distinct from host credential revocation."""
+
+
 @dataclass(frozen=True)
 class WorkerRun:
     claimed: bool
@@ -176,7 +180,11 @@ class LocalInferenceWorker:
         if lost.is_set() or time.monotonic() >= deadline:
             raise _LeaseLost("inference_lease_lost_or_deadline_exceeded")
         if provider_error is not None:
-            raise provider_error
+            # Provider implementations may themselves raise PermissionError.
+            # That is not evidence that the paired device credential was
+            # revoked; only host-owned claim/completion authorization errors
+            # should terminate the worker process.
+            raise _ProviderOperationError("provider_operation_failed") from provider_error
         return response
 
     def _generate_with_heartbeat(self, job, provider):
