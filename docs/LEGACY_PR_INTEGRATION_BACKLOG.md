@@ -2604,3 +2604,25 @@ A fresh source inspection of `core/inference_jobs.py`, `core/device_resource_res
 PR #1429 (`feat(automation): add timezone-aware recurring schedule rules`) remains open and is 71 commits ahead / 1,067 behind current `main` in the latest comparison. Its candidate includes recurrence rules, a durable occurrence/job store, bounded scheduler worker, idempotent workflow dispatch, approval-gated workflow definitions, service settings, health snapshots, and UI/API integration. The patch also removes `tests/test_execution_receipt_store.py` (73 lines), so the branch is not a safe merge candidate. Recover only the recurrence/domain contracts into current architecture and preserve the existing execution-receipt tests and workflow authorization boundaries.
 
 No source implementation or dispatch behavior was changed by this audit. No PR was created, merged, closed, or retargeted; no branch was moved or deleted.
+
+## Follow-up audit — 2026-12-23: specialist audit composition and recurring scheduler branches
+
+Fresh inspection at canonical main `c48f95f76c090e7650af7e377ea9be3318929fb7` confirms that the specialist audit recovery is further along than the earlier PR #1541 note:
+
+- Main already contains `automation/specialist_tool_audit.py`, the bounded append-only hash-chained SQLite ledger with integrity verification and fail-closed capacity behavior.
+- Main also contains `automation/specialist_read_tool_adapter.py` and `build_audited_read_tool_specialist_handler`, which route workspace read attempts through the audit callback. The associated adapter and ledger tests are present.
+- Main does not contain PR #1541's `automation/manifest_authorized_read_tools.py` dependency, and `api/launcher.py` does not currently construct a specialist worker or an audit-store lifecycle for the authenticated web runtime. The audit ledger/adapter therefore must not be described as a fully deployed specialist audit control plane.
+- PR #1541 remains an open draft (7 changed files, 641 additions / 58 deletions in the current PR view). Its manifest gateway and host composition are dependency-bearing; do not copy its patch wholesale. Next work should compare its gateway against current `automation/authorized_read_tools.py`, then compose one lifecycle-owned store with an authenticated service principal, explicit workspace boundary, and owner-authorized read API. Do not mount an audit endpoint that exposes global event history to arbitrary authenticated users.
+- The Phase 91 specialist read-tool integration workflow for the current main head completed successfully. This is evidence for that workflow only, not proof that a hosted specialist worker is active or that the full quality gate has passed.
+
+PR #1429 recurring scheduler review:
+
+- The open PR currently changes 29 files (+2,654 / -85) and includes recurrence rules, durable recurring-job storage, dispatch/scheduler services, health, authenticated API and UI work.
+- Its patch also changes the general unit-test command from unittest discovery to pytest, and includes unrelated authentication/header handling changes. These changes need independent justification and regression coverage before any selective port.
+- The scheduler remains a candidate for selective domain recovery, not a merge candidate. Port recurrence/timezone/DST/idempotency contracts only after checking current `automation/` and UI surfaces, and preserve the existing durable workflow execution-receipt tests and authorization boundaries.
+
+Exact-head Actions snapshot at this audit:
+- 17 push workflows observed: 15 completed successfully, one Yuki quality-gates workflow remained pending, and native desktop packages remained in progress (Ubuntu package job succeeded; Windows package job was still running).
+- The quality-gates run had not exposed jobs when queried. Recheck before release decisions; do not call this a full-green run or production sign-off.
+
+No PR was created, merged, closed or retargeted; no branch was deleted. No local test execution is claimed.
