@@ -6,7 +6,7 @@ selected agent advertises at least one stable catalog capability ID.
 """
 from __future__ import annotations
 
-from typing import Mapping
+from typing import Callable, Mapping
 
 from automation.agent_coordinator import SpecialistAgentCoordinator
 from automation.capability_catalog import CAPABILITIES
@@ -30,6 +30,7 @@ def build_registered_specialist_worker(
     agent_roles: Mapping[str, str],
     provider_preferences: Mapping[str, tuple[str, ...]] | None = None,
     allow_cloud: bool = False,
+    handler_overrides: Mapping[str, Callable[[str], str]] | None = None,
 ) -> SpecialistTaskWorker:
     """Create a worker from enabled registry entries and explicit role mappings.
 
@@ -64,6 +65,15 @@ def build_registered_specialist_worker(
         provider_preferences=provider_preferences,
         allow_cloud=allow_cloud,
     )
+    if handler_overrides is not None:
+        if not isinstance(handler_overrides, Mapping) or len(handler_overrides) > len(agent_roles):
+            raise ValueError("handler_overrides must be a bounded mapping of registered worker agents.")
+        for agent_id, handler in handler_overrides.items():
+            if agent_id not in agent_roles:
+                raise ValueError("handler override references an agent outside the worker mapping.")
+            if not callable(handler):
+                raise TypeError("each handler override must be callable.")
+            handlers[agent_id] = handler
     return SpecialistTaskWorker(
         runtime,
         worker_id=worker_id,
