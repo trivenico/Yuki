@@ -1,8 +1,9 @@
 # Owner-scoped hybrid memory retrieval
 
 Yuki's existing owner-memory system remains the canonical memory store. It
-stores each owner's memory in a private namespace and can use the encrypted
-AES-GCM backend with a key held in the operating-system keyring. This retrieval
+stores each owner's memory in a private namespace. The production web launcher
+uses the encrypted AES-GCM backend with a key held in the operating-system
+keyring; tests and explicit local configurations may inject another backend. This retrieval
 extension does not introduce a second plaintext SQLite memory database.
 
 ## Retrieval modes
