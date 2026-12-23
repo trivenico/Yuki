@@ -272,8 +272,13 @@ class SpecialistTaskWorker:
         def renew_while_running() -> None:
             nonlocal lease_version
             while not stop_heartbeat.wait(self.lease_renew_interval):
+                # A host shutdown must release the lease for expiry recovery even
+                # when a synchronous provider handler is still blocked. Never keep
+                # extending work that the shutting-down host cannot safely finish.
+                if self.shutdown_event.is_set():
+                    return
                 with heartbeat_lock:
-                    if stop_heartbeat.is_set():
+                    if stop_heartbeat.is_set() or self.shutdown_event.is_set():
                         return
                     try:
                         renewed = self.runtime.renew_lease(
