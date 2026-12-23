@@ -116,6 +116,24 @@ class OwnerMemoryService:
                 return []
             return store.list(limit=limit)
 
+    def insights(self, user: Any, *, limit: int = 50) -> list[dict]:
+        """Return advisory duplicate/conflict candidates for this consenting owner."""
+        if type(limit) is not int or not 1 <= limit <= 50:
+            raise ValueError("memory_insight_limit_invalid")
+        from companion.memory_intelligence import analyze_memories
+
+        user_id = self._user_id(user)
+        store = self._store(user)
+        with file_lock(store.path.parent / ".lifecycle"):
+            if not self.consent.is_enabled(user_id):
+                return []
+            # Bounded analysis uses the latest 50 owner records. The lifecycle
+            # lock prevents concurrent erase/revoke from leaking stale findings.
+            entries = store.list(limit=50)
+            if not self.consent.is_enabled(user_id):
+                return []
+            return analyze_memories(entries, limit=limit)
+
     def forget(self, user: Any, memory_id: str) -> bool:
         # Explicit deletion remains available after consent is withdrawn.
         store = self._store(user)
