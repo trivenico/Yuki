@@ -36,6 +36,14 @@ class OwnerMemoryServiceTests(unittest.TestCase):
         with self.assertRaisesRegex(PermissionError, "memory_consent_required"):
             self.service.remember(self.owner, "must not be recreated")
 
+    def test_empty_search_query_does_not_return_unrelated_saved_memory(self):
+        self.service.set_enabled(self.owner, True)
+        self.service.remember(self.owner, "tea is my preferred morning drink")
+        adapter = self.service.context_for_owner(self.owner.user_id)
+        self.assertEqual(adapter.context_entries(query="!!! I", limit=10), [])
+        self.assertEqual(adapter.context_entries(query="tea morning", limit=10)[0]["text"],
+                         "tea is my preferred morning drink")
+
     def test_repeated_erase_is_idempotent(self):
         self.service.set_enabled(self.owner, True)
         self.service.remember(self.owner, "erase once")
