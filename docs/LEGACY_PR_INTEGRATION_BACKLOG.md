@@ -1,5 +1,13 @@
 # Legacy PR integration backlog
 
+## Selective review — PRs #1610–#1611 classified cloud inference
+
+- PR #1610 adds request-bound classification/consent routing in `providers/hybrid.py`, a consent ledger and routing policy. PR #1611 threads a trusted authorization gateway, authenticated principal and policy revision through the provider factory, provider switching, local Brain and Yuki application composition.
+- These are not independent patches: the inspected #1610 code imports `core.authorization.AuthorizationRequest`, `AuthorizationPolicy`, `Principal` and `core.authorization_gateway.AuthorizationGateway`; those modules are absent from current main. The consent store and routing policy are also absent. PR #1611 depends on that missing base and does not provide the complete host-owned grant/audit lifecycle itself.
+- Both drafts are stacked on the divergent conversation-erasure/knowledge branch lineage. #1611 is based on #1610; neither is a direct-main integration candidate. Do not cherry-pick the provider changes without the trusted identity, policy revision, consent persistence, audited gateway, revocation and request-bound approval dependencies.
+- Current main's provider factory explicitly keeps hybrid inference local and states that cloud dispatch remains disabled until trusted execution-bound consent is enforced at the provider boundary. Preserve this fail-closed behavior. A task allowlist or boolean consent flag must never be treated as authorization.
+- **Decision:** retain #1610–#1611 as a coherent future integration candidate; do not merge or partially enable cloud routing. First recover and review the authorization gateway/identity/audit foundation as a complete dependency set, then add end-to-end request-bound consent and revocation tests across initial provider creation and provider switching. No PR state or branch was changed.
+
 ## Selective review — PR #1595 owner preference learning
 
 A focused comparison of PR #1595 (`learning/preference-feedback-clean`) against canonical main confirms that its principal feature is already present and, in several areas, main has moved beyond the PR's implementation:
