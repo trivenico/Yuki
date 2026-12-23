@@ -24,7 +24,33 @@ Only registered tool names explicitly present in the adapter's allow-list are ac
 
 ## Integration
 
-Construct the adapter with an already-selected provider, an `AuthorizedReadOnlyTools` instance, and a trusted service-principal resolver. Register the returned callable under the intended specialist ID in `SpecialistTaskWorker.handlers`. The workflow request must serialize its task and explicit read calls using the contract above.
+For durable specialist audit evidence, construct the handler with
+`build_audited_read_tool_specialist_handler`, passing:
+- the already-selected provider;
+- the configured workspace root;
+- a `SpecialistToolAuditStore`;
+- a trusted service-principal resolver; and
+- a trusted-principal validator backed by application/service configuration.
+
+Each authorized tool attempt receives a UUID correlation ID. The adapter records
+a durable `started` event before the workspace handler executes and a terminal
+`completed`, `denied`, or `failed` event afterward. Ledger write failure
+propagates and prevents the next handler execution. Task/model JSON cannot
+supply the principal, permission set, workspace root, or audit store.
+
+Pass the returned callable as an explicit `handler_overrides` entry to
+`build_registered_specialist_worker`, keyed by an already enabled and
+catalog-backed agent ID in `agent_roles`. Overrides cannot add agents or
+change registry permissions. The worker factory still validates the registry,
+action mode, catalog capability and shared task runtime before constructing
+the worker. The workflow request must serialize its task and explicit read
+calls using the contract above.
+
+This is a composition API, not an automatically enabled web deployment worker.
+The current web launcher does not instantiate a specialist worker or supply
+the trusted workspace service principal, so it must not expose a live audit
+endpoint until an operator-reviewed runtime composition supplies those
+dependencies and owns the audit store lifecycle.
 
 ## Validation
 
