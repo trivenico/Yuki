@@ -89,5 +89,48 @@ class ProviderAgentAdapterTests(unittest.TestCase):
                 messages=[{"role": "user", "content": "Hello"}], tools=[]
             ))
 
+
+    def test_rejects_malformed_structured_tool_calls_before_returning(self):
+        invalid_envelopes = (
+            {"tool_calls": [{"id": "duplicate", "name": "echo", "arguments": {}},
+                            {"id": "duplicate", "name": "echo", "arguments": {}}]},
+            {"tool_calls": [{"id": "bad id", "name": "echo", "arguments": {}}]},
+            {"tool_calls": [{"id": "call_1", "name": "echo", "arguments": []}]},
+            {"tool_calls": [None]},
+            {"unexpected": []},
+        )
+        for envelope in invalid_envelopes:
+            with self.subTest(envelope=envelope), self.assertRaises(ValueError):
+                ProviderAgentAdapter(FakeChatProvider({
+                    "text": "", "tool_calls": envelope,
+                }))(
+                    messages=[{"role": "user", "content": "run"}], tools=[]
+                )
+
+    def test_rejects_provider_text_and_finish_reason_outside_agent_contract(self):
+        invalid_responses = (
+            {"text": "x" * 24_001, "tool_calls": {"tool_calls": []}},
+            {"text": "ok", "tool_calls": {"tool_calls": []}, "finish_reason": 3},
+            {"text": "ok", "tool_calls": {"tool_calls": []}, "finish_reason": ""},
+        )
+        for response in invalid_responses:
+            with self.subTest(response=response), self.assertRaises(ValueError):
+                ProviderAgentAdapter(FakeChatProvider(response))(
+                    messages=[{"role": "user", "content": "run"}], tools=[]
+                )
+
+    def test_rejects_non_json_provider_tool_arguments(self):
+        response = {
+            "text": "",
+            "tool_calls": {"tool_calls": [{
+                "id": "call_1", "name": "echo", "arguments": {"value": float("nan")},
+            }]},
+        }
+        with self.assertRaises(ValueError):
+            ProviderAgentAdapter(FakeChatProvider(response))(
+                messages=[{"role": "user", "content": "run"}], tools=[]
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
