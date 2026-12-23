@@ -381,7 +381,7 @@ def _run_operational_awareness_command(args, *, config_loader, output_fn) -> int
 
         if type(args.limit) is not int or not 1 <= args.limit <= 100:
             raise ValueError("limit_must_be_between_1_and_100")
-        if not isinstance(args.goal, str) or len(args.goal) > 2000:
+        if not isinstance(args.goal, str) or len(args.goal) > 240:
             raise ValueError("goal_must_be_bounded_text")
         config = config_loader()
         workspace_value = config.get("workspace") if isinstance(config, dict) else None
