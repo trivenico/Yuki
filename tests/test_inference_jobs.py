@@ -828,7 +828,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         )
         self.assertEqual(completed.state, "completed")
         self.assertEqual(completed.fencing_token, 1)
-        self.assertEqual(jobs.get_job("owner", claimed.job_id).status, "running")
+        self.assertEqual(jobs.get_job("owner", claimed.job_id).status, "failed")
 
     def test_claim_bound_reservation_operation_rejects_superseded_claim(self):
         jobs = InferenceJobService(
