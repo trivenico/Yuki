@@ -217,6 +217,15 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
                 self.database, self.pairing, clock=lambda: datetime(2026, 12, 22)
             )
 
+    def test_cancel_rejects_invalid_owner_and_job_identifiers(self):
+        with self.assertRaisesRegex(ValueError, "invalid_owner"):
+            self.jobs.cancel_job(" " * 3, self.job.job_id)
+        with self.assertRaisesRegex(ValueError, "invalid_job_id"):
+            self.jobs.cancel_job("owner", "../not-a-job-id")
+        self.assertEqual(
+            self.jobs.get_job("owner", self.job.job_id).status, "queued"
+        )
+
     def test_cancel_revokes_inflight_lease_token(self):
         claimed = self.jobs.claim_next(self.device.token)
         self.assertTrue(self.jobs.cancel_job("owner", self.job.job_id))
