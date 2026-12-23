@@ -7,6 +7,7 @@ is available.
 from __future__ import annotations
 
 import os
+import hashlib
 from pathlib import Path
 
 from api.runtime import build_conversation_runtime
@@ -113,7 +114,7 @@ def create_app():
         learning_service = OwnerLearningService(profile_root / "learning")
         memory_consent = MemoryConsentStore(profile_root / "memory-consent.json")
         def encrypted_owner_memory_store(path: Path, owner_id: str):
-            owner_key = __import__("hashlib").sha256(owner_id.encode("utf-8")).hexdigest()
+            owner_key = hashlib.sha256(owner_id.encode("utf-8")).hexdigest()
             return EncryptedMemoryStore(
                 path, keyring_account="owner-" + owner_key,
             )
