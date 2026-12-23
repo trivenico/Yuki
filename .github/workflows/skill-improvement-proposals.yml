@@ -77,3 +77,5 @@ jobs:
         run: python -m unittest discover -s tests -p "test_authorized_skill_proposals.py" -v
       - name: Test authenticated skill proposal HTTP API
         run: python -m unittest discover -s tests -p "test_skill_proposals_api.py" -v
+      - name: Test canonical runtime API composition
+        run: python -m unittest discover -s tests -p "test_api_runtime.py" -v
