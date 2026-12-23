@@ -1524,3 +1524,21 @@ Commits:
 - c28cfa7933ed5c74857f6ac1c4064cc81518db7b — deterministic clock advance in renewal test.
 
 Validation status: no local test execution is available in this GitHub-only work session. The new tests are not claimed to pass until exact-head CI completes. These primitives are not yet wired into InferenceJobService, the API launcher or local worker. Reservation-backed inference dispatch remains disabled; the encrypted reservation-operation journal and restart reconciler still require lifecycle integration, and the worker must renew both leases and reject late output after either fence is lost.
+## 2026-12-23 — reservation fence regression expansion and branch re-audit
+
+Additional tests now cover a successful fenced release, rejection of a released generation, and rejection of renewal after expiry without invoking the dependent callback. These tests complement the prior rollback, lease-extension, wrong-task and stale-fence cases.
+
+Latest main head at this audit: 00e645aef559a77c72c1b32462d3da4685fd3e26.
+
+Exact branch comparisons against main:
+- PR #1087 reservation binding branch: diverged, 60 commits ahead / 980 behind.
+- PR #1088 cancellation/recovery branch: diverged, 289 commits ahead / 980 behind.
+- PR #1606 integration branch: diverged, 2,756 commits ahead / 873 behind.
+
+PR #1606 contains a valuable full lifecycle design (reserved-job creation, journal reconciliation, cancellation/completion recovery, dual-lease renewal, and device-revocation recovery). It is not safe to transplant as a whole: its reservation integration assumes a different reservation-service constructor/binding API and adds legacy intent schemas alongside the current encrypted operation journal. Reconcile the contracts and preserve the current journal's authenticated-encryption/AAD guarantees before porting behavior.
+
+Branch inventory was refreshed independently for reservation (15 matching branches), learning (15), memory (40), erasure (5), and skill (40) naming families. These are candidate inventories, not evidence that every branch is unique or production-ready. Continue comparing capability-by-capability; do not merge by branch name or delete historical branches.
+
+Exact-head CI for 00e645aef559a77c72c1b32462d3da4685fd3e26: dependency manifest, workflow engine safety, execution evidence, Phase 82/83/84/85/88/89/90/91/92/93, authentication and durable workflow runs were queued or pending at the time of refresh. The Yuki quality-gates run was pending. Native desktop packaging was still in progress; Linux package build, Linux smoke test, SBOM and checksums had succeeded, while Windows build/smoke and artifact upload remained in progress/pending. No exact-head full CI pass is claimed.
+
+Remaining work: integrate the journal with job binding/claim/renew/complete/cancel, authenticated reservation creation, stale-operation reconciliation, dual-lease worker heartbeat and revocation recovery. Preserve no-replay semantics for uncertain provider calls. Keep dispatch disabled until exact-head cross-platform acceptance passes.
