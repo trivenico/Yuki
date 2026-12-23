@@ -91,6 +91,41 @@ class ProviderAgentAdapterTests(unittest.TestCase):
         self.assertEqual(events[0], {"type": "text_delta", "text": "Hi"})
         self.assertEqual(provider.received[0][0]["content"], "Hello")
 
+    def test_stream_model_rejects_malformed_final_tool_call_envelope(self):
+        class StreamingProvider(FakeChatProvider):
+            def generate_chat_stream(self, *, messages, tools, tool_choice):
+                yield {"type": "response", "response": {
+                    "text": "", "tool_calls": {"tool_calls": [{
+                        "id": "duplicate", "name": "echo", "arguments": {},
+                    }, {
+                        "id": "duplicate", "name": "echo", "arguments": {},
+                    }]},
+                }}
+        with self.assertRaisesRegex(ValueError, "invalid structured tool-call"):
+            list(ProviderAgentAdapter(StreamingProvider()).stream_model(
+                messages=[{"role": "user", "content": "run"}], tools=[]
+            ))
+
+    def test_stream_model_rejects_oversized_and_malformed_events(self):
+        class StreamingProvider(FakeChatProvider):
+            def __init__(self, events):
+                super().__init__()
+                self.events = events
+            def generate_chat_stream(self, *, messages, tools, tool_choice):
+                yield from self.events
+        invalid_streams = (
+            [{"type": "text_delta", "text": "x" * 4097}],
+            [{"type": "text_delta", "text": "ok", "extra": True}],
+            [{"type": "tool_call", "payload": {}}],
+            [{"type": "response", "response": {"text": "ok", "tool_calls": {"tool_calls": []}}},
+             {"type": "response", "response": {"text": "ok", "tool_calls": {"tool_calls": []}}}],
+        )
+        for events in invalid_streams:
+            with self.subTest(events=events), self.assertRaises(ValueError):
+                list(ProviderAgentAdapter(StreamingProvider(events)).stream_model(
+                    messages=[{"role": "user", "content": "run"}], tools=[]
+                ))
+
     def test_stream_model_fails_closed_when_provider_has_no_streaming(self):
         adapter = ProviderAgentAdapter(FakeChatProvider())
         with self.assertRaises(RuntimeError):
