@@ -5,7 +5,7 @@ from typing import Any, Callable
 
 from api.conversations import YukiConversationAPI
 from api.income import AuthenticatedIncomeOpportunityAPI
-from api.inference import AuthenticatedInferenceAPI
+from api.inference import AuthenticatedInferenceAPI\nfrom api.learning import AuthenticatedLearningAPI\nfrom learning.service import OwnerLearningService
 from api.evaluations import AuthenticatedEvaluationAPI
 from api.mcp_management import AuthenticatedMCPManagementAPI
 from api.oauth_connections import AuthenticatedOAuthConnectionAPI
@@ -97,7 +97,7 @@ def build_conversation_runtime(
     oauth_provider_catalog: Callable[[], list[dict[str, Any]]] | None = None,
     prepared_oauth_provider_registry: PreparedOAuthProviderRegistry | None = None,
     mcp_runtime: MCPRuntimeService | None = None,
-    evaluation_service: EvaluationService | None = None,
+    evaluation_service: EvaluationService | None = None,\n    learning_service: OwnerLearningService | None = None,
     owned_resources: tuple[Any, ...] = (),
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
