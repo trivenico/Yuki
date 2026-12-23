@@ -1,5 +1,17 @@
 # Legacy PR integration backlog
 
+## Selective security recovery — PR #1427 gate-first host preflight
+
+On 23 December 2026, selectively recovered the security-relevant portion of draft PR #1427 directly onto `main`:
+
+- `core/gate_first_sandbox_executor.py` now invokes operator-owned host preflight at the `execute()` boundary, after task/spec/policy validation and before private execution state or Docker access.
+- The report must be an exact built-in dictionary with an exact key set; all evidence flags must be literal `True`, and UID/binary/socket fields must have exact expected types and values. This rejects truthy integers (for example `1 == True`) and unrecognized/omitted fields.
+- `tests/test_gate_first_sandbox_executor.py` now includes missing-preflight, incomplete-report and integer-as-boolean regression cases; existing valid execution test setup supplies an explicit test preflight.
+- `docs/ISOLATED_EXECUTION_THREAT_MODEL.md` records the new invocation-order boundary and explicitly says this is not independent cryptographic attestation or proof of production sandbox isolation.
+
+PR #1427's branch remains open and divergent (7 commits ahead / 1,002 behind at review time); this is a selective port, not a merge. The PR's additional `core/sandbox_executor.py` data-contract file was not ported because current main already has that module and its contract needs separate comparison. Exact-head Actions runs for the resulting code head were queued/pending when checked; no local tests were run and no pass is claimed. No PR created, merged, closed or retargeted; no branch deleted.
+
+
 ## Selective review — PRs #1610–#1611 classified cloud inference
 
 - PR #1610 adds request-bound classification/consent routing in `providers/hybrid.py`, a consent ledger and routing policy. PR #1611 threads a trusted authorization gateway, authenticated principal and policy revision through the provider factory, provider switching, local Brain and Yuki application composition.
