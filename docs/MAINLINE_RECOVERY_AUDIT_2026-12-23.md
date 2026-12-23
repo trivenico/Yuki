@@ -193,3 +193,16 @@ Commits on main:
 Regression coverage added for malformed envelopes, duplicate IDs, invalid call shapes, oversized text, invalid finish-reason values and non-finite JSON arguments.
 
 This is a bounded model/provider boundary improvement, not a trusted provider reservation outcome adapter. It does not close issue #576, authenticate external reservation facts, add cross-store reconciliation or enable reservation-backed dispatch. Exact-head CI must confirm the new tests before claiming pass.
+
+
+## Streaming provider cleanup recovery — 2026-12-23
+
+Selective branch review:
+- Compared `fix/close-agent-streams-on-all-exits` with current `main`. The branch is highly divergent (765 commits ahead and 1,852 behind in the current comparison) and was not merged.
+- Its focused regression tests exposed a missing cleanup guarantee in the current agent loop: the mainline stream iterator was closed on cancellation only, not on malformed events, client callback failure, or other exceptions during stream consumption.
+
+Recovered narrowly on main:
+- `core/agent_execution_loop.py` now closes the provider stream iterator in a `finally` block on every exit from stream consumption. Cleanup exceptions are suppressed so they cannot replace the original model/stream failure.
+- `tests/test_agent_execution_loop.py` now covers iterator cleanup after invalid events and callback failure, and verifies a failing close descriptor does not mask the original error.
+
+This is a focused port of the lifecycle invariant, not a branch merge. The provider adapter separately validates native stream event shapes and final tool-call envelopes. Exact-head CI must pass before treating these changes as verified.
