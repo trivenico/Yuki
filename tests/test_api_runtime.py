@@ -4,6 +4,8 @@ from pathlib import Path
 
 from api.runtime import build_conversation_runtime
 from api.memory import AuthenticatedMemoryAPI
+from api.specialist_tool_audit import AuthenticatedSpecialistToolAuditAPI
+from automation.specialist_tool_audit import SpecialistToolAuditStore
 from companion.memory import MemoryConsentStore
 from core.owner_memory_service import OwnerMemoryService
 from api.skill_proposals import AuthenticatedSkillProposalAPI
@@ -380,6 +382,34 @@ class ConversationRuntimeTests(unittest.TestCase):
                     {"storage_backend": "sqlite", "workspace": directory},
                     auth_service=auth, agent_loop=_loop(),
                     skill_proposal_service=service,
+                )
+
+
+    def test_runtime_mounts_authenticated_specialist_audit_api(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            audit_store = SpecialistToolAuditStore(str(root / "specialist-audit.sqlite"))
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                specialist_tool_audit_store=audit_store,
+            )
+            self.assertIsInstance(runtime.app, AuthenticatedSpecialistToolAuditAPI)
+            self.assertIs(runtime.app.store, audit_store)
+            self.assertIs(runtime.app.auth, auth)
+            runtime.close()
+
+    def test_runtime_rejects_invalid_specialist_audit_store(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(
+                str(Path(directory) / "auth.sqlite"), password_iterations=100_000
+            )
+            with self.assertRaisesRegex(TypeError, "specialist_tool_audit_store"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(),
+                    specialist_tool_audit_store=object(),
                 )
 
 
