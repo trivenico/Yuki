@@ -39,6 +39,7 @@ class InferenceReservationOperation:
  completion_result:str|None=field(default=None,repr=False,compare=False)
  target_status:str|None=None
  error_code:str|None=None
+ lease_token_hash:str|None=field(default=None,repr=False,compare=False)
  created_at:str=""
  updated_at:str=""
  def public_dict(self):
@@ -299,11 +300,12 @@ class InferenceJobService:
    cpu_millicores=row["cpu_millicores"],gpu_memory_bytes=row["gpu_memory_bytes"],
    state=row["state"],reservation_id=row["reservation_id"],fencing_token=row["fencing_token"],
    reservation_secret=secret,completion_result=result,target_status=row["target_status"],
-   error_code=row["error_code"],created_at=row["created_at"],updated_at=row["updated_at"],
+   error_code=row["error_code"],lease_token_hash=row["lease_token_hash"],created_at=row["created_at"],updated_at=row["updated_at"],
   )
  def begin_reservation_operation(self,owner_id,job_id,*,device_id,idempotency_key,operation_kind,
                                  memory_bytes=0,cpu_millicores=0,gpu_memory_bytes=0,
-                                 reservation_secret=None,completion_result=None,target_status=None,error_code=None):
+                                 reservation_secret=None,completion_result=None,target_status=None,error_code=None,
+                                 lease_token=None):
   """Persist an encrypted, idempotent operation intent in the jobs database.
 
   Repeating an owner/idempotency key with identical immutable inputs returns
@@ -322,11 +324,15 @@ class InferenceJobService:
   if completion_result is not None and (not isinstance(completion_result,str) or len(completion_result.encode("utf-8"))>256000): raise ValueError("invalid_completion_result")
   if target_status is not None and (not isinstance(target_status,str) or target_status not in {"succeeded","failed"}): raise ValueError("invalid_reservation_target_status")
   if error_code is not None and (not isinstance(error_code,str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,63}",error_code)): raise ValueError("invalid_error_code")
+  if lease_token is not None and (not isinstance(lease_token,str) or not re.fullmatch(r"[A-Za-z0-9_-]{40,64}",lease_token)): raise ValueError("invalid_lease_token")
   stamp=_stamp(self._clock_now())
+  lease_hash=hashlib.sha256(lease_token.encode("ascii")).hexdigest() if lease_token is not None else None
   with self._connect() as db:
    db.execute("BEGIN IMMEDIATE")
-   job=db.execute("SELECT owner_id,device_id FROM inference_jobs WHERE job_id=?",(job_id,)).fetchone()
+   job=db.execute("SELECT owner_id,device_id,status,lease_expires_at,lease_token_hash FROM inference_jobs WHERE job_id=?",(job_id,)).fetchone()
    if job is None or job["owner_id"]!=owner_id or job["device_id"]!=device_id: raise LookupError("reservation_operation_job_binding_not_found")
+   if lease_hash is not None and (job["status"]!="running" or not job["lease_expires_at"] or job["lease_expires_at"]<=stamp or not hmac.compare_digest(job["lease_token_hash"] or "",lease_hash)):
+    raise ValueError("job_lease_expired_or_not_owned")
    existing=db.execute("SELECT * FROM inference_reservation_operations WHERE owner_id=? AND idempotency_key=?",(owner_id,idempotency_key)).fetchone()
    if existing is not None:
     candidate=self._reservation_operation_from_row(existing)
@@ -334,7 +340,7 @@ class InferenceJobService:
       and candidate.memory_bytes==memory_bytes and candidate.cpu_millicores==cpu_millicores
       and candidate.gpu_memory_bytes==gpu_memory_bytes and candidate.reservation_secret==reservation_secret
       and candidate.completion_result==completion_result and candidate.target_status==target_status
-      and candidate.error_code==error_code)
+      and candidate.error_code==error_code and candidate.lease_token_hash==lease_hash)
     if not same: raise ValueError("reservation_operation_idempotency_conflict")
     return candidate
    operation_id=uuid.uuid4().hex
@@ -348,11 +354,22 @@ class InferenceJobService:
     memory_bytes,cpu_millicores,gpu_memory_bytes,state,reservation_id,fencing_token,
     reservation_secret_key_id,reservation_secret_ciphertext,completion_result_key_id,
     completion_result_ciphertext,target_status,error_code,lease_token_hash,created_at,updated_at
-   ) VALUES(?,?,?,?,?,?,?,?,?,'pending',NULL,NULL,?,?,?,?,?,?,NULL,?,?)""",
+   ) VALUES(?,?,?,?,?,?,?,?,?,'pending',NULL,NULL,?,?,?,?,?,?,?,?,?)""",
    (operation_id,owner_id,job_id,device_id,idempotency_key,operation_kind,memory_bytes,cpu_millicores,
-    gpu_memory_bytes,secret_key,secret_cipher,result_key,result_cipher,target_status,error_code,stamp,stamp))
+    gpu_memory_bytes,secret_key,secret_cipher,result_key,result_cipher,target_status,error_code,lease_hash,stamp,stamp))
    row=db.execute("SELECT * FROM inference_reservation_operations WHERE operation_id=?",(operation_id,)).fetchone()
   return self._reservation_operation_from_row(row)
+ def _assert_operation_claim_live(self,db,operation,stamp):
+  """Fence journal outcomes to the exact live job claim when one was recorded."""
+  if operation.lease_token_hash is None:
+   return
+  job=db.execute("SELECT status,lease_expires_at,lease_token_hash FROM inference_jobs WHERE job_id=? AND owner_id=? AND device_id=?",
+                 (operation.job_id,operation.owner_id,operation.device_id)).fetchone()
+  if (job is None or job["status"]!="running" or not job["lease_expires_at"]
+      or job["lease_expires_at"]<=stamp
+      or not hmac.compare_digest(job["lease_token_hash"] or "",operation.lease_token_hash)):
+   raise ValueError("job_lease_expired_or_not_owned")
+
  def record_reservation_operation_outcome(self,owner_id,operation_id,*,reservation_id,
                                                 fencing_token,reservation_secret=None):
   """Persist a provider reservation identity while the operation remains pending.
@@ -384,6 +401,7 @@ class InferenceJobService:
    ).fetchone()
    if row is None: raise LookupError("reservation_operation_not_found")
    current=self._reservation_operation_from_row(row)
+   self._assert_operation_claim_live(db,current,stamp)
    if current.operation_kind not in {"reserve","bind","renew"}:
     raise ValueError("reservation_operation_kind_cannot_bind_provider_reservation")
    if current.state!="pending":
@@ -455,6 +473,7 @@ class InferenceJobService:
    row=db.execute("SELECT * FROM inference_reservation_operations WHERE owner_id=? AND operation_id=?",(owner_id,operation_id)).fetchone()
    if row is None: raise LookupError("reservation_operation_not_found")
    current=self._reservation_operation_from_row(row)
+   self._assert_operation_claim_live(db,current,stamp)
    if current.state==state:
     same=(current.reservation_id==(reservation_id if reservation_id is not None else current.reservation_id)
       and current.fencing_token==(fencing_token if fencing_token is not None else current.fencing_token)
