@@ -627,7 +627,10 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
 
         persisted = jobs.get_job("owner", claimed.job_id)
         self.assertEqual(persisted.status, "running")
-        self.assertEqual(persisted.lease_token, claimed.lease_token)
+        renewed = jobs.renew_job_lease(
+            self.device.token, claimed.job_id, lease_token=claimed.lease_token,
+        )
+        self.assertEqual(renewed.lease_token, claimed.lease_token)
         unresolved = jobs.get_reservation_operation("owner", operation.operation_id)
         self.assertEqual(unresolved.state, "pending")
         self.assertIsNone(unresolved.reservation_id)
