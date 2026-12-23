@@ -1269,3 +1269,41 @@ The PR's cloud authorization gateway/principal/policy-revision injection is not 
 At main commit `719e0aa3a8690dc035f414fc7ef82a4c5e00409d`, the overall Yuki quality gate was queued, and desktop packaging plus several focused jobs were still running. Component jobs for dependency audit, workflow store, workflow engine safety, capability contract, authorized read-only tools and built-in authentication had completed successfully. This is a partial snapshot only; it is not a green release gate.
 
 No code behavior changed in this reconciliation. No PR was created, merged or closed, and no branch was deleted.
+
+
+## 23 December 2026 — exact mainline and legacy-stack refresh
+
+### Canonical head and CI
+
+- Canonical `main` is `01cd3e98404941cd2f6051d1e35cb1e802b71d1b` (`docs: reconcile specialist deployment and cloud consent PRs`).
+- The exact-head push query returned 17 workflow runs: 16 completed successfully and the overall `Yuki quality gates` workflow remained pending at run `51250709970`. The native desktop package workflow completed successfully. The overall quality gate is not green until that run completes successfully.
+- The current commit changes this backlog document only. No source-code tests were run locally in this environment.
+
+### Reservation-bound inference — issue #576 and PR #1088
+
+Current main has progressed beyond the original issue description: `core/inference_jobs.py` now contains a bounded encrypted reservation-operation journal with durable intent, encrypted reservation-secret/completion payload fields, outcome recording, state transitions, owner-scoped reads and bounded pending-operation scans. The schema rejects the older plaintext journal columns.
+
+The lifecycle is still incomplete and dispatch must remain disabled for reservation-bound execution:
+- `InferenceJobService` has no injected `DeviceResourceReservationService` dependency.
+- `api/launcher.py` constructs the reservation ledger separately; it is not wired into the inference job service.
+- `automation/local_inference_worker.py` renews only the job lease, not the reservation lease.
+- Job claims, provider dispatch, completion, cancellation, device revocation and recovery are not yet one end-to-end reservation-fenced saga.
+- The worker must continue to reject late results after lease loss and must not automatically replay uncertain provider operations.
+
+PR #1088 remains a draft, mergeable historical implementation with 12 files and a large patch. It is useful as a behavioral reference for reserve/bind, recovery, release and fencing, but its older operation-journal schema includes plaintext completion-result fields and older service interfaces. Do not merge or cherry-pick it wholesale. Port only invariants that fit the current encrypted journal and current worker/runtime contracts, with migration, restart, race and failure tests.
+
+### Specialist audit — PR #1541
+
+Main already contains the hash-chained bounded audit store, audited read-tool adapter, correlated authorization/execution events and authenticated read-only audit API. The remaining gap is application lifecycle composition: `api/launcher.py` does not construct/own the audit store, inject it into trusted worker handlers, or mount the audit API under the same trusted owner/service identity. `api/runtime.py` currently composes conversation APIs but does not own the specialist audit lifecycle. PR #1541 targets an older manifest-authorized read-handler interface; recover the lifecycle and trusted-identity requirements selectively, not the obsolete handler implementation.
+
+### Other reviewed stacks and branch inventory
+
+- PR #1595 (consent-gated preference learning) remains a large, non-mergeable 41-file draft. Current consent-aware learning exists on main; compare individual missing behavior and tests before any port.
+- PR #1593 (intelligence assessment/ASI catalog) overlaps the existing mainline `intelligence` package and evidence-based roadmap. Do not duplicate the catalog or make AGI/ASI claims.
+- The branch search returned the first 200 branch names across two pages, including many architecture, Brain runtime, audit, feature and dependency branches. These are discovery results, not a full branch audit; high-divergence branches remain source references only. No branch was pulled, force-updated or deleted.
+
+### Integration decision
+
+Keep `main.py` as the lightweight canonical dispatcher. Continue modular composition through runtime factories and owned-resource lifecycles. The next implementation gate is the reservation saga, followed by specialist audit runtime ownership and exact-head cross-platform quality-gate completion. Do not enable remote reservation-backed inference or declare production readiness until their acceptance suites and the overall release gate pass.
+
+No PR was created, merged or closed, and no branch was deleted.
