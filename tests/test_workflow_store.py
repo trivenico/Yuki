@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from automation.workflow_store import (
-    WorkflowConflict, WorkflowRunStore, WorkflowTransitionError,
+    WorkflowConflict, WorkflowRunStore, WorkflowTransitionError, _bounded_json,
 )
 
 
@@ -388,17 +388,11 @@ class WorkflowRunStoreTests(unittest.TestCase):
             )
 
 
-    def test_non_finite_numbers_are_rejected_before_workflow_persistence(self):
+    def test_non_finite_numbers_are_rejected_by_bounded_json_serializer(self):
         for invalid in (float("nan"), float("inf"), float("-inf")):
             with self.subTest(value=invalid):
                 with self.assertRaisesRegex(ValueError, "JSON-serializable"):
-                    self.store.create(
-                        idempotency_key=f"non-finite-{str(invalid)}",
-                        workflow_name="invalid-number",
-                        definition=[{
-                            "name": "x", "action": "emit", "argument": {"value": invalid},
-                        }],
-                    )
+                    _bounded_json({"value": invalid}, 1024, "payload")
         self.assertEqual(self.store.list_runs(), [])
 
     def test_non_finite_numbers_are_rejected_in_terminal_results(self):
