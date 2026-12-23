@@ -43,6 +43,15 @@ class ProviderAgentAdapterTests(unittest.TestCase):
             with self.subTest(messages=messages), self.assertRaises(ValueError):
                 adapter(messages=messages, tools=[])
 
+    def test_rejects_unhashable_tool_choice_as_contract_error(self):
+        adapter = ProviderAgentAdapter(FakeChatProvider())
+        with self.assertRaisesRegex(ValueError, "tool_choice is invalid"):
+            adapter(
+                messages=[{"role": "user", "content": "x"}],
+                tools=[],
+                tool_choice=[],
+            )
+
     def test_enforces_transcript_and_tool_bounds(self):
         adapter = ProviderAgentAdapter(FakeChatProvider())
         with self.assertRaises(ValueError):
