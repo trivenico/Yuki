@@ -2698,3 +2698,19 @@ The recurring-schedule branch remains a separate 71-commit draft with a substant
 For base commit `3d29f10549d2a94af703a707955453aa455813e2`, the push event returned 17 workflows: 14 completed successfully, Yuki quality gates remained pending, and native desktop packaging remained in progress. No completed failure appeared in this snapshot, but it is not a full-green release or production sign-off. No local test run is claimed.
 
 `main.py` remains the import-safe lazy dispatcher; retain that boundary. No PR was created, merged, closed or retargeted, and no branch was deleted. The next source-code slice should be the specialist audit/worker host lifecycle, but only after the complete trusted principal and worker-supervision contracts are wired and tested together.
+
+
+## Follow-up PR diff audit — 2026-12-23 (exact open draft metadata)
+
+Fresh PR metadata and patch inspection against current main:
+
+- **#1541 — correlated specialist tool audit:** open draft, 12 commits / 7 files, based on `integration/manifest-authorized-specialist-tools`, not main. The patch changes `automation/manifest_authorized_read_tools.py` to require a manifest activation registry and audit store, and its tests exercise that gateway. Current main's simpler `specialist_read_tool_adapter.py` is not equivalent to manifest-scoped effective grants. The audit ledger/API present on main therefore do not prove that PR #1541's manifest authorization contract is integrated. Recover the manifest gateway only together with its activation/grant dependencies, and then wire one host-owned store through the authenticated API and actual worker lifecycle. Do not bolt the ledger onto the current adapter and call it equivalent.
+- **#1595 — owner preference learning:** open draft, 186 commits / 41 files, based on a divergent sandbox-execution branch. Its current diff also touches hosted specialist runtime, learning reconciliation supervisors, maintenance leases, authentication mode, desktop backup/restore and account-erasure tombstones. This is not merely a missing preference API. Main already has preference storage/service/API; the remaining diff must be split by lifecycle and security dependency. Do not port its large launcher/runtime/backup changes as one patch.
+- **#1593 — intelligence assessment:** open draft, 35 commits / 13 files, based on the same divergent branch family. Main already has the benchmark/status modules and CLI. Its patch also changes the repository-wide test matrix from Python 3.10–3.12 to Python 3.11 and adds sharding. That CI change is a separate performance/coverage decision; do not inherit it as a side effect of recovering the already-present intelligence catalog. Retain supported-version coverage unless measured resource limits and compatibility policy justify a deliberate matrix change.
+- **#1429 — recurring scheduler:** remains a broad scheduler draft, not a direct-main change. Its prior patch removes `tests/test_execution_receipt_store.py`; preserve that test and its execution-evidence contract in any selective recovery.
+
+### Engineering decision
+
+No source patch from these PRs is safe to apply as a standalone commit on this audit alone. The specialist stack needs manifest grants + activation + audit + authenticated host lifecycle; the learning/erasure stack needs account-wide deletion ordering, maintenance fencing and backup/restore tombstone semantics; scheduler recovery needs durable occurrence idempotency and timezone/DST/restart evidence. The next code change should be made only after those contracts are inspected in the current mainline modules and a focused integration test can prove the complete path.
+
+No PR state or branch was changed. No tests were run locally.
