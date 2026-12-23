@@ -44,7 +44,7 @@ class OwnerMemoryServiceTests(unittest.TestCase):
         self.assertEqual(adapter.context_entries(query="tea morning", limit=10)[0]["text"],
                          "tea is my preferred morning drink")
 
-    def test_hybrid_retrieval_ranks_semantically_related_encrypted_owner_memory(self):
+    def test_hybrid_retrieval_ranks_semantically_related_owner_memory(self):
         vectors = {
             "ship the app": (1.0, 0.0),
             "container orchestration deployment": (0.99, 0.01),
