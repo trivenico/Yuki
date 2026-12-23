@@ -179,3 +179,26 @@ after the provider response recoverable from the shared jobs database. A
 pending operation with a bound reservation cannot be abandoned; it must be
 reconciled and compensated by releasing the exact reservation generation.
 This is still a journal primitive, not full cross-database saga orchestration.
+
+
+## 23 December 2026 — dual-store execution contract clarification
+
+A fresh source review confirms the current service boundary: DeviceResourceReservationService explicitly rejects using the pairing/jobs database as its ledger path. The two stores are independent SQLite files. The callback-under-fence methods acquire a write transaction on the reservation ledger and run the dependent callback before that ledger transaction commits; callers are required to already hold the pairing/jobs write transaction. This preserves the jobs → reservation lock order, but it does not make commits across the two files atomic.
+
+The current LocalInferenceWorker owns only a job-lease heartbeat. It does not renew a reservation, validate a reservation fence before provider start, or validate the reservation fence immediately before result publication. The current runtime launcher creates the job and reservation services, but build_conversation_runtime accepts no reservation-aware coordinator and the worker is not lifecycle-composed there. The current job row/claim also has no authoritative reservation ID plus fencing-generation binding.
+
+### Required integration sequence
+
+1. Add an explicit, versioned jobs-database migration for a unique job-to-reservation binding. Existing jobs must remain unbound; never infer a binding from owner/device alone.
+2. Keep the encrypted operation journal as the durable saga/outbox authority. Every reserve, bind, renew, complete, cancel and release transition needs a stable idempotency identity and a durable state before an external/ledger side effect.
+3. Never hold a jobs-database write transaction across device/provider RPC. Persist intent, call the reservation service using the same idempotency key on recovery, persist the exact returned reservation ID/fence, then bind under jobs-first → reservation-second fencing.
+4. Before provider start, validate the exact live job claim and exact active reservation identity/fence. Use one worker-owned heartbeat to renew both; loss of either fence cancels/terminates provider execution and invalidates output.
+5. Validate both fences again immediately before result publication. A returned provider result is not authorization to publish it.
+6. Completion/cancellation/revocation must persist release intent and use idempotent exact-fence release. Because stores cannot commit atomically, every crash window needs bounded restart reconciliation; uncertain provider outcomes must not be replayed.
+7. Compose one lifecycle-owned coordinator from the exact job/pairing/reservation service instances in the launcher. Inject that same instance into the worker, recovery loop and authenticated cancellation path. Shutdown workers before closing stores.
+
+### Acceptance gate additions
+
+In addition to the existing matrix, explicitly test: crashes between jobs intent, reservation-ledger mutation, jobs binding and acknowledgement; reserve retry after a lost response; exact job/task identity mismatch; stale reservation generation at provider start and at publication; job heartbeat succeeds while reservation heartbeat fails and vice versa; cancellation and device revocation races; duplicate release; startup with partially migrated schema; worker shutdown with either heartbeat blocked; and coordinator identity mismatch in API/runtime composition.
+
+Until this complete path and all tests are implemented, do not enable reservation-backed dispatch or claim issue #576 is resolved. No cross-file atomicity or exactly-once external provider execution should be claimed. This clarification is an implementation contract, not evidence that the lifecycle is complete.
