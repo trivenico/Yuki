@@ -300,3 +300,33 @@ At the query time, Yuki quality gates, workflow engine safety, built-in authenti
 Source inspection confirms that `record_reservation_operation_outcome` accepts a job-lease-bound result under a documented trusted-adapter caller contract. The method itself cannot prove that the supplied reservation identity originated from the provider. Do not expose it as an ordinary user/API mutation or accept arbitrary worker dictionaries as authoritative provider facts. A host-owned adapter must authenticate/correlate the provider response, enforce provider idempotency, and persist the result before a reconciler may acknowledge the journal. Reservation-backed dispatch remains disabled until dual job/reservation lease fencing, bounded recovery, cancellation/revocation race tests and launcher lifecycle ownership are complete.
 
 No PR or branch was created, merged, closed, deleted, force-updated or retargeted in this refresh.
+
+
+## Mainline refresh — 2026-12-23 (HEAD `f6f6ec68989fd0e32a5792b67c40bdfff4b21633`)
+
+### Exact source and CI refresh
+
+- `main.py` remains a lightweight 56-line dispatcher for terminal, desktop, web/API and CLI. Domain composition stays in runtime modules; no monolithic rewrite is warranted.
+- `core/inference_jobs.py` contains the encrypted reservation-operation journal, claim-credential binding, idempotency/CAS transitions and a bounded pending-operation scan.
+- `core/device_resource_reservations.py` exposes exact-fence active/renew/release callbacks. The lock order remains pairing/jobs transaction first, reservation ledger second.
+- `automation/local_inference_worker.py` still renews only the job lease. `api/launcher.py` constructs the reservation service separately from the inference job service and does not own a reservation-aware coordinator/worker lifecycle.
+- The journal's provider-outcome method verifies the original job-claim credential and operation binding, but the method's trusted-adapter caller contract is not provider attestation.
+
+For push workflows associated with this exact head, the latest observed snapshot was:
+- Successful: execution evidence staging, durable workflow store, Phases 82, 83, 84, 88, 90, 91, 92 and 93, and dependency manifest audit.
+- Pending: built-in authentication security, workflow engine safety, Phase 89 supervised worker recovery, and Yuki quality gates.
+- In progress: Phase 85 specialist handler worker and native desktop packages.
+- The combined commit-status endpoint returned no status entries. The Actions workflow snapshot is therefore the available evidence; no full-suite or release pass is established.
+
+### Current draft integration review
+
+- PR #1606 remains a 272-file draft on `integration/conversation-erasure-knowledge-dec19`, based on another integration branch. That branch is highly divergent from main (2,756 ahead / 1,120 behind in the comparison performed for this refresh). It is not a safe wholesale merge candidate; review and port individual capabilities only.
+- PRs #1610 and #1611 remain stacked draft cloud-consent changes based on integration branches, not main. Their host-injected gateway/principal/policy wiring is useful composition work, but the complete per-invocation authorization envelope, exact prompt/provider/task binding, one-shot grant consumption, logout/revocation handling and direct-provider enforcement still require end-to-end review. Mainline cloud routing remains fail-closed.
+- PR #1608 remains a draft composition slice based on the conversation-erasure integration branch. It does not by itself supply the complete OAuth revocation adapter, durable remote revocation receipt and application-owned lifecycle.
+- PR #1595 (consent-gated preference learning), #1583 (specialist activation), #1591 (release evidence gate), #1427 (host preflight) and #1423 (CI concurrency) remain open drafts or unmerged PRs. Existing mainline capabilities and branch divergence must be checked before any selective port; no PR state was changed in this refresh.
+
+### Decision
+
+Continue with a narrow host-owned reservation provider adapter contract, durable cross-store saga coordinator/reconciler, dual job/reservation lease fencing, exact-fence terminal release and launcher-owned lifecycle. Add crash/restart and cancellation/completion/revocation race tests before enabling dispatch. Do not claim cross-database atomicity or replay uncertain provider calls. Keep the current dispatch path disabled until these gates pass.
+
+No PR was created, merged, closed, retargeted or deleted. No historical branch was merged, force-updated or deleted.
