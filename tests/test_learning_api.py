@@ -161,6 +161,26 @@ class AuthenticatedLearningAPITests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual((status, body["error"]), (400, "invalid_explicit_preference_feedback"))
 
+    async def test_feedback_source_event_replay_is_idempotent(self):
+        await self.request(
+            "/v1/learning/consent", method="PUT",
+            payload={"local_learning": True, "model_training": False, "confirm": True},
+            token=self.one.token,
+        )
+        payload = {
+            "task_type": "coding", "rating": 4, "corrected": False,
+            "source_event_id": "task-123-feedback-1",
+        }
+        first = await self.request(
+            "/v1/learning/feedback", method="POST", payload=payload, token=self.one.token,
+        )
+        replay = await self.request(
+            "/v1/learning/feedback", method="POST", payload=payload, token=self.one.token,
+        )
+        self.assertEqual(first[0], 201)
+        self.assertEqual(replay[0], 201)
+        self.assertEqual(self.learning.summary(self.one.user)["total"], 1)
+
     async def test_malformed_types_are_rejected_without_server_error(self):
         status, body = await self.request(
             "/v1/learning/feedback", method="POST",
