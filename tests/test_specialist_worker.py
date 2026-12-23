@@ -399,6 +399,62 @@ class SpecialistWorkerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.worker({"code-review": lambda _: "ok"}).run_concurrently(max_tasks=101)
 
+    def test_shutdown_stops_lease_heartbeat_while_handler_remains_blocked(self):
+        import time
+        task_id = self.create_task()
+        handler_started = Event()
+        release_handler = Event()
+        shutdown = Event()
+        renewal_attempted = Event()
+        renewals = []
+        original_renew = self.runtime.renew_lease
+
+        def tracked_renew(**kwargs):
+            renewals.append(kwargs["expected_version"])
+            renewal_attempted.set()
+            return original_renew(**kwargs)
+
+        self.runtime.renew_lease = tracked_renew
+        def slow_handler(_argument):
+            handler_started.set()
+            if not release_handler.wait(timeout=5):
+                raise TimeoutError("test handler timed out")
+            return "late result"
+
+        worker = SpecialistTaskWorker(
+            self.runtime, worker_id="shutdown-heartbeat-worker",
+            service_actor_id="worker-service", handlers={"code-review": slow_handler},
+            lease_seconds=2, lease_renew_interval=0.05, shutdown_event=shutdown,
+        )
+        outcome = {}
+        thread = Thread(target=lambda: self._capture_worker_outcome(worker, outcome))
+        try:
+            thread.start()
+            self.assertTrue(handler_started.wait(timeout=5))
+            self.assertTrue(renewal_attempted.wait(timeout=5))
+            shutdown.set()
+            time.sleep(0.2)
+            renewal_count_after_shutdown = len(renewals)
+            time.sleep(0.2)
+            self.assertEqual(len(renewals), renewal_count_after_shutdown)
+            self.assertTrue(thread.is_alive(), "handler should remain blocked until released")
+        finally:
+            release_handler.set()
+            thread.join(timeout=5)
+            self.runtime.renew_lease = original_renew
+        self.assertFalse(thread.is_alive())
+        self.assertIn("shutdown requested", str(outcome.get("error")))
+        current = self.store.get(task_id)
+        self.assertEqual(current.state, "running")
+        self.assertEqual(current.lease_owner, "shutdown-heartbeat-worker")
+
+    @staticmethod
+    def _capture_worker_outcome(worker, outcome):
+        try:
+            outcome["result"] = worker.run_once()
+        except Exception as exc:
+            outcome["error"] = exc
+
     def test_shutdown_signal_fences_late_handler_result_for_expiry_recovery(self):
         task_id = self.create_task()
         started = Event()
