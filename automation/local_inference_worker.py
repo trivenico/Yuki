@@ -140,7 +140,8 @@ class LocalInferenceWorker:
                     return
                 try:
                     renewed = self.jobs.renew_job_lease(
-                        self.device_token, job.job_id, lease_token=lease_token
+                        self.device_token, job.job_id, lease_token=lease_token,
+                        deadline_monotonic=deadline,
                     )
                     if (
                         getattr(renewed, "job_id", None) != job.job_id
