@@ -365,3 +365,13 @@ For `5eee72a`, the latest queried workflow snapshot showed successful completion
 ### Canonical entrypoint and repository policy
 
 `main.py` was rechecked at this head and remains the lightweight lazy dispatcher for terminal, desktop, web and CLI surfaces. It should stay a composition entrypoint, not absorb domain implementations. Branch protection remains disabled. No PR was created, merged or closed; no branch was deleted. Branch enumeration remains paginated and is not claimed exhaustive.
+
+
+## Exact mainline refresh — 2026-12-23
+
+- Verified main HEAD: `00749beff752f74d480522bd1719005996609489`.
+- The encrypted `inference_reservation_operations` journal exists in `core/inference_jobs.py`; it is a durable primitive, not proof that the reservation saga is wired into runtime dispatch.
+- The remaining integration gap is unchanged: `InferenceJobService` has no reservation-service lifecycle dependency; the launcher performs bounded expiry only; the local worker renews the job lease only. Reserve/bind, dual renewal, reconciliation, completion/cancellation/revocation compensation and exact fencing are not yet a complete runtime lifecycle.
+- Commit `00749be` adds a deterministic regression test for bounded, idempotent expiry recovery while preserving a live lease. It is committed, but no local test result is claimed.
+- Exact-head push CI snapshot: 15 of 17 workflows succeeded, 0 failed, native desktop packaging remained in progress (Ubuntu job succeeded; Windows job running), and the overall Yuki quality gate remained pending. This is not release sign-off.
+- PR #1088 remains stacked on a divergent base; do not merge or cherry-pick its full inference-job implementation because it predates current encrypted payload integration. Selectively adapt the saga only after preserving the current cipher and domain-separated AAD guarantees.
