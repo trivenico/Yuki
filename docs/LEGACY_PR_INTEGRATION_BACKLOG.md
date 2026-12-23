@@ -2822,3 +2822,35 @@ For `adf6ca27b270ad13b71885b127643c7d0834c9a8`, the push workflow query showed s
 - No broad branch merge is authorized by this audit. The open PR list is paginated, so this pass is not a claim that every open PR, issue or branch has been exhaustively reviewed.
 - Keep everyday learning consent-controlled and owner-scoped through memory/retrieval and feedback. Do not claim foundation-model weights are retrained from conversations.
 - AGI/ASI remain research aspirations, not demonstrated product capabilities. Track concrete, benchmarked improvements in reasoning, memory retrieval, planning, reliability, latency, privacy and human oversight.
+
+
+## Mainline update — owner memory intelligence and legacy PR refresh (2026-12-23)
+
+**Verified main HEAD at this update:** `72a73f969b5d74cce8143d7329a33f52b5ba0a5a`.
+
+### Selective memory-intelligence recovery
+
+Recovered the safe, read-only duplicate/conflict analysis idea from the historical memory-intelligence branches, adapted to the existing owner-scoped encrypted memory store rather than importing the old collective vault:
+
+- `companion/memory_intelligence.py` detects normalized exact duplicates, high lexical-overlap candidates and heuristic contradictions. Input is capped at 50 records and findings contain identifiers, not memory text.
+- `core/owner_memory_service.py` exposes `insights()` under the owner's lifecycle lock. Consent is checked before and after the bounded read; revoked/disabled owners receive no findings.
+- `api/memory.py` exposes authenticated `GET /v1/memory/insights`; identity comes from the verified session, not request parameters.
+- `tests/test_owner_memory_service.py` and `tests/test_memory_intelligence.py` cover duplicate detection, contradiction hints, consent revocation, non-mutation and bounded inputs.
+- `docs/OWNER_SCOPED_HYBRID_MEMORY.md` documents the contract.
+
+These are advisory heuristics, not semantic truth. They do not edit, merge, delete or promote memories. Every finding requires human review. The feature analyzes at most the latest 50 owner memories; it is not a background memory-maintenance worker.
+
+### Refreshed legacy PR decisions
+
+- **PR #1593 — intelligence/AGI/ASI roadmap:** the mainline already contains `docs/INTELLIGENCE_AND_AGI_ROADMAP.md`, `intelligence/status.py` and `intelligence/benchmark_catalog.py`. These explicitly avoid AGI/ASI claims and define measurable evaluation dimensions. The PR remains draft and mergeable=false; its CI workflow changes and tests must be reconciled separately. No wholesale merge.
+- **PR #1595 — consent-aware preference learning:** mainline already has the authenticated owner learning service/API, consent epochs and advisory recommendations. The PR remains draft and divergent; inspect only concrete missing tests or surfaces.
+- **PR #1429 — recurring schedules:** branch comparison is 71 ahead / 1,148 behind at this refresh. Its diff deletes `tests/test_execution_receipt_store.py`; preserve that mainline contract and review DST, bounded catch-up, idempotent restart and scheduler lifecycle before any selective port.
+- **PR #1445 — specialist worker deployment:** branch comparison is 361 ahead / 1,148 behind. Its composition imports absent activation/health/process-manager modules and expects constructor seams not present on main. Do not merge wholesale or add compatibility shims. Keep hosted specialist execution disabled pending a coherent trusted-principal, manifest-grant, audit and lifespan integration.
+- **PR #1599 — owner erasure/security bootstrap:** remains draft. Its same-UID filesystem race and Windows destructive-cleanup limitations are explicitly documented in the PR. It is not complete account erasure; writer fences, durable coordinator evidence, Windows-safe cleanup, backups and other data domains remain separate blockers.
+- **PR #1606 — owner erasure/runtime integration:** remains a broad draft integration candidate, not an approved merge. Preserve the focused mainline inference-payload encryption and review its key custody, migration, restore and erasure dependencies independently.
+
+### Exact-head CI snapshot
+
+For `72a73f969b5d74cce8143d7329a33f52b5ba0a5a`, GitHub Actions had just queued the exact-head push workflows. The quality-gate workflow and component jobs were pending/queued; no test pass is claimed for the newly added memory-intelligence tests. Recheck exact-head workflow results before relying on this feature in a release.
+
+No PR was created, merged, closed or retargeted, and no branch was deleted. `main.py` remains the lightweight lazy dispatcher; memory analysis is composed through the existing owner-memory service and authenticated API.
