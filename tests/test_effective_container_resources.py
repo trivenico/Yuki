@@ -203,5 +203,39 @@ class EffectiveContainerResourceTests(unittest.TestCase):
         self.assertNotIn("v2", paths)
 
 
+    def test_malformed_mountinfo_is_ignored_without_escaping_mount(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            mount = root / "cgroup2"
+            mount.mkdir()
+            membership = root / "cgroup"
+            membership.write_text("0::/tenant/service\\n")
+            mountinfo = root / "mountinfo"
+            mountinfo.write_text(
+                "malformed mount record\\n"
+                f"36 25 0:32 /outside {mount} rw - cgroup2 cgroup rw\\n"
+            )
+            paths = _linux_cgroup_paths(
+                proc_cgroup=membership, cgroup_root=mount, mountinfo=mountinfo
+            )
+        self.assertNotIn("v2", paths)
+
+    def test_v1_mountinfo_maps_membership_beneath_non_root_hierarchy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            mount = root / "memory"
+            mount.mkdir()
+            membership = root / "cgroup"
+            membership.write_text("5:memory:/tenant/container123\\n")
+            mountinfo = root / "mountinfo"
+            mountinfo.write_text(
+                f"37 25 0:33 /tenant {mount} rw - cgroup cgroup rw,memory\\n"
+            )
+            paths = _linux_cgroup_paths(
+                proc_cgroup=membership, cgroup_root=root, mountinfo=mountinfo
+            )
+        self.assertEqual(paths["memory"], mount.resolve() / "container123")
+
+
 if __name__ == "__main__":
     unittest.main()
