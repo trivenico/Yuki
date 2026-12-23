@@ -2565,3 +2565,14 @@ For commit `8831c8f8fd106651d9ff3d04231ee1e0a8f3b901`, the push-triggered workfl
 At the same query, Phase 90 authorized task retries was pending; native desktop packages and the overall Yuki quality gates were in progress. This is a partial CI result, not a full green release gate. No local test execution is claimed.
 
 Issue #576 remains open. Reservation-backed inference dispatch remains disabled pending the complete encrypted saga, durable outbox/recovery, dual-fence worker lifecycle, and crash/race acceptance matrix. No PR was created, merged, closed, or retargeted; no branch was moved or deleted.
+## Reservation receipt recovery gap — 2026-12-23
+
+Fresh inspection of `core/inference_jobs.py` and `tests/test_inference_jobs.py` found an additional issue #576 crash window:
+
+- `begin_reservation_operation()` persists a claim-bound, encrypted operation intent with the original job lease-token hash.
+- `record_reservation_operation_outcome()` and `transition_reservation_operation()` both call `_assert_operation_claim_live()`.
+- A provider reserve/bind/renew may succeed, then the job claim may expire before the provider receipt is persisted. The receipt write is rejected as `job_lease_expired_or_not_owned`, leaving the pending operation without the reservation ID/fencing generation required for compensation.
+- This fence is correct for stale worker authority and must not simply be removed. The missing capability is a separate trusted reconciliation path that obtains the provider outcome by the original idempotency key, verifies the exact live reservation in the reservation ledger, persists the verified receipt under the jobs-DB-then-ledger lock order, and idempotently releases/quarantines orphaned capacity without restoring the old job claim or replaying inference.
+- Required tests include provider success before receipt persistence, claim expiry during provider call, reconciler restart/replay, conflicting receipt, expired/released reservation, cancellation/revocation races, and concurrent reconciliation.
+
+The finding was recorded in issue #576 in a follow-up comment (GitHub comment ID `7986819308`). No source code or PR state was changed in this audit. Reservation-backed dispatch remains disabled.
