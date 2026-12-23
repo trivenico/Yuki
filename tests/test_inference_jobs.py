@@ -636,6 +636,38 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
                 return ciphertext[len(prefix):]
         return TestCipher()
 
+    def test_claim_bound_reservation_intent_rejects_expired_claim_at_creation(self):
+        jobs = InferenceJobService(
+            self.database, self.pairing, cipher=self._reservation_test_cipher()
+        )
+        claimed = jobs.claim_next(self.device.token)
+        with closing(sqlite3.connect(self.database)) as db:
+            db.execute(
+                "UPDATE inference_jobs SET lease_expires_at=? WHERE job_id=?",
+                ("2000-01-01T00:00:00+00:00", claimed.job_id),
+            )
+            db.commit()
+        with self.assertRaisesRegex(ValueError, "job_lease_expired_or_not_owned"):
+            jobs.begin_reservation_operation(
+                "owner", claimed.job_id, device_id=self.device.device.device_id,
+                idempotency_key="claim-bound-expired-at-start", operation_kind="reserve",
+                lease_token=claimed.lease_token,
+            )
+
+    def test_claim_bound_reservation_intent_never_exposes_lease_hash(self):
+        jobs = InferenceJobService(
+            self.database, self.pairing, cipher=self._reservation_test_cipher()
+        )
+        claimed = jobs.claim_next(self.device.token)
+        operation = jobs.begin_reservation_operation(
+            "owner", claimed.job_id, device_id=self.device.device.device_id,
+            idempotency_key="claim-bound-redaction", operation_kind="reserve",
+            lease_token=claimed.lease_token,
+        )
+        self.assertNotIn(operation.lease_token_hash, repr(operation))
+        self.assertNotIn("lease_token_hash", operation.public_dict())
+        self.assertNotIn(operation.lease_token_hash, str(operation.public_dict()))
+
     def test_claim_bound_reservation_operation_rejects_expired_job_lease(self):
         jobs = InferenceJobService(
             self.database, self.pairing, cipher=self._reservation_test_cipher()
