@@ -2545,3 +2545,23 @@ The reservation ledger generates `secrets.token_hex(16)` IDs and its fence helpe
 This is a contract-validation fix only. It does not bind reservation IDs/fencing generations to inference job rows, add a dual-fence worker, coordinate cross-database transactions, or enable reservation-backed dispatch. Issue #576 remains open and dispatch must remain disabled until its full lifecycle acceptance criteria pass. The exact-head push workflow query for `5e8d5f5ba1dbb9ee6395c041c98607c360e537df` returned no workflow runs at query time; no local test execution is claimed.
 
 Historical branch comparison against current `main` reconfirmed that `feat/inference-job-reservation-binding-20261121` is 60 ahead / 1,102 behind, `feat/inference-reservation-lease-fencing-20261121` is 46 ahead / 1,102 behind, and `fix/inference-cancel-releases-reservation-20261121` is 289 ahead / 1,102 behind. The learning and specialist-audit candidate branches are also divergent. No branch is a fast-forward candidate in this sample; no branch or PR was modified, merged, or deleted.
+## Focused branch and exact-head CI refresh — 2026-12-23
+
+Canonical `main` was verified at `8831c8f8fd106651d9ff3d04231ee1e0a8f3b901`.
+
+### Consent-gated conversation memory branch
+
+Compared `brain/consent-gated-memory-conversation-integration` against current `main`:
+
+- The branch is 5 commits ahead and 999 behind; it is divergent and is not a fast-forward candidate.
+- Its owner-scoped `memory_for_owner` callback is already present in current `core/conversation_service.py` and is accepted by current `core/conversation_application_runtime.py`.
+- Current main has since moved to the shared `ResourceLifecycle` implementation, including cleanup-on-composition-failure and retryable cleanup semantics. The historical branch uses a simpler local `_closed` flag and direct store close, so importing it would regress lifecycle handling.
+- The inspected branch test coverage does not establish a missing capability that justifies a selective code port. Keep current main; no branch changes or merges were made.
+
+### Exact-head Actions snapshot
+
+For commit `8831c8f8fd106651d9ff3d04231ee1e0a8f3b901`, the push-triggered workflow query returned successful completed runs for dependency manifest audit, workflow engine safety, execution evidence staging, durable workflow store, Phase 93 engineering workflow, Phase 88 authorized read-only tools, Phase 82 capability contract, Phase 83 unified task runtime, built-in authentication security, Phase 89 supervised worker recovery, Phase 85 specialist handler worker, Phase 84 specialist agent coordinator, Phase 92 approved workspace changes, and Phase 91 specialist read-tool integration.
+
+At the same query, Phase 90 authorized task retries was pending; native desktop packages and the overall Yuki quality gates were in progress. This is a partial CI result, not a full green release gate. No local test execution is claimed.
+
+Issue #576 remains open. Reservation-backed inference dispatch remains disabled pending the complete encrypted saga, durable outbox/recovery, dual-fence worker lifecycle, and crash/race acceptance matrix. No PR was created, merged, closed, or retargeted; no branch was moved or deleted.
