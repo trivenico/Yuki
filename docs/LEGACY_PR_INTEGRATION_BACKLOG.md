@@ -1575,3 +1575,23 @@ Commits:
 - `76f220ae0ef0a11b4500e014912ce687e2bd2bc3` — restore regression test class scope.
 
 Issue #576 was updated with the implementation boundary and remaining acceptance work. This is not full reservation saga integration: the API launcher still does not inject the reservation service into `InferenceJobService`, the local worker still renews only the inference-job lease, and reservation-backed dispatch remains disabled. Exact-head workflows for the latest commit were queued/pending at inspection; no local tests or full CI pass are claimed.
+## 23 December 2026 — reservation claim-boundary regression expansion
+
+The current-main claim-bound reservation journal received two additional regression cases in commit 50f23c7cf4623336311fb21375de38fe76861554:
+
+- An expired worker claim is rejected before a claim-bound reservation intent can be created.
+- The lease-token hash remains absent from operation repr/public serialization.
+
+The earlier test-discovery correction remains in place: the unittest.main guard is at the end of tests/test_inference_jobs.py, so the reservation-journal tests remain members of InferenceJobLeaseFencingTests.
+
+### Historical branch comparison (refreshed 2026-12-23)
+
+- PR #1087 is an open draft with four changed files and is marked mergeable by GitHub. Its useful behavior is reservation binding plus active-fence validation at claim, renewal and completion. Its implementation adds plaintext reservation ID/fencing columns directly to the job row and injects a reservation service into the job service. Do not merge it wholesale: reconcile that binding with the current encrypted operation journal, strict inference payload cipher, current clock injection, and the separate-ledger lock order.
+- PR #1088 is an open draft with twelve changed files and stacks cancellation/release/revocation behavior on #1087. It remains a source for terminal compensation and revocation tests, not a safe direct merge.
+- PR #1595 (41 files) is a broad consent-gated learning integration and is marked non-mergeable. Reuse its minimal pairwise preference ledger and task-outcome feedback concepts only after reviewing current consent, task runtime and persistence ownership.
+- PR #1598 (64 files) and PR #1606 (272 files) are broad erasure integrations; #1598 is non-mergeable at inspection. Recover the durable owner fence, stage ledger and adapter contracts in small pieces; do not copy their launcher/runtime changes as a stack.
+- PR #1541 (7 files) contains the correlated audit ledger plus manifest-authorized read gateway and tests. Mainline audit storage alone is not enough; recover producer/gateway/lifecycle as one capability.
+- PR #1593 (13 files) is the evidence-based intelligence assessment/catalog source. It is research and evaluation scaffolding, not an AGI/ASI implementation claim.
+- PR #1519 and #1592 overlap newer mainline approved-skill runtime and proposal-governance code; compare exact contracts before recovering any remaining tests or behavior.
+
+The open-PR search is capped at 100 results; this list is a targeted review of known relevant PRs, not a complete repository-wide inventory. Current main has not yet wired DeviceResourceReservationService into InferenceJobService or the local worker. The latest test-only commit had no push workflow runs visible at the time of the check. No local tests are claimed as executed. Keep reservation-backed inference dispatch disabled.
