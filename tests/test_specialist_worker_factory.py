@@ -64,6 +64,21 @@ class SpecialistWorkerFactoryTests(unittest.TestCase):
             agent_roles=roles,
         )
 
+    def test_factory_preserves_host_shutdown_event(self):
+        from threading import Event
+        shutdown = Event()
+        worker = build_registered_specialist_worker(
+            coordinator=self.coordinator,
+            runtime=self.runtime,
+            actor_id="owner",
+            worker_id="worker-shutdown",
+            service_actor_id="worker-service",
+            provider_manager=FakeProviderManager(),
+            agent_roles={"reviewer": "coding"},
+            shutdown_event=shutdown,
+        )
+        self.assertIs(worker.shutdown_event, shutdown)
+
     def test_builds_worker_for_enabled_catalog_backed_agent(self):
         worker = self.build({"reviewer": "coding"})
         self.assertEqual(set(worker.handlers), {"reviewer"})
