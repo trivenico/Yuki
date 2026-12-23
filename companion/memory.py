@@ -1,6 +1,8 @@
 """Small local memory store with bounded entries and explicit deletion.
 
-Memory is opt-in at the call site. No network, embeddings, or model training occur.
+Memory is opt-in at the call site. Retrieval can use an explicitly injected,
+local/approved embedding callback; this module never creates network clients or
+trains model weights.
 """
 from __future__ import annotations
 
