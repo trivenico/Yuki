@@ -201,9 +201,10 @@ class MemoryContextAdapter:
         if not self.enabled:
             return []
         tokens = {token.casefold() for token in re.findall(r"[^\W_]{2,}", query, flags=re.UNICODE)}
-        # An empty lexical query must not inject unrelated recent memories.
-        # Return before touching the store to keep this path bounded and quiet.
-        if not tokens:
+        # Without an embedding provider, an empty lexical query cannot be
+        # ranked meaningfully. Semantic mode can still answer punctuation,
+        # short-token and non-lexical queries from their embedding.
+        if not tokens and self.embed is None:
             return []
         entries = self.store.list(limit=200)
         if not entries:
