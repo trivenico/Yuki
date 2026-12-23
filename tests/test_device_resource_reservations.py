@@ -702,10 +702,14 @@ class AuthenticatedReservationTests(unittest.TestCase):
             expired.append(self.reserve(
                 task=f"expiry-task-{index}",
                 key=f"expiry-key-{index}",
+                memory_bytes=10, cpu_millicores=10, gpu_memory_bytes=0,
             ))
             self.clock.advance(1)
 
-        live = self.reserve(task="still-live", key="still-live")
+        live = self.reserve(
+            task="still-live", key="still-live",
+            memory_bytes=10, cpu_millicores=10, gpu_memory_bytes=0,
+        )
         # All three earlier leases have elapsed; the final lease has not.
         self.clock.advance(29)
 
