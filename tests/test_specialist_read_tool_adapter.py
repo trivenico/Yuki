@@ -67,7 +67,7 @@ class SpecialistReadToolAdapterTests(unittest.TestCase):
         self.assertEqual([event["outcome"] for event in self.audit_events], ["started", "succeeded"])
 
     def test_audited_handler_persists_real_correlated_tool_invocations(self):
-        store = SpecialistToolAuditStore(str(self.root / "specialist-audit.sqlite3"))
+        store = SpecialistToolAuditStore(str(Path(self.tmp.name) / "specialist-audit.sqlite3"))
         handler = build_audited_read_tool_specialist_handler(
             self.provider, str(self.root),
             agent_id="reviewer",
