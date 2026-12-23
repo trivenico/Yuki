@@ -7,6 +7,7 @@ from pathlib import Path
 from automation.specialist_tool_audit import (
     SpecialistToolAuditCapacityError,
     SpecialistToolAuditStore,
+    build_authorized_read_tool_audit_callback,
 )
 
 
@@ -57,6 +58,28 @@ class SpecialistToolAuditStoreTests(unittest.TestCase):
         result = self.store.verify_integrity()
         self.assertFalse(result["valid"])
         self.assertEqual(result["reason"],"entry_hash_invalid")
+
+    def test_authorized_read_tool_callback_persists_correlated_events(self):
+        correlation = str(uuid.uuid4())
+        record = build_authorized_read_tool_audit_callback(self.store)
+        record({
+            "correlation_id": correlation, "actor_id": "worker-service",
+            "tool": "workspace.read", "outcome": "started", "code": "authorized",
+        })
+        record({
+            "correlation_id": correlation, "actor_id": "worker-service",
+            "tool": "workspace.read", "outcome": "succeeded", "code": "read_only",
+        })
+        events = self.store.list_events(correlation_id=correlation, limit=10)
+        self.assertEqual([event["outcome"] for event in events], ["started", "completed"])
+        self.assertTrue(all(event["event_type"] == "tool_execution" for event in events))
+        self.assertTrue(self.store.verify_integrity()["valid"])
+
+    def test_authorized_read_tool_callback_rejects_invalid_events(self):
+        record = build_authorized_read_tool_audit_callback(self.store)
+        with self.assertRaises(ValueError):
+            record({"actor_id": "worker-service", "tool": "workspace.read",
+                    "outcome": "unknown", "code": "bad", "correlation_id": str(uuid.uuid4())})
 
     def test_rejects_invalid_correlation_id_and_unbounded_page(self):
         with self.assertRaises(ValueError):
