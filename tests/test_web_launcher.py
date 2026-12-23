@@ -178,5 +178,78 @@ class WebLauncherTests(unittest.TestCase):
                 app.close()
 
 
+
+    def test_launcher_uses_encrypted_owner_memory_at_rest(self):
+        try:
+            from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        except ImportError:
+            self.skipTest("optional cryptography dependency not installed")
+
+        from companion.secure_memory import EncryptedMemoryStore
+
+        class FakeKeyring:
+            def __init__(self):
+                self.values = {}
+                self.backend = SimpleNamespace(priority=1)
+
+            def get_keyring(self):
+                return self.backend
+
+            def get_password(self, service, account):
+                return self.values.get((service, account))
+
+            def set_password(self, service, account, value):
+                self.values[(service, account)] = value
+
+        with tempfile.TemporaryDirectory() as directory:
+            provider = _Provider()
+            keyring = FakeKeyring()
+
+            def encrypted_store(path, *, keyring_account):
+                return EncryptedMemoryStore(
+                    path, keyring_module=keyring, aesgcm_class=AESGCM,
+                    keyring_account=keyring_account,
+                )
+
+            with patch.object(run_web, "load_config", return_value={
+                "workspace": directory, "storage_backend": "sqlite",
+                "provider": "openai",
+            }), patch.object(
+                run_web, "desktop_data_root", return_value=Path(directory) / ".yuki"
+            ), patch.object(
+                run_web, "create_provider", return_value=provider
+            ), patch.object(
+                run_web, "build_inference_job_service",
+                side_effect=_build_test_inference_jobs,
+            ), patch.object(
+                run_web, "EncryptedMemoryStore", side_effect=encrypted_store,
+            ), patch.object(
+                run_web.DeviceResourceReservationService,
+                "expire_stale_reservations",
+                autospec=True,
+            ):
+                app = run_web.create_app()
+
+            try:
+                memory_api = app.app
+                while not isinstance(memory_api, AuthenticatedMemoryAPI):
+                    memory_api = memory_api.app
+                owner = SimpleNamespace(user_id="launcher-encrypted-owner")
+                memory_api.memory.set_enabled(owner, True)
+                secret = "launcher integration private memory"
+                memory_api.memory.remember(owner, secret, category="note")
+
+                files = list((Path(directory) / ".yuki" / "memory").rglob("memory.enc.json"))
+                self.assertEqual(len(files), 1)
+                stored = files[0].read_text(encoding="utf-8")
+                self.assertNotIn(secret, stored)
+                self.assertTrue(keyring.values)
+                account = next(iter(keyring.values))[1]
+                self.assertTrue(account.startswith("owner-"))
+                self.assertNotIn(owner.user_id, account)
+                self.assertEqual(memory_api.memory.list(owner)[0]["text"], secret)
+            finally:
+                app.close()
+
 if __name__ == "__main__":
     unittest.main()
