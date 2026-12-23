@@ -66,6 +66,24 @@ class TaskRuntimeLearningIntegrationTests(unittest.TestCase):
             self.learning.summary("task-owner")["by_outcome"]["failure"], 1,
         )
 
+    def test_reconciliation_recovers_failed_task_outcome(self):
+        task, claimed = self._claimed("reconcile-failure")
+        with patch.object(
+            OwnerLearningService, "record_task_outcome",
+            side_effect=OSError("temporary ledger outage"),
+        ):
+            failed = self.runtime.fail(
+                actor_id="worker", task_id=task.task_id,
+                expected_version=claimed.version, worker_id="worker-a",
+                error_code="worker_failed",
+            )
+        self.assertEqual(failed.state, "failed")
+        self.assertEqual(self.learning.summary("task-owner")["total"], 0)
+
+        result = self.runtime.reconcile_learning_events(actor_id="task-owner", limit=10)
+        self.assertEqual(result["recorded"], 1)
+        self.assertEqual(self.learning.summary("task-owner")["by_outcome"]["failure"], 1)
+
     def test_learning_failure_does_not_reverse_committed_task(self):
         task, claimed = self._claimed("ledger-error")
         with patch.object(
