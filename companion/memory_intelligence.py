@@ -6,6 +6,7 @@ deletes source memories; callers must present findings for human review.
 from __future__ import annotations
 
 import re
+from itertools import islice
 from typing import Iterable, Mapping
 
 _TOKEN = re.compile(r"[^\W_]{2,}", flags=re.UNICODE)
@@ -21,7 +22,7 @@ def analyze_memories(entries: Iterable[Mapping[str, object]], *, limit: int = 50
     """Return bounded duplicate/conflict candidates without exposing memory text."""
     if type(limit) is not int or not 1 <= limit <= 100:
         raise ValueError("memory_insight_limit_invalid")
-    records = list(entries)
+    records = list(islice(entries, 51))
     if len(records) > 50:
         raise ValueError("memory_insight_candidate_limit_exceeded")
     findings: list[dict] = []
