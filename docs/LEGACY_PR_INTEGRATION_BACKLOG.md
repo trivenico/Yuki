@@ -2886,3 +2886,15 @@ No PR was created, merged, closed or retargeted, and no branch was deleted. `mai
 - Standalone open issues include #576 reservation/job binding, #558 specialist lease renewal, #562 inference deadlines/worker lease renewal, #561 stale-worker fencing, #568 atomic capacity reservation, #573 fractional CPU placement, #570 cgroup quota handling, #367 desktop packaging, and #368 safe Agent Skills installation. These remain issue-level work; this inventory does not claim all issue acceptance criteria are satisfied.
 
 No PR was created, merged, closed or retargeted. No branch was deleted or force-updated. No local test run is claimed. Keep `main.py` lightweight and keep production release blocked until exact-head quality gates, desktop platform acceptance, security review, fresh-install and recovery drills pass.
+
+
+## Acceptance evidence update — 2026-12-23 (specialist worker and desktop)
+
+**Code head evaluated:** `cfd97c6b2e6d4f46adb4b5089e70d9a794f05604`.
+
+- Issue #558 (specialist task lease renewal) was revalidated against `automation/specialist_worker.py` and `tests/test_specialist_worker.py`. Coverage includes long-running handler renewal, renewal errors, blocked storage renewal with bounded worker shutdown, cancellation, host shutdown and expiry-recovery races. The exact-head **Phase 85 specialist handler worker** workflow passed on both `windows-latest` and `ubuntu-latest`; compile, worker, coordinator, task-runtime, workflow-store and workflow-engine safety steps all passed. Issue #558 was closed as completed with the scope and verification caveat recorded in the issue.
+- The exact-head **Native desktop packages** workflow passed on Windows and Linux. Both platform jobs built unsigned desktop bundles, ran their platform smoke-test step, generated environment SBOMs and SHA-256 checksums, uploaded artifacts, and the provenance-attestation job succeeded. Artifacts were `yuki-desktop-windows` and `yuki-desktop-linux`; they expire 14 days after creation. These are CI artifacts, not signed public installers or a production release.
+- The exact-head **Yuki quality gates** workflow was cancelled. The completed component workflows do not substitute for the repository-wide quality gate or fresh-install/recovery acceptance. Desktop issue #367 remains open for signed/release distribution and the remaining documented acceptance criteria.
+- Specialist worker lease-heartbeat correctness is now separately verified; the distinct PR #1445 host deployment composition remains blocked on trusted manifest activation/grants, host-owned process management, audited tool routing and app-lifespan lifecycle. Closing #558 does not enable hosted specialist execution.
+
+No PR was created or merged. No branch was deleted. Keep production release blocked until repository-wide quality gates and all release acceptance evidence complete.
