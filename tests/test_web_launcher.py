@@ -54,8 +54,14 @@ class WebLauncherTests(unittest.TestCase):
                 "provider": "openai",
             }), patch.object(run_web, "desktop_data_root", return_value=Path(directory) / ".yuki"), patch.object(
                 run_web, "create_provider", return_value=provider
-            ), patch.object(run_web, "build_inference_job_service", side_effect=_build_test_inference_jobs):
+            ), patch.object(run_web, "build_inference_job_service", side_effect=_build_test_inference_jobs), patch.object(
+                run_web.DeviceResourceReservationService,
+                "expire_stale_reservations",
+                autospec=True,
+            ) as expire_reservations:
                 app = run_web.create_app()
+            expire_reservations.assert_called_once()
+            self.assertEqual(expire_reservations.call_args.kwargs, {"limit": 1000})
             self.assertIsInstance(app, ConversationRuntime)
             self.assertTrue((Path(directory) / ".yuki" / "auth.sqlite3").exists())
             self.assertTrue(callable(app.app.provider_selector))
