@@ -2137,3 +2137,29 @@ The historical reservation-binding branch compares as 60 commits ahead / 1,075 b
 `main.py` remains a lightweight canonical dispatcher; runtime composition belongs in domain/runtime modules. Python remains the control plane, TypeScript the UI, and Rust/C++/CUDA/Triton/JAX/Mojo/MAX are optional implementation tools only when a measured bottleneck or concrete platform requirement justifies them. No mandatory accelerator dependency should be added without a tested fallback and reproducible benchmark.
 
 No PR was created, merged, closed or retargeted; no branch was deleted. No local tests were run in this review. Exact-head GitHub Actions remain the acceptance source; component presence and documentation are not production-readiness evidence.
+
+
+
+## 23 December 2026 — exact-main follow-up review and incompatible stacked PR check
+
+The latest verified mainline commit at the start of this review was `5174de7e2670fff743afa2891509658512d7f3c5`. The source files were re-fetched from `main` before making this assessment.
+
+### Reservation lifecycle source re-check (issue #576)
+
+- `core/inference_jobs.py` contains the encrypted reservation-operation journal, but `inference_jobs` still has no persisted reservation ID/fencing generation, and the `InferenceJob` dataclass has no reservation binding.
+- `begin_reservation_operation` can bind an intent to a live job lease hash; `record_reservation_operation_outcome` and `transition_reservation_operation` enforce that job-claim hash while recording the provider result. They do not make the reservation ledger and jobs database atomic.
+- `DeviceResourceReservationService` exposes lock-held `with_active_reservation`, `renew_active_reservation`, and `release_active_reservation` operations. These are useful primitives, but their callbacks and the separate SQLite ledger must be composed with a durable saga and one documented lock order.
+- `automation/local_inference_worker.py` currently renews only the job lease in its heartbeat thread. It does not own or validate a reservation identity/fence before provider execution or before publishing the result.
+- `api/launcher.py` constructs the reservation service for the device-agent runtime but builds the inference-job service separately; there is no shared reservation-aware inference worker lifecycle in launcher/runtime.
+- Therefore no reservation-backed inference dispatch is enabled. Do not add only reservation columns or a one-sided heartbeat: the migration, exact-claim binding, dual-fence checks, dual heartbeat, terminal release, revocation and restart reconciliation must land as one acceptance-tested lifecycle. Preserve pairing/jobs DB → reservation ledger lock order and never replay an uncertain provider operation.
+
+### Additional open-PR compatibility check
+
+PR #1570 (`Fix specialist provider health failure accounting`) is an open draft based on `integration/shared-application-skill-runtime`, not current `main`. Its patch expects an `observed()` handler wrapper, an injected `probe`, and a `health_store` outcome API. Current `automation/specialist_worker.py` instead builds handlers that call `provider.is_available()` directly and has no matching `observed()`/probe/health-store contract. Its test patch also changes an unrelated malformed-NUL-input outcome assertion. Do not cherry-pick the patch onto main as-is; first reconcile provider health ownership and metrics semantics with the current worker contract, then write tests against that contract.
+
+### Branch and PR inventory snapshot
+
+- The open-PR search returned its 100-result page limit; this is at least 100 open PRs, not a complete inventory.
+- Branch search returned two pages (200 branch names) and a continuation cursor, so the branch inventory is larger than 200. Namespaced families include architecture, Brain/memory, CI, security-audit, specialist/agent execution, knowledge/retrieval, device/inference and documentation branches.
+- This is an inventory signal, not permission to merge. Branches remain unchanged unless a specific patch has been compared against current main and passes the relevant contracts.
+- No PR was created, merged, closed, retargeted or converted; no branch was created, updated or deleted. No local tests were run in this review. Exact-head GitHub Actions remain the validation source; no production-readiness claim is made.
