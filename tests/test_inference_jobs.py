@@ -899,6 +899,42 @@ if __name__ == "__main__":
                 reservation_id="reservation-owner-check", fencing_token=15,
             )
 
+    def test_provider_reservation_outcome_rejects_non_reservation_operation_kind(self):
+        jobs = InferenceJobService(
+            self.database, self.pairing, cipher=self._reservation_test_cipher()
+        )
+        operation = jobs.begin_reservation_operation(
+            "owner", self.job.job_id, device_id=self.device.device.device_id,
+            idempotency_key="non-reservation-provider-outcome", operation_kind="complete",
+        )
+        with self.assertRaisesRegex(
+            ValueError, "reservation_operation_kind_cannot_bind_provider_reservation"
+        ):
+            jobs.record_reservation_operation_outcome(
+                "owner", operation.operation_id,
+                reservation_id="not-allowed", fencing_token=16,
+            )
+
+    def test_provider_reservation_outcome_rejects_terminal_operation(self):
+        jobs = InferenceJobService(
+            self.database, self.pairing, cipher=self._reservation_test_cipher()
+        )
+        operation = jobs.begin_reservation_operation(
+            "owner", self.job.job_id, device_id=self.device.device.device_id,
+            idempotency_key="terminal-provider-outcome", operation_kind="reserve",
+        )
+        jobs.transition_reservation_operation(
+            "owner", operation.operation_id, state="completed",
+            reservation_id="reservation-terminal", fencing_token=17,
+        )
+        with self.assertRaisesRegex(
+            ValueError, "reservation_operation_state_conflict"
+        ):
+            jobs.record_reservation_operation_outcome(
+                "owner", operation.operation_id,
+                reservation_id="reservation-terminal", fencing_token=17,
+            )
+
     def test_abandoned_reservation_operation_cannot_record_provider_outcome(self):
         jobs = InferenceJobService(
             self.database, self.pairing, cipher=self._reservation_test_cipher()
