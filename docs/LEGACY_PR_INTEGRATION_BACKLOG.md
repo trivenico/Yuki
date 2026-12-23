@@ -1471,3 +1471,40 @@ Against current `main`:
 The reservation branches remain specification/test references, not merge candidates. The preference and erasure branches need capability-by-capability comparison against the newer mainline consent, memory and conversation contracts. The small canonical-entrypoint branch still requires patch review before any recovery; its age alone does not establish correctness.
 
 No branch was pulled, force-updated or deleted. No PR was created, merged or closed. Reservation-backed dispatch remains gated off pending end-to-end acceptance.
+
+## 23 December 2026 — owner erasure and conversation deletion reconciliation
+
+### Conversation deletion capability is already on main
+
+Rechecked draft PR #1597 against the exact mainline source rather than treating the PR title as evidence of a missing feature.
+
+Current main already provides:
+- Authenticated `DELETE /v1/conversations/{id}`, with the owner derived from the authenticated session.
+- Non-disclosing 404 behavior for missing or foreign-owner conversations.
+- Transactional `BEGIN IMMEDIATE` deletion guarded by owner identity, generation leases and running generation records.
+- Cascading deletion of the conversation's messages, leases and generation records.
+- API checks for active in-process generations.
+- Tests for authentication, owner isolation, cascade, repeat deletion and active-generation refusal.
+
+The core single-conversation deletion capability from #1597 was selectively recovered earlier (commit `48d803221f53db4347c30c992357b696001d6258`). Do not re-port or merge this portion.
+
+### Remaining gap: account-wide erasure fence
+
+Current `core/conversation_store.py` does not contain the durable owner-work fence or account-wide erasure coordinator proposed by the #1598/#1606 lineage. Current `core/owner_memory_service.py` serializes companion-memory writes and consent changes with a per-owner lifecycle file lock, but disabling memory consent only disables future writes/retrieval; it intentionally does not delete stored memory. That is not equivalent to account-wide erasure.
+
+The #1606 integration branch is a large stacked change set (272 files in the review discussion) and has already been identified as incompatible for wholesale integration. Its owner-fence concept is valuable, but the durable erasure ledger, coordinator, registered-store adapters, API/runtime composition and recovery worker must be reconciled as one explicit lifecycle contract. Do not copy an isolated fence table without a coordinator capable of setting, checking, draining and clearing it safely.
+
+### Required narrow recovery sequence
+
+1. Inventory every owner-scoped data class and artifact: conversations, companion memory, learning/preferences, vector indexes, OAuth/device credentials, skill proposals and generated exports/backups.
+2. Define one durable erasure request/epoch ledger with authenticated owner identity, idempotent stages, bounded retries and append-only audit.
+3. Establish a write fence at each participating store's own transaction/lock boundary before cleanup begins. Cross-database fencing must not be described as atomic unless a real coordinator protocol proves it.
+4. Add store-specific deletion adapters that report counts/digests and verified terminal state; preserve shared keys and other owners' data.
+5. Make partial cleanup restartable, and test concurrent writes vs erasure, process crashes, retries, stale epochs, backups/exports and Windows/Linux/macOS behavior.
+6. Keep account-wide erasure unadvertised and unavailable until all required stores are registered and the exact-head acceptance suite proves the lifecycle.
+
+### Branch/PR handling
+
+PR #1597 remains open/draft as a historical source; its individual conversation-deletion capability is already on main. PR #1598 remains open as the durable account-erasure ledger source. PR #1606 remains open/draft as a broad integration candidate; it is not a wholesale merge candidate. No PR was created, merged or closed and no branch was deleted.
+
+This is an implementation gap, not an AGI/ASI feature. Long-term adaptive memory must remain owner-controlled, consent-aware and erasable; ordinary conversations do not silently train foundation-model weights.
