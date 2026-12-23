@@ -139,7 +139,7 @@ Until then, `DurableSkillWorker` remains in-process and must not be described as
 
 ## 8. Persistent one-shot invocation approval foundation (implemented, not runtime-enabled)
 
-Main now includes `core.skill_invocation_approval`, a SQLite-backed approval primitive for the data-only manifest above. It binds the authenticated actor, tenant, task, invocation ID, manifest digest, artifact digest, immutable runtime image, entrypoint, canonical argument digest, input schema, capabilities, resource limits, staging digest and bounded relative read/write grants. It stores argument digests rather than raw arguments.
+Main now includes `core.skill_invocation_approval`, a SQLite-backed approval primitive for the data-only manifest above. It binds the authenticated actor, tenant, task, invocation ID, manifest digest, artifact digest, immutable runtime image, entrypoint, canonical argument digest, input schema, capabilities, resource limits, staging digest and bounded relative read/write grants. It stores argument digests rather than raw arguments and hashes the bearer approval token before persisting it.
 
 Issuance requires a live approver session with `workflow:approve`; approvals are revision-bound and expire within a bounded TTL. Launch authorization revalidates the actor session and exact binding, consumes the approval atomically and creates one durable launch intent. The intent state machine is one-way; interrupted `launching`/`running` intents become `uncertain` on recovery and are never automatically replayed. The SQLite path is prepared through the private-file/symlink/hardlink guard.
 
