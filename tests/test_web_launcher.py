@@ -68,7 +68,7 @@ class WebLauncherTests(unittest.TestCase):
             memory_api = app.app
             while not isinstance(memory_api, AuthenticatedMemoryAPI):
                 memory_api = memory_api.app
-            self.assertFalse(memory_api.memory.status(memory_api.auth.list_users()[0])["enabled"])
+            self.assertFalse(memory_api.memory.status(SimpleNamespace(user_id="launcher-test-owner"))["enabled"])
             callback = app.application.conversations.memory_for_owner
             self.assertIs(callback.__self__, memory_api.memory)
             base_api = memory_api.app
