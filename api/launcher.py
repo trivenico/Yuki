@@ -29,6 +29,8 @@ from core.skill_proposal_evidence import SkillProposalEvidenceVerifier
 from core.skill_proposal_promotion_gate import SkillProposalPromotionGate
 from core.authorized_skill_proposals import AuthorizedSkillProposalService
 from learning.service import OwnerLearningService
+from companion.memory import MemoryConsentStore
+from core.owner_memory_service import OwnerMemoryService
 from providers.agent_adapter import ProviderAgentAdapter
 from providers.factory import create_provider
 from providers.runtime_manager import ProviderRuntimeManager
@@ -108,6 +110,8 @@ def create_app():
             str(workspace / "income-opportunities.sqlite3")
         )
         learning_service = OwnerLearningService(profile_root / "learning")
+        memory_consent = MemoryConsentStore(profile_root / "memory-consent.json")
+        memory_service = OwnerMemoryService(profile_root / "memory", memory_consent)
         # Candidate skill revisions remain inert: the proposal API stores metadata,
         # immutable bytes and evidence digests but never registers or executes code.
         skill_proposal_store = SkillImprovementProposalStore(profile_root / "skill-proposals.sqlite3")
@@ -131,6 +135,7 @@ def create_app():
             device_agent=device_agent,
             income_opportunities=income_opportunities,
             learning_service=learning_service,
+            memory_service=memory_service,
             skill_proposal_service=skill_proposal_service,
             owned_resources=owned_resources,
         )
