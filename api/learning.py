@@ -13,6 +13,8 @@ from typing import Any
 from api.request_body import RequestBodyTooLarge, read_json_object
 from core.auth import BuiltInAuthService
 from learning.service import OwnerLearningService
+from learning.experience_store import ExperienceStoreError
+from learning.preference_store import PreferenceStoreError
 
 _MAX_BODY_BYTES = 8_000
 _TASK_TYPES = frozenset({
@@ -52,7 +54,10 @@ class AuthenticatedLearningAPI:
                 return await self._respond(send, 401, {"error": "authentication_required"})
 
             if path == "/v1/learning/consent" and method == "GET":
-                consent = await asyncio.to_thread(self.learning.get_consent, user)
+                try:
+                    consent = await asyncio.to_thread(self.learning.get_consent, user)
+                except Exception:
+                    return await self._respond(send, 503, {"error": "learning_unavailable"})
                 return await self._respond(send, 200, {"consent": consent})
 
             if path == "/v1/learning/consent" and method == "PUT":
@@ -78,7 +83,16 @@ class AuthenticatedLearningAPI:
             if path == "/v1/learning/feedback" and method == "POST":
                 payload = await self._body(receive)
                 required = {"task_type", "rating", "corrected"}
-                if (set(payload) != required
+                allowed = required | {"source_event_id"}
+                event_id = payload.get("source_event_id")
+                event_id_valid = (
+                    "source_event_id" not in payload
+                    or (isinstance(event_id, str) and bool(event_id.strip())
+                        and len(event_id) <= 256
+                        and all(33 <= ord(char) <= 126 for char in event_id))
+                )
+                if (not required.issubset(payload) or set(payload) - allowed
+                        or not event_id_valid
                         or not isinstance(payload.get("task_type"), str)
                         or payload.get("task_type") not in _TASK_TYPES
                         or type(payload.get("rating")) is not int
@@ -93,8 +107,12 @@ class AuthenticatedLearningAPI:
                     recorded = await asyncio.to_thread(
                         self.learning.record_user_feedback, user,
                         task_type=payload["task_type"], outcome=outcome,
-                        rating=payload["rating"],
+                        rating=payload["rating"], source_event_id=event_id,
                     )
+                except ExperienceStoreError as exc:
+                    if "source_event_id_conflicts_with_existing_signal" in str(exc):
+                        return await self._respond(send, 409, {"error": "feedback_event_conflict"})
+                    return await self._respond(send, 400, {"error": "invalid_structured_feedback"})
                 except ValueError:
                     return await self._respond(send, 400, {"error": "invalid_structured_feedback"})
                 except Exception:
@@ -116,7 +134,16 @@ class AuthenticatedLearningAPI:
                     "task_type", "preferred_strategy", "rejected_strategy",
                     "criterion", "confirm",
                 }
-                if (set(payload) != required or payload.get("confirm") is not True
+                allowed = required | {"source_event_id"}
+                event_id = payload.get("source_event_id")
+                event_id_valid = (
+                    "source_event_id" not in payload
+                    or (isinstance(event_id, str) and bool(event_id.strip())
+                        and len(event_id) <= 256
+                        and all(33 <= ord(char) <= 126 for char in event_id))
+                )
+                if (not required.issubset(payload) or set(payload) - allowed
+                        or not event_id_valid or payload.get("confirm") is not True
                         or not isinstance(payload.get("task_type"), str)
                         or payload.get("task_type") not in _TASK_TYPES
                         or not isinstance(payload.get("criterion"), str)
@@ -132,8 +159,12 @@ class AuthenticatedLearningAPI:
                         task_type=payload["task_type"],
                         preferred_strategy=payload["preferred_strategy"],
                         rejected_strategy=payload["rejected_strategy"],
-                        criterion=payload["criterion"],
+                        criterion=payload["criterion"], source_event_id=event_id,
                     )
+                except PreferenceStoreError as exc:
+                    if "source_event_id_conflicts_with_existing_signal" in str(exc):
+                        return await self._respond(send, 409, {"error": "preference_event_conflict"})
+                    return await self._respond(send, 400, {"error": "invalid_explicit_preference_feedback"})
                 except ValueError:
                     return await self._respond(send, 400, {"error": "invalid_explicit_preference_feedback"})
                 except Exception:
