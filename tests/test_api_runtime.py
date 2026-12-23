@@ -3,6 +3,9 @@ import unittest
 from pathlib import Path
 
 from api.runtime import build_conversation_runtime
+from api.skill_proposals import AuthenticatedSkillProposalAPI
+from core.authorized_skill_proposals import AuthorizedSkillProposalService
+from core.skill_improvement_proposals import SkillImprovementProposalStore
 from api.oauth_authorization import AuthenticatedOAuthAuthorizationAPI
 from api.oauth_connections import AuthenticatedOAuthConnectionAPI
 from core.agent_execution_loop import AgentExecutionLoop
@@ -327,6 +330,37 @@ class ConversationRuntimeTests(unittest.TestCase):
                     {"storage_backend": "sqlite", "workspace": directory},
                     auth_service=object(), agent_loop=_loop(),
                     owned_resources=(Resource(),),
+                )
+
+
+    def test_runtime_mounts_owner_scoped_skill_proposal_api_with_exact_auth(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            store = SkillImprovementProposalStore(root / "proposals.sqlite")
+            service = AuthorizedSkillProposalService(auth, store)
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                skill_proposal_service=service,
+            )
+            self.assertIsInstance(runtime.app, AuthenticatedSkillProposalAPI)
+            self.assertIs(runtime.app.service, service)
+            runtime.close()
+
+    def test_runtime_rejects_skill_proposal_service_with_different_auth(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            other_auth = BuiltInAuthService(str(root / "other-auth.sqlite"), password_iterations=100_000)
+            service = AuthorizedSkillProposalService(
+                other_auth, SkillImprovementProposalStore(root / "proposals.sqlite"),
+            )
+            with self.assertRaisesRegex(ValueError, "exact configured auth_service"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(),
+                    skill_proposal_service=service,
                 )
 
 
