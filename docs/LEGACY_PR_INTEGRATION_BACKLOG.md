@@ -2761,3 +2761,20 @@ This review rechecked current source and selected open PR/branch candidates agai
 ### Decision
 
 No stale branch was merged or cherry-picked. No PR was created, merged, closed or retargeted; no branch was deleted or force-updated. No source code was changed in this re-audit. Hosted specialist execution remains disabled until trusted principal derivation, manifest-scoped grants, audit-through-worker enforcement, host-owned worker start/stop and cancellation/restart tests are integrated on main. Keep `main.py` as the lightweight composition/dispatch entry point.
+
+
+## Mainline security fix — reject ambiguous specialist-audit credentials (2026-12-23)
+
+- Hardened `api/specialist_tool_audit.py` so its bearer-session resolver accepts exactly one Authorization header. Duplicate headers (including differently cased names) and whitespace-padded tokens now fail authentication rather than silently selecting one value.
+- Added `tests/test_specialist_tool_audit_api.py` coverage for duplicate and whitespace-padded Authorization headers.
+- Commits: `ee15a92ddb532bceedc782180a96f4d118507ab9` (API fix), followed by `8a959057bd81e5f11326655bc63c51e9098ee4c3` (regression tests).
+- The latest main SHA was verified as `8a959057bd81e5f11326655bc63c51e9098ee4c3`. The push-workflow query returned no runs at the time of inspection; tests have not been executed locally in this session. No CI pass is claimed.
+
+### Specialist manifest recovery review — PRs #1532, #1533, #1534, #1539, #1540
+
+- PR #1532 adds the self-contained versioned `AgentManifestStore` and tests. Its manifest approval is deliberately metadata governance only; it does not install handlers or grant execution permissions.
+- PR #1533 adds authenticated catalog API composition; PR #1534 adds activation lifecycle; PR #1539 narrows resolved activation authority to the exact approved manifest grants; PR #1540 adds the per-read manifest-authorized gateway. These are a dependency chain, not independent cherry-picks.
+- PR #1540's gateway requires both `AgentActivationRegistry` and `AgentManifestStore`, plus host-trusted `ToolPrincipal` creation. Those catalog/activation modules and the authenticated API/lifecycle composition are absent from main. The gateway's effective principal is recomputed before each tool operation, and its underlying read adapter still needs the mainline audit callback wired to the exact host principal.
+- PR #1539's latest patch corrects an important least-privilege issue: resolved permissions/capabilities must be narrowed to the immutable manifest grant, not returned as the broader host binding ceiling. Preserve this fix if the activation module is selectively recovered.
+- The PR chain remains highly divergent from current main. The base of PR #1540 is the manifest-authority integration branch, and the branch comparison reports 436 commits ahead / 1,013 behind. The diff includes many unrelated runtime, desktop, Brain, knowledge and worker changes. No cherry-pick or merge was made.
+- **Decision:** recover the catalog → authenticated governance API → activation/revocation → manifest-scoped read gateway → audited worker host as one coherent vertical slice, with migration and lifecycle tests. Do not enable worker execution until the host derives a trusted principal from the authenticated application context and starts/stops the worker through the owned runtime lifecycle.
