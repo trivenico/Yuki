@@ -289,4 +289,14 @@ class LocalWorkerTests(unittest.TestCase):
   self.assertIsNone(persisted.result_text)
   release_renewal.set()
 
+ def test_provider_permission_error_is_not_treated_as_device_revocation(self):
+  job=self.submit()
+  self.provider.error=PermissionError("provider rejected request")
+  result=self.worker.run_once()
+  self.assertEqual(result.status,"failed")
+  self.assertEqual(result.error_code,"inference_failed")
+  persisted=self.jobs.get_job("owner",job.job_id)
+  self.assertEqual(persisted.status,"failed")
+  self.assertEqual(persisted.error_code,"inference_failed")
+
 if __name__=="__main__": unittest.main()
