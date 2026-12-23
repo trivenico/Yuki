@@ -1,5 +1,17 @@
 # Legacy PR integration backlog
 
+## Selective review — PR #1595 owner preference learning
+
+A focused comparison of PR #1595 (`learning/preference-feedback-clean`) against canonical main confirms that its principal feature is already present and, in several areas, main has moved beyond the PR's implementation:
+
+- Main already contains `learning/preference_store.py`, `learning/service.py`, authenticated `api/learning.py` routes for explicit preference feedback and aggregate summaries, and the learning service is composed by `api/launcher.py` and `api/runtime.py`.
+- Main's `OwnerLearningService` already exposes pairwise preference recording, aggregate summaries, and advisory strategy recommendations. Recommendations explicitly do not auto-apply and do not change model weights.
+- Main's consent store has schema-v2 `consent_epoch` support, and task outcome reconciliation uses consent-generation checks. The PR branch's consent schema is still v1 in the inspected file and its experience-store read path is less hardened than main's descriptor-based bounded read.
+- Main's canonical CLI already exposes consent status/enable/disable and bounded reconciliation. The PR's additional CLI commands and workflow/tests must be compared individually; do not copy the entire 41-file/186-commit stack to recover those surfaces.
+- The PR is open/draft and its branch compares as 1,554 commits ahead / 933 behind current main with a merge base far behind. This is a stacked historical lineage, not a safe merge candidate.
+
+**Decision:** treat the core preference-learning capability as already integrated; do not merge or wholesale port PR #1595. Any follow-up should be limited to a demonstrated missing CLI surface or regression test after checking current main, and must preserve consent epochs, lifecycle serialization, authenticated owner derivation, bounded structured-only data, and no automatic model-weight updates. No PR state or branch was changed.
+
 ## Mainline reconciliation update — 2026-12-23 (latest exact-head refresh)
 
 **Verified canonical main HEAD:** `6967475adccdd61985be597f950725b1b9e500e4`.
