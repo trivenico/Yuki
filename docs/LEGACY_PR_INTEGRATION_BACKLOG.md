@@ -2626,3 +2626,36 @@ Exact-head Actions snapshot at this audit:
 - The quality-gates run had not exposed jobs when queried. Recheck before release decisions; do not call this a full-green run or production sign-off.
 
 No PR was created, merged, closed or retargeted; no branch was deleted. No local test execution is claimed.
+
+## Follow-up audit — 2026-12-23: current branch divergence, memory candidate, and release controls
+
+Fresh audit against canonical `main` at `3725a21a9b841423341c04b72721fde2fcc93de4`:
+
+### Branch comparison snapshot
+
+Comparisons use current `main` as base; ahead/behind counts are commit divergence, not a merge-safety score.
+
+- `feat/inference-job-reservation-binding-20261121`: 60 ahead / 1,110 behind; 12 changed files in the comparison summary, including job, pairing, reservation, API and tests. Not a fast-forward candidate.
+- `fix/recoverable-resource-reservations`: 37 ahead / 1,823 behind; broad pairing, device-agent, client, reservation and test changes. Not a merge candidate.
+- `feat/specialist-worker-deployment-composition`: 361 ahead / 1,069 behind; broad API/workflow surface. Do not merge wholesale.
+- `feat/specialist-worker-fleet-lifecycle`: 380 ahead / 1,069 behind; broad API/workflow surface. Do not merge wholesale.
+- `feat/specialist-audit-operations-api`: 476 ahead / 1,069 behind; broad API/workflow surface. Do not merge wholesale.
+- `brain/consent-gated-memory-conversation-integration`: 5 ahead / 1,003 behind; four changed files. Direct source comparison shows current main has already superseded its older manual resource-close logic with `ResourceLifecycle`, and its tests contain later context-separation and lifecycle coverage. No cherry-pick is justified from this branch snapshot.
+- `feat/authenticated-memory-context-integration`: 38 ahead / 1,749 behind; broad memory/API changes. Review individual invariants only.
+- `feat/reservation-aware-scheduler`: 30 ahead / 1,823 behind; broad runtime, worker, device and memory changes. Not a merge candidate.
+- One queried recovery branch name could not be resolved by GitHub compare; no inference about its contents is made.
+
+### Current exact-head CI snapshot
+
+For `3725a21...`, 17 push workflows were returned:
+- 9 completed successfully.
+- Phase 85 specialist worker, Phase 89 supervised worker recovery, Phase 90 authorized retries, Phase 91 specialist read tools, Phase 84 coordinator, Phase 92 approved workspace changes and native desktop packages remained in progress; their Ubuntu jobs had succeeded where completed, while Windows jobs were still running.
+- Yuki quality gates remained pending with no jobs exposed at query time.
+
+These are component workflow results only. No overall quality-gate pass or production sign-off is claimed.
+
+### Repository release controls
+
+The branch metadata returned by GitHub reports `main.protected=false` and `required_status_checks.enforcement_level=off`. The connected GitHub integration denied the branch-protection endpoint with HTTP 403, so this session cannot configure required checks or protection rules. Repository administration must enable protection and required CI checks before production release. The latest commit metadata also reports an unsigned commit.
+
+No source files were changed in this audit; no local tests were executed. No PR was created, merged, closed or retargeted, and no branch was deleted.
