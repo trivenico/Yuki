@@ -575,3 +575,56 @@ The quality-gate workflow runs `compileall` and `python -m unittest discover -s 
 ### Current release boundary
 
 The new review ledger is not wired into a production approval route. The main release blockers remain inference reservation saga integration (#576), secure Windows descriptor-relative workspace access, specialist activation/lifecycle composition, cloud consent invocation binding, full cross-platform CI, clean install/upgrade and backup/restore acceptance. `main.py` remains the lightweight canonical dispatcher.
+
+
+## Bounded evaluation ledger hardening and Agent Skills parity audit — 2026-12-24
+
+### Evaluation ledger hardening
+
+Follow-up review of the newly recovered `AgentEvaluationEngine` identified that consensus previously materialized every stored review for a subject. Although each active reviewer set was bounded, reviewer identities can change over time, so historical records could grow without a hard per-subject cap.
+
+Fixed on main:
+- Added a configurable `max_reviews_per_subject` with a hard ceiling of 256.
+- Enforced the cap inside the same `BEGIN IMMEDIATE` transaction as review insertion, preventing concurrent submissions from exceeding it.
+- Bounded consensus retrieval to configured limit + 1 and fail closed if pre-existing data exceeds the configured limit.
+- Added regression tests for cap enforcement across reviewer registry changes and invalid cap configuration.
+- Updated `docs/AGENT_EVALUATION.md`.
+
+Commit: `fd76e1a10ae1359cdcfc9e61d54de141a45a52e4`.
+
+### Agent Skills issue #368 — current mainline parity
+
+Reviewed current CLI, desktop bridge, authenticated catalog facade, owner-scoped catalog and tests against issue #368.
+
+Already present on main:
+- CLI external-skill commands: `list`, `show`, `inspect`, `update`, `remove`, `review`, `enable`, `disable`, `revoke`, plus pinned GitHub `add` and compatibility reporting.
+- Desktop Skills UI: list/refresh, inspect, add pinned skill, review, update, enable/disable, revoke and remove.
+- Both use `data_root()/external_skill_catalog`; desktop catalog mutations revalidate the authenticated session and bind the actor to the authenticated desktop identity.
+- Existing tests cover the CLI lifecycle parser, desktop catalog facade, desktop controller bridge, provenance, quarantine, updates, removal and access revocation.
+
+Important remaining identity integration blocker:
+- CLI currently derives its catalog owner from `load_or_create_local_owner_id(workspace)`, a local-only identity.
+- Desktop derives the catalog owner from the authenticated account's `identity.actor_id`.
+- Therefore the storage root is shared, but the owner namespace is not guaranteed to be shared. Do not replace the authenticated desktop actor with the local CLI owner: that would collapse distinct desktop accounts into one skill namespace and weaken tenant isolation.
+- Correct completion requires an explicit authenticated CLI identity/session or an owner-approved account-linking mechanism. Until then, CLI and desktop must remain isolated when their owner identities differ.
+
+Additional open acceptance:
+- Runtime/dependency compatibility detection needs a complete inventory and cross-platform acceptance.
+- Windows/Linux lifecycle tests must exercise pinned source updates, uninstall/tombstones, malformed manifests, duplicate YAML keys and repository pinning on the supported packaging paths.
+- Do not mark #368 complete solely because command surfaces exist.
+
+### Branch recovery decision
+
+Compared `feat/skill-inspect-command-mainline` (8 ahead / 2,055 behind). Its `yuki.py` inspect implementation and `tests/test_skill_inspect_command.py` are already byte-identical to current main. No transplant needed.
+
+Reviewed other skill branches:
+- `production/phase113-skill-scan-command` and `production/phase114-skill-lifecycle-status`: stale branches; current CLI/catalog lifecycle has more complete owner-scoped external-skill APIs.
+- `production/phase117-runtime-skill-registry-bridge`: stale branch includes a broad runtime and legacy `yuki.py` wiring; do not merge wholesale.
+- `feat/verified-skill-staging` and `feat/skill-manifest-contract`: substantial execution/approval stack; requires a separate manifest-to-invocation authorization audit before any selective recovery.
+- `feature/owner-managed-external-skill-lifecycle-cli`: 312 ahead / 1,140 behind with broad runtime, memory, worker, catalog, knowledge and entrypoint changes; unsafe as a bulk merge.
+
+No skill branch was merged.
+
+### CI status
+
+GitHub returned no push-triggered workflow runs for `fd76e1a10ae1359cdcfc9e61d54de141a45a52e4` at the time of this check, despite the current workflow file declaring a push trigger. No CI pass is claimed. Investigate repository Actions settings/trigger delivery and obtain exact-head Linux/Windows full-suite evidence before treating this increment as verified.
