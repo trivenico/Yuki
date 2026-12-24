@@ -99,10 +99,13 @@ def create_app():
         )
         inference_database = workspace / "inference.sqlite3"
         device_pairing = DevicePairingService(inference_database)
-        inference_jobs = build_inference_job_service(str(inference_database), device_pairing)
         resource_reservations = DeviceResourceReservationService(
             str(profile_root / "device-reservations.sqlite3"),
             auth, device_pairing,
+        )
+        inference_jobs = build_inference_job_service(
+            str(inference_database), device_pairing,
+            reservation_service=resource_reservations,
         )
         device_agent = DeviceAgentService(
             inference_database, device_pairing,

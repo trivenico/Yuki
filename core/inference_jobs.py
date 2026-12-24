@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 import hashlib, hmac, json, math, re, secrets, sqlite3, uuid, time
 from pathlib import Path
 from core.device_pairing import DevicePairingService
+from core.device_resource_reservations import DeviceResourceReservationService, StaleReservation
 from core.inference_payload_cipher import inference_reservation_operation_aad
 from core.sqlite_file_security import prepare_private_sqlite_path
 _MODEL=re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$")
@@ -18,7 +19,7 @@ class InferenceJob:
   """Return an explicit allowlist; new internal fields are private by default."""
   return {name:getattr(self,name) for name in (
    "job_id","owner_id","model_id","device_id","status","error_code",
-   "created_at","updated_at","lease_expires_at","retry_of_job_id",
+   "created_at","updated_at","lease_expires_at","reservation_id","reservation_fencing_token","retry_of_job_id",
   )}
 
 @dataclass(frozen=True)
@@ -51,10 +52,16 @@ class InferenceReservationOperation:
   )}
 
 class InferenceJobService:
- def __init__(self,database_path,pairing,*,lease_seconds=120,max_jobs_per_owner=1000,clock=None,cipher=None):
+ def __init__(self,database_path,pairing,*,lease_seconds=120,max_jobs_per_owner=1000,clock=None,cipher=None,reservation_service=None):
   if not isinstance(pairing,DevicePairingService): raise TypeError("pairing must be a DevicePairingService")
   if type(lease_seconds)!=int or not 15<=lease_seconds<=3600: raise ValueError("invalid_lease_seconds")
   if type(max_jobs_per_owner)!=int or not 1<=max_jobs_per_owner<=100000: raise ValueError("invalid_max_jobs_per_owner")
+  if reservation_service is not None and (
+   not isinstance(reservation_service,DeviceResourceReservationService)
+   or reservation_service.pairing_service is not pairing
+  ):
+   raise ValueError("reservation_service_must_share_pairing_service")
+  self.reservation_service=reservation_service
   self.database_path=prepare_private_sqlite_path(database_path); self.pairing=pairing; self.lease_seconds=lease_seconds; self.max_jobs_per_owner=max_jobs_per_owner; self.clock=clock or _now
   if cipher is not None and not all(callable(getattr(cipher,name,None)) for name in ("encrypt","decrypt")): raise TypeError("cipher_must_implement_authenticated_encrypt_decrypt")
   self._cipher=cipher
@@ -68,6 +75,8 @@ class InferenceJobService:
    db.execute("""CREATE TABLE IF NOT EXISTS inference_jobs(job_id TEXT PRIMARY KEY,owner_id TEXT NOT NULL,model_id TEXT NOT NULL,device_id TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN ('queued','running','succeeded','failed','cancelled')),input_text TEXT NOT NULL,result_text TEXT,error_code TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,lease_expires_at TEXT,lease_token_hash TEXT)""")
    columns={row[1] for row in db.execute("PRAGMA table_info(inference_jobs)")}
    if "lease_token_hash" not in columns: db.execute("ALTER TABLE inference_jobs ADD COLUMN lease_token_hash TEXT")
+   if "reservation_id" not in columns: db.execute("ALTER TABLE inference_jobs ADD COLUMN reservation_id TEXT")
+   if "reservation_fencing_token" not in columns: db.execute("ALTER TABLE inference_jobs ADD COLUMN reservation_fencing_token INTEGER")
    for name,kind in (("input_key_id","TEXT"),("input_ciphertext","BLOB"),("result_key_id","TEXT"),("result_ciphertext","BLOB"),("retry_of_job_id","TEXT")):
     if name not in columns: db.execute(f"ALTER TABLE inference_jobs ADD COLUMN {name} {kind}")
    db.execute("""CREATE TABLE IF NOT EXISTS inference_reservation_operations(
@@ -176,6 +185,59 @@ class InferenceJobService:
   d=self.pairing.authenticate_device(token)
   if d is None: raise PermissionError("invalid_device_credential")
   return d
+ def bind_reservation(self,owner_id,job_id,*,reservation_id,fencing_token):
+  """Bind a queued job to its exact active owner/device/task reservation fence."""
+  if self.reservation_service is None:
+   raise RuntimeError("reservation_service_required")
+  if not isinstance(owner_id,str) or not owner_id.strip() or len(owner_id)>128:
+   raise ValueError("invalid_owner")
+  if not isinstance(job_id,str) or not re.fullmatch(r"[0-9a-f]{32}",job_id):
+   raise ValueError("invalid_job_id")
+  if not isinstance(reservation_id,str) or not re.fullmatch(r"[0-9a-f]{32}",reservation_id):
+   raise ValueError("invalid_reservation_id")
+  if type(fencing_token) is not int or fencing_token<1:
+   raise ValueError("invalid_reservation_fencing_token")
+  stamp=_stamp(self._clock_now())
+  with self._connect() as db:
+   db.execute("BEGIN IMMEDIATE")
+   row=db.execute(
+    "SELECT * FROM inference_jobs WHERE owner_id=? AND job_id=?",
+    (owner_id,job_id),
+   ).fetchone()
+   if row is None:
+    raise LookupError("job_not_found")
+   if row["status"]!="queued" or row["reservation_id"] is not None or row["reservation_fencing_token"] is not None:
+    raise ValueError("job_not_bindable")
+   if not self.pairing.owns_active_device_in_transaction(db,owner_id,row["device_id"]):
+    raise PermissionError("device_not_owned_or_paired")
+   def bind(_reservation):
+    changed=db.execute(
+     """UPDATE inference_jobs SET reservation_id=?,reservation_fencing_token=?,updated_at=?
+        WHERE owner_id=? AND job_id=? AND status='queued'
+          AND reservation_id IS NULL AND reservation_fencing_token IS NULL""",
+     (reservation_id,fencing_token,stamp,owner_id,job_id),
+    ).rowcount
+    if changed!=1:
+     raise ValueError("job_not_bindable")
+    return db.execute(
+     "SELECT * FROM inference_jobs WHERE owner_id=? AND job_id=?",
+     (owner_id,job_id),
+    ).fetchone()
+   bound=self.reservation_service.with_active_reservation(
+    owner_id,row["device_id"],job_id,reservation_id,fencing_token,bind,
+   )
+  return self._job(bound)
+ def _with_reservation(self,row,operation):
+  if self.reservation_service is None:
+   return operation(None)
+  reservation_id=row["reservation_id"]
+  fencing_token=row["reservation_fencing_token"]
+  if not reservation_id or type(fencing_token) is not int or fencing_token<1:
+   raise ValueError("job_reservation_required")
+  return self.reservation_service.with_active_reservation(
+   row["owner_id"],row["device_id"],row["job_id"],
+   reservation_id,fencing_token,operation,
+  )
  def create_job(self,owner_id,*,model_id,device_id,input_text):
   if not isinstance(owner_id,str) or not owner_id.strip() or len(owner_id)>128: raise ValueError("invalid_owner")
   if not isinstance(model_id,str) or not _MODEL.fullmatch(model_id): raise ValueError("invalid_model_id")
@@ -209,11 +271,35 @@ class InferenceJobService:
     "UPDATE inference_jobs SET status='failed',error_code='lease_expired',lease_expires_at=NULL,lease_token_hash=NULL,updated_at=? WHERE device_id=? AND status='running' AND lease_expires_at<=?",
     (stamp,device.device_id,stamp),
    )
-   row=db.execute("SELECT * FROM inference_jobs WHERE device_id=? AND status='queued' ORDER BY created_at,job_id LIMIT 1",(device.device_id,)).fetchone()
+   if self.reservation_service is None:
+    row=db.execute("SELECT * FROM inference_jobs WHERE device_id=? AND status='queued' ORDER BY created_at,job_id LIMIT 1",(device.device_id,)).fetchone()
+   else:
+    row=db.execute(
+     """SELECT * FROM inference_jobs WHERE device_id=? AND status='queued'
+        AND reservation_id IS NOT NULL AND reservation_fencing_token IS NOT NULL
+        ORDER BY created_at,job_id LIMIT 1""",
+     (device.device_id,),
+    ).fetchone()
    if row is None: return None
    lease_token=secrets.token_urlsafe(32); lease_token_hash=hashlib.sha256(lease_token.encode("ascii")).hexdigest()
-   if db.execute("UPDATE inference_jobs SET status='running',lease_expires_at=?,lease_token_hash=?,updated_at=? WHERE job_id=? AND status='queued'",(expiry,lease_token_hash,stamp,row["job_id"])).rowcount!=1: return None
-   claimed=db.execute("SELECT * FROM inference_jobs WHERE job_id=?",(row["job_id"],)).fetchone()
+   def claim(_reservation):
+    changed=db.execute(
+     """UPDATE inference_jobs SET status='running',lease_expires_at=?,lease_token_hash=?,updated_at=?
+        WHERE job_id=? AND status='queued' AND reservation_id IS ? AND reservation_fencing_token IS ?""",
+     (expiry,lease_token_hash,stamp,row["job_id"],row["reservation_id"],row["reservation_fencing_token"]),
+    ).rowcount
+    if changed!=1: return None
+    return db.execute("SELECT * FROM inference_jobs WHERE job_id=?",(row["job_id"],)).fetchone()
+   try:
+    claimed=self._with_reservation(row,claim)
+   except StaleReservation:
+    db.execute(
+     """UPDATE inference_jobs SET status='failed',error_code='reservation_invalid',updated_at=?
+        WHERE job_id=? AND status='queued'""",
+     (stamp,row["job_id"]),
+    )
+    return None
+   if claimed is None: return None
   return self._job(claimed, lease_token=lease_token)
  def renew_job_lease(self,device_token,job_id,*,lease_token,deadline_monotonic=None):
   """Extend a live claim without changing its fencing credential.
@@ -251,10 +337,10 @@ class InferenceJobService:
        or not hmac.compare_digest(stored_hash,supplied_hash)):
     raise ValueError("job_lease_expired_or_not_owned")
    check_deadline()
-   changed=db.execute(
+   changed=self._with_reservation(row,lambda _reservation: db.execute(
     "UPDATE inference_jobs SET lease_expires_at=?,updated_at=? WHERE job_id=? AND device_id=? AND status='running' AND lease_expires_at>? AND lease_token_hash=?",
     (expiry,stamp,job_id,device.device_id,stamp,supplied_hash),
-   ).rowcount
+   ).rowcount)
    if changed!=1: raise ValueError("job_lease_expired_or_not_owned")
    updated=db.execute("SELECT * FROM inference_jobs WHERE job_id=?",(job_id,)).fetchone()
    check_deadline()
@@ -282,7 +368,10 @@ class InferenceJobService:
    if result_text is not None and self._cipher is not None:
     result_key,result_cipher=self._encrypt_payload(job_id,row["owner_id"],"result",result_text)
     stored_result=None
-   changed=db.execute("UPDATE inference_jobs SET status=?,result_text=?,error_code=?,lease_expires_at=NULL,lease_token_hash=NULL,updated_at=?,result_key_id=?,result_ciphertext=? WHERE job_id=? AND status='running' AND lease_token_hash=?",(state,stored_result,error_code,stamp,result_key,result_cipher,job_id,supplied_hash)).rowcount
+   changed=self._with_reservation(row,lambda _reservation: db.execute(
+    "UPDATE inference_jobs SET status=?,result_text=?,error_code=?,lease_expires_at=NULL,lease_token_hash=NULL,updated_at=?,result_key_id=?,result_ciphertext=? WHERE job_id=? AND status='running' AND lease_token_hash=?",
+    (state,stored_result,error_code,stamp,result_key,result_cipher,job_id,supplied_hash),
+   ).rowcount)
    if changed != 1:
     raise ValueError("job_completion_transition_rejected")
    updated=db.execute("SELECT * FROM inference_jobs WHERE job_id=?",(job_id,)).fetchone()

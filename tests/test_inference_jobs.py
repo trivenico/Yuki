@@ -7,7 +7,86 @@ import unittest
 from pathlib import Path
 
 from core.device_pairing import DevicePairingService
+from core.auth import BuiltInAuthService
+from core.device_resource_reservations import DeviceResourceReservationService
 from core.inference_jobs import InferenceJobService
+
+
+class InferenceJobReservationBindingTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name)
+        self.database = root / "devices.sqlite"
+        self.auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+        self.auth.bootstrap_admin("owner", "A sufficiently secure password 1!")
+        self.session = self.auth.authenticate("owner", "A sufficiently secure password 1!")
+        self.owner_id = self.session.user.user_id
+        self.pairing = DevicePairingService(self.database)
+        challenge = self.pairing.create_pairing_challenge(self.owner_id)
+        self.device = self.pairing.pair_device(challenge.code, "worker")
+        self.reservations = DeviceResourceReservationService(
+            str(root / "reservations.sqlite"), self.auth, self.pairing,
+        )
+        self.reservations.publish_capacity(
+            self.device.token, memory_bytes=10_000, cpu_millicores=10_000,
+            gpu_memory_bytes=10_000,
+        )
+        self.jobs = InferenceJobService(
+            self.database, self.pairing, reservation_service=self.reservations,
+        )
+        self.job = self.jobs.create_job(
+            self.owner_id, model_id="local/model",
+            device_id=self.device.device.device_id, input_text="reservation-bound",
+        )
+
+    def _reserve_and_bind(self):
+        reservation = self.reservations.reserve(
+            self.session.token, self.device.device.device_id, self.job.job_id,
+            memory_bytes=100, cpu_millicores=100, gpu_memory_bytes=0,
+            idempotency_key="job-reservation",
+            reservation_secret="job-reservation-secret-with-sufficient-entropy",
+        )
+        bound = self.jobs.bind_reservation(
+            self.owner_id, self.job.job_id,
+            reservation_id=reservation.reservation_id,
+            fencing_token=reservation.fencing_token,
+        )
+        return reservation, bound
+
+    def test_unbound_job_is_never_claimed(self):
+        self.assertIsNone(self.jobs.claim_next(self.device.token))
+        self.assertEqual(self.jobs.get_job(self.owner_id, self.job.job_id).status, "queued")
+
+    def test_bound_job_requires_active_reservation_for_claim_and_completion(self):
+        reservation, bound = self._reserve_and_bind()
+        self.assertEqual(bound.reservation_id, reservation.reservation_id)
+        claimed = self.jobs.claim_next(self.device.token)
+        self.assertEqual(claimed.job_id, self.job.job_id)
+        self.reservations.release(
+            self.device.token, reservation.reservation_id,
+            reservation.token, fencing_token=reservation.fencing_token,
+        )
+        with self.assertRaises(Exception):
+            self.jobs.complete_job(
+                self.device.token, claimed.job_id,
+                lease_token=claimed.lease_token, result_text="must not publish",
+            )
+        self.assertEqual(self.jobs.get_job(self.owner_id, claimed.job_id).status, "running")
+
+    def test_reservation_binding_rejects_foreign_job_task(self):
+        reservation = self.reservations.reserve(
+            self.session.token, self.device.device.device_id, "f" * 32,
+            memory_bytes=100, cpu_millicores=100, gpu_memory_bytes=0,
+            idempotency_key="foreign-task",
+            reservation_secret="foreign-reservation-secret-with-entropy",
+        )
+        with self.assertRaises(Exception):
+            self.jobs.bind_reservation(
+                self.owner_id, self.job.job_id,
+                reservation_id=reservation.reservation_id,
+                fencing_token=reservation.fencing_token,
+            )
 
 
 class InferenceJobLeaseFencingTests(unittest.TestCase):
