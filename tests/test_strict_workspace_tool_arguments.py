@@ -6,6 +6,7 @@ from pathlib import Path
 
 from automation.authorized_read_tools import (
     AuthorizedReadOnlyTools,
+    SECURE_DESCRIPTOR_ACCESS,
     ToolInputError,
     ToolPrincipal,
 )
@@ -53,6 +54,10 @@ class StrictWorkspaceToolArgumentTests(unittest.TestCase):
             {"path": ".", "metadata": [math.inf]}, "arguments_not_json",
         )
 
+    @unittest.skipUnless(
+        SECURE_DESCRIPTOR_ACCESS,
+        "secure descriptor-relative workspace access is unavailable",
+    )
     def test_exact_bounded_json_object_reaches_authorized_handler(self):
         result = self.tools.execute(
             principal=self.principal,
