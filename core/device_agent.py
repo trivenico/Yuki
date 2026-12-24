@@ -425,8 +425,8 @@ class DeviceAgentService:
             })
         return history
 
-    def revoke_device(self, owner_id: str, device_id: str) -> bool:
-        """Atomically fence jobs, then revoke external reservation leases."""
+    def _apply_device_revocation(self, owner_id: str, device_id: str) -> bool:
+        """Apply dependent invalidations; acknowledge only after every step succeeds."""
         transaction_callback = None
         if self.inference_job_service is not None:
             transaction_callback = lambda db: (
@@ -439,10 +439,40 @@ class DeviceAgentService:
             callback = lambda: self.reservation_service.revoke_device_reservations(
                 owner_id, device_id
             )
-        return self.pairing.revoke_device(
+        changed = self.pairing.revoke_device(
             owner_id, device_id, in_transaction=transaction_callback,
             before_commit=callback,
         )
+        # Separate acknowledgement intentionally follows the cross-database work.
+        self.pairing.complete_device_revocation(owner_id, device_id)
+        return changed
+
+    def revoke_device(self, owner_id: str, device_id: str) -> bool:
+        """Durably journal revocation before invalidating jobs and reservation leases."""
+        self.pairing.begin_device_revocation(owner_id, device_id)
+        return self._apply_device_revocation(owner_id, device_id)
+
+    def reconcile_device_revocations(self, *, limit: int = 100) -> dict[str, int]:
+        """Retry pending revocations in bounded batches; unresolved entries fail closed."""
+        if type(limit) is not int or not 1 <= limit <= 1000:
+            raise ValueError("invalid_limit")
+        completed = 0
+        deferred = 0
+        while True:
+            pending = self.pairing.pending_device_revocations(limit=limit)
+            if not pending:
+                break
+            batch_completed = 0
+            for owner_id, device_id in pending:
+                try:
+                    self._apply_device_revocation(owner_id, device_id)
+                    completed += 1
+                    batch_completed += 1
+                except Exception:
+                    deferred += 1
+            if deferred or batch_completed == 0:
+                break
+        return {"completed": completed, "deferred": deferred}
 
 
 def heartbeat_to_dict(heartbeat: DeviceHeartbeat) -> dict[str, Any]:
