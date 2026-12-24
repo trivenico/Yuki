@@ -49,6 +49,21 @@ _TOKEN = re.compile(r"^[A-Za-z0-9._~+/-]{1,8192}={0,}$")
 _SCOPE = re.compile(r"^[\x21\x23-\x5B\x5D-\x7E]{1,128}$")
 
 
+def _owner_write_fenced(method):
+    """Serialize one owner-scoped OAuth write against the shared erasure tombstone."""
+    from functools import wraps
+
+    @wraps(method)
+    def wrapped(self, *args, **kwargs):
+        owner_id = kwargs.get("owner_id")
+        if owner_id is None:
+            raise ValueError("owner_id_required")
+        with self._owner_write_guard(owner_id):
+            return method(self, *args, **kwargs)
+
+    return wrapped
+
+
 class SQLiteOAuthCredentialVault:
     """SQLite metadata plus host-AEAD encrypted token values.
 
@@ -100,21 +115,6 @@ class SQLiteOAuthCredentialVault:
                 PRIMARY KEY(owner_id, provider_id, account_id)
             )""")
             db.execute("CREATE INDEX IF NOT EXISTS idx_oauth_credentials_owner ON oauth_credentials(owner_id, provider_id)")
-
-def _owner_write_fenced(method):
-    """Serialize one owner-scoped OAuth write against the shared erasure tombstone."""
-    from functools import wraps
-
-    @wraps(method)
-    def wrapped(self, *args, **kwargs):
-        owner_id = kwargs.get("owner_id")
-        if owner_id is None:
-            raise ValueError("owner_id_required")
-        with self._owner_write_guard(owner_id):
-            return method(self, *args, **kwargs)
-
-    return wrapped
-
 
     def _owner_write_guard(self, owner_id: str):
         if self._erasure_fence is None:
