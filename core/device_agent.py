@@ -58,6 +58,7 @@ class DeviceAgentService:
         *,
         online_window_seconds: int = 90,
         reservation_service=None,
+        inference_job_service=None,
     ) -> None:
         if not isinstance(pairing, DevicePairingService):
             raise TypeError("pairing must be a DevicePairingService")
@@ -86,9 +87,20 @@ class DeviceAgentService:
             and getattr(reservation_service, "pairing_service", None) is not pairing
         ):
             raise ValueError("reservation_service_must_use_configured_device_pairing")
+        if inference_job_service is not None and (
+            not callable(getattr(inference_job_service, "revoke_device_jobs_in_transaction", None))
+            or getattr(inference_job_service, "pairing", None) is not pairing
+        ):
+            raise ValueError("inference_job_service_must_use_configured_device_pairing")
+        if inference_job_service is not None and (
+            Path(getattr(inference_job_service, "database_path", "")).expanduser().resolve()
+            != Path(self.database_path).expanduser().resolve()
+        ):
+            raise ValueError("inference_job_service_must_share_pairing_database")
         self.pairing = pairing
         self.online_window_seconds = online_window_seconds
         self.reservation_service = reservation_service
+        self.inference_job_service = inference_job_service
         with self._connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute(
@@ -414,14 +426,22 @@ class DeviceAgentService:
         return history
 
     def revoke_device(self, owner_id: str, device_id: str) -> bool:
-        """Revoke credentials and invalidate resource leases before commit."""
+        """Atomically fence jobs, then revoke external reservation leases."""
+        transaction_callback = None
+        if self.inference_job_service is not None:
+            transaction_callback = lambda db: (
+                self.inference_job_service.revoke_device_jobs_in_transaction(
+                    db, owner_id, device_id
+                )
+            )
         callback = None
         if self.reservation_service is not None:
             callback = lambda: self.reservation_service.revoke_device_reservations(
                 owner_id, device_id
             )
         return self.pairing.revoke_device(
-            owner_id, device_id, before_commit=callback
+            owner_id, device_id, in_transaction=transaction_callback,
+            before_commit=callback,
         )
 
 
