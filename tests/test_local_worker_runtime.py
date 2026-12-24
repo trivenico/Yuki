@@ -40,6 +40,31 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
             self.assertIs(built.supervisor.worker.activation_registry, registry)
             built.close()
 
+    def test_factory_composes_local_activation_with_exact_observed_handlers(self):
+        with tempfile.TemporaryDirectory() as directory:
+            catalog = AgentManifestStore(str(Path(directory) / "manifests.sqlite3"))
+            built = build_local_worker_runtime(
+                directory, FakeProvider(), agent_manifest_store=catalog,
+            )
+            registry = built.activation_registry
+            self.assertIsNotNone(registry)
+            self.assertIs(registry.catalog, catalog)
+            self.assertEqual(len(registry.handler_bindings), 104)
+            for agent_id, binding in registry.handler_bindings.items():
+                self.assertIs(binding.handler, built.supervisor.worker.handlers[agent_id])
+            self.assertIsNone(registry.resolve(agent_id="yuki_market_research"))
+            built.close()
+
+    def test_factory_rejects_conflicting_activation_sources(self):
+        with tempfile.TemporaryDirectory() as directory:
+            catalog = AgentManifestStore(str(Path(directory) / "manifests.sqlite3"))
+            registry = AgentActivationRegistry(str(Path(directory) / "activation.sqlite3"), catalog, {})
+            with self.assertRaisesRegex(ValueError, "not both"):
+                build_local_worker_runtime(
+                    directory, FakeProvider(), activation_registry=registry,
+                    agent_manifest_store=catalog,
+                )
+
     def test_factory_rejects_activation_handler_that_bypasses_observed_handler(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
