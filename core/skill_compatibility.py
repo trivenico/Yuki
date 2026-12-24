@@ -6,6 +6,7 @@ changes catalog trust state. Unsupported version syntax is reported as unknown.
 from __future__ import annotations
 
 import importlib.metadata
+from itertools import islice
 import platform
 import re
 import shutil
@@ -122,13 +123,27 @@ def build_skill_compatibility_report(
         return report
 
     allowed = {"python", "platforms", "packages", "commands"}
-    unknown_fields = sorted(str(key) for key in requirements if key not in allowed)
-    if unknown_fields:
+    # Requirement metadata is untrusted input. Inspect at most 33 keys and
+    # never stringify arbitrary key objects or echo unbounded key names.
+    requirement_keys = list(islice(requirements, 33))
+    if len(requirement_keys) > 32 or len(requirements) > 32:
         report["checks"].append({
             "kind": "metadata",
             "status": "unknown",
-            "detail": "Unsupported requirement fields: " + ", ".join(unknown_fields[:12]),
+            "detail": "runtime_requirements contains too many fields; unsupported metadata was not fully enumerated.",
         })
+    else:
+        unknown_fields = sorted(
+            key[:64] if isinstance(key, str) else "<non-string>"
+            for key in requirement_keys
+            if not isinstance(key, str) or key not in allowed
+        )
+        if unknown_fields:
+            report["checks"].append({
+                "kind": "metadata",
+                "status": "unknown",
+                "detail": "Unsupported requirement fields: " + ", ".join(unknown_fields[:12]),
+            })
 
     python_spec = requirements.get("python")
     if python_spec is not None:
