@@ -10,7 +10,7 @@ from api.request_body import RequestBodyTooLarge, read_json_object
 from core.device_agent import DeviceAgentService, heartbeat_to_dict
 from core.device_pairing import DevicePairingError, DevicePairingService
 from core.inference_jobs import InferenceJobService
-from core.device_resource_reservations import CapacityUnavailable
+from core.device_resource_reservations import CapacityUnavailable, DeviceResourceReservationService
 
 _MAX_BODY = 70_000
 _JOB_ID = re.compile(r"^[0-9a-f]{32}$")
@@ -25,7 +25,8 @@ class AuthenticatedInferenceAPI:
     """
 
     def __init__(self, app, auth_service, pairing: DevicePairingService,
-                 jobs: InferenceJobService, device_agent: DeviceAgentService | None = None):
+                 jobs: InferenceJobService, device_agent: DeviceAgentService | None = None,
+                 reservation_service: DeviceResourceReservationService | None = None):
         if not isinstance(pairing, DevicePairingService):
             raise TypeError("pairing must be a DevicePairingService")
         if not isinstance(jobs, InferenceJobService):
@@ -41,6 +42,14 @@ class AuthenticatedInferenceAPI:
         if device_agent is not None and device_agent.pairing is not pairing:
             raise ValueError("device_agent must use the configured device_pairing service")
         self.device_agent = device_agent
+        if reservation_service is not None:
+            if not isinstance(reservation_service, DeviceResourceReservationService):
+                raise TypeError("reservation_service must be a DeviceResourceReservationService")
+            if reservation_service.pairing_service is not pairing:
+                raise ValueError("reservation_service must use the configured device_pairing service")
+            if reservation_service.auth_service is not auth_service:
+                raise ValueError("reservation_service must use the configured auth_service")
+        self.reservation_service = reservation_service
 
     def __getattr__(self, name):
         """Preserve the wrapped conversation API's existing runtime surface."""
@@ -252,6 +261,15 @@ class AuthenticatedInferenceAPI:
                 cancelled = await asyncio.to_thread(
                     self.jobs.cancel_job, user.user_id, match.group(1)
                 )
+                if cancelled and self.reservation_service is not None:
+                    recovery = await asyncio.to_thread(
+                        self.jobs.reconcile_pending_reservation_releases,
+                        self.reservation_service, limit=100,
+                    )
+                    if recovery["remaining"]:
+                        return await self._respond(send, 503, {
+                            "cancelled": True, "reservation_release_pending": True,
+                        })
                 return await self._respond(send, 200 if cancelled else 404,
                                            {"cancelled": True} if cancelled else {"error": "not_found"})
             if match and method == "POST" and match.group(2) == "/retry":

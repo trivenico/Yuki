@@ -10,6 +10,8 @@ from api.inference import AuthenticatedInferenceAPI
 from core.auth import BuiltInAuthService
 from core.device_pairing import DevicePairingService
 from core.inference_jobs import InferenceJobService
+from core.device_resource_reservations import DeviceResourceReservationService
+from unittest.mock import patch
 
 
 class _Downstream:
@@ -94,6 +96,43 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
             "code": "x" * 43, "name": "replay",
         })
         self.assertEqual((status, body["error"]), (401, "invalid_pairing_challenge"))
+
+    def test_cancel_route_runs_bounded_reservation_release_reconciliation(self):
+        class TestCipher:
+            def encrypt(self, plaintext, *, associated_data):
+                return "test-key", associated_data + b"\\x00" + plaintext
+            def decrypt(self, key_id, ciphertext, *, associated_data):
+                prefix = associated_data + b"\\x00"
+                if key_id != "test-key" or not ciphertext.startswith(prefix):
+                    raise ValueError("associated_data_mismatch")
+                return ciphertext[len(prefix):]
+
+        paired = self._pair_device()
+        jobs = InferenceJobService(self.database, self.pairing, cipher=TestCipher())
+        job = jobs.create_job(
+            self.owner_one.user.user_id, model_id="local/model",
+            device_id=paired["device"]["device_id"], input_text="cancel me",
+        )
+        reservations = DeviceResourceReservationService(
+            str(Path(self.tmp.name) / "reservations.sqlite"),
+            self.auth, self.pairing,
+        )
+        self.app = AuthenticatedInferenceAPI(
+            _Downstream(), self.auth, self.pairing, jobs,
+            reservation_service=reservations,
+        )
+
+        with patch.object(
+            jobs, "reconcile_pending_reservation_releases",
+            wraps=jobs.reconcile_pending_reservation_releases,
+        ) as reconcile:
+            status, body = self.request(
+                "POST", f"/v1/inference/jobs/{job.job_id}/cancel",
+                token=self.owner_one.token,
+            )
+
+        self.assertEqual((status, body), (200, {"cancelled": True}))
+        reconcile.assert_called_once_with(reservations, limit=100)
 
     def test_owner_scoped_job_lifecycle_and_separate_worker_credential(self):
         paired = self._pair_device()

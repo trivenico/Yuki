@@ -30,6 +30,7 @@ from core.conversation_application_runtime import (
 )
 from core.device_agent import DeviceAgentService
 from core.device_pairing import DevicePairingService
+from core.device_resource_reservations import DeviceResourceReservationService
 from core.income_opportunities import SQLiteIncomeOpportunityStore
 from core.inference_jobs import InferenceJobService
 from core.oauth_connection_registry import SQLiteOAuthConnectionRegistry
@@ -102,6 +103,7 @@ def build_conversation_runtime(
     device_pairing: DevicePairingService | None = None,
     inference_jobs: InferenceJobService | None = None,
     device_agent: DeviceAgentService | None = None,
+    reservation_service: DeviceResourceReservationService | None = None,
     income_opportunities: SQLiteIncomeOpportunityStore | None = None,
     oauth_connections: SQLiteOAuthConnectionRegistry | None = None,
     oauth_disconnect_service_for_provider: Callable[[str], Any] | None = None,
@@ -142,6 +144,15 @@ def build_conversation_runtime(
             raise ValueError("device_pairing and inference_jobs must be configured together")
         if device_pairing is not None and inference_jobs.pairing is not device_pairing:
             raise ValueError("inference_jobs must use the configured device_pairing service")
+        if reservation_service is not None:
+            if not isinstance(reservation_service, DeviceResourceReservationService):
+                raise TypeError("reservation_service must be a DeviceResourceReservationService")
+            if device_pairing is None or reservation_service.pairing_service is not device_pairing:
+                raise ValueError("reservation_service requires the exact configured device_pairing service")
+            if reservation_service.auth_service is not auth_service:
+                raise ValueError("reservation_service requires the exact configured auth_service")
+            if inference_jobs is None:
+                raise ValueError("reservation_service requires inference_jobs")
         if device_agent is not None:
             if not isinstance(device_agent, DeviceAgentService):
                 raise TypeError("device_agent must be a DeviceAgentService")
@@ -252,7 +263,8 @@ def build_conversation_runtime(
             app = AuthenticatedSkillProposalAPI(app, skill_proposal_service)
         if device_pairing is not None:
             app = AuthenticatedInferenceAPI(
-                app, auth_service, device_pairing, inference_jobs, device_agent=device_agent,
+                app, auth_service, device_pairing, inference_jobs,
+                device_agent=device_agent, reservation_service=reservation_service,
             )
         if income_opportunities is not None:
             app = AuthenticatedIncomeOpportunityAPI(app, auth_service, income_opportunities)

@@ -169,7 +169,7 @@ def create_app():
             provider_catalog=provider_manager.catalog,
             provider_selector=provider_manager.select,
             device_pairing=device_pairing, inference_jobs=inference_jobs,
-            device_agent=device_agent,
+            device_agent=device_agent, reservation_service=resource_reservations,
             income_opportunities=income_opportunities,
             learning_service=learning_service,
             specialist_tool_audit_store=specialist_tool_audit_store,

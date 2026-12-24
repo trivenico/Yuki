@@ -104,6 +104,25 @@ class ConversationRuntimeTests(unittest.TestCase):
             self.assertIsNone(runtime.app.coordinator)
             runtime.close()
 
+    def test_runtime_mounts_inference_api_with_exact_reservation_service(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            pairing = DevicePairingService(root / "inference.sqlite")
+            jobs = InferenceJobService(root / "inference.sqlite", pairing)
+            reservations = DeviceResourceReservationService(
+                str(root / "reservations.sqlite"), auth, pairing,
+            )
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                device_pairing=pairing, inference_jobs=jobs,
+                reservation_service=reservations,
+            )
+            self.assertIsInstance(runtime.app, AuthenticatedInferenceAPI)
+            self.assertIs(runtime.app.reservation_service, reservations)
+            runtime.close()
+
     def test_runtime_uses_configured_store_and_closes_idempotently(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
