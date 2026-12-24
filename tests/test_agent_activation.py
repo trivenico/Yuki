@@ -71,12 +71,12 @@ class AgentActivationRegistryTests(unittest.TestCase):
         with self.assertRaises(AgentActivationConflict):
             self.registry.activate(
                 actor_id="admin", agent_id="research", version="1.2.0",
-                expected_digest=permission_escalation["digest"], now=self.now,
+                expected_digest=permission_escalation["digest"], now=self.now,, expected_active_version=None
             )
         with self.assertRaises(AgentActivationConflict):
             self.registry.activate(
                 actor_id="admin", agent_id="research", version="1.2.0",
-                expected_digest="0" * 64, now=self.now,
+                expected_digest="0" * 64, now=self.now,, expected_active_version=None
             )
 
     def test_activation_pins_approved_version_and_resolves_host_handler(self):
@@ -117,11 +117,11 @@ class AgentActivationRegistryTests(unittest.TestCase):
         second = self.publish("1.1.0")
         self.registry.activate(
             actor_id="admin", agent_id="research", version="1.0.0",
-            expected_digest=first["digest"], now=self.now,
+            expected_digest=first["digest"], now=self.now,, expected_active_version=None
         )
         self.registry.activate(
             actor_id="admin", agent_id="research", version="1.1.0",
-            expected_digest=second["digest"], now=self.now,
+            expected_digest=second["digest"], now=self.now,, expected_active_version=None
         )
         with self.assertRaises(AgentActivationConflict):
             self.registry.rollback(
@@ -160,7 +160,7 @@ class AgentActivationRegistryTests(unittest.TestCase):
         approved = self.publish("1.0.0")
         self.registry.activate(
             actor_id="admin", agent_id="research", version="1.0.0",
-            expected_digest=approved["digest"], now=self.now,
+            expected_digest=approved["digest"], now=self.now,, expected_active_version=None
         )
         self.catalog.revoke(
             reviewer_id="admin", agent_id="research", version="1.0.0",
