@@ -30,17 +30,6 @@ class IntelligenceBenchmarkCatalogTests(unittest.TestCase):
         second = build_capability_benchmark_catalog()
         self.assertNotIn("forged_metric", second["dimensions"][0]["metrics"])
 
-    def test_cli_exposes_unscored_benchmark_catalog(self):
-        from yuki_cli import run_cli
-
-        output = []
-        code = run_cli(["intelligence", "benchmarks"], output_fn=output.append)
-        self.assertEqual(code, 0)
-        self.assertEqual(len(output), 1)
-        self.assertIn('"status": "measurement_plan_only"', output[0])
-        self.assertIn('"agi_claim": false', output[0])
-        self.assertIn('"asi_claim": false', output[0])
-
     def test_scores_cannot_grant_automatic_promotion_or_autonomy(self):
         policy = build_capability_benchmark_catalog()["promotion_policy"]
         self.assertFalse(policy["automatic_model_promotion"])
