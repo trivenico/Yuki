@@ -81,7 +81,7 @@ class ClassifiedHybridProviderTests(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 provider.generate_classified(
                     "summarize", prompt, data_classification="public",
-                    cloud_consent=True, cloud_consent_id=token)
+                    cloud_consent=True, cloud_consent_id=token, principal=self.principal)
             self.assertEqual(self.cloud.calls, ["hello"])
 
     def test_public_and_boolean_consent_without_gateway_never_dispatches(self):
