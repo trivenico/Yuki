@@ -68,6 +68,27 @@ Other focused workflows on that PR head completed successfully, including specia
 
 **Decision:** do not import it ahead of the account-erasure foundation. Verify provider revocation receipts, ambiguous remote outcomes, local token tombstones, key-reference inventory, and retry/reconciliation semantics as one lifecycle.
 
+## Earlier main-based PRs — capability overlap check
+
+### PR #1474 — owner-scoped memory in conversations
+
+- PR: https://github.com/trivenico/Yuki/pull/1474
+- Head: `1a7194bc624bae7127163040d3548a5101ee4ec9`
+- Four changed files; five commits ahead of its main base at review time.
+- The substantive implementation is already present on current `main`: `ConversationService.memory_for_owner`, `build_conversation_application_runtime(memory_for_owner=...)`, and retrieval through `build_memory_context_system_text`.
+- The production API composition is also wired: `api/runtime.py` passes `memory_service.context_for_owner` into the conversation application runtime, while the launcher supplies the owner memory service. Retrieval is owner-scoped and consent-checked by the memory service.
+- The PR's exact-head Yuki quality-gate workflow ended in failure. Its Ubuntu job log showed a runner shutdown/cancellation; the Windows job also failed, and its logs were not available in the inspected response. Several installed-CLI/platform jobs passed. No duplicate port was needed because the implementation is already in main.
+
+### PR #1473 — task-contract-bound specialist approvals
+
+- PR: https://github.com/trivenico/Yuki/pull/1473
+- Its approval fingerprint binds agent identity, task ID, description, capabilities, dependencies and approval requirement.
+- The same fingerprint construction and privacy-preserving approval reason are already present in `core/agent_orchestration.py` on current `main`, with regression coverage in `tests/test_agent_orchestration.py`. No duplicate port was needed.
+
+### PR #1465 — bounded agent result validation
+
+- The current mainline orchestration imports and applies `validate_agent_result` before accepting handler output; `core/agent_results.py` and orchestration regression tests are present. This capability does not need to be re-imported from the older branch.
+
 ## Mainline integration gaps
 
 1. **Account erasure:** the durable 13-stage request ledger is now present on `main`; next integrate the coordinator, active-work fence, bounded worker/supervisor, authenticated intake, subsystem adapters and final verification as one coherent vertical slice. Unavailable stores, remote providers, logs, replicas and backups must remain blocked; no stage may report success without authoritative evidence.
