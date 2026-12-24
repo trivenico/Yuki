@@ -289,6 +289,30 @@ class AgentActivationRegistry:
             return None
         return dict(row)
 
+    def list_active(self, *, limit: int = 200) -> tuple[dict, ...]:
+        """Return bounded active pins that still satisfy current approval policy."""
+        if type(limit) is not int or not 1 <= limit <= 200:
+            raise ValueError("limit_out_of_range")
+        with self._db() as db:
+            rows = db.execute(
+                "SELECT agent_id, version, digest, activated_by, activated_at "
+                "FROM agent_active_versions ORDER BY agent_id LIMIT ?",
+                (limit,),
+            ).fetchall()
+        active = []
+        for row in rows:
+            item = dict(row)
+            try:
+                self._approved_binding(
+                    item["agent_id"], item["version"], item["digest"],
+                )
+            except AgentActivationConflict:
+                # Revoked or otherwise no-longer-deployable pins are not
+                # represented as active, even if stale rows await cleanup.
+                continue
+            active.append(item)
+        return tuple(active)
+
     def audit(self, *, agent_id: str, limit: int = 100) -> tuple[dict, ...]:
         if not isinstance(agent_id, str) or not _AGENT_ID.fullmatch(agent_id):
             raise ValueError("agent_id_invalid")

@@ -70,6 +70,17 @@ class AuthenticatedAgentRegistryAPI:
             if user is None:
                 return await self._respond(send, 401, {"error": "authentication_required"})
             method = scope.get("method", "GET").upper()
+            if path == "/v1/agent-activations":
+                if self.agent_activation_registry is None:
+                    return await self._respond(send, 503, {"error": "agent_activation_unavailable"})
+                if method != "GET":
+                    return await self._respond(send, 405, {"error": "method_not_allowed"})
+                if not self._has(user, "agents:read"):
+                    return await self._respond(send, 403, {"error": "forbidden"})
+                activations = await asyncio.to_thread(
+                    self.agent_activation_registry.list_active, limit=200,
+                )
+                return await self._respond(send, 200, {"activations": list(activations)})
             activation_match = re.fullmatch(
                 r"/v1/agent-activations/([A-Za-z0-9][A-Za-z0-9_.-]{0,79})(?:/(rollback|audit))?",
                 path,

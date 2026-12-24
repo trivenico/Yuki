@@ -95,6 +95,23 @@ class AuthenticatedAgentActivationAPITests(unittest.TestCase):
         self.assertEqual(result["activation"]["state"], "active")
         self.assertEqual(self.activation.resolve(agent_id="research").handler("query"), "trusted:query")
 
+    def test_reader_can_list_active_pins_but_cannot_mutate_collection(self):
+        self.assertEqual(self.request("GET", "/v1/agent-activations", "reader")[0], 200)
+        self.assertEqual(self.request("GET", "/v1/agent-activations", "admin")[1], {"activations": []})
+        self.activation.activate(
+            actor_id="admin-1", agent_id="research", version="1.0.0",
+            expected_digest=self.approved["digest"], expected_active_version=None,
+        )
+        status, result = self.request("GET", "/v1/agent-activations", "reader")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(result["activations"]), 1)
+        self.assertEqual(result["activations"][0]["agent_id"], "research")
+        self.assertEqual(
+            self.request("POST", "/v1/agent-activations", "admin", {"unexpected": True})[0],
+            405,
+        )
+        self.assertEqual(self.request("GET", "/v1/agent-activations", "unknown")[0], 401)
+
     def test_reader_can_inspect_activation_and_audit_but_not_change_it(self):
         self.activation.activate(
             actor_id="admin-1", agent_id="research", version="1.0.0",
