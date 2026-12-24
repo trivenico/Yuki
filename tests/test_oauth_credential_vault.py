@@ -209,9 +209,9 @@ class OAuthCredentialVaultTests(unittest.TestCase):
 
     def test_shared_owner_erasure_tombstone_blocks_new_credentials(self):
         from core.owner_erasure_fence import OwnerErasureFence, OwnerErasureTombstoned
-        fence = OwnerErasureFence(str(Path(self.temp.name) / "owner-erasure.sqlite3"))
+        fence = OwnerErasureFence(str(Path(self.tmp.name) / "owner-erasure.sqlite3"))
         vault = SQLiteOAuthCredentialVault(
-            str(Path(self.temp.name) / "fenced-vault.sqlite3"),
+            str(Path(self.tmp.name) / "fenced-vault.sqlite3"),
             cipher=self.cipher, hmac_key=b"h" * 32, clock=lambda: 1000,
             erasure_fence=fence,
         )
