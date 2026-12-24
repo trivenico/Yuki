@@ -14,6 +14,22 @@ from core.owner_erasure_fence import OwnerErasureFence
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@+-]{0,255}$")
 _SCOPE = re.compile(r"^[\x21\x23-\x5B\x5D-\x7E]{1,128}$")
 
+def _owner_write_fenced(method):
+    """Serialize one owner-scoped OAuth write against the shared erasure tombstone."""
+    from functools import wraps
+
+    @wraps(method)
+    def wrapped(self, *args, **kwargs):
+        owner_id = kwargs.get("owner_id")
+        if owner_id is None:
+            raise ValueError("owner_id_required")
+        with self._owner_write_guard(owner_id):
+            return method(self, *args, **kwargs)
+
+    return wrapped
+
+
+
 
 @dataclass(frozen=True)
 class OAuthConnectionRecord:
@@ -87,21 +103,21 @@ class SQLiteOAuthConnectionRegistry:
             raise ValueError("duplicate scopes")
         return tuple(sorted(values))
 
+    @_owner_write_fenced
     def register(self, *, owner_id, provider_id, account_id, scopes):
-        with self._owner_write_guard(owner_id):
-            owner_id = self._identifier(owner_id, "owner_id")
-            provider_id = self._identifier(provider_id, "provider_id")
-            account_id = self._identifier(account_id, "account_id")
-            scopes = self._scopes(scopes)
-            connected_at = int(self._clock())
-            with self._connection() as db:
-                db.execute("""
-                    INSERT INTO oauth_connections(owner_id, provider_id, account_id, scopes_json, connected_at)
-                    VALUES(?,?,?,?,?)
-                    ON CONFLICT(owner_id, provider_id, account_id) DO UPDATE SET
-                        scopes_json=excluded.scopes_json, connected_at=excluded.connected_at
-                """, (owner_id, provider_id, account_id, json.dumps(scopes), connected_at))
-            return OAuthConnectionRecord(provider_id, account_id, scopes, connected_at)
+        owner_id = self._identifier(owner_id, "owner_id")
+        provider_id = self._identifier(provider_id, "provider_id")
+        account_id = self._identifier(account_id, "account_id")
+        scopes = self._scopes(scopes)
+        connected_at = int(self._clock())
+        with self._connection() as db:
+            db.execute("""
+                INSERT INTO oauth_connections(owner_id, provider_id, account_id, scopes_json, connected_at)
+                VALUES(?,?,?,?,?)
+                ON CONFLICT(owner_id, provider_id, account_id) DO UPDATE SET
+                    scopes_json=excluded.scopes_json, connected_at=excluded.connected_at
+            """, (owner_id, provider_id, account_id, json.dumps(scopes), connected_at))
+        return OAuthConnectionRecord(provider_id, account_id, scopes, connected_at)
 
     def list_for_owner(self, *, owner_id):
         owner_id = self._identifier(owner_id, "owner_id")
