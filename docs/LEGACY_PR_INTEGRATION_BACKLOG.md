@@ -2965,3 +2965,41 @@ Draft PR #1574 contained a useful narrow security improvement but was based on a
 Mainline-specific audit correlation IDs and rejected-input audit records were preserved. Added pinned root descriptors, no-follow traversal, hard-link rejection, strict JSON argument validation, bounded listing/search, actual-byte accounting and a 32-level search depth cap. Regression coverage includes symlink-swap and external hard-link cases.
 
 The adapter fails closed on platforms lacking the required OS primitives. Verify lifecycle ownership and explicit close at every construction site before any hosted specialist enablement. This port does not enable provider tool access or supersede manifest-scoped grants, activation rechecks, trusted service principals or the specialist audit ledger. CI acceptance is pending on the exact mainline commit.
+
+
+## Mainline reconciliation update — 2026-12-24
+
+**Verified canonical main HEAD before this documentation update:** `0eb2582f2164d909489b8d047de543d7acd5da7a`.
+
+This is a focused reconciliation of selected high-impact open drafts and active issue/CI state. It is not an exhaustive review of every PR, branch, or file.
+
+### Capabilities already represented on main
+
+- **PR #1492 — 100 bounded specialist profiles:** current `automation/specialist_catalog.py` and related runtime/tests already contain the 100-profile catalog and bounded capability routing. Keep the profiles as catalog metadata mapped to bounded worker families; do not create 100 permanently running autonomous model processes. The open draft is not a reason to merge its branch wholesale.
+- **PR #1593 — evidence-based intelligence assessment:** current `intelligence/status.py`, `intelligence/benchmark_catalog.py`, their tests and CLI surfaces are already present. Keep assessment evidence-based; unmeasured dimensions must remain unassessed and no AGI/ASI achievement claim is justified.
+- **PR #1591 — conservative production release gate:** current `core/production_release_gate.py`, tests and CLI entrypoint are already present. The gate correctly remains conservative; source presence is not production acceptance evidence.
+
+### Partially represented; integration remains incomplete
+
+- **PR #1595 — owner preference learning:** main has owner-scoped preference storage/service, consent-aware experience and insight components, authenticated learning API, and bounded CLI operations. The old draft's supervisor/reconciliation additions must not be copied blindly: current web/API composition still lacks a trusted host-owned task-runtime lifecycle and owner-enumeration contract for a reconciliation supervisor. Preserve consent epochs, owner authorization, structured-only data, and no automatic model-weight updates.
+- **PR #1583 — specialist activation/provider health:** specialist worker and audit primitives exist, but hosted specialist execution must remain disabled until trusted principal resolution, manifest grants, worker lifespan ownership, cancellation/shutdown, revocation fencing and audit-path enforcement are composed and tested.
+- **PR #1577 — compute backend:** evaluate its CPU similarity backend only against the current retrieval/memory interfaces and measured workload benefit. Do not add CUDA, Triton, JAX, C++, Mojo or MAX merely for technology coverage; keep optional accelerators behind capability detection and reproducible benchmarks.
+- **PR #1088 — reservation-bound inference:** its historical branch remains a design reference, not a safe merge. Current API claim path calls the job store directly; the worker renews the job lease but not the resource reservation. Build a host-owned durable saga with exact job/device/reservation/fencing binding, paired lease renewal, cancellation/revocation compensation, crash recovery and stale-result rejection. Do not assume atomicity across separate SQLite databases.
+
+### Open issue priorities
+
+- **#576:** reservation-aware inference dispatch is the critical safety integration; keep reservation-backed dispatch disabled until the complete saga and acceptance tests exist.
+- **#368:** finish end-user desktop skill management, shared packaged CLI/Desktop registry, runtime/dependency discovery, and Windows/Linux lifecycle/security acceptance. Existing Markdown import path protections should be preserved.
+- **#562 / #561:** preserve exact claim fencing and monotonic lease-deadline behavior; complete platform shutdown and lifecycle acceptance.
+- **#570 / #573:** fractional CPU millicore reporting and scheduler consumption are already represented in current main with focused regression coverage; keep issues open until exact-head CI and supported-platform verification are evidenced.
+- **#568:** do not treat capacity publication as proof that dispatch reserves capacity atomically.
+
+### CI snapshot and release posture
+
+At the time of this audit, 17 push-triggered workflow runs were associated with the verified pre-update main SHA: 15 queued and 2 pending. No completed pass or failure was available in that snapshot. This documentation-only commit will trigger the repository's normal push workflows; its new-head status must be checked separately.
+
+No tests were run locally in this pass. No PR was created, merged, closed or retargeted; no branch was deleted. Yuki is not declared production-ready.
+
+### Architecture and implementation policy
+
+Keep `main.py` as a lightweight, import-safe composition/dispatch entrypoint. Implement business logic in modular services and connect them through explicit application-runtime composition. Conversation-driven adaptation should update owner-controlled memory, retrieval and approved strategies under consent; it must not silently retrain foundation-model weights. Use native/accelerator languages only where profiling, isolation requirements and maintenance cost justify them.
