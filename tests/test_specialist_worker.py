@@ -308,6 +308,42 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(self.runtime.events(actor_id="worker-service", task_id=task_id)[-1].kind,
                          "task.failed")
 
+    def test_worker_closes_owned_handler_resources_once(self):
+        class ClosableProvider(FakeProvider):
+            def __init__(self):
+                super().__init__()
+                self.close_calls = 0
+
+            def close(self):
+                self.close_calls += 1
+
+        provider = ClosableProvider()
+        handlers = build_provider_specialist_handlers(provider)
+        worker = self.worker({
+            "research-agent": handlers["research"],
+            "coding-agent": handlers["coding"],
+        })
+        worker.close()
+        worker.close()
+        self.assertEqual(provider.close_calls, 1)
+
+    def test_worker_close_releases_audited_handler_resource(self):
+        class Handler:
+            def __init__(self):
+                self.close_calls = 0
+
+            def __call__(self, _request):
+                return "ok"
+
+            def close(self):
+                self.close_calls += 1
+
+        handler = Handler()
+        worker = self.worker({"code-review": handler})
+        worker.close()
+        worker.close()
+        self.assertEqual(handler.close_calls, 1)
+
     def test_provider_handlers_are_bounded_and_role_specific(self):
         provider = FakeProvider(output="x" * 20_000)
         handlers = build_provider_specialist_handlers(provider)

@@ -13,6 +13,7 @@ from uuid import uuid4
 
 from automation.task_runtime import TaskRuntime, TaskRecord
 from automation.specialist_result import SpecialistResult
+from core.resource_lifecycle import ResourceLifecycle
 
 _MAX_INPUT_CHARS = 2_000
 _MAX_OUTPUT_CHARS = 12_000
@@ -70,6 +71,9 @@ def build_provider_specialist_handlers(provider) -> dict[str, Callable[[str], st
             if not isinstance(result, str) or not result.strip():
                 raise RuntimeError("specialist provider returned no text.")
             return result.strip()[:_MAX_OUTPUT_CHARS]
+        provider_close = getattr(provider, "close", None)
+        if callable(provider_close):
+            handle.close = provider_close
         handlers[role] = handle
     return handlers
 
@@ -145,6 +149,16 @@ def build_handlers_from_provider_manager(
     return handlers
 
 
+class _OwnedHandlerResource:
+    """Adapt a handler's optional close callback to ResourceLifecycle."""
+
+    def __init__(self, close: Callable[[], object]) -> None:
+        self._close = close
+
+    def close(self) -> None:
+        self._close()
+
+
 class SpecialistTaskWorker:
     """Execute one queued specialist task with store-enforced approval and task leases."""
 
@@ -191,12 +205,31 @@ class SpecialistTaskWorker:
         ):
             raise ValueError("heartbeat_join_timeout must be between 0.05 and 30 seconds.")
         self.handlers = validated
+        # Handlers may own provider sessions, pinned workspace descriptors, or
+        # other resources. Deduplicate bound close methods by their true owner
+        # and function so shared provider adapters are closed exactly once.
+        close_resources = {}
+        for handler in validated.values():
+            close = getattr(handler, "close", None)
+            if not callable(close):
+                continue
+            owner = getattr(close, "__self__", None)
+            function = getattr(close, "__func__", None)
+            key = (id(owner), function) if owner is not None else (id(close), None)
+            close_resources.setdefault(key, _OwnedHandlerResource(close))
+        self._lifecycle = ResourceLifecycle(
+            tuple(close_resources.values()), stop_on_error=True,
+        )
         self.lease_seconds = lease_seconds
         self.lease_renew_interval = float(lease_renew_interval)
         self.heartbeat_join_timeout = float(heartbeat_join_timeout)
         if shutdown_event is not None and not isinstance(shutdown_event, Event):
             raise TypeError("shutdown_event must be a threading.Event or None.")
         self.shutdown_event = shutdown_event if shutdown_event is not None else Event()
+
+    def close(self) -> None:
+        """Release resources owned by specialist handlers; safe to retry."""
+        self._lifecycle.close()
 
     def run_concurrently(
         self, *, max_workers: int = 4, max_tasks: int = 20,
