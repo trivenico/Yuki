@@ -74,6 +74,104 @@ class InferenceJobReservationBindingTests(unittest.TestCase):
             )
         self.assertEqual(self.jobs.get_job(self.owner_id, claimed.job_id).status, "running")
 
+    def test_worker_lease_renewal_also_extends_reservation_lease(self):
+        from datetime import datetime, timezone, timedelta
+        reservation, _ = self._reserve_and_bind()
+        claimed = self.jobs.claim_next(self.device.token)
+        before = datetime.fromisoformat(reservation.expires_at)
+        renewed = self.jobs.renew_job_lease(
+            self.device.token, claimed.job_id, lease_token=claimed.lease_token,
+        )
+        with sqlite3.connect(self.reservations.path) as db:
+            expiry = db.execute(
+                "SELECT expires_at FROM resource_reservations WHERE reservation_id=?",
+                (reservation.reservation_id,),
+            ).fetchone()[0]
+        self.assertGreater(datetime.fromisoformat(expiry), before)
+        self.assertEqual(renewed.lease_token, claimed.lease_token)
+
+    def test_terminal_completion_journals_release_for_direct_job_binding(self):
+        class TestCipher:
+            def encrypt(self, plaintext, *, associated_data):
+                return "test-key", associated_data + b"\\x00" + plaintext
+            def decrypt(self, key_id, ciphertext, *, associated_data):
+                prefix = associated_data + b"\\x00"
+                if key_id != "test-key" or not ciphertext.startswith(prefix):
+                    raise ValueError("associated_data_mismatch")
+                return ciphertext[len(prefix):]
+        jobs = InferenceJobService(
+            self.database, self.pairing, cipher=TestCipher(),
+            reservation_service=self.reservations,
+        )
+        job = jobs.create_job(
+            self.owner_id, model_id="local/model",
+            device_id=self.device.device.device_id, input_text="terminal-release",
+        )
+        reservation = self.reservations.reserve(
+            self.session.token, self.device.device.device_id, job.job_id,
+            memory_bytes=100, cpu_millicores=100, gpu_memory_bytes=0,
+            idempotency_key="terminal-release-reservation",
+            reservation_secret="terminal-release-secret-with-entropy",
+        )
+        jobs.bind_reservation(
+            self.owner_id, job.job_id, reservation_id=reservation.reservation_id,
+            fencing_token=reservation.fencing_token,
+        )
+        claimed = jobs.claim_next(self.device.token)
+        completed = jobs.complete_job(
+            self.device.token, job.job_id,
+            lease_token=claimed.lease_token, result_text="done",
+        )
+        self.assertEqual(completed.status, "succeeded")
+        pending = [
+            item for item in jobs.list_pending_reservation_operations()
+            if item.job_id == job.job_id and item.operation_kind == "release"
+        ]
+        self.assertEqual(len(pending), 1)
+        self.assertEqual(pending[0].reservation_id, reservation.reservation_id)
+        self.assertEqual(pending[0].fencing_token, reservation.fencing_token)
+        self.assertIsNone(pending[0].reservation_secret)
+
+    def test_failed_completion_also_journals_reservation_release(self):
+        class TestCipher:
+            def encrypt(self, plaintext, *, associated_data):
+                return "test-key", associated_data + b"\\x00" + plaintext
+            def decrypt(self, key_id, ciphertext, *, associated_data):
+                prefix = associated_data + b"\\x00"
+                if key_id != "test-key" or not ciphertext.startswith(prefix):
+                    raise ValueError("associated_data_mismatch")
+                return ciphertext[len(prefix):]
+        jobs = InferenceJobService(
+            self.database, self.pairing, cipher=TestCipher(),
+            reservation_service=self.reservations,
+        )
+        job = jobs.create_job(
+            self.owner_id, model_id="local/model",
+            device_id=self.device.device.device_id, input_text="terminal-failure",
+        )
+        reservation = self.reservations.reserve(
+            self.session.token, self.device.device.device_id, job.job_id,
+            memory_bytes=100, cpu_millicores=100, gpu_memory_bytes=0,
+            idempotency_key="terminal-failure-reservation",
+            reservation_secret="terminal-failure-secret-with-entropy",
+        )
+        jobs.bind_reservation(
+            self.owner_id, job.job_id, reservation_id=reservation.reservation_id,
+            fencing_token=reservation.fencing_token,
+        )
+        claimed = jobs.claim_next(self.device.token)
+        completed = jobs.complete_job(
+            self.device.token, job.job_id,
+            lease_token=claimed.lease_token, error_code="provider_failed",
+        )
+        self.assertEqual(completed.status, "failed")
+        pending = [
+            item for item in jobs.list_pending_reservation_operations()
+            if item.job_id == job.job_id and item.operation_kind == "release"
+        ]
+        self.assertEqual(len(pending), 1)
+        self.assertEqual(pending[0].reservation_id, reservation.reservation_id)
+
     def test_reservation_revocation_fences_job_lease_renewal(self):
         reservation, _ = self._reserve_and_bind()
         claimed = self.jobs.claim_next(self.device.token)

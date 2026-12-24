@@ -337,10 +337,17 @@ class InferenceJobService:
        or not hmac.compare_digest(stored_hash,supplied_hash)):
     raise ValueError("job_lease_expired_or_not_owned")
    check_deadline()
-   changed=self._with_reservation(row,lambda _reservation: db.execute(
+   renew_job=lambda _reservation: db.execute(
     "UPDATE inference_jobs SET lease_expires_at=?,updated_at=? WHERE job_id=? AND device_id=? AND status='running' AND lease_expires_at>? AND lease_token_hash=?",
     (expiry,stamp,job_id,device.device_id,stamp,supplied_hash),
-   ).rowcount)
+   ).rowcount
+   if self.reservation_service is not None and row["reservation_id"] is not None:
+    changed=self.reservation_service.renew_active_reservation(
+     row["owner_id"],row["device_id"],job_id,row["reservation_id"],
+     row["reservation_fencing_token"],renew_job,
+    )
+   else:
+    changed=self._with_reservation(row,renew_job)
    if changed!=1: raise ValueError("job_lease_expired_or_not_owned")
    updated=db.execute("SELECT * FROM inference_jobs WHERE job_id=?",(job_id,)).fetchone()
    check_deadline()
@@ -375,6 +382,9 @@ class InferenceJobService:
    if changed != 1:
     raise ValueError("job_completion_transition_rejected")
    updated=db.execute("SELECT * FROM inference_jobs WHERE job_id=?",(job_id,)).fetchone()
+   self._enqueue_terminal_reservation_release(
+    db,row["owner_id"],job_id,row["device_id"],stamp,state,updated,
+   )
   return self._job(updated)
  def _encrypt_reservation_operation_payload(self, operation_id, owner_id, job_id, operation_kind, field_name, value):
   if self._cipher is None: raise RuntimeError("inference_payload_cipher_required")
@@ -703,7 +713,8 @@ class InferenceJobService:
      (operation.job_id,)
     ).fetchone()
     if (job is None or job["owner_id"]!=operation.owner_id
-        or job["device_id"]!=operation.device_id or job["status"]!="cancelled"):
+        or job["device_id"]!=operation.device_id
+        or job["status"] not in {"cancelled","succeeded","failed"}):
      raise RuntimeError("pending_reservation_release_job_binding_invalid")
     stamp=_stamp(self._clock_now())
     def acknowledge(ledger_row):
@@ -782,14 +793,13 @@ class InferenceJobService:
    )
    created=db.execute("SELECT * FROM inference_jobs WHERE job_id=?",(retry_id,)).fetchone()
   return self._job(created)
- def _enqueue_cancel_reservation_release(self,db,owner_id,job_id,device_id,stamp):
-  """Persist a safe release intent, refusing unresolved provider outcomes.
+ def _enqueue_terminal_reservation_release(self,db,owner_id,job_id,device_id,stamp,terminal_status,job_row=None):
+  """Persist an idempotent release intent in the job transaction.
 
-  A pending reserve/bind/renew without a recorded provider identity is
-  ambiguous: the provider may have created or renewed capacity even though
-  the response was lost. Releasing an older known reservation in that state
-  could orphan the newer allocation. Keep cancellation atomic and fail closed
-  until an authoritative reconciliation records or rules out that outcome.
+  A pending reserve/bind/renew without a provider identity is ambiguous and
+  blocks terminalization. Prefer the reservation identity bound to the job;
+  otherwise recover the latest durable provider outcome from the operation
+  journal. The release reconciler performs the cross-database compensation.
   """
   unresolved=db.execute("""SELECT operation_id FROM inference_reservation_operations
    WHERE owner_id=? AND job_id=? AND device_id=?
@@ -798,20 +808,28 @@ class InferenceJobService:
    ORDER BY created_at,operation_id LIMIT 1""",
    (owner_id,job_id,device_id)).fetchone()
   if unresolved is not None:
-   raise RuntimeError("cancel_blocked_by_unresolved_reservation_operation")
-  source=db.execute("""SELECT * FROM inference_reservation_operations
-   WHERE owner_id=? AND job_id=? AND device_id=?
-     AND operation_kind IN ('reserve','bind','renew')
-     AND state IN ('pending','completed') AND reservation_id IS NOT NULL
-   ORDER BY updated_at DESC,created_at DESC,operation_id DESC LIMIT 1""",
-   (owner_id,job_id,device_id)).fetchone()
-  if source is None:
-   return
-  reservation_id=source["reservation_id"]
-  fencing_token=source["fencing_token"]
+   raise RuntimeError("terminal_transition_blocked_by_unresolved_reservation_operation")
+  source=None
+  reservation_id=job_row["reservation_id"] if job_row is not None else None
+  fencing_token=job_row["reservation_fencing_token"] if job_row is not None else None
+  memory_bytes=cpu_millicores=gpu_memory_bytes=0
+  if not reservation_id:
+   source=db.execute("""SELECT * FROM inference_reservation_operations
+    WHERE owner_id=? AND job_id=? AND device_id=?
+      AND operation_kind IN ('reserve','bind','renew')
+      AND state IN ('pending','completed') AND reservation_id IS NOT NULL
+    ORDER BY updated_at DESC,created_at DESC,operation_id DESC LIMIT 1""",
+    (owner_id,job_id,device_id)).fetchone()
+   if source is None:
+    return
+   reservation_id=source["reservation_id"]
+   fencing_token=source["fencing_token"]
+   memory_bytes=source["memory_bytes"]
+   cpu_millicores=source["cpu_millicores"]
+   gpu_memory_bytes=source["gpu_memory_bytes"]
   if type(fencing_token)!=int or fencing_token<=0:
    raise RuntimeError("known_reservation_missing_fencing_token")
-  idempotency_key=f"cancel-release:{job_id}:{reservation_id}:{fencing_token}"
+  idempotency_key=f"terminal-release:{terminal_status}:{job_id}:{reservation_id}:{fencing_token}"
   existing=db.execute(
    "SELECT * FROM inference_reservation_operations WHERE owner_id=? AND idempotency_key=?",
    (owner_id,idempotency_key),
@@ -820,9 +838,9 @@ class InferenceJobService:
    if (existing["operation_kind"]!="release" or existing["job_id"]!=job_id
        or existing["device_id"]!=device_id or existing["reservation_id"]!=reservation_id
        or existing["fencing_token"]!=fencing_token):
-    raise RuntimeError("cancel_reservation_release_idempotency_conflict")
+    raise RuntimeError("terminal_reservation_release_idempotency_conflict")
    return
-  reservation_secret=self._decrypt_reservation_operation_payload(source,"reservation_secret")
+  reservation_secret=self._decrypt_reservation_operation_payload(source,"reservation_secret") if source is not None else None
   operation_id=uuid.uuid4().hex
   secret_key=secret_cipher=None
   if reservation_secret is not None:
@@ -836,7 +854,7 @@ class InferenceJobService:
    completion_result_ciphertext,target_status,error_code,lease_token_hash,created_at,updated_at
   ) VALUES(?,?,?,?,?,?,?,?,?,'pending',?,?,?,?,NULL,NULL,NULL,NULL,NULL,?,?)""",
   (operation_id,owner_id,job_id,device_id,idempotency_key,"release",
-   source["memory_bytes"],source["cpu_millicores"],source["gpu_memory_bytes"],
+   memory_bytes,cpu_millicores,gpu_memory_bytes,
    reservation_id,fencing_token,secret_key,secret_cipher,stamp,stamp))
 
  def revoke_device_jobs_in_transaction(self,db,owner_id,device_id):
@@ -880,7 +898,7 @@ class InferenceJobService:
   with self._connect() as db:
    db.execute("BEGIN IMMEDIATE")
    job=db.execute(
-    "SELECT device_id FROM inference_jobs WHERE owner_id=? AND job_id=?",
+    "SELECT * FROM inference_jobs WHERE owner_id=? AND job_id=?",
     (owner_id,job_id),
    ).fetchone()
    if job is None:
@@ -888,7 +906,9 @@ class InferenceJobService:
    changed=db.execute("UPDATE inference_jobs SET status='cancelled',lease_expires_at=NULL,lease_token_hash=NULL,updated_at=? WHERE owner_id=? AND job_id=? AND status IN ('queued','running')",(stamp,owner_id,job_id)).rowcount
    if changed!=1:
     return False
-   self._enqueue_cancel_reservation_release(db,owner_id,job_id,job["device_id"],stamp)
+   self._enqueue_terminal_reservation_release(
+    db,owner_id,job_id,job["device_id"],stamp,"cancelled",job,
+   )
    return True
  def get_job(self,owner_id,job_id):
   if not isinstance(owner_id,str) or not owner_id.strip() or len(owner_id)>128:
