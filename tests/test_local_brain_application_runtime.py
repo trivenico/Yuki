@@ -89,6 +89,60 @@ class LocalBrainApplicationRuntimeTests(unittest.TestCase):
         runtime.close()
         provider_runtime.close.assert_called_once_with()
 
+    def test_close_stops_worker_before_closing_provider_runtime(self):
+        order = []
+        class WorkerResources:
+            def close(self):
+                order.append("worker")
+        class ProviderResources:
+            closed = False
+            def close(self):
+                order.append("provider")
+        workers = LocalWorkerRuntime(
+            runtime=object(), supervisor=SimpleNamespace(worker=WorkerResources()),
+            coordinator=SimpleNamespace(submit=Mock(), advance=Mock(), get_plan=Mock()),
+            operator_actor_id="local-operator", approval_session_id="approval-session",
+            learning_service=object(),
+        )
+        runtime = LocalBrainApplicationRuntime(
+            ProviderResources(), workers, BrainRuntime(Mock(), workers),
+        )
+        runtime.close()
+        runtime.close()
+        self.assertEqual(order, ["worker", "provider"])
+        self.assertTrue(runtime.closed)
+
+    def test_close_failure_keeps_provider_open_and_can_be_retried(self):
+        calls = []
+        class WorkerResources:
+            fail = True
+            def close(self):
+                calls.append("worker")
+                if self.fail:
+                    raise RuntimeError("temporary worker cleanup failure")
+        class ProviderResources:
+            closed = False
+            def close(self):
+                calls.append("provider")
+        worker = WorkerResources()
+        workers = LocalWorkerRuntime(
+            runtime=object(), supervisor=SimpleNamespace(worker=worker),
+            coordinator=SimpleNamespace(submit=Mock(), advance=Mock(), get_plan=Mock()),
+            operator_actor_id="local-operator", approval_session_id="approval-session",
+            learning_service=object(),
+        )
+        runtime = LocalBrainApplicationRuntime(
+            ProviderResources(), workers, BrainRuntime(Mock(), workers),
+        )
+        with self.assertRaises(Exception):
+            runtime.close()
+        self.assertEqual(calls, ["worker"])
+        self.assertFalse(runtime.closed)
+        worker.fail = False
+        runtime.close()
+        self.assertEqual(calls, ["worker", "worker", "provider"])
+        self.assertTrue(runtime.closed)
+
     def test_provider_is_unavailable_after_runtime_closes(self):
         provider_runtime = Mock()
         provider_runtime.closed = True

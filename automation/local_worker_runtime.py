@@ -40,6 +40,13 @@ class LocalWorkerRuntime:
     approval_session_id: str
     learning_service: OwnerLearningService
 
+    def close(self) -> None:
+        """Release provider-backed handler resources owned by this worker runtime."""
+        worker = getattr(self.supervisor, "worker", None)
+        close = getattr(worker, "close", None)
+        if callable(close):
+            close()
+
 
 def build_local_worker_runtime(
     workspace: str | Path,

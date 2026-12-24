@@ -19,6 +19,7 @@ from core.provider_application_runtime import (
     ProviderApplicationRuntime,
     build_provider_application_runtime,
 )
+from core.resource_lifecycle import ResourceLifecycle
 
 
 class LocalBrainApplicationRuntime:
@@ -39,6 +40,11 @@ class LocalBrainApplicationRuntime:
         self.provider_runtime = provider_runtime
         self.workers = workers
         self.brain = brain
+        # Reverse-order teardown closes specialist handlers before the provider
+        # manager they borrow. Failed closes remain retryable.
+        self._lifecycle = ResourceLifecycle(
+            (provider_runtime, workers), stop_on_error=True,
+        )
 
     @property
     def provider(self) -> Any:
@@ -49,11 +55,11 @@ class LocalBrainApplicationRuntime:
 
     @property
     def closed(self) -> bool:
-        return self.provider_runtime.closed
+        return self._lifecycle.closed
 
     def close(self) -> None:
-        """Close provider ownership after interactive work has stopped."""
-        self.provider_runtime.close()
+        """Close worker-owned handlers before releasing shared provider resources."""
+        self._lifecycle.close()
 
 
 def build_local_brain_application_runtime(
@@ -78,6 +84,7 @@ def build_local_brain_application_runtime(
         resolved_config,
         state_path=root / "provider-selection.json",
     )
+    workers = None
     try:
         # Provider-backed handlers resolve the active provider per task, so a
         # later operator-approved provider switch applies only to new tasks.
@@ -89,9 +96,10 @@ def build_local_brain_application_runtime(
         planner = SpecialistIntentPlanner(Planner(max_steps=max_steps))
         brain = BrainRuntime(planner, workers)
         return LocalBrainApplicationRuntime(provider_runtime, workers, brain)
-    except Exception:
+    except Exception as startup_error:
+        resources = (provider_runtime,) if workers is None else (provider_runtime, workers)
         try:
-            provider_runtime.close()
-        except Exception:
-            pass
+            ResourceLifecycle(resources, stop_on_error=True).close()
+        except Exception as cleanup_error:
+            raise startup_error from cleanup_error
         raise

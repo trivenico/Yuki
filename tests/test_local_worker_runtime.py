@@ -242,6 +242,20 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 build_local_worker_runtime(directory, FakeProvider(), max_workers=5)
 
+    def test_close_releases_worker_owned_provider_resources_once(self):
+        class ClosableProvider(FakeProvider):
+            def __init__(self):
+                self.close_calls = 0
+            def close(self):
+                self.close_calls += 1
+
+        provider = ClosableProvider()
+        with tempfile.TemporaryDirectory() as directory:
+            built = build_local_worker_runtime(directory, provider)
+            built.close()
+            built.close()
+        self.assertEqual(provider.close_calls, 1)
+
     def test_cycle_limit_is_bounded(self):
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaises(ValueError):
