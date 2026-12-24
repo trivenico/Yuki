@@ -824,5 +824,39 @@ class YukiCliTests(unittest.TestCase):
                 with self.assertRaisesRegex(PermissionError, "yuki auth login"):
                     _external_skill_owner(Path("."))
 
+
+    def test_external_skill_owner_does_not_fallback_when_installed_keyring_backend_fails(self):
+        import sys
+        from types import ModuleType
+
+        with patch.dict(sys.modules, {"keyring": ModuleType("keyring")}):
+            with patch(
+                "yuki_cli._build_cli_desktop_session_manager",
+                side_effect=RuntimeError("credential backend unavailable"),
+            ):
+                with patch(
+                    "core.local_owner_identity.load_or_create_local_owner_id",
+                    return_value="machine-local-owner",
+                ) as local_owner:
+                    from yuki_cli import _external_skill_owner
+                    with self.assertRaisesRegex(RuntimeError, "credential backend unavailable"):
+                        _external_skill_owner(Path("."))
+                    local_owner.assert_not_called()
+
+    def test_external_skill_owner_uses_local_identity_only_when_keyring_package_is_absent(self):
+        import sys
+
+        with patch.dict(sys.modules, {"keyring": None}):
+            with patch(
+                "core.local_owner_identity.load_or_create_local_owner_id",
+                return_value="machine-local-owner",
+            ) as local_owner:
+                from yuki_cli import _external_skill_owner
+                self.assertEqual(
+                    _external_skill_owner(Path(".")),
+                    "machine-local-owner",
+                )
+                local_owner.assert_called_once_with(Path("."))
+
 if __name__ == "__main__":
     unittest.main()
