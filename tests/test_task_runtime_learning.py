@@ -201,6 +201,29 @@ class TaskRuntimeLearningIntegrationTests(unittest.TestCase):
         self.assertEqual(result["recorded"], 0)
         self.assertEqual(self.learning.summary("task-owner")["total"], 0)
 
+    def test_reconciliation_owner_resolution_failure_hides_details_and_keeps_cursor(self):
+        task, claimed = self._claimed("reconcile-owner-resolution-failure")
+        with patch.object(
+            OwnerLearningService, "record_task_outcome",
+            side_effect=OSError("defer immediate learning"),
+        ):
+            self.runtime.complete(
+                actor_id="worker", task_id=task.task_id,
+                expected_version=claimed.version, worker_id="worker-a", result={},
+            )
+
+        self.runtime.learning_owner_resolver = lambda run: (_ for _ in ()).throw(
+            RuntimeError("sensitive owner id and identity-provider response")
+        )
+        with self.assertRaisesRegex(RuntimeError, "learning_owner_resolution_failed") as raised:
+            self.runtime.reconcile_learning_events(actor_id="task-owner", limit=10)
+
+        self.assertNotIn("sensitive owner id", str(raised.exception))
+        self.assertTrue(raised.exception.__suppress_context__)
+        self.assertEqual(
+            self.workflow_store.get_learning_reconciliation_cursor("task-owner"), 0,
+        )
+
     def test_reconciliation_requires_dedicated_maintenance_authorization(self):
         task, claimed = self._claimed("reconcile-auth")
         self.runtime.complete(
