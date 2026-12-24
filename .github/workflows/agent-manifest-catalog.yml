@@ -4,12 +4,18 @@ on:
     paths:
       - 'automation/agent_catalog.py'
       - 'tests/test_agent_catalog.py'
+      - 'tests/test_authenticated_agent_manifest_api.py'
+      - 'tests/test_api_runtime.py'
+      - 'tests/test_auth.py'
       - '.github/workflows/agent-manifest-catalog.yml'
   push:
     branches: [main, integration/versioned-specialist-manifest-catalog]
     paths:
       - 'automation/agent_catalog.py'
       - 'tests/test_agent_catalog.py'
+      - 'tests/test_authenticated_agent_manifest_api.py'
+      - 'tests/test_api_runtime.py'
+      - 'tests/test_auth.py'
       - '.github/workflows/agent-manifest-catalog.yml'
   workflow_dispatch:
 permissions:
@@ -27,4 +33,8 @@ jobs:
         with:
           python-version: '3.11'
       - name: Specialist manifest catalog tests
-        run: python -m unittest discover -s tests -p 'test_agent_catalog.py' -v
+        run: |
+          python -m unittest discover -s tests -p 'test_agent_catalog.py' -v
+          python -m unittest discover -s tests -p 'test_authenticated_agent_manifest_api.py' -v
+          python -m unittest discover -s tests -p 'test_api_runtime.py' -v
+          python -m unittest discover -s tests -p 'test_auth.py' -v
