@@ -9,9 +9,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: yuki-ci-${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}
-  # Do not kill an in-flight full-suite run when a follow-up main commit lands.
-  # GitHub retains only the newest pending run for this group.
+  # Key each immutable commit separately. A branch-scoped group keeps only one
+  # pending run, so a follow-up documentation commit can silently replace the
+  # full-suite run for the code commit we actually need to validate.
+  group: yuki-ci-${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.event.pull_request.head.sha || github.sha }}
+  # Preserve exact-commit evidence; duplicate events for the same SHA still
+  # share a group, while later commits cannot supersede this commit's run.
   cancel-in-progress: false
 
 jobs:
