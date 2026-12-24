@@ -98,6 +98,24 @@ class OwnerErasureFence:
         return row is not None
 
     @contextmanager
+    def owner_cleanup_guard(self, *, owner_id: str) -> Iterator[None]:
+        """Serialize bounded cleanup with tombstone creation, allowing cleanup.
+
+        This guard does not authorize new owner data. It exists for terminal
+        lease/generation bookkeeping that must remain possible after erasure
+        starts. Callers must still inspect the tombstone while holding it.
+        """
+        self._digest(owner_id, "owner_id")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                yield
+                db.commit()
+            except Exception:
+                db.rollback()
+                raise
+
+    @contextmanager
     def owner_write_guard(self, *, owner_id: str) -> Iterator[None]:
         """Hold the ledger write lock across one bounded owner-data operation.
 

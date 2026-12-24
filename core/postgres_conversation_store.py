@@ -43,13 +43,13 @@ class PostgresConversationStore(ConversationStore):
         if not isinstance(pool_timeout, (int, float)) or isinstance(pool_timeout, bool) or not 1 <= pool_timeout <= 120:
             raise ValueError("pool_timeout must be between 1 and 120 seconds.")
 
-        if erasure_fence is not None and (
-            not callable(getattr(erasure_fence, "owner_write_guard", None))
-            or not callable(getattr(erasure_fence, "is_tombstoned", None))
+        if erasure_fence is not None and any(
+            not callable(getattr(erasure_fence, name, None))
+            for name in ("owner_write_guard", "owner_cleanup_guard", "is_tombstoned")
         ):
             raise TypeError(
-                "erasure_fence must provide owner_write_guard(owner_id=...) "
-                "and is_tombstoned(owner_id=...)."
+                "erasure_fence must provide owner_write_guard(owner_id=...), "
+                "owner_cleanup_guard(owner_id=...) and is_tombstoned(owner_id=...)."
             )
         self.erasure_fence = erasure_fence
         self.database_url = database_url

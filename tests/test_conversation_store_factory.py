@@ -129,6 +129,11 @@ class ConversationStoreFactoryTests(unittest.TestCase):
             def is_tombstoned(*, owner_id):
                 return False
 
+            @staticmethod
+            def owner_cleanup_guard(*, owner_id):
+                from contextlib import nullcontext
+                return nullcontext()
+
         fence = Fence()
         with patch("core.postgres_conversation_store.ConnectionPool") as pool:
             pool.return_value.wait.return_value = None

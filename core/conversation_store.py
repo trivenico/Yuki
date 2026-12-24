@@ -38,6 +38,23 @@ def _shared_owner_write_fenced(method):
             return method(self, *args, **kwargs)
     return guarded
 
+def _shared_owner_cleanup_fenced(method):
+    """Serialize terminal cleanup with tombstone creation without blocking cleanup."""
+    @wraps(method)
+    def guarded(self, *args, **kwargs):
+        fence = self.erasure_fence
+        if fence is None:
+            return method(self, *args, **kwargs)
+        owner_id = kwargs.get("owner_id")
+        if owner_id is None:
+            raise ValueError("owner_id_required_for_erasure_fence")
+        cleanup_guard = getattr(fence, "owner_cleanup_guard", None)
+        if not callable(cleanup_guard):
+            raise RuntimeError("erasure_fence_must_support_owner_cleanup_guard")
+        with cleanup_guard(owner_id=owner_id):
+            return method(self, *args, **kwargs)
+    return guarded
+
 
 class ConversationError(RuntimeError):
     """Base error for conversation persistence."""
@@ -611,6 +628,7 @@ class ConversationStore:
             )
             return cursor.rowcount == 1
 
+    @_shared_owner_cleanup_fenced
     def finish_generation(
         self, *, owner_id: str, conversation_id: str, request_id: str,
         status: str,
@@ -618,15 +636,12 @@ class ConversationStore:
         owner = self._owner(owner_id)
         if status not in {"completed", "interrupted", "failed", "cancelled"}:
             raise ValueError("invalid generation terminal status.")
-        # Generation finalization is cleanup, so it must remain possible after
-        # erasure fencing. It must, however, never report successful completion
-        # once the shared tombstone has been committed by another store/process.
-        shared_tombstoned = False
-        if self.erasure_fence is not None:
-            is_tombstoned = getattr(self.erasure_fence, "is_tombstoned", None)
-            if not callable(is_tombstoned):
-                raise RuntimeError("erasure_fence_must_support_is_tombstoned")
-            shared_tombstoned = bool(is_tombstoned(owner_id=owner))
+        # The cleanup guard serializes this terminal write with tombstone
+        # creation. A late worker may finish bookkeeping, never user-visible output.
+        shared_tombstoned = bool(
+            self.erasure_fence is not None
+            and self.erasure_fence.is_tombstoned(owner_id=owner)
+        )
         terminal_status = "cancelled" if shared_tombstoned else status
         now = self._now()
         with self._connect() as db:
