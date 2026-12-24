@@ -215,8 +215,9 @@ def _external_skill_owner(workspace):
     manager = _build_cli_desktop_session_manager()
     identity = manager.current_identity()
     if identity is None:
-        from core.local_owner_identity import load_or_create_local_owner_id
-        return load_or_create_local_owner_id(workspace)
+        raise PermissionError(
+            "Sign in with 'yuki auth login' before managing external skills."
+        )
     return identity.actor_id
 
 def _run_external_skill_command(args, *, config_loader, input_fn, output_fn) -> int:
