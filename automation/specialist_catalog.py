@@ -148,7 +148,7 @@ def specialist_catalog() -> tuple[SpecialistDefinition, ...]:
 
 def _contains_intent_phrase(text: str, phrase: str) -> bool:
     """Match complete words/phrases so substrings cannot misroute tasks."""
-    pattern = r"(?<![a-z0-9])" + r"\\s+".join(re.escape(part) for part in phrase.casefold().split()) + r"(?![a-z0-9])"
+    pattern = r"(?<![a-z0-9])" + r"\s+".join(re.escape(part) for part in phrase.casefold().split()) + r"(?![a-z0-9])"
     return re.search(pattern, text) is not None
 
 
