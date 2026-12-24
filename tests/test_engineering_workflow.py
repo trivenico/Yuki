@@ -93,17 +93,25 @@ class EngineeringWorkflowTests(unittest.TestCase):
 
     def test_inspection_permission_failure_stops_before_edit(self):
         read_only = ToolPrincipal("engineering-worker", frozenset({"workspace:write", "tests:execute"}))
+        denied_workflow = EngineeringWorkflow(
+            provider=self.provider,
+            read_tools=self.read_tools,
+            principal_resolver=lambda: read_only,
+            workspace_changes=self.editor,
+            test_runner=self.runner,
+            audit=self.events.append,
+        )
         change = FileChange(
             "README.md", hashlib.sha256(self.readme.read_bytes()).hexdigest(),
-            "should not apply\n",
+            "should not apply\\n",
         )
         with self.assertRaises(ToolAuthorizationError):
-            self.workflow.run(
+            denied_workflow.run(
                 principal=read_only, task="Inspect and edit.",
                 inspection_calls=[{"name": "workspace.read", "arguments": {"path": "README.md"}}],
                 proposed_changes=[change], test_module="test_sample",
             )
-        self.assertEqual(self.readme.read_text(encoding="utf-8"), "Yuki project.\n")
+        self.assertEqual(self.readme.read_text(encoding="utf-8"), "Yuki project.\\n")
 
     def test_unknown_inspection_tool_stops_before_edit(self):
         change = FileChange(
