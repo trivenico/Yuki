@@ -2,6 +2,7 @@ import unittest
 from importlib.metadata import PackageNotFoundError
 
 from core.skill_compatibility import build_skill_compatibility_report
+from core.skill_packs import read_skill_pack_bytes
 from yuki_cli import build_parser
 
 
@@ -116,6 +117,46 @@ class SkillCompatibilityReportTests(unittest.TestCase):
         }])
         self.assertFalse(report["execution_performed"])
         self.assertFalse(report["dependency_installation_performed"])
+
+    def test_skill_markdown_platforms_are_preserved_and_assessed(self):
+        raw = (
+            b"---\\nname: platform-helper\\ndescription: Platform helper\\n"
+            b"platforms:\\n  - linux\\n  - windows\\n---\\n"
+            b"Use the platform-specific workflow.\\n"
+        )
+        pack = read_skill_pack_bytes(raw, "SKILL.md")
+        self.assertEqual(pack["platforms"], ["linux", "windows"])
+        report = build_skill_compatibility_report(pack, system="Linux")
+        self.assertEqual(report["overall"], "compatible")
+        self.assertEqual(report["checks"][0]["kind"], "platform")
+        self.assertEqual(report["checks"][0]["status"], "compatible")
+
+    def test_free_form_compatibility_note_is_not_claimed_as_verified(self):
+        report = build_skill_compatibility_report(
+            {"compatibility": "Requires a browser with a logged-in session."},
+            system="Linux",
+        )
+        self.assertEqual(report["overall"], "unknown")
+        self.assertEqual(report["checks"][0]["kind"], "compatibility_note")
+        self.assertEqual(report["checks"][0]["status"], "unknown")
+
+    def test_runtime_requirements_in_upstream_metadata_are_assessed(self):
+        report = build_skill_compatibility_report(
+            {"upstream_metadata": {
+                "runtime_requirements": {"python": ">=3.10"},
+            }},
+            python_version=(3, 12, 1),
+        )
+        self.assertEqual(report["overall"], "compatible")
+        self.assertEqual(report["checks"][0]["kind"], "python")
+
+    def test_unknown_declared_platform_is_unknown_not_compatible(self):
+        report = build_skill_compatibility_report(
+            {"platforms": ["plan9"]},
+            system="Plan9",
+        )
+        self.assertEqual(report["overall"], "unknown")
+        self.assertEqual(report["checks"][0]["status"], "unknown")
 
     def test_invalid_package_name_is_not_queried(self):
         def should_not_run(_name):
