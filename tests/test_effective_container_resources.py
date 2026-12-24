@@ -71,6 +71,20 @@ class EffectiveContainerResourceTests(unittest.TestCase):
             (root / "cpu.max").write_text("150000 100000")
             self.assertEqual(_clamp_cpu_quota(8, paths={"v2": root}), 1)
 
+    def test_legacy_cpu_quota_does_not_round_fractional_capacity_up(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "cpu.max").write_text("25000 100000")
+            self.assertEqual(_clamp_cpu_quota(8, paths={"v2": root}), 0)
+
+    def test_legacy_cpu_quota_fails_closed_on_malformed_values(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for raw in ("-50000 100000", "0 100000", "50000 0", "50000 100000 extra"):
+                with self.subTest(raw=raw):
+                    (root / "cpu.max").write_text(raw)
+                    self.assertEqual(_clamp_cpu_quota(8, paths={"v2": root}), 0)
+
     def test_unlimited_cpu_quota_preserves_affinity(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

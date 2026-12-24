@@ -169,26 +169,12 @@ def _effective_linux_memory(
 
 
 def _clamp_cpu_quota(affinity: int, *, paths: dict[str, Path]) -> int:
-    effective = max(1, affinity)
-    v2 = paths.get("v2")
-    quota_path = v2 / "cpu.max" if v2 else None
-    if quota_path:
-        try:
-            quota, period = quota_path.read_text(encoding="ascii").split()[:2]
-            if quota != "max":
-                q, p = int(quota), int(period)
-                if q > 0 and p > 0:
-                    effective = min(effective, max(1, q // p))
-        except (OSError, ValueError):
-            pass
-    else:
-        cpu = paths.get("cpu")
-        if cpu:
-            quota = _read_cgroup_int(cpu / "cpu.cfs_quota_us")
-            period = _read_cgroup_int(cpu / "cpu.cfs_period_us")
-            if quota and period:
-                effective = min(effective, max(1, quota // period))
-    return effective
+    """Return whole CPUs without rounding fractional capacity upward.
+
+    Kept for compatibility with older capability consumers. New scheduling
+    decisions must use millicores so fractional quotas remain representable.
+    """
+    return _effective_cpu_millicores(affinity=affinity, paths=paths) // 1000
 
 
 def _effective_cpu_millicores(*, affinity: int | None = None, paths: dict[str, Path] | None = None) -> int:
