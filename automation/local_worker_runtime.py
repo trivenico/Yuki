@@ -185,6 +185,15 @@ def build_local_worker_runtime(
         **role_handlers,
         **build_specialist_handlers(role_handlers),
     }
+    if activation_registry is not None:
+        # An activation pin must resolve to the exact health-observed handler
+        # owned by this runtime. Otherwise a registry could substitute a
+        # trusted-but-unobserved handler and bypass provider health accounting.
+        for agent_id, binding in activation_registry.handler_bindings.items():
+            if handlers.get(agent_id) is not binding.handler:
+                raise ValueError(
+                    "activation_registry_handler_must_match_runtime_handler"
+                )
     worker = SpecialistTaskWorker(
         runtime,
         worker_id="yuki-local-worker",
