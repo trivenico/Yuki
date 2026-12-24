@@ -65,3 +65,23 @@ The old draft stack (#1087/#1088) contains a reservation-bound claim implementat
 7. Do not wire or enable worker claim until this lifecycle is complete and exact-head CI passes.
 
 This is an additional verified integration blocker. It is intentionally recorded before code changes because relaxing the live-claim check without simultaneously adding owner-authorized queued-job state validation and a trusted adapter would widen the operation journal's authority.
+## Follow-up audit — device revocation does not terminalize inference jobs
+
+**Reviewed against:** `main` at `692f055cd98c1e8c4411a205a0d460eb9a0c00e5` (24 December 2026).
+
+Current `DeviceAgentService.revoke_device()` delegates to `DevicePairingService.revoke_device()` and, when configured, calls `DeviceResourceReservationService.revoke_device_reservations()` as the pairing transaction's `before_commit` callback. It does not receive or invoke `InferenceJobService`.
+
+`DevicePairingService.revoke_device()` only updates `paired_devices.revoked_at` and invokes the optional no-argument `before_commit` callback. There is no transaction callback for dependent inference-job state. `InferenceJobService` on main has no `revoke_device_jobs_in_transaction()` method.
+
+Consequently, device credential revocation invalidates the credential and active reservation ledger rows, but it does not atomically terminalize that device's queued/running inference jobs, clear their lease hashes, or abandon pending reservation-operation journal rows. The job lease may remain persisted until its normal expiry path; this is not equivalent to immediate revocation fencing.
+
+### Required revocation integration
+
+1. Add a narrowly typed same-database transaction callback to `DevicePairingService.revoke_device()` while preserving existing callback compatibility and the pairing/jobs database -> reservation ledger lock order.
+2. Inject the exact `InferenceJobService` instance into `DeviceAgentService`; validate that it shares the exact pairing service and database path.
+3. In the pairing/jobs transaction, transition queued/running jobs for the revoked owner/device to terminal `failed/device_revoked`, clear lease expiry/token hashes, and abandon pending reservation operations for that device. Do not replay jobs.
+4. Revoke matching reservation ledger rows under the existing fenced ledger callback. Preserve durable revocation intent/reconciliation for the cross-database crash window; a SQLite callback is not a distributed transaction.
+5. Add tests for active and queued job invalidation, post-revocation renewal/completion rejection, pending journal handling, ledger callback failure rollback, restart recovery, and concurrent heartbeat/revocation.
+6. Wire startup reconciliation before accepting worker traffic. Do not claim immediate cross-store revocation until the durable recovery path is implemented and tested.
+
+The existing draft stack #1088 contains a much broader durable revocation journal design. It is useful reference material, but its branch remains unmerged and requires a careful port against the current mainline service contracts and encrypted journal schema.
