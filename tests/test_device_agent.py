@@ -281,3 +281,46 @@ class DeviceAgentServiceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_revocation_preserves_unresolved_reservation_intent_for_reconciliation(self):
+        jobs = InferenceJobService(self.database, self.pairing)
+        job = jobs.create_job(
+            "owner-a", model_id="local/model",
+            device_id=self.credential.device.device_id, input_text="reserved work",
+        )
+        claim = jobs.claim_next(self.credential.token)
+        operation = jobs.begin_reservation_operation(
+            "owner-a", job.job_id,
+            device_id=self.credential.device.device_id,
+            idempotency_key="revocation-unresolved-reserve",
+            operation_kind="reserve",
+            memory_bytes=4096, cpu_millicores=500, gpu_memory_bytes=0,
+            lease_token=claim.lease_token,
+        )
+        agent = DeviceAgentService(
+            self.database, self.pairing, inference_job_service=jobs,
+        )
+
+        self.assertTrue(agent.revoke_device(
+            "owner-a", self.credential.device.device_id,
+        ))
+
+        pending = [
+            item for item in jobs.list_pending_reservation_operations()
+            if item.operation_id == operation.operation_id
+        ]
+        self.assertEqual(len(pending), 1)
+        self.assertEqual(pending[0].state, "pending")
+        self.assertEqual(pending[0].operation_kind, "reserve")
+        self.assertEqual(pending[0].error_code,
+                         "device_revoked_reconciliation_required")
+        with sqlite3.connect(self.database) as db:
+            row = db.execute(
+                "SELECT state, lease_token_hash FROM inference_reservation_operations "
+                "WHERE operation_id=?", (operation.operation_id,),
+            ).fetchone()
+        self.assertEqual(row[0], "pending")
+        self.assertIsNone(row[1])
+        self.assertEqual(jobs.get_job("owner-a", job.job_id).error_code,
+                         "device_revoked")
+
