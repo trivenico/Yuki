@@ -112,6 +112,10 @@ class InferenceJobService:
    db.execute("CREATE INDEX IF NOT EXISTS idx_jobs_owner ON inference_jobs(owner_id,created_at)")
    db.execute("CREATE INDEX IF NOT EXISTS idx_jobs_device_state ON inference_jobs(device_id,status,created_at)")
   if self._cipher is not None: self._migrate_plaintext_rows()
+ @property
+ def reservation_journal_encrypted(self):
+  """Whether durable reservation secrets/outcomes are protected by a payload cipher."""
+  return self._cipher is not None
  def _clock_now(self):
   value=self.clock()
   if not isinstance(value,datetime) or value.tzinfo is None or value.utcoffset() is None:

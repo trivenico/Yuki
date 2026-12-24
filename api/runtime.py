@@ -153,6 +153,8 @@ def build_conversation_runtime(
                 raise ValueError("reservation_service requires the exact configured auth_service")
             if inference_jobs is None:
                 raise ValueError("reservation_service requires inference_jobs")
+            if not inference_jobs.reservation_journal_encrypted:
+                raise ValueError("reservation_service requires an encrypted inference reservation journal")
         if device_agent is not None:
             if not isinstance(device_agent, DeviceAgentService):
                 raise TypeError("device_agent must be a DeviceAgentService")

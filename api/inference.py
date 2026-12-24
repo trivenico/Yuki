@@ -49,6 +49,8 @@ class AuthenticatedInferenceAPI:
                 raise ValueError("reservation_service must use the configured device_pairing service")
             if reservation_service.auth_service is not auth_service:
                 raise ValueError("reservation_service must use the configured auth_service")
+            if not jobs.reservation_journal_encrypted:
+                raise ValueError("reservation_service requires an encrypted inference reservation journal")
         self.reservation_service = reservation_service
 
     def __getattr__(self, name):

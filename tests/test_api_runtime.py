@@ -109,7 +109,17 @@ class ConversationRuntimeTests(unittest.TestCase):
             root = Path(directory)
             auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
             pairing = DevicePairingService(root / "inference.sqlite")
-            jobs = InferenceJobService(root / "inference.sqlite", pairing)
+            class TestCipher:
+                def encrypt(self, plaintext, *, associated_data):
+                    return "test-key", associated_data + b"\\x00" + plaintext
+                def decrypt(self, key_id, ciphertext, *, associated_data):
+                    prefix = associated_data + b"\\x00"
+                    if key_id != "test-key" or not ciphertext.startswith(prefix):
+                        raise ValueError("associated_data_mismatch")
+                    return ciphertext[len(prefix):]
+            jobs = InferenceJobService(
+                root / "inference.sqlite", pairing, cipher=TestCipher(),
+            )
             reservations = DeviceResourceReservationService(
                 str(root / "reservations.sqlite"), auth, pairing,
             )
