@@ -172,8 +172,6 @@ def build_conversation_runtime(
             raise TypeError("agent_manifest_store must be an AgentManifestStore")
         if agent_health_store is not None and not callable(getattr(agent_health_store, "snapshot", None)):
             raise TypeError("agent_health_store must provide snapshot()")
-        if agent_manifest_store is not None and agent_coordinator is None:
-            raise ValueError("agent manifest API requires the specialist agent coordinator")
         if agent_health_store is not None and agent_coordinator is None:
             raise ValueError("agent health API requires the specialist agent coordinator")
         if learning_service is not None and not isinstance(learning_service, OwnerLearningService):
@@ -262,7 +260,7 @@ def build_conversation_runtime(
             app = AuthenticatedSpecialistToolAuditAPI(
                 app, auth_service, specialist_tool_audit_store,
             )
-        if agent_coordinator is not None:
+        if agent_coordinator is not None or agent_manifest_store is not None:
             app = AuthenticatedAgentRegistryAPI(
                 app, auth_service, agent_coordinator,
                 health_store=agent_health_store,
