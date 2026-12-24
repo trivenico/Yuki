@@ -10,6 +10,25 @@ import main
 
 
 class MainEntrypointTests(unittest.TestCase):
+    def test_import_is_safe_for_minimal_installations(self):
+        import subprocess
+        import sys
+
+        script = (
+            "import sys; import main; "
+            "assert 'api.launcher' not in sys.modules; "
+            "assert 'ui.desktop.launch' not in sys.modules; "
+            "assert 'integrated_terminal' not in sys.modules; "
+            "assert 'yuki_cli' not in sys.modules"
+        )
+        completed = subprocess.run(
+            [sys.executable, "-c", script],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+
     def test_web_dispatches_to_authenticated_api_launcher(self):
         with patch("api.launcher.main", return_value=0) as run_web:
             self.assertEqual(main.main(["web"]), 0)
