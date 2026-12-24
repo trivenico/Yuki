@@ -7,7 +7,7 @@ from core.planner import Planner
 
 from automation.specialist_catalog import specialist_catalog
 
-from automation.agent_activation import AgentActivationRegistry
+from automation.agent_activation import AgentActivationRegistry, TrustedHandlerBinding
 from automation.agent_catalog import AgentManifestStore
 
 from automation.local_worker_runtime import (
@@ -39,6 +39,26 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
             self.assertIs(built.activation_registry, registry)
             self.assertIs(built.supervisor.worker.activation_registry, registry)
             built.close()
+
+    def test_factory_rejects_activation_handler_that_bypasses_observed_handler(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            catalog = AgentManifestStore(str(root / "manifests.sqlite3"))
+            registry = AgentActivationRegistry(
+                str(root / "activation.sqlite3"), catalog,
+                {
+                    "research": TrustedHandlerBinding(
+                        lambda request: "unobserved result",
+                        frozenset({"research"}), frozenset(),
+                    ),
+                },
+            )
+            with self.assertRaisesRegex(
+                ValueError, "activation_registry_handler_must_match_runtime_handler",
+            ):
+                build_local_worker_runtime(
+                    root, FakeProvider(), activation_registry=registry,
+                )
 
     def test_factory_rejects_invalid_activation_registry(self):
         with tempfile.TemporaryDirectory() as directory:
