@@ -434,3 +434,42 @@ Tests added/extended for symlink-swap races, external hard links, bounded direct
 Platform limitation: systems without secure no-follow/dir-fd/scandir support fail closed. This is intentionally not replaced with a weaker path-based fallback. Before hosted activation, every adapter construction site must be confirmed as app-lifecycle-owned and explicitly closed; this change does not enable hosted provider access or bypass manifest activation/grants/audit.
 
 PR #1574 remains open/draft. No PR was merged or closed, and no branch was modified or deleted.
+
+
+## Exact-mainline follow-up — 2026-12-24 (HEAD `b8fc801da8dfb0620cf9ec512392ddf2248885f7`)
+
+### Workspace security and historical Windows branch
+
+Reviewed `automation/authorized_read_tools.py` and `tests/test_authorized_read_tools.py` on current main, and compared `design/windows-handle-relative-workspace-reader` against it.
+
+- The Windows candidate branch is **2 commits ahead / 1,206 behind** current main, with its only changed file `docs/WINDOWS_HANDLE_RELATIVE_WORKSPACE_READER_DESIGN.md` (175 additions). It contains no Windows reader implementation or tests to port.
+- Current main's reader uses pinned root descriptors, `O_NOFOLLOW`, descriptor-relative `open/stat`, descriptor-backed `scandir`, and inode checks. Unsupported platforms fail closed.
+- Mainline tests explicitly verify fail-closed behavior when secure descriptor access is unavailable. The positive read/list/search tests are gated on `SECURE_DESCRIPTOR_ACCESS`.
+- The recent specialist adapter Windows test correction is now covered by a successful Ubuntu Phase 91 job; its Windows job was still running at this snapshot.
+- Do not port the older path-based Windows implementation from the design branch. A Windows backend needs native handle-relative traversal, reparse-point handling, identity checks and race tests before it can be enabled.
+
+### Exact-head workflow snapshot
+
+For commit `b8fc801da8dfb0620cf9ec512392ddf2248885f7`:
+
+- Phase 88 authorized read-only tools: completed successfully.
+- Phase 91 specialist read-tool integration: Ubuntu completed successfully; Windows still in progress at the last query.
+- Phase 83 unified task runtime: Ubuntu completed successfully; Windows still in progress at the last query.
+- Phase 93 engineering workflow: completed successfully.
+- Phase 82 capability contract, dependency manifest audit, execution evidence staging, durable workflow store, workflow engine safety, authentication security, approved workspace changes, authorized task retries: completed successfully in the observed run snapshot.
+- Specialist coordinator/worker, supervised worker recovery, native desktop packages: still running in the observed snapshot.
+- Yuki quality gates: pending; the jobs endpoint returned no job records at query time.
+
+These focused results do not establish a complete test-suite pass or release readiness.
+
+### Inference reservation integration boundary
+
+Re-inspected current `core/inference_jobs.py`, `core/device_resource_reservations.py`, `automation/local_inference_worker.py`, `core/inference_runtime.py` and `api/launcher.py`.
+
+Current main has an encrypted, idempotent reservation-operation journal and outcome-recording API, but the worker still renews only the job lease and launcher still constructs the reservation service separately. There is no composed trusted provider adapter/reconciler/dual-fence lifecycle. The outcome-recording API explicitly relies on a trusted-adapter caller contract; that trust boundary is not itself enforced by the method. Do not expose it to an untrusted API caller or treat a job lease credential as provider attestation.
+
+Issue #576 remains a release blocker. Keep reservation-backed dispatch disabled until the trusted adapter, durable coordinator, dual lease renewal, terminal fencing/release, bounded recovery and crash/race tests are integrated.
+
+### Recovery decision
+
+No code was copied from the Windows design branch because it contains no implementation. No branches were merged or deleted, and no pull requests were created, merged, closed or retargeted. The next safe code change requires a separately reviewed Windows-native handle implementation or a complete, tested vertical slice of the reservation coordinator; neither should be approximated by weakening current security checks.
