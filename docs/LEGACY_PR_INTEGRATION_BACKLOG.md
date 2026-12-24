@@ -2956,3 +2956,12 @@ CI snapshot for exact HEAD `aa64afc5edc53f8325c361aa7737237e059307dc` at 16:13 U
 - Completed successfully: Phase 88 authorized read-only tools, Phase 93 engineering workflow, workflow engine safety, durable workflow store, dependency manifest audit, Phase 82 capability contract, execution evidence staging, built-in authentication security, Phase 89 supervised worker recovery, Phase 92 approved workspace changes, Phase 84 specialist coordinator, Phase 83 unified task runtime, Phase 91 specialist read-tool integration.
 - Still running/pending at snapshot: Native desktop packages (in progress) and Yuki quality gates (pending).
 - These results are for the exact documented HEAD only; do not infer full-suite or release readiness from the successful focused workflows.
+
+
+## Descriptor-safe workspace reads — selective recovery (2026-12-24)
+
+Draft PR #1574 contained a useful narrow security improvement but was based on a highly divergent integration branch (596 ahead / 1,123 behind at the comparison snapshot). The descriptor-relative read/list/search implementation was selectively ported to main in commits `001a41b` and `cfa3e1f`; the branch itself was not merged.
+
+Mainline-specific audit correlation IDs and rejected-input audit records were preserved. Added pinned root descriptors, no-follow traversal, hard-link rejection, strict JSON argument validation, bounded listing/search, actual-byte accounting and a 32-level search depth cap. Regression coverage includes symlink-swap and external hard-link cases.
+
+The adapter fails closed on platforms lacking the required OS primitives. Verify lifecycle ownership and explicit close at every construction site before any hosted specialist enablement. This port does not enable provider tool access or supersede manifest-scoped grants, activation rechecks, trusted service principals or the specialist audit ledger. CI acceptance is pending on the exact mainline commit.
