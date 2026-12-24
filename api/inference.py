@@ -10,7 +10,7 @@ from api.request_body import RequestBodyTooLarge, read_json_object
 from core.device_agent import DeviceAgentService, heartbeat_to_dict
 from core.device_pairing import DevicePairingError, DevicePairingService
 from core.inference_jobs import InferenceJobService
-from core.device_resource_reservations import CapacityUnavailable, DeviceResourceReservationService
+from core.device_resource_reservations import CapacityUnavailable, DeviceResourceReservationService, StaleReservation
 
 _MAX_BODY = 70_000
 _JOB_ID = re.compile(r"^[0-9a-f]{32}$")
@@ -51,6 +51,8 @@ class AuthenticatedInferenceAPI:
                 raise ValueError("reservation_service must use the configured auth_service")
             if not jobs.reservation_journal_encrypted:
                 raise ValueError("reservation_service requires an encrypted inference reservation journal")
+            if jobs.reservation_service is not reservation_service:
+                raise ValueError("inference_jobs_must_use_exact_reservation_service")
         self.reservation_service = reservation_service
 
     def __getattr__(self, name):
@@ -124,7 +126,7 @@ class AuthenticatedInferenceAPI:
                         return await self._respond(send, 401, {"error": "invalid_device_credential"})
                     except LookupError:
                         return await self._respond(send, 404, {"error": "not_found"})
-                    except ValueError:
+                    except (ValueError, StaleReservation):
                         return await self._respond(send, 409, {"error": "lease_rejected"})
                     return await self._respond(send, 200, {
                         "job_id": job.job_id, "lease_expires_at": job.lease_expires_at,
@@ -156,7 +158,7 @@ class AuthenticatedInferenceAPI:
                         return await self._respond(send, 401, {"error": "invalid_device_credential"})
                     except LookupError:
                         return await self._respond(send, 404, {"error": "not_found"})
-                    except ValueError:
+                    except (ValueError, StaleReservation):
                         return await self._respond(send, 409, {"error": "lease_rejected"})
                     return await self._respond(send, 200, {"job": job.public_dict()})
                 return await self._respond(send, 404, {"error": "not_found"})

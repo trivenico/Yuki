@@ -8,7 +8,7 @@ from pathlib import Path
 
 from core.device_pairing import DevicePairingService
 from core.auth import BuiltInAuthService
-from core.device_resource_reservations import DeviceResourceReservationService
+from core.device_resource_reservations import DeviceResourceReservationService, StaleReservation
 from core.inference_jobs import InferenceJobService
 
 
@@ -67,12 +67,24 @@ class InferenceJobReservationBindingTests(unittest.TestCase):
             self.device.token, reservation.reservation_id,
             reservation.token, fencing_token=reservation.fencing_token,
         )
-        with self.assertRaises(Exception):
+        with self.assertRaises(StaleReservation):
             self.jobs.complete_job(
                 self.device.token, claimed.job_id,
                 lease_token=claimed.lease_token, result_text="must not publish",
             )
         self.assertEqual(self.jobs.get_job(self.owner_id, claimed.job_id).status, "running")
+
+    def test_reservation_revocation_fences_job_lease_renewal(self):
+        reservation, _ = self._reserve_and_bind()
+        claimed = self.jobs.claim_next(self.device.token)
+        self.reservations.release(
+            self.device.token, reservation.reservation_id,
+            reservation.token, fencing_token=reservation.fencing_token,
+        )
+        with self.assertRaises(StaleReservation):
+            self.jobs.renew_job_lease(
+                self.device.token, claimed.job_id, lease_token=claimed.lease_token,
+            )
 
     def test_reservation_binding_rejects_foreign_job_task(self):
         reservation = self.reservations.reserve(
@@ -81,7 +93,7 @@ class InferenceJobReservationBindingTests(unittest.TestCase):
             idempotency_key="foreign-task",
             reservation_secret="foreign-reservation-secret-with-entropy",
         )
-        with self.assertRaises(Exception):
+        with self.assertRaises(StaleReservation):
             self.jobs.bind_reservation(
                 self.owner_id, self.job.job_id,
                 reservation_id=reservation.reservation_id,
