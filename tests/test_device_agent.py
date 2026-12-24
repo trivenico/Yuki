@@ -324,8 +324,10 @@ class DeviceAgentServiceTests(unittest.TestCase):
     def test_pending_revocation_blocks_device_heartbeat_until_reconciled(self):
         owner_id = "owner-a"
         device_id = self.credential.device.device_id
+        self.heartbeat(sequence=1)
         self.pairing.begin_device_revocation(owner_id, device_id)
 
+        self.assertEqual(self.agent.list_devices(owner_id), [])
         with self.assertRaisesRegex(PermissionError, "device_revocation_pending"):
             self.heartbeat(sequence=1)
 
