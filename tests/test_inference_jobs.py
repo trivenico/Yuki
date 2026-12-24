@@ -204,10 +204,12 @@ class InferenceJobReservationBindingTests(unittest.TestCase):
             self.reservations, limit=10,
         )
         self.assertEqual(reconciled, {"processed": 1, "remaining": 0})
-        ledger = self.reservations.get_reservation_by_id(
-            self.owner_id, reservation.reservation_id,
-        )
-        self.assertEqual(ledger["status"], "released")
+        with sqlite3.connect(self.reservations.path) as db:
+            ledger = db.execute(
+                "SELECT status FROM resource_reservations WHERE reservation_id=?",
+                (reservation.reservation_id,),
+            ).fetchone()
+        self.assertEqual(ledger[0], "released")
 
     def test_reservation_revocation_fences_job_lease_renewal(self):
         reservation, _ = self._reserve_and_bind()
