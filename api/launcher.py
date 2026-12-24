@@ -102,15 +102,18 @@ def create_app():
             str(profile_root / "device-reservations.sqlite3"),
             auth, device_pairing,
         )
-        # Recover a bounded batch of elapsed leases before exposing the device
-        # runtime. This is expiry-only maintenance: uncertain provider outcomes
-        # are never replayed or released without authoritative reconciliation.
-        resource_reservations.expire_stale_reservations(limit=1000)
         device_agent = DeviceAgentService(
             inference_database, device_pairing,
             reservation_service=resource_reservations,
             inference_job_service=inference_jobs,
         )
+        # Pending cross-database revocations must be repaired before reservation
+        # expiry recovery or any authenticated worker/API traffic is accepted.
+        revocation_recovery = device_agent.reconcile_device_revocations(limit=100)
+        if revocation_recovery["deferred"]:
+            raise RuntimeError("device_revocation_recovery_incomplete")
+        # Expiry recovery is safe only after all revocation intents are reconciled.
+        resource_reservations.expire_stale_reservations(limit=1000)
         income_opportunities = SQLiteIncomeOpportunityStore(
             str(workspace / "income-opportunities.sqlite3")
         )
