@@ -207,5 +207,47 @@ class AuthenticatedLearningAPITests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((status, body["error"]), (400, "invalid_structured_feedback"))
 
 
+    async def test_preference_source_event_replay_is_idempotent_and_conflicts_are_rejected(self):
+        await self.request(
+            "/v1/learning/consent", method="PUT",
+            payload={"local_learning": True, "model_training": False, "confirm": True},
+            token=self.one.token,
+        )
+        payload = {
+            "task_type": "coding",
+            "preferred_strategy": "plan_first",
+            "rejected_strategy": "direct_edit",
+            "criterion": "accuracy",
+            "confirm": True,
+            "source_event_id": "task:42:preference:v1",
+        }
+        for _ in range(2):
+            status, body = await self.request(
+                "/v1/learning/preferences", method="POST",
+                payload=payload, token=self.one.token,
+            )
+            self.assertEqual((status, body), (201, {"recorded": True}))
+
+        conflicting = dict(
+            payload,
+            preferred_strategy="direct_edit",
+            rejected_strategy="plan_first",
+        )
+        status, body = await self.request(
+            "/v1/learning/preferences", method="POST",
+            payload=conflicting, token=self.one.token,
+        )
+        self.assertEqual((status, body), (409, {"error": "preference_event_conflict"}))
+        self.assertEqual(
+            self.learning.preference_summary(self.one.user)["total_comparisons"], 1,
+        )
+
+    async def test_preference_recommendation_rejects_nested_path_segments(self):
+        status, body = await self.request(
+            "/v1/learning/recommendations/coding/extra", token=self.one.token,
+        )
+        self.assertEqual((status, body), (400, {"error": "invalid_task_type"}))
+
+
 if __name__ == "__main__":
     unittest.main()
