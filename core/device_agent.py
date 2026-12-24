@@ -367,6 +367,12 @@ class DeviceAgentService:
                   ON device.device_id=state.device_id
                  AND device.owner_id=state.owner_id
                 WHERE state.owner_id=? AND device.revoked_at IS NULL
+                  AND NOT EXISTS (
+                    SELECT 1 FROM device_revocation_operations AS revocation
+                    WHERE revocation.owner_id=device.owner_id
+                      AND revocation.device_id=device.device_id
+                      AND revocation.state='pending'
+                  )
                 ORDER BY state.last_seen_at DESC,state.device_id LIMIT 100
                 """,
                 (owner_id,),
