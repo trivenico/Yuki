@@ -95,6 +95,18 @@ class IntelligenceStatusTests(unittest.TestCase):
         self.assertEqual(result["selected_provider"]["name"], "unconfigured")
         self.assertNotIn("secret", str(result))
 
+    def test_default_resource_profile_is_explicitly_unknown(self):
+        result = build_intelligence_status(
+            {"provider": "ollama"},
+            environ={},
+            provider_catalog_builder=lambda **kwargs: [],
+        )
+        self.assertEqual(result["resource_profile"]["name"], "unknown")
+        self.assertEqual(
+            result["resource_profile"]["detection"],
+            "resource profiling is not configured",
+        )
+
     def test_invalid_config_is_rejected(self):
         with self.assertRaisesRegex(TypeError, "config must be a dictionary"):
             build_intelligence_status(None)

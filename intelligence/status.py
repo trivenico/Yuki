@@ -11,7 +11,6 @@ import re
 from collections.abc import Mapping
 from typing import Any, Callable
 
-from core.resource_profile import build_resource_profile
 from providers.catalog import build_provider_catalog
 
 _PROVIDER_ID = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
@@ -28,9 +27,9 @@ _PROFILE_INTEGER_BOUNDS = {
 def _safe_profile(profile: Any) -> dict[str, Any]:
     """Project resource data onto a small, typed, bounded public schema."""
     to_dict = getattr(profile, "to_dict", None)
-    raw = to_dict() if callable(to_dict) else None
-    if not isinstance(raw, dict):
-        raise TypeError("resource profile must expose to_dict()")
+    raw = to_dict() if callable(to_dict) else profile
+    if not isinstance(raw, Mapping):
+        raise TypeError("resource profile must expose a mapping or to_dict()")
 
     name = raw.get("name")
     if name not in _PROFILE_NAMES:
@@ -87,17 +86,29 @@ def build_intelligence_status(
     config: dict[str, Any],
     *,
     environ: Mapping[str, str] | None = None,
-    resource_profile_builder: Callable[[], Any] = build_resource_profile,
+    resource_profile_builder: Callable[[], Any] | None = None,
     provider_catalog_builder: Callable[..., list[dict[str, Any]]] = build_provider_catalog,
 ) -> dict[str, Any]:
     """Return a bounded, secret-free status snapshot without model/network I/O."""
     if not isinstance(config, dict):
         raise TypeError("config must be a dictionary")
-    if not callable(resource_profile_builder) or not callable(provider_catalog_builder):
-        raise TypeError("status builders must be callable")
+    if resource_profile_builder is not None and not callable(resource_profile_builder):
+        raise TypeError("resource_profile_builder must be callable or None")
+    if not callable(provider_catalog_builder):
+        raise TypeError("provider_catalog_builder must be callable")
 
     environment = os.environ if environ is None else environ
-    profile_dict = _safe_profile(resource_profile_builder())
+    # The current mainline has no portable resource-profile service. Report
+    # unknown rather than importing a missing module or inventing hardware data.
+    raw_profile = (
+        resource_profile_builder()
+        if resource_profile_builder is not None
+        else {
+            "name": "unknown",
+            "detection": "resource profiling is not configured",
+        }
+    )
+    profile_dict = _safe_profile(raw_profile)
 
     catalog = provider_catalog_builder(config=config, environ=environment)
     if not isinstance(catalog, list) or len(catalog) > 64:
