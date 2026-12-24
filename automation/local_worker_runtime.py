@@ -10,7 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from secrets import token_urlsafe
 
-from automation.agent_activation import AgentActivationRegistry
+from automation.agent_activation import AgentActivationRegistry, TrustedHandlerBinding
+from automation.agent_catalog import AgentManifestStore
 from automation.learning_reconciliation import LearningReconciliationWorker
 from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator
 from automation.agent_health import AgentHealthStore
@@ -47,6 +48,7 @@ class LocalWorkerRuntime:
     agent_health_store: AgentHealthStore
     provider_health_store: ProviderHealthStore
     activation_registry: AgentActivationRegistry | None
+    agent_manifest_store: AgentManifestStore | None
     learning_reconciliation_worker: LearningReconciliationWorker
 
     def close(self) -> None:
@@ -72,6 +74,7 @@ def build_local_worker_runtime(
     agent_health_store: AgentHealthStore | None = None,
     provider_health_store: ProviderHealthStore | None = None,
     activation_registry: AgentActivationRegistry | None = None,
+    agent_manifest_store: AgentManifestStore | None = None,
 ) -> LocalWorkerRuntime:
     """Build shared SQLite task state and provider-backed specialists.
 
@@ -103,6 +106,10 @@ def build_local_worker_runtime(
         raise TypeError("provider_health_store must be a ProviderHealthStore.")
     if activation_registry is not None and not isinstance(activation_registry, AgentActivationRegistry):
         raise TypeError("activation_registry must be an AgentActivationRegistry.")
+    if agent_manifest_store is not None and not isinstance(agent_manifest_store, AgentManifestStore):
+        raise TypeError("agent_manifest_store must be an AgentManifestStore.")
+    if activation_registry is not None and agent_manifest_store is not None:
+        raise ValueError("pass activation_registry or agent_manifest_store, not both")
     if approval_session_id is not None and (
         not isinstance(approval_session_id, str) or not approval_session_id.strip()
         or len(approval_session_id) > 512 or "\x00" in approval_session_id
@@ -188,6 +195,27 @@ def build_local_worker_runtime(
         **role_handlers,
         **build_specialist_handlers(role_handlers),
     }
+    if agent_manifest_store is not None:
+        # Bind every catalogued profile to this runtime's exact health-observed
+        # handler. Manifest approvals can narrow these host-declared grants but
+        # can never replace a handler or bypass provider health accounting.
+        agent_definitions = (*base_agents, *specialist_agents)
+        definitions_by_id = {item.agent_id: item for item in agent_definitions}
+        if set(handlers) != set(definitions_by_id):
+            raise RuntimeError("local_specialist_handler_catalog_mismatch")
+        bindings = {
+            agent_id: TrustedHandlerBinding(
+                handler=handler,
+                capabilities=definitions_by_id[agent_id].capabilities,
+                permissions=definitions_by_id[agent_id].permissions,
+            )
+            for agent_id, handler in handlers.items()
+        }
+        activation_registry = AgentActivationRegistry(
+            str(root / "agent-activations.sqlite3"),
+            agent_manifest_store,
+            bindings,
+        )
     if activation_registry is not None:
         # An activation pin must resolve to the exact health-observed handler
         # owned by this runtime. Otherwise a registry could substitute a
@@ -227,5 +255,6 @@ def build_local_worker_runtime(
         agent_health_store=agent_health_store,
         provider_health_store=provider_health_store,
         activation_registry=activation_registry,
+        agent_manifest_store=agent_manifest_store,
         learning_reconciliation_worker=learning_reconciliation_worker,
     )
