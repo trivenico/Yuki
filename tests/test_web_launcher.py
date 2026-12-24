@@ -85,6 +85,22 @@ class WebLauncherTests(unittest.TestCase):
                 agent_api.agent_activation_registry.catalog,
                 agent_api.agent_manifest_store,
             )
+            self.assertEqual(
+                len(agent_api.coordinator.list_agents(actor_id="launcher-test-admin")),
+                104,
+            )
+            self.assertEqual(agent_api.health_store.snapshot(), ())
+            with self.assertRaises(PermissionError):
+                agent_api.coordinator.runtime.enqueue(
+                    actor_id="launcher-test-admin",
+                    idempotency_key="hosted-runtime-must-deny-execution",
+                    name="hosted-runtime-denied",
+                    steps=[{
+                        "name": "research", "action": "emit",
+                        "argument": "must remain disabled",
+                        "requires_approval": True,
+                    }],
+                )
             self.assertIsNone(
                 agent_api.agent_activation_registry.resolve(agent_id="yuki_market_research")
             )
