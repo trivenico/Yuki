@@ -369,3 +369,47 @@ Attempt 2 was explicitly started for the failed Python 3.12 Ubuntu full-suite jo
 4. Keep reservation-backed dispatch disabled until the trusted provider adapter, bounded saga coordinator, dual job/reservation lease fencing, exact-fence terminal release and launcher-owned lifecycle have end-to-end acceptance evidence.
 
 No PR was created, merged, closed or retargeted. No branch was merged, force-updated or deleted in this refresh.
+
+
+## CI and historical branch refresh — 2026-12-24 (HEAD `012d53f78a3b0f4154ef41127ea6ccab0e09fe19`)
+
+### Quality-gate run 51489931728
+
+Run: https://github.com/trivenico/Yuki/actions/runs/51489931728
+
+The component workflows queried for this exact head completed successfully, including Phases 82–85, 88–93, durable workflow store, workflow engine safety, execution evidence staging, dependency manifest audit, built-in authentication security and native desktop packages.
+
+Installed CLI packaging/first-run checks completed successfully on Python 3.10, 3.11 and 3.12 across Ubuntu and Windows. The Ubuntu desktop Qt offscreen smoke also completed successfully.
+
+The full-suite matrix did not produce an acceptance result:
+- Python 3.12 Ubuntu: the unit-test step was cancelled.
+- Python 3.11 Ubuntu: the unit-test step was cancelled and the job reported failure.
+- Python 3.10 Ubuntu and Python 3.11 Windows were still running at the last successful job snapshot.
+- macOS isolated-provider tests were queued.
+- The remaining full-suite results were not available in that snapshot.
+
+The Python 3.11 Ubuntu log was retrievable and emitted the following FAIL/ERROR statuses before the runner shutdown signal. The runner stopped before unittest printed the traceback/failure summary, so these are failure indicators, not diagnosed root causes:
+- Desktop backup/restore: `test_restore_refuses_to_overwrite_an_existing_profile_key`, `test_backup_and_restore_are_bound_to_live_session`, `test_backup_refuses_to_archive_account_memory_without_account_bound_key_export`, `test_backup_refuses_to_archive_quarantined_legacy_memory`.
+- Desktop first-run and memory: `test_cli_bootstrap_desktop_login_and_conversation_survive_reopen`, `test_missing_account_key_does_not_fall_back_to_legacy_default_key`.
+- Speech lifecycle: `test_speech_revocation_failure_does_not_close_active_backend`, `test_speech_session_closes_immediately_when_playback_is_idle`, `test_speech_session_is_revoked_but_not_closed_while_playback_is_active`.
+- Device pairing/resource reservations: loader error `test_device_pairing_revocation_locks`; `test_capacity_is_bound_to_device_owner_and_device_id`, `test_capacity_is_owner_scoped_to_authenticated_paired_device`, `test_idempotency_key_cannot_change_request_or_owner`, `test_renewal_requires_authenticated_paired_device`, `test_reservation_accounts_for_memory_cpu_and_gpu`, `test_reservation_owner_is_derived_from_authenticated_session`, `test_reservation_secret_cannot_be_used_by_a_different_owner`.
+- Resource accounting: `test_malformed_fractional_cpu_values_fail_closed` (subtest `cpu_millicores=4096001`), `test_subcore_workloads_fit_only_within_reported_millicores`, and `test_v1_mountinfo_maps_membership_beneath_non_root_hierarchy`.
+- Durable CLI/skills: `test_goal_submit_list_and_run_are_wired_end_to_end`, `test_registered_low_risk_skill_runs_and_only_metadata_is_persisted`, `test_worker_reports_committed_success_if_followup_response_fails`, `test_cli_pinned_github_update_replaces_source_and_returns_to_quarantine`.
+- Import errors: `test_execution_receipt_store`, `test_feature_modules`, and `test_gate_first_sandbox_executor`.
+- Inference API: `test_owner_scoped_job_lifecycle_and_separate_worker_credential`.
+
+The log ends with a runner shutdown signal and cancellation. No final unittest summary or stack traces were emitted. Do not assume these failures share one cause; investigate each subsystem from a fresh, non-cancelled run. The Actions log endpoint for some cancelled jobs returned no artifact, so no traceback can be reconstructed from those jobs.
+
+### Additional branch comparisons against current main
+
+- `brain/consent-gated-memory-conversation-integration`: 5 commits ahead / 1,122 behind; only four files differ in the compare result. The branch's conversation runtime predates the current mainline `ResourceLifecycle` ownership and shutdown implementation, and its service/test files are older snapshots. Do not merge the branch or replace current files; inspect its exact incremental changes individually if a still-missing consent feature is identified.
+- `architecture/canonical-main-entrypoint`: 3 ahead / 1,122 behind, with changes to `main.py`, `pyproject.toml` and CLI packaging tests. Current main already has the lightweight canonical dispatcher; compare only the narrow contract/test changes before considering a port.
+- `agents/100-specialist-catalog`: 112 ahead / 1,122 behind and materially diverged, including a 551-change `main.py` modification and broad runtime/catalog changes. Not a safe merge candidate.
+- `docs/agentic-intelligence-roadmap-dec19` and `fix/quality-gate-skill-and-desktop-contracts`: 1,717 and 1,710 commits ahead respectively, both 1,122 behind. They contain broad workflow/runtime stacks; recover only individually reviewed changes with a current-main test and security rationale.
+- `learning/preference-feedback-clean`: 1,554 ahead / 1,122 behind. Keep selective consent/owner-scoped learning recovery; do not merge the divergent stack.
+
+### Decision
+
+Do not push speculative code changes based only on interrupted test names. Obtain a complete non-cancelled full-suite run and traceback evidence first; then fix confirmed subsystem failures with focused regressions. Maintain the reservation-backed dispatch, hosted specialist execution and other not-yet-integrated high-risk capabilities in fail-closed states until their end-to-end lifecycle and authorization gates pass. Continue to keep `main.py` a lightweight composition entry point rather than copying stale monolithic branch implementations into it.
+
+No PR was created, merged, closed, retargeted or deleted. No historical branch was merged, force-updated or deleted in this refresh.
