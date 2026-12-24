@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any, Callable
 
 from api.conversations import YukiConversationAPI
+from api.agents import AuthenticatedAgentRegistryAPI
 from api.income import AuthenticatedIncomeOpportunityAPI
 from api.inference import AuthenticatedInferenceAPI
 from api.learning import AuthenticatedLearningAPI
@@ -20,6 +21,8 @@ from automation.specialist_tool_audit import SpecialistToolAuditStore
 from api.web import YukiWebApplication
 from core.agent_execution_loop import AgentExecutionLoop
 from core.auth import BuiltInAuthService
+from automation.agent_coordinator import SpecialistAgentCoordinator
+from automation.agent_catalog import AgentManifestStore
 from core.conversation_application_runtime import (
     ConversationApplicationRuntime,
     build_conversation_application_runtime,
@@ -106,6 +109,9 @@ def build_conversation_runtime(
     prepared_oauth_provider_registry: PreparedOAuthProviderRegistry | None = None,
     mcp_runtime: MCPRuntimeService | None = None,
     evaluation_service: EvaluationService | None = None,
+    agent_coordinator: SpecialistAgentCoordinator | None = None,
+    agent_manifest_store: AgentManifestStore | None = None,
+    agent_health_store: Any | None = None,
     learning_service: OwnerLearningService | None = None,
     memory_service: OwnerMemoryService | None = None,
     skill_proposal_service: AuthorizedSkillProposalService | None = None,
@@ -160,6 +166,16 @@ def build_conversation_runtime(
             raise TypeError("mcp_runtime must be an MCPRuntimeService")
         if evaluation_service is not None and not isinstance(evaluation_service, EvaluationService):
             raise TypeError("evaluation_service must be an EvaluationService")
+        if agent_coordinator is not None and not isinstance(agent_coordinator, SpecialistAgentCoordinator):
+            raise TypeError("agent_coordinator must be a SpecialistAgentCoordinator")
+        if agent_manifest_store is not None and not isinstance(agent_manifest_store, AgentManifestStore):
+            raise TypeError("agent_manifest_store must be an AgentManifestStore")
+        if agent_health_store is not None and not callable(getattr(agent_health_store, "snapshot", None)):
+            raise TypeError("agent_health_store must provide snapshot()")
+        if agent_manifest_store is not None and agent_coordinator is None:
+            raise ValueError("agent manifest API requires the specialist agent coordinator")
+        if agent_health_store is not None and agent_coordinator is None:
+            raise ValueError("agent health API requires the specialist agent coordinator")
         if learning_service is not None and not isinstance(learning_service, OwnerLearningService):
             raise TypeError("learning_service must be an OwnerLearningService")
         if memory_service is not None and not isinstance(memory_service, OwnerMemoryService):
@@ -245,6 +261,12 @@ def build_conversation_runtime(
         if specialist_tool_audit_store is not None:
             app = AuthenticatedSpecialistToolAuditAPI(
                 app, auth_service, specialist_tool_audit_store,
+            )
+        if agent_coordinator is not None:
+            app = AuthenticatedAgentRegistryAPI(
+                app, auth_service, agent_coordinator,
+                health_store=agent_health_store,
+                agent_manifest_store=agent_manifest_store,
             )
         return ConversationRuntime(app, application, lifecycle=lifecycle)
     except Exception:
