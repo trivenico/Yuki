@@ -41,6 +41,14 @@ class MemoryConsentStoreTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 store.is_enabled("")
 
+    def test_owner_ids_with_surrounding_whitespace_are_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MemoryConsentStore(Path(directory) / "consent.json")
+            with self.assertRaisesRegex(ValueError, "memory_consent_owner_invalid"):
+                store.is_enabled(" owner-a ")
+            with self.assertRaisesRegex(ValueError, "memory_consent_owner_invalid"):
+                store.set_enabled("owner-a ", True)
+
     def test_corrupt_consent_file_fails_closed_without_overwrite(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "consent.json"

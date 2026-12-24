@@ -52,7 +52,7 @@ class OwnerMemoryService:
     def _user_id(user: Any) -> str:
         user_id = getattr(user, "user_id", None)
         if (not isinstance(user_id, str) or not user_id.strip()
-                or len(user_id) > 256
+                or user_id != user_id.strip() or len(user_id) > 256
                 or any(ord(char) < 32 or ord(char) == 127 for char in user_id)):
             raise PermissionError("verified_authenticated_user_required")
         return user_id

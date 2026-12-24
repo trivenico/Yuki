@@ -103,7 +103,7 @@ class MemoryConsentStore:
     @staticmethod
     def _owner_key(owner_id: str) -> str:
         if (not isinstance(owner_id, str) or not owner_id.strip()
-                or len(owner_id) > 256
+                or owner_id != owner_id.strip() or len(owner_id) > 256
                 or any(ord(char) < 32 or ord(char) == 127 for char in owner_id)):
             raise ValueError("memory_consent_owner_invalid")
         return hashlib.sha256(owner_id.strip().encode("utf-8")).hexdigest()

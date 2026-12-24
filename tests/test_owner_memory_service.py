@@ -21,6 +21,11 @@ class OwnerMemoryServiceTests(unittest.TestCase):
             MemoryConsentStore(root / "memory-consent.json"),
         )
 
+    def test_owner_id_with_surrounding_whitespace_is_rejected(self):
+        ambiguous_owner = SimpleNamespace(user_id=" owner-one ")
+        with self.assertRaisesRegex(PermissionError, "verified_authenticated_user_required"):
+            self.service.status(ambiguous_owner)
+
     def test_erase_revokes_consent_before_removing_all_owner_entries(self):
         self.service.set_enabled(self.owner, True)
         first = self.service.remember(self.owner, "first private fact")
