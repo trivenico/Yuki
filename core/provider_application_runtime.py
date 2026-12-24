@@ -88,7 +88,7 @@ def build_provider_application_runtime(
     environment = os.environ if environ is None else environ
     cloud_auth = (cloud_authorization_gateway, cloud_policy_revision)
     if any(value is not None for value in cloud_auth) and not all(value is not None for value in cloud_auth):
-        raise TypeError("cloud authorization requires gateway, principal and policy revision together.")
+        raise TypeError("cloud authorization requires gateway and policy revision together.")
 
     def provider_factory(provider_config, *, environ):
         selected = str(provider_config.get("provider", "openai")).strip().lower()
