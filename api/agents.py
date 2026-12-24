@@ -9,13 +9,15 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from typing import Any
 
 from automation.agent_coordinator import AgentPlanError, SpecialistAgent, SpecialistAgentCoordinator
-from automation.agent_health import AgentHealthStore
+from automation.agent_catalog import AgentManifestConflict, AgentManifestStore
 
 _PREFIX = "/v1/agents"
 _AGENT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")
 _CAPABILITY = _AGENT_ID
+_AGENT_MANIFESTS_PATH = "/v1/agent-manifests"
 _MAX_BODY = 8_000
 
 
@@ -23,13 +25,17 @@ class AuthenticatedAgentRegistryAPI:
     """ASGI registry API with explicit role/permission checks and bounded input."""
 
     def __init__(self, app, auth_service, coordinator: SpecialistAgentCoordinator,
-                 health_store: AgentHealthStore | None = None):
+                 health_store: Any | None = None,
+                 agent_manifest_store: AgentManifestStore | None = None):
         if not isinstance(coordinator, SpecialistAgentCoordinator):
             raise TypeError("coordinator must be a SpecialistAgentCoordinator")
-        if health_store is not None and not isinstance(health_store, AgentHealthStore):
-            raise TypeError("health_store must be an AgentHealthStore")
+        if health_store is not None and not callable(getattr(health_store, "snapshot", None)):
+            raise TypeError("health_store must provide snapshot()")
         self.app, self.auth, self.coordinator = app, auth_service, coordinator
         self.health_store = health_store
+        if agent_manifest_store is not None and not isinstance(agent_manifest_store, AgentManifestStore):
+            raise TypeError("agent_manifest_store must be an AgentManifestStore")
+        self.agent_manifest_store = agent_manifest_store
 
     def __getattr__(self, name):
         return getattr(self.app, name)
@@ -39,7 +45,9 @@ class AuthenticatedAgentRegistryAPI:
             await self.app(scope, receive, send)
             return
         path = scope.get("path", "/")
-        if path != _PREFIX and not path.startswith(_PREFIX + "/"):
+        if (path != _PREFIX and not path.startswith(_PREFIX + "/")
+                and path != _AGENT_MANIFESTS_PATH
+                and not path.startswith(_AGENT_MANIFESTS_PATH + "/")):
             await self.app(scope, receive, send)
             return
         try:
@@ -47,9 +55,106 @@ class AuthenticatedAgentRegistryAPI:
             if user is None:
                 return await self._respond(send, 401, {"error": "authentication_required"})
             method = scope.get("method", "GET").upper()
+            if path == _AGENT_MANIFESTS_PATH or path == _AGENT_MANIFESTS_PATH + "/pending":
+                if self.agent_manifest_store is None:
+                    return await self._respond(send, 503, {"error": "agent_catalog_unavailable"})
+                if path.endswith("/pending"):
+                    if method != "GET":
+                        return await self._respond(send, 405, {"error": "method_not_allowed"})
+                    if not self._has(user, "agents:manage"):
+                        return await self._respond(send, 403, {"error": "forbidden"})
+                    records = await asyncio.to_thread(
+                        self.agent_manifest_store.list, state="pending", limit=200,
+                    )
+                    return await self._respond(send, 200, {"manifests": list(records)})
+                if method == "GET":
+                    if not self._has(user, "agents:read"):
+                        return await self._respond(send, 403, {"error": "forbidden"})
+                    records = await asyncio.to_thread(
+                        self.agent_manifest_store.list, state="approved", limit=200,
+                    )
+                    public_records = [{
+                        "manifest": item["manifest"], "digest": item["digest"],
+                        "state": item["state"], "submitted_at": item["submitted_at"],
+                        "reviewed_at": item["reviewed_at"],
+                    } for item in records]
+                    return await self._respond(send, 200, {"manifests": public_records})
+                if method == "POST":
+                    body = await self._body(receive)
+                    if set(body) != {"manifest"}:
+                        return await self._respond(send, 400, {"error": "invalid_body"})
+                    record = await asyncio.to_thread(
+                        self.agent_manifest_store.submit,
+                        owner_id=user.user_id, manifest=body["manifest"],
+                    )
+                    return await self._respond(send, 201, {"manifest": record})
+                return await self._respond(send, 405, {"error": "method_not_allowed"})
+
+            manifest_match = re.fullmatch(
+                re.escape(_AGENT_MANIFESTS_PATH)
+                + r"/([A-Za-z0-9][A-Za-z0-9_.-]{0,79})/([0-9]{1,5}(?:[.][0-9]{1,5}){2})(?:/(review|revoke|audit))?",
+                path,
+            )
+            if manifest_match is not None:
+                if self.agent_manifest_store is None:
+                    return await self._respond(send, 503, {"error": "agent_catalog_unavailable"})
+                agent_id, version, operation = manifest_match.groups()
+                if operation is None or operation == "audit":
+                    if method != "GET":
+                        return await self._respond(send, 405, {"error": "method_not_allowed"})
+                    record = await asyncio.to_thread(
+                        self.agent_manifest_store.get, agent_id=agent_id, version=version,
+                    )
+                    if record is None:
+                        return await self._respond(send, 404, {"error": "not_found"})
+                    is_owner = record["owner_id"] == user.user_id
+                    is_admin = self._has(user, "agents:manage")
+                    can_read = is_owner or is_admin or (
+                        record["state"] == "approved" and self._has(user, "agents:read")
+                    )
+                    if not can_read:
+                        return await self._respond(send, 404, {"error": "not_found"})
+                    if operation == "audit":
+                        # Audit visibility is owner/admin only. Resolve the owner
+                        # from the stored record, never from a client-supplied ID.
+                        if not (is_owner or is_admin):
+                            return await self._respond(send, 404, {"error": "not_found"})
+                        events = await asyncio.to_thread(
+                            self.agent_manifest_store.audit,
+                            owner_id=record["owner_id"], agent_id=agent_id, version=version,
+                        )
+                        return await self._respond(send, 200, {"events": list(events)})
+                    if record["state"] == "approved" and not is_owner and not is_admin:
+                        record = {key: value for key, value in record.items() if key != "owner_id"}
+                    return await self._respond(send, 200, {"manifest": record})
+                if method != "POST":
+                    return await self._respond(send, 405, {"error": "method_not_allowed"})
+                if not self._has(user, "agents:manage"):
+                    return await self._respond(send, 403, {"error": "forbidden"})
+                body = await self._body(receive)
+                if operation == "review":
+                    if set(body) != {"digest", "approve"} or type(body["approve"]) is not bool:
+                        return await self._respond(send, 400, {"error": "invalid_body"})
+                    record = await asyncio.to_thread(
+                        self.agent_manifest_store.review,
+                        reviewer_id=user.user_id, agent_id=agent_id, version=version,
+                        expected_digest=body["digest"], approve=body["approve"],
+                    )
+                else:
+                    if set(body) != {"digest"}:
+                        return await self._respond(send, 400, {"error": "invalid_body"})
+                    record = await asyncio.to_thread(
+                        self.agent_manifest_store.revoke,
+                        reviewer_id=user.user_id, agent_id=agent_id, version=version,
+                        expected_digest=body["digest"],
+                    )
+                return await self._respond(send, 200, {"manifest": record})
+
             if path == _PREFIX + "/health":
                 if method != "GET":
                     return await self._respond(send, 405, {"error": "method_not_allowed"})
+                if not self._has(user, "agents:read"):
+                    return await self._respond(send, 403, {"error": "forbidden"})
                 if self.health_store is None:
                     return await self._respond(send, 503, {"error": "health_unavailable"})
                 agents = await asyncio.to_thread(self.coordinator.list_agents, actor_id=user.user_id)
@@ -101,7 +206,7 @@ class AuthenticatedAgentRegistryAPI:
             return await self._respond(send, 404, {"error": "not_found"})
         except PermissionError:
             return await self._respond(send, 403, {"error": "forbidden"})
-        except AgentPlanError:
+        except (AgentPlanError, AgentManifestConflict):
             return await self._respond(send, 409, {"error": "registry_conflict"})
         except (ValueError, TypeError, UnicodeDecodeError, json.JSONDecodeError):
             return await self._respond(send, 400, {"error": "invalid_request"})
