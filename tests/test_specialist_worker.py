@@ -713,6 +713,14 @@ class SpecialistWorkerTests(unittest.TestCase):
             target=lambda: self._capture_parallel_outcome(worker, execution),
         )
         close_outcome = {}
+        close_waiting = Event()
+        original_wait_until_idle = worker._execution_state.wait_until_idle
+
+        def observe_shutdown_wait(timeout):
+            close_waiting.set()
+            return original_wait_until_idle(timeout)
+
+        worker._execution_state.wait_until_idle = observe_shutdown_wait
         close_thread = Thread(
             target=lambda: self._capture_close_outcome(worker, close_outcome),
         )
@@ -720,8 +728,8 @@ class SpecialistWorkerTests(unittest.TestCase):
         try:
             self.assertTrue(both_started.wait(timeout=5))
             close_thread.start()
-            # close() must wait for both child executions, not just the parent.
-            sleep(0.05)
+            # Synchronize on the actual drain wait rather than thread scheduling.
+            self.assertTrue(close_waiting.wait(timeout=5))
             self.assertTrue(close_thread.is_alive())
             self.assertEqual(close_calls, [])
         finally:
