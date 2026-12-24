@@ -19,6 +19,7 @@ from typing import Callable, Iterable, Mapping
 from core.sqlite_file_security import prepare_private_sqlite_path
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$")
+_SHA256 = re.compile(r"^[a-f0-9]{64}$")
 _VERDICTS = frozenset({"approve", "revise", "reject"})
 _MAX_FINDINGS = 30
 _MAX_REVIEW_BYTES = 16_000
@@ -173,7 +174,9 @@ class AgentEvaluationEngine:
     ) -> AgentReview:
         actor = self._text(actor_id, "actor_id", 100)
         reviewer = self._text(reviewer_id, "reviewer_id", 100)
-        subject = self._text(subject_id, "subject_id", 120)
+        subject = self._text(subject_id, "subject_id", 64)
+        if not _SHA256.fullmatch(subject):
+            raise EvaluationError("subject_id must be a lowercase SHA-256 evidence digest.")
         key = self._text(idempotency_key, "idempotency_key", 160)
         if actor != reviewer:
             raise PermissionError("reviewers may only submit as themselves.")
@@ -243,7 +246,9 @@ class AgentEvaluationEngine:
 
     def consensus(self, *, actor_id: str, subject_id: str) -> ConsensusResult:
         actor = self._text(actor_id, "actor_id", 100)
-        subject = self._text(subject_id, "subject_id", 120)
+        subject = self._text(subject_id, "subject_id", 64)
+        if not _SHA256.fullmatch(subject):
+            raise EvaluationError("subject_id must be a lowercase SHA-256 evidence digest.")
         if not self._allowed(actor, "agent:review:read", subject):
             raise PermissionError("review results are not authorized.")
         with self._connect() as db:

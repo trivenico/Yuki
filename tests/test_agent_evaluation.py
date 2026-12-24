@@ -26,21 +26,21 @@ class AgentEvaluationEngineTests(unittest.TestCase):
 
     def submit(self, reviewer, verdict="approve", scores=None, findings=(), key=None):
         return self.engine.submit_review(
-            actor_id=reviewer, reviewer_id=reviewer, subject_id="commit-42",
+            actor_id=reviewer, reviewer_id=reviewer, subject_id="a" * 64,
             verdict=verdict, scores=scores or {"correctness": 5, "security": 4},
             findings=findings, idempotency_key=key or f"{reviewer}-review",
         )
 
     def test_waits_for_independent_quorum(self):
         self.submit("security")
-        result = self.engine.consensus(actor_id="supervisor", subject_id="commit-42")
+        result = self.engine.consensus(actor_id="supervisor", subject_id="a" * 64)
         self.assertEqual(result.status, "awaiting_reviews")
         self.assertEqual(result.review_count, 1)
 
     def test_two_approvals_with_passing_scores_reach_consensus(self):
         self.submit("security")
         self.submit("qa")
-        result = self.engine.consensus(actor_id="supervisor", subject_id="commit-42")
+        result = self.engine.consensus(actor_id="supervisor", subject_id="a" * 64)
         self.assertEqual(result.status, "approved")
         self.assertEqual(result.verdict_counts["approve"], 2)
         self.assertEqual(result.average_scores["correctness"], 5.0)
@@ -48,20 +48,20 @@ class AgentEvaluationEngineTests(unittest.TestCase):
     def test_reject_is_a_veto(self):
         self.submit("security", "reject", findings=("Critical injection issue",))
         self.submit("qa")
-        result = self.engine.consensus(actor_id="supervisor", subject_id="commit-42")
+        result = self.engine.consensus(actor_id="supervisor", subject_id="a" * 64)
         self.assertEqual(result.status, "rejected")
         self.assertTrue(result.unresolved_findings)
 
     def test_revision_vote_prevents_approval(self):
         self.submit("security")
         self.submit("qa", "revise", findings=("Missing regression test",))
-        result = self.engine.consensus(actor_id="supervisor", subject_id="commit-42")
+        result = self.engine.consensus(actor_id="supervisor", subject_id="a" * 64)
         self.assertEqual(result.status, "revision_required")
 
     def test_low_scores_prevent_approval(self):
         self.submit("security", scores={"correctness": 2})
         self.submit("qa", scores={"correctness": 5})
-        result = self.engine.consensus(actor_id="supervisor", subject_id="commit-42")
+        result = self.engine.consensus(actor_id="supervisor", subject_id="a" * 64)
         self.assertEqual(result.status, "revision_required")
 
     def test_same_reviewer_cannot_supply_second_independent_vote(self):
@@ -79,13 +79,13 @@ class AgentEvaluationEngineTests(unittest.TestCase):
     def test_spoofing_and_acl_failure_are_rejected(self):
         with self.assertRaises(PermissionError):
             self.engine.submit_review(
-                actor_id="qa", reviewer_id="security", subject_id="commit-42",
+                actor_id="qa", reviewer_id="security", subject_id="a" * 64,
                 verdict="approve", scores={"quality": 4}, findings=(),
                 idempotency_key="spoof",
             )
         self.allowed = False
         with self.assertRaises(PermissionError):
-            self.engine.consensus(actor_id="supervisor", subject_id="commit-42")
+            self.engine.consensus(actor_id="supervisor", subject_id="a" * 64)
 
     def test_authorization_callback_exception_fails_closed(self):
         engine = AgentEvaluationEngine(
@@ -95,7 +95,7 @@ class AgentEvaluationEngineTests(unittest.TestCase):
         )
         with self.assertRaises(PermissionError):
             engine.submit_review(
-                actor_id="security", reviewer_id="security", subject_id="commit-42",
+                actor_id="security", reviewer_id="security", subject_id="a" * 64,
                 verdict="approve", scores={"quality": 4}, findings=(),
                 idempotency_key="acl-error",
             )
@@ -117,7 +117,7 @@ class AgentEvaluationEngineTests(unittest.TestCase):
             authorize=lambda *_: True,
             required_reviews=2,
         )
-        result = restricted.consensus(actor_id="supervisor", subject_id="commit-42")
+        result = restricted.consensus(actor_id="supervisor", subject_id="a" * 64)
         self.assertEqual(result.status, "awaiting_reviews")
         self.assertEqual(result.review_count, 1)
 
@@ -130,7 +130,7 @@ class AgentEvaluationEngineTests(unittest.TestCase):
             required_reviews=2,
         )
         self.assertEqual(
-            reopened.consensus(actor_id="supervisor", subject_id="commit-42").review_count,
+            reopened.consensus(actor_id="supervisor", subject_id="a" * 64).review_count,
             1,
         )
 
@@ -139,6 +139,17 @@ class AgentEvaluationEngineTests(unittest.TestCase):
         mode = Path(self.engine.database_path).stat().st_mode & 0o777
         self.assertEqual(mode, 0o600)
 
+
+
+    def test_subject_must_be_an_immutable_sha256_digest(self):
+        with self.assertRaises(EvaluationError):
+            self.engine.submit_review(
+                actor_id="security", reviewer_id="security", subject_id="mutable-branch",
+                verdict="approve", scores={"quality": 4}, findings=(),
+                idempotency_key="mutable-subject",
+            )
+        with self.assertRaises(EvaluationError):
+            self.engine.consensus(actor_id="supervisor", subject_id="mutable-branch")
 
     def test_subject_review_count_is_bounded_across_reviewer_registry_changes(self):
         limited = AgentEvaluationEngine(
@@ -150,18 +161,18 @@ class AgentEvaluationEngineTests(unittest.TestCase):
         )
         for reviewer in ("security", "qa"):
             limited.submit_review(
-                actor_id=reviewer, reviewer_id=reviewer, subject_id="immutable-sha",
+                actor_id=reviewer, reviewer_id=reviewer, subject_id="b" * 64,
                 verdict="approve", scores={"quality": 4}, findings=(),
                 idempotency_key=f"{reviewer}-bounded",
             )
         with self.assertRaises(EvaluationError):
             limited.submit_review(
                 actor_id="architecture", reviewer_id="architecture",
-                subject_id="immutable-sha", verdict="approve",
+                subject_id="b" * 64, verdict="approve",
                 scores={"quality": 4}, findings=(),
                 idempotency_key="architecture-bounded",
             )
-        result = limited.consensus(actor_id="supervisor", subject_id="immutable-sha")
+        result = limited.consensus(actor_id="supervisor", subject_id="b" * 64)
         self.assertEqual(result.review_count, 2)
 
     def test_subject_review_limit_configuration_is_validated(self):

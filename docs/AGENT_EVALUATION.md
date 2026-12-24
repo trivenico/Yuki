@@ -12,8 +12,10 @@ a semantic judge and not proof that reviewers are independent models.
 - Register reviewer IDs from an owner-controlled allowlist. Removing a reviewer
   from that allowlist immediately excludes that reviewer's historical vote from
   newly computed consensus.
-- Use an immutable commit, artifact, or evaluation-run digest as `subject_id`.
-  Do not use a mutable branch name or free-form task description as the subject.
+- Use a lowercase 64-character SHA-256 digest of an immutable commit, artifact,
+  or evaluation-run evidence snapshot as `subject_id`. The engine validates this
+  format. Do not use a mutable branch name or free-form task description as the
+  subject.
 - Reviewers must inspect the same immutable evidence snapshot. The host must
   ensure reviewer processes do not share an untrusted context if independence is
   a requirement.
