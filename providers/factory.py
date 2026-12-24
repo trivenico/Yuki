@@ -12,7 +12,7 @@ from providers.openai_compatible import OpenAICompatibleProvider
 
 def create_provider(
     config=None, *, environ=None, cloud_authorization_gateway=None,
-    cloud_principal=None, cloud_policy_revision=None,
+    cloud_policy_revision=None,
 ):
     """Build the configured real provider without implicit fallback.
 
@@ -31,7 +31,7 @@ def create_provider(
     if isinstance(env.get("YUKI_PROVIDER_TIMEOUT_SECONDS", cfg.get("provider_timeout_seconds", 45)), bool) or not 1 <= timeout <= 120:
         raise ValueError("Provider Timeout must be between 1 and 120 seconds.")
     selected = str(cfg.get("provider", "openai")).strip().lower()
-    cloud_auth = (cloud_authorization_gateway, cloud_principal, cloud_policy_revision)
+    cloud_auth = (cloud_authorization_gateway, cloud_policy_revision)
     if any(value is not None for value in cloud_auth) and not all(value is not None for value in cloud_auth):
         raise TypeError("cloud authorization requires gateway, principal and policy revision together.")
     if any(value is not None for value in cloud_auth) and selected != "hybrid":
@@ -77,6 +77,6 @@ def create_provider(
     return HybridProvider(
         local, cloud, cloud_tasks=cloud_tasks,
         cloud_authorization_gateway=cloud_authorization_gateway,
-        cloud_principal=cloud_principal, cloud_policy_revision=cloud_policy_revision,
+        cloud_policy_revision=cloud_policy_revision,
         owns_providers=True,
     )

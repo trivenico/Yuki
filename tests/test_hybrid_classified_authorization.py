@@ -51,7 +51,6 @@ class ClassifiedHybridProviderTests(unittest.TestCase):
         return HybridProvider(
             self.local, self.cloud, cloud_tasks={"summarize"},
             cloud_authorization_gateway=gateway,
-            cloud_principal=self.principal if gateway else None,
             cloud_policy_revision="policy-v1" if gateway else None,
         )
 
@@ -78,7 +77,7 @@ class ClassifiedHybridProviderTests(unittest.TestCase):
             provider = self.make_provider(gateway)
             self.assertEqual(provider.generate_classified(
                 "summarize", prompt, data_classification="public",
-                cloud_consent=True, cloud_consent_id=token), "cloud:hello")
+                cloud_consent=True, cloud_consent_id=token, principal=self.principal), "cloud:hello")
             with self.assertRaises(PermissionError):
                 provider.generate_classified(
                     "summarize", prompt, data_classification="public",
@@ -90,7 +89,7 @@ class ClassifiedHybridProviderTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             provider.generate_classified(
                 "summarize", "hello", data_classification="public",
-                cloud_consent=True, cloud_consent_id="opaque-consent")
+                cloud_consent=True, cloud_consent_id="opaque-consent", principal=self.principal)
         self.assertEqual(self.cloud.calls, [])
 
     def test_confidential_and_unclassified_data_remain_local(self):

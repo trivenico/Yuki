@@ -19,8 +19,8 @@ class HybridProvider:
 
     def __init__(
         self, local_provider, cloud_provider=None, *, cloud_tasks=(),
-        cloud_authorization_gateway=None, cloud_principal=None,
-        cloud_policy_revision=None, owns_providers=False,
+        cloud_authorization_gateway=None, cloud_policy_revision=None,
+        owns_providers=False,
     ):
         if not callable(getattr(local_provider, "generate", None)) or not callable(
             getattr(local_provider, "is_available", None)
@@ -38,13 +38,11 @@ class HybridProvider:
             if not isinstance(task, str) or not task.strip():
                 raise ValueError("Cloud task names must be non-empty strings.")
             normalized.add(task.strip().lower())
-        supplied = (cloud_authorization_gateway is not None, cloud_principal is not None, cloud_policy_revision is not None)
+        supplied = (cloud_authorization_gateway is not None, cloud_policy_revision is not None)
         if any(supplied) and not all(supplied):
             raise TypeError("cloud authorization requires gateway, principal and policy revision together.")
         if cloud_authorization_gateway is not None and not isinstance(cloud_authorization_gateway, AuthorizationGateway):
             raise TypeError("cloud_authorization_gateway must be an AuthorizationGateway.")
-        if cloud_principal is not None and not isinstance(cloud_principal, Principal):
-            raise TypeError("cloud_principal must be a trusted Principal.")
         if cloud_policy_revision is not None and (not isinstance(cloud_policy_revision, str) or not cloud_policy_revision.strip() or cloud_policy_revision != cloud_policy_revision.strip() or len(cloud_policy_revision) > 128):
             raise ValueError("cloud_policy_revision must be bounded, trimmed text.")
         if not isinstance(owns_providers, bool):
@@ -53,7 +51,6 @@ class HybridProvider:
         self.cloud_provider = cloud_provider
         self.cloud_tasks = frozenset(normalized)
         self._cloud_authorization_gateway = cloud_authorization_gateway
-        self._cloud_principal = cloud_principal
         self._cloud_policy_revision = cloud_policy_revision
         self._owns_providers = owns_providers
         self._closed = False
@@ -97,8 +94,10 @@ class HybridProvider:
                 raise RuntimeError("Cloud provider " + label + " identity is invalid.")
         return "|".join((provider_type.__module__ + "." + provider_type.__qualname__, model or "unspecified-model", endpoint or "unspecified-endpoint"))
 
-    def _require_cloud_authorization(self, task: str, prompt: str, classification: str, consent_id: str | None) -> None:
+    def _require_cloud_authorization(self, principal: Principal, task: str, prompt: str, classification: str, consent_id: str | None) -> None:
         gateway = self._cloud_authorization_gateway
+        if not isinstance(principal, Principal):
+            raise PermissionError("authenticated_request_principal_required")
         if gateway is None:
             raise PermissionError("trusted_cloud_authorization_unavailable")
         if not isinstance(consent_id, str) or not consent_id.strip() or consent_id != consent_id.strip() or len(consent_id) > 128:
@@ -106,7 +105,7 @@ class HybridProvider:
         prompt_digest = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
         provider_digest = hashlib.sha256(self._cloud_provider_identity(self.cloud_provider).encode("utf-8")).hexdigest()
         request = AuthorizationRequest(
-            principal=self._cloud_principal, action="provider:cloud_generate",
+            principal=principal, action="provider:cloud_generate",
             resource="cloud:class:" + classification + ":provider-sha256:" + provider_digest + ":prompt-sha256:" + prompt_digest,
             risk="high", task_id=task, approval_id=consent_id,
             expected_policy_revision=self._cloud_policy_revision,
@@ -119,7 +118,7 @@ class HybridProvider:
     def generate_classified(
         self, task: str, prompt: str, *, data_classification: str,
         cloud_consent: bool = False, cloud_consent_id: str | None = None,
-        required_capabilities=("text",), local_capabilities=("text",), cloud_capabilities=("text",),
+        principal: Principal | None = None, required_capabilities=("text",), local_capabilities=("text",), cloud_capabilities=("text",),
     ) -> str:
         """Route by classification and require audited one-shot authorization before cloud dispatch."""
         from providers.routing_policy import decide_provider_route
@@ -146,7 +145,7 @@ class HybridProvider:
         if not decision.allowed:
             raise RuntimeError("No provider is authorized and capable for this task: " + decision.reason)
         if decision.provider == "cloud":
-            self._require_cloud_authorization(task.strip().lower(), prompt, decision.data_classification, cloud_consent_id)
+            self._require_cloud_authorization(principal, task.strip().lower(), prompt, decision.data_classification, cloud_consent_id)
             return self.cloud_provider.generate(prompt)
         return self.local_provider.generate(prompt)
 
