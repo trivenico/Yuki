@@ -276,6 +276,8 @@ class DevicePairingService:
             """, (owner_id, device_id)).fetchone()
             if row is None:
                 raise DevicePairingError("Invalid or revoked paired device.")
+            if self.device_revocation_pending_in_transaction(db, owner_id, device_id):
+                raise PermissionError("device_revocation_pending")
             try:
                 state = db.execute("""
                     SELECT status,last_seen_at FROM device_agent_state
