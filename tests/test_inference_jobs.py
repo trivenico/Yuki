@@ -63,6 +63,14 @@ class InferenceJobReservationBindingTests(unittest.TestCase):
         self.assertEqual(bound.reservation_id, reservation.reservation_id)
         claimed = self.jobs.claim_next(self.device.token)
         self.assertEqual(claimed.job_id, self.job.job_id)
+        self.assertEqual(claimed.reservation_id, reservation.reservation_id)
+        self.assertEqual(claimed.reservation_fencing_token, reservation.fencing_token)
+        self.assertEqual(
+            claimed.public_dict()["reservation_id"], reservation.reservation_id,
+        )
+        self.assertEqual(
+            claimed.public_dict()["reservation_fencing_token"], reservation.fencing_token,
+        )
         self.reservations.release(
             self.device.token, reservation.reservation_id,
             reservation.token, fencing_token=reservation.fencing_token,
