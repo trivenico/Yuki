@@ -68,6 +68,8 @@ class Skills:
     def stage_pinned(self, *args, **kwargs): return self._call("stage_pinned", *args, **kwargs)
     def list(self, *args, **kwargs): return self._call("list", *args, **kwargs)
     def get(self, *args, **kwargs): return self._call("get", *args, **kwargs)
+    def inspect(self, *args, **kwargs): return self._call("inspect", *args, **kwargs)
+    def compatibility(self, *args, **kwargs): return self._call("compatibility", *args, **kwargs)
     def review(self, *args, **kwargs): return self._call("review", *args, **kwargs)
     def update(self, *args, **kwargs): return self._call("update", *args, **kwargs)
     def remove(self, *args, **kwargs): return self._call("remove", *args, **kwargs)
@@ -195,6 +197,8 @@ class SharedDesktopControllerBridgeTests(unittest.TestCase):
         bridge = SharedDesktopControllerBridge(chat, specialists, skills)
         bridge.list_external_skills(trust_state="quarantined")
         bridge.get_external_skill("example.skill")
+        bridge.inspect_external_skill("example.skill")
+        bridge.external_skill_compatibility("example.skill")
         bridge.stage_external_skill("/tmp/SKILL.md", skill_id="example.skill")
         bridge.review_external_skill("example.skill", confirm=True)
         bridge.enable_external_skill("example.skill", confirm=True)
@@ -203,7 +207,7 @@ class SharedDesktopControllerBridgeTests(unittest.TestCase):
         bridge.update_external_skill("/tmp/SKILL.md", skill_id="example.skill", confirm=True)
         bridge.remove_external_skill("example.skill", confirm=True)
         self.assertEqual([item[0] for item in skills.calls],
-            ["list", "get", "stage", "review", "enable", "disable", "revoke", "update", "remove"])
+            ["list", "get", "inspect", "compatibility", "stage", "review", "enable", "disable", "revoke", "update", "remove"])
         self.assertEqual(chat.calls, [])
         self.assertEqual(specialists.calls, [])
 
@@ -237,6 +241,18 @@ class SharedDesktopControllerBridgeTests(unittest.TestCase):
             bridge.list_external_skills()
         self.assertEqual(chat.close_count, 1)
         self.assertEqual(specialists.calls[-1][0], "logout")
+
+    def test_skill_inspection_and_compatibility_authorization_failure_close_both_surfaces(self):
+        for operation in ("inspect_external_skill", "external_skill_compatibility"):
+            with self.subTest(operation=operation):
+                bridge, chat, specialists = self.make()
+                skills = Skills()
+                bridge._skills = skills
+                skills.fail_authorization = True
+                with self.assertRaisesRegex(PermissionError, "expired"):
+                    getattr(bridge, operation)("example.skill")
+                self.assertEqual(chat.close_count, 1)
+                self.assertEqual(specialists.calls[-1][0], "logout")
 
     def test_concurrent_logout_closes_authorization_gate_and_runs_once(self):
         entered = threading.Event()
