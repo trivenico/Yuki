@@ -805,9 +805,10 @@ class YukiCliTests(unittest.TestCase):
                 return SimpleNamespace(actor_id="desktop-account-owner")
 
         with patch.dict(sys.modules, {"keyring": ModuleType("keyring")}):
-            with patch("yuki_cli._build_cli_desktop_session_manager", return_value=Sessions()):
-                from yuki_cli import _external_skill_owner
-                self.assertEqual(_external_skill_owner(Path(".")), "desktop-account-owner")
+            with patch("importlib.util.find_spec", return_value=object()):
+                with patch("yuki_cli._build_cli_desktop_session_manager", return_value=Sessions()):
+                    from yuki_cli import _external_skill_owner
+                    self.assertEqual(_external_skill_owner(Path(".")), "desktop-account-owner")
 
 
     def test_external_skill_owner_requires_login_when_keyring_is_available(self):
@@ -819,10 +820,11 @@ class YukiCliTests(unittest.TestCase):
                 return None
 
         with patch.dict(sys.modules, {"keyring": ModuleType("keyring")}):
-            with patch("yuki_cli._build_cli_desktop_session_manager", return_value=Sessions()):
-                from yuki_cli import _external_skill_owner
-                with self.assertRaisesRegex(PermissionError, "yuki auth login"):
-                    _external_skill_owner(Path("."))
+            with patch("importlib.util.find_spec", return_value=object()):
+                with patch("yuki_cli._build_cli_desktop_session_manager", return_value=Sessions()):
+                    from yuki_cli import _external_skill_owner
+                    with self.assertRaisesRegex(PermissionError, "yuki auth login"):
+                        _external_skill_owner(Path("."))
 
 
     def test_external_skill_owner_does_not_fallback_when_installed_keyring_backend_fails(self):
@@ -830,33 +832,59 @@ class YukiCliTests(unittest.TestCase):
         from types import ModuleType
 
         with patch.dict(sys.modules, {"keyring": ModuleType("keyring")}):
-            with patch(
-                "yuki_cli._build_cli_desktop_session_manager",
-                side_effect=RuntimeError("credential backend unavailable"),
-            ):
+            with patch("importlib.util.find_spec", return_value=object()):
                 with patch(
-                    "core.local_owner_identity.load_or_create_local_owner_id",
-                    return_value="machine-local-owner",
-                ) as local_owner:
-                    from yuki_cli import _external_skill_owner
-                    with self.assertRaisesRegex(RuntimeError, "credential backend unavailable"):
-                        _external_skill_owner(Path("."))
-                    local_owner.assert_not_called()
+                    "yuki_cli._build_cli_desktop_session_manager",
+                    side_effect=RuntimeError("credential backend unavailable"),
+                ):
+                    with patch(
+                        "core.local_owner_identity.load_or_create_local_owner_id",
+                        return_value="machine-local-owner",
+                    ) as local_owner:
+                        from yuki_cli import _external_skill_owner
+                        with self.assertRaisesRegex(RuntimeError, "credential backend unavailable"):
+                            _external_skill_owner(Path("."))
+                        local_owner.assert_not_called()
+
+    def test_external_skill_owner_does_not_fallback_when_installed_keyring_import_fails(self):
+        import builtins
+        import sys
+        from types import ModuleType
+
+        real_import = builtins.__import__
+
+        def broken_keyring_import(name, *args, **kwargs):
+            if name == "keyring":
+                raise ImportError("installed keyring dependency is broken")
+            return real_import(name, *args, **kwargs)
+
+        with patch.dict(sys.modules, {"keyring": None}):
+            with patch("importlib.util.find_spec", return_value=object()):
+                with patch("builtins.__import__", side_effect=broken_keyring_import):
+                    with patch(
+                        "core.local_owner_identity.load_or_create_local_owner_id",
+                        return_value="machine-local-owner",
+                    ) as local_owner:
+                        from yuki_cli import _external_skill_owner
+                        with self.assertRaisesRegex(ImportError, "installed keyring dependency is broken"):
+                            _external_skill_owner(Path("."))
+                        local_owner.assert_not_called()
 
     def test_external_skill_owner_uses_local_identity_only_when_keyring_package_is_absent(self):
         import sys
 
         with patch.dict(sys.modules, {"keyring": None}):
-            with patch(
-                "core.local_owner_identity.load_or_create_local_owner_id",
-                return_value="machine-local-owner",
-            ) as local_owner:
-                from yuki_cli import _external_skill_owner
-                self.assertEqual(
-                    _external_skill_owner(Path(".")),
-                    "machine-local-owner",
-                )
-                local_owner.assert_called_once_with(Path("."))
+            with patch("importlib.util.find_spec", return_value=None):
+                with patch(
+                    "core.local_owner_identity.load_or_create_local_owner_id",
+                    return_value="machine-local-owner",
+                ) as local_owner:
+                    from yuki_cli import _external_skill_owner
+                    self.assertEqual(
+                        _external_skill_owner(Path(".")),
+                        "machine-local-owner",
+                    )
+                    local_owner.assert_called_once_with(Path("."))
 
 if __name__ == "__main__":
     unittest.main()
