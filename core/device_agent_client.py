@@ -144,20 +144,46 @@ def _read_cgroup_int(path: Path) -> int | None:
         return None
 
 
+def _read_cgroup_limit(path: Path, *, unlimited_token: str | None = None) -> tuple[bool, int | None]:
+    """Distinguish a known unlimited limit from an unreadable or malformed one."""
+    try:
+        raw = path.read_text(encoding="ascii").strip()
+        if unlimited_token is not None and raw == unlimited_token:
+            return True, None
+        value = int(raw)
+        if value < 0:
+            return False, None
+        # cgroup v1 commonly represents "unlimited" with a very large
+        # positive sentinel rather than a textual token.
+        if value > 2**60:
+            return True, None
+        return True, value
+    except (OSError, UnicodeError, ValueError):
+        return False, None
+
+
 def _effective_linux_memory(
     total: int | None, available: int | None, *, paths: dict[str, Path] | None = None,
 ) -> tuple[int | None, int | None]:
-    """Clamp host memory to the process cgroup limit and remaining budget."""
+    """Clamp host memory to the process cgroup limit; unknown limits fail closed."""
     paths = paths if paths is not None else _linux_cgroup_paths()
     v2 = paths.get("v2")
     if v2:
-        limit = _read_cgroup_int(v2 / "memory.max")
+        limit_known, limit = _read_cgroup_limit(v2 / "memory.max", unlimited_token="max")
         usage = _read_cgroup_int(v2 / "memory.current")
     else:
         memory = paths.get("memory")
-        limit = _read_cgroup_int(memory / "memory.limit_in_bytes") if memory else None
-        usage = _read_cgroup_int(memory / "memory.usage_in_bytes") if memory else None
-    if limit is not None:
+        if memory:
+            limit_known, limit = _read_cgroup_limit(memory / "memory.limit_in_bytes")
+            usage = _read_cgroup_int(memory / "memory.usage_in_bytes")
+        else:
+            limit_known, limit, usage = True, None, None
+
+    if not limit_known:
+        # A discovered controller with an unreadable or malformed limit is
+        # unknown capacity, not evidence that the host budget is available.
+        available = 0
+    elif limit is not None:
         total = min(total, limit) if total is not None else limit
         # Unknown usage must not be treated as zero: fail closed for
         # schedulers rather than advertising the entire cgroup limit as free.
