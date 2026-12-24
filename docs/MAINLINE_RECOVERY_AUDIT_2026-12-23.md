@@ -473,3 +473,36 @@ Issue #576 remains a release blocker. Keep reservation-backed dispatch disabled 
 ### Recovery decision
 
 No code was copied from the Windows design branch because it contains no implementation. No branches were merged or deleted, and no pull requests were created, merged, closed or retargeted. The next safe code change requires a separately reviewed Windows-native handle implementation or a complete, tested vertical slice of the reservation coordinator; neither should be approximated by weakening current security checks.
+
+
+## Additional historical capability recovery review — 2026-12-24
+
+Reviewed the following branch candidates against current main:
+
+### Consent-gated conversation memory
+
+Branch `brain/consent-gated-memory-conversation-integration` is 5 commits ahead and 1,133 behind main (diverged). Its meaningful behavior is already present on main:
+
+- `ConversationService` accepts an owner-scoped `memory_for_owner` resolver.
+- Memory context is resolved only after conversation ownership, version, replay and model checks; idempotent replays and rejected requests do not access memory.
+- `ConversationApplicationRuntime` now uses the stronger `ResourceLifecycle` owner and closes the store on startup failure, including `BaseException` cleanup paths.
+
+The branch's remaining service change is explanatory comments and its runtime lifecycle implementation is older/weaker. No code was copied.
+
+### 100-specialist catalog
+
+The `automation/specialist_catalog.py` and `tests/test_specialist_catalog.py` blobs on `agents/100-specialist-catalog` are byte-identical to main. The catalog already defines 100 bounded task-routing profiles across research, coding, testing and reporting; it is not 100 permanently running autonomous model processes. No merge or duplicate file change is needed.
+
+### Specialist intent-routing and main-entrypoint branches
+
+- `agents/brain-specialist-intent-routing`: 118 ahead / 1,133 behind, divergent; broad changes span API, memory, local runtime, provider runtime and `main.py` (including a 533-line deletion from main.py). Not safe to merge wholesale.
+- `brain/main-entrypoint-specialist-wiring`: 2 ahead / 1,133 behind and changes only `main.py`; inspect as historical context, not a replacement for the current 56-line canonical dispatcher.
+- `architecture/canonical-main-entrypoint`: 3 ahead / 1,133 behind; small launcher/packaging changes still need contract-by-contract comparison before any selective recovery.
+
+### Current recovery conclusion
+
+The memory integration and 100-specialist catalog capabilities are already on main. The larger intent-routing stack remains unproven against current authorization, audit, lifecycle and provider boundaries. Do not add duplicate implementations or restore the old monolithic `main.py`. Preserve the lightweight dispatcher and compose features through their modular application runtimes.
+
+### Intelligence capability framing
+
+The specialist catalog is a set of bounded task profiles, not evidence of AGI or ASI. Continue capability development as measurable engineering outcomes: owner-approved memory retrieval with provenance and erasure; multi-step planning with explicit budgets and checkpoints; evidence-grounded reasoning and calibrated uncertainty; safe tool execution with one-shot grants and audit; offline evaluation for task success, factuality, latency, cost and recovery; and learning from explicit feedback without silently retraining foundation-model weights. Any CUDA/C++, Triton, Rust, JAX, Mojo/MAX or TypeScript component must have a defined interface and measured benefit before adoption.
