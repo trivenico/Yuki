@@ -129,6 +129,30 @@ class AuthenticatedDesktopSkillCatalogTests(unittest.TestCase):
         self.assertNotIn("instructions", records[0])
         self.assertEqual(records[0]["skill_id"], "example.skill")
 
+    def test_inspect_and_compatibility_are_session_bound_and_do_not_expose_instructions(self):
+        self.created[0].get = lambda skill_id: {
+            "skill_id": skill_id,
+            "instructions": "untrusted prompt content",
+            "trust_state": "quarantined",
+            "source": {
+                "repository": "example/skills",
+                "path": "skills/example/SKILL.md",
+                "commit": "a" * 40,
+                "content_sha256": "b" * 64,
+            },
+            "upstream_metadata": {},
+        }
+        inspected = self.facade.inspect("example.skill")
+        self.assertEqual(inspected["skill_id"], "example.skill")
+        self.assertNotIn("instructions", inspected)
+        report = self.facade.compatibility("example.skill")
+        self.assertEqual(report["skill_id"], "example.skill")
+        self.assertEqual(report["trust_state"], "quarantined")
+        self.assertEqual(report["source"]["commit"], "a" * 40)
+        self.assertFalse(report["execution_enabled"])
+        self.assertFalse(report["execution_performed"])
+        self.assertNotIn("untrusted prompt content", repr(report))
+
     def test_stage_and_get_never_return_untrusted_instruction_text(self):
         staged = self.facade.stage(
             "/tmp/SKILL.md", skill_id="example.skill", repository="example/skills",
