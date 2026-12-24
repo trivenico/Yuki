@@ -3003,3 +3003,51 @@ No tests were run locally in this pass. No PR was created, merged, closed or ret
 ### Architecture and implementation policy
 
 Keep `main.py` as a lightweight, import-safe composition/dispatch entrypoint. Implement business logic in modular services and connect them through explicit application-runtime composition. Conversation-driven adaptation should update owner-controlled memory, retrieval and approved strategies under consent; it must not silently retrain foundation-model weights. Use native/accelerator languages only where profiling, isolation requirements and maintenance cost justify them.
+
+
+## Fresh main/legacy-stack reconciliation — 2026-12-24 (second pass)
+
+**Canonical main HEAD verified:** `8751ade1506d36a729923e42332d7b3411df43bd`.
+
+This pass refreshed the branch comparisons, reviewed inference worker and isolated-provider implementation, and checked the exact-head Actions queue. It does not claim an exhaustive audit of every file or all pages of repository PRs/branches.
+
+### Exact-main CI state
+
+The Actions API returned 17 push-triggered workflow runs for the exact HEAD above. All 17 were queued at the observation time; no completed result was available. This is neither a pass nor a failure. No local tests were executed in this pass.
+
+### Historical branch comparison against main
+
+GitHub compare results show these branches are divergent, not fast-forward candidates:
+
+| Branch | Commits ahead | Commits behind | Decision |
+|---|---:|---:|---|
+| `fix/inference-cancel-releases-reservation-20261121` | 289 | 1,296 | PR #1088 design reference only; no wholesale merge |
+| `agents/brain-specialist-intent-routing` | 118 | 1,189 | Intent-routing slice already selectively recovered; no branch merge |
+| `integration/activation-gated-provider-health-workers` | 601 | 1,189 | Review missing authorization/lifecycle slices individually |
+| `learning/preference-feedback-clean` | 1,554 | 1,189 | Highly divergent; no wholesale merge |
+| `fix/quality-gate-skill-and-desktop-contracts` | 1,710 | 1,189 | Highly divergent; compare individual quality/skill changes |
+| `integration/classified-cloud-consent-dec19` | 1,880 | 1,189 | Stacked cloud-consent lineage; no wholesale merge |
+
+Counts are unique commits reported by GitHub's compare endpoint, not file-level integration estimates or a merge recommendation. One requested historical branch name, `integration/hosted-brain-production-launcher`, was not resolvable at audit time; no replacement branch was inferred.
+
+### Inference and process isolation review
+
+Fresh reads of `core/inference_jobs.py`, `core/device_resource_reservations.py`, `api/inference.py`, `automation/local_inference_worker.py`, `providers/isolated_ollama.py` and their focused tests reconfirm:
+
+- The current job store has encrypted reservation-operation intent/outcome journaling and exact job-lease renewal with monotonic deadline checks.
+- The ASGI worker claim route still calls `jobs.claim_next(token)` directly. It is not a reservation-aware dispatch coordinator.
+- The local inference worker renews the exact job claim only; it does not bind or renew a resource reservation.
+- The isolated Ollama executor uses a spawned child and bounded IPC/deadline/cancellation, but explicitly does not enforce OS-level child memory limits or fleet-wide quotas.
+- The focused isolated-provider tests already cover spawn-start failure endpoint cleanup, child exit without result, terminate-to-kill escalation, timeout, cancellation and subclass rejection. Do not duplicate those tests without identifying a new uncovered failure mode.
+
+Therefore issues #576, #562 and #568 remain open. Keep reservation-backed dispatch disabled. Next safe implementation requires a trusted host-owned reservation adapter/coordinator, exact owner/device/job/reservation/fencing binding, paired lease renewal, bounded cross-store saga reconciliation and crash/race acceptance tests. Separate SQLite stores do not provide cross-database atomicity.
+
+### Skill, specialist and entrypoint reconciliation
+
+- CLI and authenticated desktop skill catalog APIs exist; the missing deliverable is the integrated desktop management screen and full supported-platform/package lifecycle acceptance, not another disconnected catalog facade.
+- Specialist catalog/intent routing is present, but hosted execution remains gated on trusted principal resolution, manifest grants, worker lifespan, cancellation/revocation and audited tool invocation.
+- `main.py` remains a small import-safe dispatcher. Keep service logic modular and connect it through explicit runtime composition; do not turn `main.py` into a monolith.
+
+### Repository hygiene
+
+No PR was created, merged, closed, retargeted or force-updated. No branch was deleted or pushed into main. This pass made no source-code change and did not claim tests passed or production readiness. The open-PR endpoint returned its first 100 entries; that page is not proof that the repository has only 100 open PRs.
