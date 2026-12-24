@@ -121,7 +121,7 @@ class AgentActivationRegistryTests(unittest.TestCase):
         )
         self.registry.activate(
             actor_id="admin", agent_id="research", version="1.1.0",
-            expected_digest=second["digest"], now=self.now, expected_active_version=None
+            expected_digest=second["digest"], expected_active_version="1.0.0", now=self.now,
         )
         with self.assertRaises(AgentActivationConflict):
             self.registry.rollback(

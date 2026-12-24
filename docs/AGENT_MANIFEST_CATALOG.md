@@ -68,9 +68,12 @@ The optional `AgentActivationRegistry` adds a second, explicit transition
 after catalog approval. A host supplies an immutable mapping of trusted
 handler bindings and each binding's capability/permission ceiling. Activation
 requires the exact approved manifest digest and rejects any declaration that
-exceeds that host ceiling. The registry stores a version pin and audit events;
-rollback is compare-and-set, and deactivation is guarded by the expected
-version and digest.
+exceeds that host ceiling. The registry stores a version pin and audit events. Activation is a
+compare-and-set operation: the caller must provide `expected_active_version`
+(the currently pinned version, or `null` when no pin exists), and stale
+operator state is rejected. Rollback is also compare-and-set, and deactivation
+is guarded by the expected version and digest. The authenticated activation
+API requires the same `expected_active_version` field in its request body.
 
 When supplied to the authenticated API runtime, administrators can activate,
 roll back and deactivate a pin; readers can inspect active state and audit
