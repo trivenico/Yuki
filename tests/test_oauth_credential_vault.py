@@ -247,5 +247,24 @@ class OAuthCredentialVaultTests(unittest.TestCase):
         )
 
 
+    def test_shared_owner_erasure_tombstone_blocks_disconnect(self):
+        from core.owner_erasure_fence import OwnerErasureFence, OwnerErasureTombstoned
+        self.store()
+        fence = OwnerErasureFence(str(Path(self.tmp.name) / "owner-erasure.sqlite3"))
+        fenced_vault = SQLiteOAuthCredentialVault(
+            self.path, cipher=self.cipher, hmac_key=b"h" * 32,
+            clock=lambda: 1000, erasure_fence=fence,
+        )
+        fence.create_tombstone(owner_id="owner-a", request_id="erase-1")
+        with self.assertRaises(OwnerErasureTombstoned):
+            fenced_vault.disconnect(
+                owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+            )
+        self.assertEqual(
+            fenced_vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1").version,
+            1,
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

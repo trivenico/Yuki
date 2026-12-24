@@ -98,5 +98,18 @@ class OAuthConnectionRegistryTests(unittest.TestCase):
         self.assertEqual(len(registry.list_for_owner(owner_id="owner-b")), 1)
 
 
+    def test_shared_owner_erasure_tombstone_blocks_connection_removal(self):
+        from core.owner_erasure_fence import OwnerErasureFence, OwnerErasureTombstoned
+        self.registry.register(owner_id="owner-a", provider_id="p", account_id="a", scopes=())
+        fence = OwnerErasureFence(str(Path(self.temp.name) / "owner-erasure.sqlite3"))
+        fenced_registry = SQLiteOAuthConnectionRegistry(
+            self.path, clock=lambda: 1234, erasure_fence=fence,
+        )
+        fence.create_tombstone(owner_id="owner-a", request_id="erase-1")
+        with self.assertRaises(OwnerErasureTombstoned):
+            fenced_registry.remove(owner_id="owner-a", provider_id="p", account_id="a")
+        self.assertEqual(len(fenced_registry.list_for_owner(owner_id="owner-a")), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

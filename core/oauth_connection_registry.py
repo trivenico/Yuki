@@ -151,6 +151,7 @@ class SQLiteOAuthConnectionRegistry:
             self._scopes(json.loads(row["scopes_json"])), row["connected_at"]
         )
 
+    @_owner_write_fenced
     def remove(self, *, owner_id, provider_id, account_id):
         owner_id = self._identifier(owner_id, "owner_id")
         provider_id = self._identifier(provider_id, "provider_id")

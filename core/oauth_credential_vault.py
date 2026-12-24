@@ -316,6 +316,7 @@ class SQLiteOAuthCredentialVault:
                     db.execute("ROLLBACK")
                 raise
 
+    @_owner_write_fenced
     def disconnect(
         self, *, owner_id: str, provider_id: str, account_id: str,
         expected_version: int | None = None,
