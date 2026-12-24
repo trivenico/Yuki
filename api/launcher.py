@@ -112,8 +112,14 @@ def create_app():
         revocation_recovery = device_agent.reconcile_device_revocations(limit=100)
         if revocation_recovery["deferred"]:
             raise RuntimeError("device_revocation_recovery_incomplete")
-        # Expiry recovery is safe only after all revocation intents and known
-        # cancellation releases have been reconciled.
+        # Resolve durable cancellation releases before expiry can terminalize
+        # their reservations. The shared runtime repeats this check for callers
+        # that compose the API without this standard launcher.
+        release_recovery = inference_jobs.reconcile_pending_reservation_releases(
+            resource_reservations, limit=1000,
+        )
+        if release_recovery["remaining"]:
+            raise RuntimeError("inference_reservation_release_recovery_incomplete")
         resource_reservations.expire_stale_reservations(limit=1000)
         income_opportunities = SQLiteIncomeOpportunityStore(
             str(workspace / "income-opportunities.sqlite3")
