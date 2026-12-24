@@ -148,6 +148,32 @@ class DeviceAgentServiceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid_capabilities"):
             self.heartbeat(capabilities={"gpus": [{} for _ in range(9)]})
 
+    def test_reservation_service_must_share_exact_pairing_authority(self):
+        class ReservationAdapter:
+            def __init__(self, pairing_service):
+                self.pairing_service = pairing_service
+
+            def _publish_capacity_for_device(self, *args, **kwargs):
+                pass
+
+            def _advance_capacity_sequence_for_device(self, *args, **kwargs):
+                pass
+
+            def revoke_device_reservations(self, *args, **kwargs):
+                pass
+
+        other_pairing = DevicePairingService(
+            Path(self.temp.name) / "other-pairing.sqlite"
+        )
+        with self.assertRaisesRegex(
+            ValueError,
+            "reservation_service_must_use_configured_device_pairing",
+        ):
+            DeviceAgentService(
+                self.database, self.pairing,
+                reservation_service=ReservationAdapter(other_pairing),
+            )
+
     def test_registry_must_share_pairing_database(self):
         with self.assertRaisesRegex(ValueError, "must_share_database"):
             DeviceAgentService(Path(self.temp.name) / "separate.sqlite", self.pairing)

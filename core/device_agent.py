@@ -81,6 +81,11 @@ class DeviceAgentService:
             )
         ):
             raise TypeError("reservation_service_must_support_capacity_and_revocation")
+        if (
+            reservation_service is not None
+            and getattr(reservation_service, "pairing_service", None) is not pairing
+        ):
+            raise ValueError("reservation_service_must_use_configured_device_pairing")
         self.pairing = pairing
         self.online_window_seconds = online_window_seconds
         self.reservation_service = reservation_service
