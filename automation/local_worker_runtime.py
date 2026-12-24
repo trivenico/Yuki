@@ -11,6 +11,7 @@ from pathlib import Path
 from secrets import token_urlsafe
 
 from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator
+from automation.agent_health import AgentHealthStore
 from automation.specialist_worker import (
     SpecialistTaskWorker,
     build_handlers_from_provider_manager,
@@ -39,6 +40,7 @@ class LocalWorkerRuntime:
     operator_actor_id: str
     approval_session_id: str
     learning_service: OwnerLearningService
+    agent_health_store: AgentHealthStore
 
     def close(self) -> None:
         """Release provider-backed handler resources owned by this worker runtime."""
@@ -59,6 +61,7 @@ def build_local_worker_runtime(
     max_workers: int = 2,
     owner_actor_id: str = LOCAL_OPERATOR_ACTOR,
     approval_session_id: str | None = None,
+    agent_health_store: AgentHealthStore | None = None,
 ) -> LocalWorkerRuntime:
     """Build shared SQLite task state and provider-backed specialists.
 
@@ -84,6 +87,8 @@ def build_local_worker_runtime(
     ):
         raise ValueError("owner_actor_id must be non-empty bounded trusted text.")
     owner_actor_id = owner_actor_id.strip()
+    if agent_health_store is not None and not isinstance(agent_health_store, AgentHealthStore):
+        raise TypeError("agent_health_store must be an AgentHealthStore.")
     if approval_session_id is not None and (
         not isinstance(approval_session_id, str) or not approval_session_id.strip()
         or len(approval_session_id) > 512 or "\x00" in approval_session_id
@@ -112,6 +117,7 @@ def build_local_worker_runtime(
         WorkflowRunStore(database_path),
         authorize=authorize,
         learning_service=learning_service,
+        agent_health_store=agent_health_store,
         learning_owner_resolver=lambda _run: owner_actor_id,
         worker_service_actor_ids=(WORKER_SERVICE_ACTOR,),
     )
@@ -148,6 +154,8 @@ def build_local_worker_runtime(
         **role_handlers,
         **build_specialist_handlers(role_handlers),
     }
+    if agent_health_store is None:
+        agent_health_store = AgentHealthStore(str(root / "agent-health.sqlite3"))
     worker = SpecialistTaskWorker(
         runtime,
         worker_id="yuki-local-worker",
@@ -160,6 +168,7 @@ def build_local_worker_runtime(
         max_tasks_per_cycle=max_tasks_per_cycle,
         recovery_limit=10,
         max_workers=max_workers,
+        agent_health_store=agent_health_store,
     )
     return LocalWorkerRuntime(
         runtime=runtime,

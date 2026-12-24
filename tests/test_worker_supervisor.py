@@ -188,6 +188,40 @@ class WorkerSupervisorTests(unittest.TestCase):
         self.assertEqual(self.store.get(expired_task).state, "interrupted")
         self.assertEqual(self.store.get(queued_task).state, "queued")
 
+    def test_run_forever_reports_health_and_stops_when_signalled(self):
+        from threading import Event
+        from automation.agent_health import AgentHealthStore
+        stop = Event()
+        store = AgentHealthStore(str(Path(self.tmp.name) / "agent-health.sqlite3"))
+        reports = []
+        supervisor = WorkerSupervisor(self.runtime, self.worker, agent_health_store=store)
+        def wait_and_stop(_seconds):
+            stop.set()
+        health = supervisor.run_forever(
+            stop_event=stop, wait=wait_and_stop, on_health=reports.append,
+        )
+        self.assertEqual(health.status, "stopped")
+        self.assertEqual(health.cycles, 1)
+        self.assertEqual(health.stopped_reason, "stop_requested")
+        self.assertEqual([item.status for item in reports], ["running", "running", "stopped"])
+        self.assertEqual(store.snapshot()[0]["status"], "stale")
+
+    def test_run_forever_stops_after_bounded_consecutive_errors(self):
+        from automation.agent_health import AgentHealthStore
+        store = AgentHealthStore(str(Path(self.tmp.name) / "error-health.sqlite3"))
+        self.runtime.recover_expired = lambda **_kwargs: (_ for _ in ()).throw(RuntimeError("private detail"))
+        supervisor = WorkerSupervisor(self.runtime, self.worker, agent_health_store=store)
+        reports = []
+        health = supervisor.run_forever(
+            wait=lambda _seconds: None, max_consecutive_errors=2,
+            on_health=reports.append,
+        )
+        self.assertEqual(health.status, "stopped")
+        self.assertEqual(health.consecutive_errors, 2)
+        self.assertEqual(health.last_error_code, "worker_cycle_failed")
+        self.assertEqual(health.stopped_reason, "consecutive_error_limit")
+        self.assertNotIn("private detail", repr(health))
+
     def test_empty_cycle_returns_idle(self):
         report = WorkerSupervisor(self.runtime, self.worker).run_cycle()
         self.assertTrue(report.idle)

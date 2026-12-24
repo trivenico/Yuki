@@ -6,7 +6,11 @@ interrupted tasks. Run one cycle from an explicitly managed service/scheduler.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
+import math
+from typing import Callable
 
+from automation.agent_health import AgentHealthStore
 from automation.specialist_worker import SpecialistTaskWorker
 from automation.task_runtime import TaskRuntime
 
@@ -21,6 +25,20 @@ class WorkerCycleReport:
     recovery_batch_full: bool
 
 
+@dataclass(frozen=True)
+class WorkerServiceHealth:
+    status: str
+    cycles: int
+    recovered_tasks: int
+    processed_tasks: int
+    succeeded_tasks: int
+    failed_tasks: int
+    consecutive_errors: int
+    last_cycle_at: str | None
+    last_error_code: str | None
+    stopped_reason: str | None
+
+
 class WorkerSupervisor:
     """Run a bounded cycle: journal expired leases, then process a finite task batch."""
 
@@ -32,6 +50,7 @@ class WorkerSupervisor:
         max_tasks_per_cycle: int = 10,
         recovery_limit: int = 50,
         max_workers: int = 1,
+        agent_health_store: AgentHealthStore | None = None,
     ) -> None:
         if not isinstance(runtime, TaskRuntime):
             raise TypeError("runtime must be a TaskRuntime.")
@@ -49,6 +68,9 @@ class WorkerSupervisor:
         self.recovery_limit = recovery_limit
         if type(max_workers) is not int or not 1 <= max_workers <= 16:
             raise ValueError("max_workers must be an integer from 1 to 16.")
+        if agent_health_store is not None and not isinstance(agent_health_store, AgentHealthStore):
+            raise TypeError("agent_health_store must be an AgentHealthStore.")
+        self.agent_health_store = agent_health_store
         self.max_workers = max_workers
 
     def run_cycle(self) -> WorkerCycleReport:
@@ -100,3 +122,105 @@ class WorkerSupervisor:
             idle=idle,
             recovery_batch_full=len(recovered) == self.recovery_limit,
         )
+
+    def run_forever(
+        self, *, stop_event=None, idle_interval_seconds: float = 1.0,
+        error_backoff_initial_seconds: float = 0.5,
+        error_backoff_max_seconds: float = 30.0,
+        max_consecutive_errors: int = 8,
+        wait: Callable[[float], object] | None = None,
+        on_health: Callable[[WorkerServiceHealth], object] | None = None,
+    ) -> WorkerServiceHealth:
+        """Run explicitly under a host-managed lifecycle; never spawns a thread.
+
+        Stop is observed between bounded cycles and during idle/backoff waits.
+        It cannot interrupt a synchronous provider call already in progress.
+        """
+        for name, value, low, high in (
+            ("idle_interval_seconds", idle_interval_seconds, 0.05, 300.0),
+            ("error_backoff_initial_seconds", error_backoff_initial_seconds, 0.05, 60.0),
+            ("error_backoff_max_seconds", error_backoff_max_seconds, 0.05, 300.0),
+        ):
+            if (isinstance(value, bool) or not isinstance(value, (int, float))
+                    or not math.isfinite(value) or not low <= value <= high):
+                raise ValueError(name + " is outside its supported bounds.")
+        if error_backoff_max_seconds < error_backoff_initial_seconds:
+            raise ValueError("error backoff maximum must be at least its initial value.")
+        if type(max_consecutive_errors) is not int or not 1 <= max_consecutive_errors <= 100:
+            raise ValueError("max_consecutive_errors must be an integer from 1 to 100.")
+        stop = stop_event if stop_event is not None else self.worker.shutdown_event
+        if not callable(getattr(stop, "is_set", None)):
+            raise TypeError("stop_event must provide is_set().")
+        wait_fn = wait if wait is not None else getattr(stop, "wait", None)
+        if not callable(wait_fn):
+            raise TypeError("wait must be callable or stop_event must provide wait().")
+        if on_health is not None and not callable(on_health):
+            raise TypeError("on_health must be callable.")
+        cycles = recovered = processed = succeeded = failed = consecutive = 0
+        last_cycle_at = last_error_code = stopped_reason = None
+        status = "starting"
+
+        def snapshot() -> WorkerServiceHealth:
+            return WorkerServiceHealth(
+                status=status, cycles=cycles, recovered_tasks=recovered,
+                processed_tasks=processed, succeeded_tasks=succeeded,
+                failed_tasks=failed, consecutive_errors=consecutive,
+                last_cycle_at=last_cycle_at, last_error_code=last_error_code,
+                stopped_reason=stopped_reason,
+            )
+
+        def publish() -> None:
+            if self.agent_health_store is not None:
+                try:
+                    self.agent_health_store.heartbeat(
+                        worker_id=self.worker.worker_id,
+                        agent_ids=self.worker.handlers.keys(), status=status,
+                        last_error_code=last_error_code if status == "degraded" else None,
+                    )
+                except Exception:
+                    # Telemetry must never prevent task processing or shutdown.
+                    pass
+            if on_health is not None:
+                on_health(snapshot())
+
+        status = "running"
+        publish()
+        while not stop.is_set():
+            try:
+                report = self.run_cycle()
+                cycles += 1
+                recovered += len(report.recovered_task_ids)
+                processed += report.processed_count
+                succeeded += report.succeeded_count
+                failed += report.failed_count
+                consecutive = 0
+                last_error_code = None
+                last_cycle_at = datetime.now(timezone.utc).isoformat()
+                status = "running"
+                publish()
+                if report.idle:
+                    wait_fn(float(idle_interval_seconds))
+            except Exception as exc:
+                consecutive += 1
+                last_error_code = (
+                    "authorization_denied" if isinstance(exc, PermissionError)
+                    else "worker_cycle_failed"
+                )
+                status = "degraded"
+                publish()
+                if isinstance(exc, PermissionError):
+                    stopped_reason = "authorization_failed"
+                    break
+                if consecutive >= max_consecutive_errors:
+                    stopped_reason = "consecutive_error_limit"
+                    break
+                delay = min(
+                    float(error_backoff_max_seconds),
+                    float(error_backoff_initial_seconds) * (2 ** (consecutive - 1)),
+                )
+                wait_fn(delay)
+        if stopped_reason is None:
+            stopped_reason = "stop_requested"
+        status = "stopped"
+        publish()
+        return snapshot()

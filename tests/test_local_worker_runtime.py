@@ -44,6 +44,19 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
             ))
 
 
+    def test_factory_creates_and_wires_agent_health_store(self):
+        with tempfile.TemporaryDirectory() as directory:
+            built = build_local_worker_runtime(directory, FakeProvider())
+            self.assertIs(built.supervisor.agent_health_store, built.agent_health_store)
+            self.assertTrue((Path(directory) / "agent-health.sqlite3").is_file())
+
+    def test_factory_accepts_shared_agent_health_store(self):
+        from automation.agent_health import AgentHealthStore
+        with tempfile.TemporaryDirectory() as directory:
+            store = AgentHealthStore(str(Path(directory) / "shared-health.sqlite3"))
+            built = build_local_worker_runtime(directory, FakeProvider(), agent_health_store=store)
+            self.assertIs(built.agent_health_store, store)
+
     def test_factory_binds_owner_and_approval_to_trusted_host_inputs(self):
         with tempfile.TemporaryDirectory() as directory:
             built = build_local_worker_runtime(
