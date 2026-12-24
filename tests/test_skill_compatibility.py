@@ -85,6 +85,25 @@ class SkillCompatibilityReportTests(unittest.TestCase):
         self.assertEqual(report["checks"][0]["status"], "incompatible")
         self.assertEqual(report["checks"][1]["status"], "unknown")
 
+
+    def test_command_lookup_failure_is_reported_unknown(self):
+        def unavailable(_name):
+            raise OSError("PATH lookup failed")
+
+        report = build_skill_compatibility_report(
+            {"runtime_requirements": {"commands": ["git"]}},
+            command_exists=unavailable,
+        )
+        self.assertEqual(report["overall"], "unknown")
+        self.assertEqual(report["checks"], [{
+            "kind": "command",
+            "name": "git",
+            "status": "unknown",
+            "detail": "Command availability could not be assessed.",
+        }])
+        self.assertFalse(report["execution_performed"])
+        self.assertFalse(report["dependency_installation_performed"])
+
     def test_invalid_package_name_is_not_queried(self):
         def should_not_run(_name):
             self.fail("invalid package name must not be queried")

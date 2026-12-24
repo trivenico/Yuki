@@ -199,7 +199,18 @@ def build_skill_compatibility_report(
                         "status": "unknown", "detail": "Invalid command name.",
                     })
                     continue
-                present = bool(command_exists(name))
+                try:
+                    present = bool(command_exists(name))
+                except Exception:
+                    # Environment inspection is advisory. A broken PATH lookup
+                    # must produce an explicit unknown result, never abort the
+                    # entire catalog command or imply that the dependency exists.
+                    report["checks"].append({
+                        "kind": "command", "name": name,
+                        "status": "unknown",
+                        "detail": "Command availability could not be assessed.",
+                    })
+                    continue
                 report["checks"].append({
                     "kind": "command", "name": name,
                     "status": "compatible" if present else "incompatible",
