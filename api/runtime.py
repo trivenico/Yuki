@@ -149,6 +149,12 @@ def build_conversation_runtime(
                 raise ValueError("device_agent requires the exact configured device_pairing service")
             if device_agent.inference_job_service is not inference_jobs:
                 raise ValueError("device_agent requires the exact configured inference_jobs service")
+            # Runtime composition is a second fail-closed boundary for callers
+            # that bypass the standard launcher. No API is mounted while a
+            # cross-database device revocation remains unresolved.
+            recovery = device_agent.reconcile_device_revocations(limit=100)
+            if recovery["deferred"]:
+                raise RuntimeError("device_revocation_recovery_incomplete")
         if income_opportunities is not None and not isinstance(
             income_opportunities, SQLiteIncomeOpportunityStore
         ):
