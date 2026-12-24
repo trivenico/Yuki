@@ -7,6 +7,7 @@ import stat
 from dataclasses import dataclass
 from pathlib import Path
 
+from core.linux_mount_evidence import collect_linux_mount_snapshot
 from core.sandbox_runtime import SandboxRuntimeError
 
 _MAX_CONTROL_FILE = 4096
@@ -91,17 +92,73 @@ def _parse_cpu_max(value: str) -> tuple[int | None, int]:
     return quota, period
 
 
+def _resolve_cgroup_v2_mount(
+    membership: str,
+    *,
+    pid: int,
+    proc_root: str,
+) -> tuple[Path, str]:
+    """Resolve membership through the target process mountinfo root/mountpoint."""
+    if type(membership) is not str or not membership.startswith("/"):
+        raise SandboxRuntimeError("cgroup membership must be an absolute v2 path")
+    parts = membership.split("/")[1:]
+    if any(part in ("", ".", "..") for part in parts):
+        raise SandboxRuntimeError("cgroup membership path is not canonical")
+    snapshot = collect_linux_mount_snapshot(pid, proc_root=proc_root)
+    candidates = []
+    for entry in snapshot.entries:
+        if entry.filesystem_type != "cgroup2":
+            continue
+        mount_root = entry.root.rstrip("/") or "/"
+        if mount_root == "/":
+            relative = membership.lstrip("/")
+        elif membership == mount_root:
+            relative = ""
+        elif membership.startswith(mount_root + "/"):
+            relative = membership[len(mount_root) + 1:]
+        else:
+            continue
+        candidates.append((len(mount_root), Path(entry.mount_point), relative))
+    if not candidates:
+        raise SandboxRuntimeError("no cgroup v2 mount contains the process membership")
+    specificity = max(item[0] for item in candidates)
+    best = [item for item in candidates if item[0] == specificity]
+    if len(best) != 1:
+        raise SandboxRuntimeError("cgroup v2 mount resolution is ambiguous")
+    _, root, relative = best[0]
+    if not root.is_absolute():
+        raise SandboxRuntimeError("cgroup v2 mount point must be absolute")
+    return root, "/" + relative if relative else "/"
+
+
 def inspect_cgroup_v2_limits(
     membership: str,
     *,
     cgroup_root: str = "/sys/fs/cgroup",
+    pid: int | None = None,
+    proc_root: str = "/proc",
 ) -> CgroupV2Limits:
-    """Inspect selected leaf controls without asserting that the kernel enforces them."""
+    """Inspect leaf controls, optionally resolving nested/bind mounts via mountinfo.
+
+    Without pid, the explicit cgroup_root behavior is retained for compatibility.
+    With pid, the process mountinfo determines the actual cgroup2 mount point.
+    Observations are not enforcement attestations.
+    """
     if os.name != "posix":
         raise SandboxRuntimeError("cgroup v2 inspection requires a POSIX host")
-    if type(cgroup_root) is not str or not cgroup_root or not os.path.isabs(cgroup_root):
-        raise SandboxRuntimeError("cgroup root must be an absolute path")
-    root = Path(cgroup_root)
+    if pid is not None:
+        if type(pid) is not int or pid <= 0:
+            raise SandboxRuntimeError("process ID must be a positive integer")
+        if type(proc_root) is not str or not proc_root or not os.path.isabs(proc_root):
+            raise SandboxRuntimeError("procfs root must be an absolute path")
+        root, resolved_membership = _resolve_cgroup_v2_mount(
+            membership, pid=pid, proc_root=proc_root
+        )
+        membership = resolved_membership
+    else:
+        if type(cgroup_root) is not str or not cgroup_root or not os.path.isabs(cgroup_root):
+            raise SandboxRuntimeError("cgroup root must be an absolute path")
+        root = Path(cgroup_root)
     try:
         root_info = root.lstat()
     except OSError as exc:
