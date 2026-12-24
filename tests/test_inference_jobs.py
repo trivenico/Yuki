@@ -182,6 +182,33 @@ class InferenceJobReservationBindingTests(unittest.TestCase):
         self.assertEqual(len(pending), 1)
         self.assertEqual(pending[0].reservation_id, reservation.reservation_id)
 
+    def test_expired_worker_claim_journals_and_reconciles_reservation_release(self):
+        reservation, _ = self._reserve_and_bind()
+        claimed = self.jobs.claim_next(self.device.token)
+        with sqlite3.connect(self.database) as db:
+            db.execute(
+                "UPDATE inference_jobs SET lease_expires_at=? WHERE job_id=?",
+                ("2000-01-01T00:00:00+00:00", claimed.job_id),
+            )
+        self.assertIsNone(self.jobs.claim_next(self.device.token))
+        failed = self.jobs.get_job(self.owner_id, claimed.job_id)
+        self.assertEqual(failed.status, "failed")
+        self.assertEqual(failed.error_code, "lease_expired")
+        pending = [
+            item for item in self.jobs.list_pending_reservation_operations()
+            if item.job_id == claimed.job_id and item.operation_kind == "release"
+        ]
+        self.assertEqual(len(pending), 1)
+        self.assertEqual(pending[0].reservation_id, reservation.reservation_id)
+        reconciled = self.jobs.reconcile_pending_reservation_releases(
+            self.reservations, limit=10,
+        )
+        self.assertEqual(reconciled, {"processed": 1, "remaining": 0})
+        ledger = self.reservations.get_reservation_by_id(
+            self.owner_id, reservation.reservation_id,
+        )
+        self.assertEqual(ledger["status"], "released")
+
     def test_reservation_revocation_fences_job_lease_renewal(self):
         reservation, _ = self._reserve_and_bind()
         claimed = self.jobs.claim_next(self.device.token)

@@ -265,12 +265,22 @@ class InferenceJobService:
    device=self.pairing.authenticate_device_in_transaction(db, device_token)
    if device is None: raise PermissionError("invalid_device_credential")
    # Lease expiry is not proof that the original provider call stopped.
-   # Interrupt the attempt and require an explicit owner-authorized retry with
+   # Interrupt each attempt and require an explicit owner-authorized retry with
    # a new job identity; never make uncertain work claimable automatically.
-   db.execute(
-    "UPDATE inference_jobs SET status='failed',error_code='lease_expired',lease_expires_at=NULL,lease_token_hash=NULL,updated_at=? WHERE device_id=? AND status='running' AND lease_expires_at<=?",
-    (stamp,device.device_id,stamp),
-   )
+   expired_rows=db.execute(
+    "SELECT * FROM inference_jobs WHERE device_id=? AND status='running' AND lease_expires_at<=? ORDER BY lease_expires_at,job_id",
+    (device.device_id,stamp),
+   ).fetchall()
+   for expired in expired_rows:
+    changed=db.execute(
+     "UPDATE inference_jobs SET status='failed',error_code='lease_expired',lease_expires_at=NULL,lease_token_hash=NULL,updated_at=? WHERE job_id=? AND device_id=? AND status='running' AND lease_expires_at<=?",
+     (stamp,expired["job_id"],device.device_id,stamp),
+    ).rowcount
+    if changed==1 and self.reservation_service is not None:
+     self._enqueue_terminal_reservation_release(
+      db,expired["owner_id"],expired["job_id"],expired["device_id"],
+      stamp,"failed",expired,
+     )
    if self.reservation_service is None:
     row=db.execute("SELECT * FROM inference_jobs WHERE device_id=? AND status='queued' ORDER BY created_at,job_id LIMIT 1",(device.device_id,)).fetchone()
    else:
