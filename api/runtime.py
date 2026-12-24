@@ -147,6 +147,8 @@ def build_conversation_runtime(
                 raise TypeError("device_agent must be a DeviceAgentService")
             if device_pairing is None or device_agent.pairing is not device_pairing:
                 raise ValueError("device_agent requires the exact configured device_pairing service")
+            if device_agent.inference_job_service is not inference_jobs:
+                raise ValueError("device_agent requires the exact configured inference_jobs service")
         if income_opportunities is not None and not isinstance(
             income_opportunities, SQLiteIncomeOpportunityStore
         ):
