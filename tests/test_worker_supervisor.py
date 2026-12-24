@@ -206,6 +206,21 @@ class WorkerSupervisorTests(unittest.TestCase):
         self.assertEqual([item.status for item in reports], ["running", "running", "stopped"])
         self.assertEqual(store.snapshot()[0]["status"], "stale")
 
+    def test_health_callback_failure_does_not_interrupt_worker_lifecycle(self):
+        from threading import Event
+        stop = Event()
+        supervisor = WorkerSupervisor(self.runtime, self.worker)
+        def wait_and_stop(_seconds):
+            stop.set()
+        def broken_observer(_health):
+            raise RuntimeError("observer unavailable")
+        health = supervisor.run_forever(
+            stop_event=stop, wait=wait_and_stop, on_health=broken_observer,
+        )
+        self.assertEqual(health.status, "stopped")
+        self.assertEqual(health.cycles, 1)
+        self.assertEqual(health.stopped_reason, "stop_requested")
+
     def test_run_forever_stops_after_bounded_consecutive_errors(self):
         from automation.agent_health import AgentHealthStore
         store = AgentHealthStore(str(Path(self.tmp.name) / "error-health.sqlite3"))

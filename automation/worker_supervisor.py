@@ -181,7 +181,11 @@ class WorkerSupervisor:
                     # Telemetry must never prevent task processing or shutdown.
                     pass
             if on_health is not None:
-                on_health(snapshot())
+                try:
+                    on_health(snapshot())
+                except Exception:
+                    # Observer callbacks are telemetry; they cannot own worker health.
+                    pass
 
         status = "running"
         publish()
