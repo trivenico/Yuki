@@ -98,7 +98,7 @@ class AuthenticatedAgentActivationAPITests(unittest.TestCase):
     def test_reader_can_inspect_activation_and_audit_but_not_change_it(self):
         self.activation.activate(
             actor_id="admin-1", agent_id="research", version="1.0.0",
-            expected_digest=self.approved["digest"],
+            expected_digest=self.approved["digest"], expected_active_version=None,
         )
         path = "/v1/agent-activations/research"
         self.assertEqual(self.request("GET", path, "reader")[0], 200)
