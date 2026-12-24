@@ -141,9 +141,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Private persistent sequence file (or set YUKI_DEVICE_SEQUENCE_FILE)",
     )
 
-    auth = sub.add_parser("auth", help="Manage the local Yuki owner account")
+    auth = sub.add_parser("auth", help="Manage the local Yuki owner account and shared desktop session")
     auth_commands = auth.add_subparsers(dest="auth_command", required=True)
     auth_commands.add_parser("bootstrap-admin", help="Create the first local administrator account")
+    auth_commands.add_parser("login", help="Sign in using the same OS-keyring session as Yuki Desktop")
+    auth_commands.add_parser("logout", help="Revoke the shared OS-keyring session")
+    auth_commands.add_parser("status", help="Inspect the shared authenticated session without exposing its token")
     return parser
 
 
@@ -151,10 +154,74 @@ def _write_json(value, output_fn: Callable[[str], object] = print) -> None:
     output_fn(json.dumps(value, indent=2, ensure_ascii=False, sort_keys=True))
 
 
+
+
+def _build_cli_desktop_session_manager():
+    """Build the same authenticated profile/session boundary used by Desktop and API."""
+    from ui.desktop.auth import DesktopSessionManager, load_os_keyring
+
+    root = prepare_private_desktop_root(desktop_data_root())
+    auth_service = BuiltInAuthService(str(root / "auth.sqlite3"))
+    return DesktopSessionManager(auth_service, load_os_keyring())
+
+
+def _run_auth_session_command(args, *, input_fn, output_fn, password_input=None):
+    try:
+        manager = _build_cli_desktop_session_manager()
+        if args.auth_command == "login":
+            username = input_fn("Yuki username: ")
+            read_password = password_input or getpass
+            password = read_password("Yuki password: ")
+            identity = manager.login(username, password)
+            _write_json({
+                "authenticated": True,
+                "owner_id": identity.actor_id,
+                "session_token_exposed": False,
+                "session_storage": "operating_system_credential_store",
+            }, output_fn)
+            return 0
+        if args.auth_command == "logout":
+            identity = manager.current_identity()
+            logged_out = manager.logout(expected_identity=identity) if identity else False
+            _write_json({"authenticated": False, "session_revoked": logged_out}, output_fn)
+            return 0
+        if args.auth_command == "status":
+            identity = manager.current_identity()
+            _write_json({
+                "authenticated": identity is not None,
+                "owner_id": identity.actor_id if identity else None,
+                "session_token_exposed": False,
+                "session_storage": "operating_system_credential_store",
+            }, output_fn)
+            return 0
+        return 2
+    except Exception as exc:
+        output_fn(f"Yuki authentication operation failed ({type(exc).__name__}).")
+        return 4
+
+
+def _external_skill_owner(workspace):
+    """Prefer the shared desktop identity when a supported keyring is installed.
+
+    A missing optional keyring package preserves legacy local-owner mode. If
+    keyring is installed but its backend is unavailable or untrusted, fail
+    closed rather than silently switching catalog namespaces.
+    """
+    try:
+        import keyring  # noqa: F401
+    except ImportError:
+        from core.local_owner_identity import load_or_create_local_owner_id
+        return load_or_create_local_owner_id(workspace)
+    manager = _build_cli_desktop_session_manager()
+    identity = manager.current_identity()
+    if identity is None:
+        from core.local_owner_identity import load_or_create_local_owner_id
+        return load_or_create_local_owner_id(workspace)
+    return identity.actor_id
+
 def _run_external_skill_command(args, *, config_loader, input_fn, output_fn) -> int:
     """Owner-scoped metadata lifecycle; external code is never imported or executed."""
     from core.external_skill_catalog import ExternalSkillCatalog
-    from core.local_owner_identity import load_or_create_local_owner_id
     from core.portable_paths import data_root, workspace_path
     try:
         config = config_loader()
@@ -163,7 +230,7 @@ def _run_external_skill_command(args, *, config_loader, input_fn, output_fn) -> 
             raise ValueError("configured_workspace_required")
         workspace = workspace_path(str(workspace_value))
         workspace.mkdir(parents=True, exist_ok=True)
-        owner = load_or_create_local_owner_id(workspace)
+        owner = _external_skill_owner(workspace)
         catalog = ExternalSkillCatalog(data_root() / "external_skill_catalog", owner_id=owner)
         if args.external_command == "add":
             from core.github_skill_importer import fetch_pinned_skill
@@ -715,6 +782,11 @@ def run_cli(
         except Exception as exc:
             output_fn(f"Yuki specialist catalog failed ({type(exc).__name__}).")
             return 4
+
+    if args.command == "auth" and args.auth_command in {"login", "logout", "status"}:
+        return _run_auth_session_command(
+            args, input_fn=input_fn, output_fn=output_fn, password_input=password_input,
+        )
 
     if args.command == "auth" and args.auth_command == "bootstrap-admin":
         try:
