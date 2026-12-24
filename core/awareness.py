@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Iterable
+import unicodedata
 
 
 @dataclass(frozen=True)
@@ -26,18 +27,26 @@ def render_awareness(snapshot: AwarenessSnapshot, *, max_chars: int = 3000) -> s
         raise TypeError("snapshot must be an AwarenessSnapshot.")
     if type(max_chars) is not int or not 256 <= max_chars <= 4000:
         raise ValueError("max_chars must be between 256 and 4000.")
-    if snapshot.mode not in {"foreground", "background", "idle"}:
+    if not isinstance(snapshot.mode, str) or snapshot.mode not in {"foreground", "background", "idle"}:
         raise ValueError("unsupported awareness mode.")
     if not isinstance(snapshot.current_goal, str) or len(snapshot.current_goal) > 2000:
         raise ValueError("current_goal must be bounded text.")
-    if snapshot.uncertainty not in {"low", "medium", "high", "unknown"}:
+    if not isinstance(snapshot.uncertainty, str) or snapshot.uncertainty not in {"low", "medium", "high", "unknown"}:
         raise ValueError("unsupported uncertainty level.")
+
+    def reject_unsafe_text(value: str, field: str) -> None:
+        if any(unicodedata.category(char) in {"Cc", "Cf"} for char in value):
+            raise ValueError(f"{field} must not contain control or formatting characters.")
+
+    reject_unsafe_text(snapshot.current_goal, "current_goal")
 
     def clean(values: Iterable[str], *, limit: int, item_chars: int) -> list[str]:
         if not isinstance(values, (tuple, list)) or len(values) > limit:
             raise ValueError("awareness collections exceed their limits.")
         if any(not isinstance(value, str) or not value.strip() for value in values):
             raise ValueError("awareness entries must be non-empty text.")
+        for value in values:
+            reject_unsafe_text(value, "awareness entry")
         return [value.strip()[:item_chars] for value in values]
 
     facts = clean(snapshot.known_context, limit=8, item_chars=300)
