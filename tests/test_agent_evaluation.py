@@ -1,4 +1,6 @@
 import os
+import threading
+from concurrent.futures import ThreadPoolExecutor
 import tempfile
 import unittest
 from pathlib import Path
@@ -174,6 +176,40 @@ class AgentEvaluationEngineTests(unittest.TestCase):
             )
         result = limited.consensus(actor_id="supervisor", subject_id="b" * 64)
         self.assertEqual(result.review_count, 2)
+
+
+    def test_concurrent_submissions_cannot_exceed_subject_review_limit(self):
+        limited = AgentEvaluationEngine(
+            Path(self.tmp.name) / "concurrent-bounded.sqlite3",
+            registered_reviewer_ids=("security", "qa", "architecture"),
+            authorize=lambda *_: True,
+            required_reviews=2,
+            max_reviews_per_subject=2,
+        )
+        start = threading.Barrier(3)
+
+        def submit(reviewer):
+            start.wait(timeout=3)
+            try:
+                limited.submit_review(
+                    actor_id=reviewer, reviewer_id=reviewer,
+                    subject_id="c" * 64, verdict="approve",
+                    scores={"quality": 4}, findings=(),
+                    idempotency_key=f"{reviewer}-concurrent",
+                )
+                return "accepted"
+            except EvaluationError:
+                return "bounded"
+
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            outcomes = list(pool.map(submit, ("security", "qa", "architecture")))
+
+        self.assertEqual(outcomes.count("accepted"), 2)
+        self.assertEqual(outcomes.count("bounded"), 1)
+        consensus = limited.consensus(
+            actor_id="supervisor", subject_id="c" * 64,
+        )
+        self.assertEqual(consensus.review_count, 2)
 
     def test_subject_review_limit_configuration_is_validated(self):
         for value in (0, 257, True, 1.5):
