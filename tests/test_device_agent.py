@@ -1,4 +1,5 @@
 import os
+import sqlite3
 import stat
 import tempfile
 import threading
@@ -218,6 +219,12 @@ class DeviceAgentServiceTests(unittest.TestCase):
                 self.assertEqual(revoked.error_code, "device_revoked")
                 self.assertIsNone(revoked.lease_expires_at)
                 self.assertIsNone(revoked.lease_token)
+                with sqlite3.connect(self.database) as db:
+                    lease_hash = db.execute(
+                        "SELECT lease_token_hash FROM inference_jobs WHERE job_id=?",
+                        (job_id,),
+                    ).fetchone()[0]
+                self.assertIsNone(lease_hash)
 
         with self.assertRaisesRegex(PermissionError, "invalid_device_credential"):
             jobs.renew_job_lease(
