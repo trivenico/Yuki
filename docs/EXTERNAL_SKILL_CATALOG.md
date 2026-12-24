@@ -96,9 +96,7 @@ constraints, declared platforms and command availability without installing
 packages or executing commands. Unsupported version syntax and malformed
 metadata are reported as unknown. It does not infer undeclared dependencies,
 resolve transitive dependencies, validate native ABI/GPU/CUDA compatibility,
-or establish execution safety. A desktop management UI, remote
-sibling-resource acquisition/preview, private-repository support, and external
-skill execution remain unimplemented.
+or establish execution safety. The desktop management UI supports owner-scoped list, inspect, compatibility assessment, pinned add, update, review, enable/disable, revoke and remove operations. Remote sibling-resource acquisition/preview, private-repository support, and external skill execution remain unimplemented.
 
 ## Desktop integration
 

@@ -724,6 +724,8 @@ def run() -> int:
             self.external_skill_refresh.clicked.connect(self._refresh_external_skills)
             self.external_skill_inspect = QPushButton("Inspect")
             self.external_skill_inspect.clicked.connect(self._inspect_external_skill)
+            self.external_skill_compatibility = QPushButton("Compatibility")
+            self.external_skill_compatibility.clicked.connect(self._check_external_skill_compatibility)
             self.external_skill_review = QPushButton("Review")
             self.external_skill_review.clicked.connect(self._review_external_skill)
             self.external_skill_update = QPushButton("Update from SKILL.md")
@@ -738,6 +740,7 @@ def run() -> int:
             self.external_skill_remove.clicked.connect(self._remove_external_skill)
             for control in (
                 self.external_skill_add, self.external_skill_refresh, self.external_skill_inspect,
+                self.external_skill_compatibility,
                 self.external_skill_review, self.external_skill_update,
                 self.external_skill_enable,
                 self.external_skill_disable, self.external_skill_revoke,
@@ -1387,6 +1390,7 @@ MIGRATION COMPLETE — verified manifest written to destination."
             skill = self._selected_external_skill()
             state = skill.get("trust_state") if isinstance(skill, dict) else None
             self.external_skill_inspect.setEnabled(skill is not None)
+            self.external_skill_compatibility.setEnabled(skill is not None)
             self.external_skill_review.setEnabled(state in {"quarantined", "reviewed", "disabled"})
             self.external_skill_update.setEnabled(state not in {None, "removed"})
             self.external_skill_enable.setEnabled(state in {"reviewed", "disabled"})
@@ -1435,6 +1439,41 @@ MIGRATION COMPLETE — verified manifest written to destination."
             except Exception as exc:
                 self.external_skill_status.setText(
                     "Skill inspection failed (" + type(exc).__name__ + ")."
+                )
+                if isinstance(exc, PermissionError):
+                    self._return_to_login()
+
+        def _check_external_skill_compatibility(self):
+            skill = self._selected_external_skill()
+            if self.controller is None or skill is None:
+                return
+            try:
+                report = self.controller.external_skill_compatibility(skill["skill_id"])
+                checks = report.get("checks", [])
+                lines = [
+                    "Overall: " + str(report.get("overall", "unknown")),
+                    str(report.get("summary", "No compatibility summary was returned.")),
+                    "Execution enabled: " + str(bool(report.get("execution_enabled", False))),
+                    "Execution performed: " + str(bool(report.get("execution_performed", False))),
+                    "Dependency installation performed: "
+                    + str(bool(report.get("dependency_installation_performed", False))),
+                    "",
+                    "Requirement checks:",
+                ]
+                if isinstance(checks, list):
+                    for check in checks[:64]:
+                        if not isinstance(check, dict):
+                            continue
+                        kind = check.get("kind", "unknown")
+                        status = check.get("status", "unknown")
+                        detail = check.get("detail", "")
+                        lines.append(f"- {kind}: {status} — {detail}")
+                QMessageBox.information(
+                    self, "External skill compatibility", "\\n".join(lines),
+                )
+            except Exception as exc:
+                self.external_skill_status.setText(
+                    "Compatibility assessment failed (" + type(exc).__name__ + ")."
                 )
                 if isinstance(exc, PermissionError):
                     self._return_to_login()
@@ -2264,6 +2303,7 @@ Version: {version}",
                     self.voice_checkbox, self.voice_button, self.voice_stop_button,
                     self.voice_status, self.external_skill_list,
                     self.external_skill_refresh, self.external_skill_inspect,
+                    self.external_skill_compatibility,
                     self.external_skill_review, self.external_skill_update,
                     self.external_skill_enable, self.external_skill_disable,
                     self.external_skill_revoke,
