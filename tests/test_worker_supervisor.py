@@ -206,6 +206,26 @@ class WorkerSupervisorTests(unittest.TestCase):
         self.assertEqual([item.status for item in reports], ["running", "running", "stopped"])
         self.assertEqual(store.snapshot()[0]["status"], "stale")
 
+    def test_worker_shutdown_is_observed_when_supervisor_has_separate_stop_event(self):
+        import time
+        from threading import Event, Thread
+
+        host_stop = Event()
+        supervisor = WorkerSupervisor(self.runtime, self.worker)
+        signal = Thread(
+            target=lambda: (time.sleep(0.05), self.worker.shutdown_event.set()),
+            daemon=True,
+        )
+        signal.start()
+        health = supervisor.run_forever(
+            stop_event=host_stop, idle_interval_seconds=10.0,
+        )
+        signal.join(timeout=1)
+        self.assertFalse(signal.is_alive())
+        self.assertEqual(health.status, "stopped")
+        self.assertEqual(health.cycles, 1)
+        self.assertEqual(health.stopped_reason, "stop_requested")
+
     def test_health_callback_failure_does_not_interrupt_worker_lifecycle(self):
         from threading import Event
         stop = Event()

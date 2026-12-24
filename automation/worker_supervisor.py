@@ -8,6 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import math
+from time import monotonic
 from typing import Callable
 
 from automation.agent_health import AgentHealthStore
@@ -154,6 +155,26 @@ class WorkerSupervisor:
         wait_fn = wait if wait is not None else getattr(stop, "wait", None)
         if not callable(wait_fn):
             raise TypeError("wait must be callable or stop_event must provide wait().")
+        worker_stop = self.worker.shutdown_event
+
+        def stop_requested() -> bool:
+            return bool(stop.is_set() or worker_stop.is_set())
+
+        def wait_for_stop(seconds: float) -> None:
+            if wait is not None:
+                # Injectable waits are intended for deterministic tests and
+                # host adapters; the host adapter owns its own interruption.
+                wait_fn(seconds)
+                return
+            deadline = monotonic() + seconds
+            while not stop_requested():
+                remaining = deadline - monotonic()
+                if remaining <= 0:
+                    return
+                # The caller's stop event may differ from the worker's event.
+                # Poll in short bounded slices so worker.close() is observed.
+                stop.wait(min(remaining, 0.25))
+
         if on_health is not None and not callable(on_health):
             raise TypeError("on_health must be callable.")
         cycles = recovered = processed = succeeded = failed = consecutive = 0
@@ -189,7 +210,7 @@ class WorkerSupervisor:
 
         status = "running"
         publish()
-        while not stop.is_set():
+        while not stop_requested():
             try:
                 report = self.run_cycle()
                 cycles += 1
@@ -203,7 +224,7 @@ class WorkerSupervisor:
                 status = "running"
                 publish()
                 if report.idle:
-                    wait_fn(float(idle_interval_seconds))
+                    wait_for_stop(float(idle_interval_seconds))
             except Exception as exc:
                 consecutive += 1
                 last_error_code = (
@@ -222,7 +243,7 @@ class WorkerSupervisor:
                     float(error_backoff_max_seconds),
                     float(error_backoff_initial_seconds) * (2 ** (consecutive - 1)),
                 )
-                wait_fn(delay)
+                wait_for_stop(delay)
         if stopped_reason is None:
             stopped_reason = "stop_requested"
         status = "stopped"
