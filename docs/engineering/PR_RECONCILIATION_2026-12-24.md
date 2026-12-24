@@ -89,6 +89,39 @@ Other focused workflows on that PR head completed successfully, including specia
 
 - The current mainline orchestration imports and applies `validate_agent_result` before accepting handler output; `core/agent_results.py` and orchestration regression tests are present. This capability does not need to be re-imported from the older branch.
 
+## Earlier capability branches — learning, evolution, UI and OAuth
+
+### PR #1380 — consent-aware experience ledger
+
+- PR: https://github.com/trivenico/Yuki/pull/1380
+- The `learning/experience_store.py` module and its tests are already present on current `main`; do not import a duplicate ledger.
+- The current integration work is the bounded reconciliation/supervisor lifecycle already tracked under PR #1595, not a second signal store.
+
+### PR #1381 — guarded autonomous evolution
+
+- PR: https://github.com/trivenico/Yuki/pull/1381
+- The branch adds a small immutable state machine for proposed, validated, approved, staged, active, rejected and rolled-back candidates.
+- It is not on current `main`. I did not port it because the current draft treats caller-supplied `actor_id` / `operator_id` strings as approval evidence; those are not cryptographically or server-side bound to an authenticated owner/approval receipt. The state machine is also in-memory only and cannot itself prove that test/evaluation digests came from trusted CI or that staged/rollback references are immutable.
+- Its useful direction is retained: generated improvements remain inert until isolated tests, independent evaluation, authenticated human approval, immutable staging and rollback evidence are verified by separate trusted services.
+
+**Decision:** redesign against the central approval/audit contracts before implementation. Do not expose this draft as a security boundary or enable autonomous code/skill/model activation.
+
+### PR #1383 — live JARVIS cockpit UI
+
+- PR: https://github.com/trivenico/Yuki/pull/1383
+- Three changed files: web chat HTML, CSS and JavaScript. Its exact-head quality-gate run was cancelled; other focused workflows passed.
+- This is a UI-only slice and its companion integration PR #1384 depends on a separate authenticated task-activity path. I did not copy the UI without verifying the backing API, authorization and live update contract.
+
+**Decision:** keep as a UI candidate until it is integrated with authenticated task/event APIs and the existing web workspace, then test end-to-end.
+
+### PR #1349 — OAuth lifecycle and device security
+
+- PR: https://github.com/trivenico/Yuki/pull/1349
+- 57 changed files and a highly divergent history (220 commits ahead / 1,429 behind current main at comparison).
+- Main already contains substantial OAuth authorization, connection registry, credential vault, refresh, device pairing and HTTP authentication boundaries. The old branch needs per-file security review against current modules; wholesale import would risk replacing newer implementations.
+
+**Decision:** review only missing, compatible tests or narrowly scoped gaps. No bulk merge.
+
 ## Mainline integration gaps
 
 1. **Account erasure:** the durable 13-stage request ledger is now present on `main`; next integrate the coordinator, active-work fence, bounded worker/supervisor, authenticated intake, subsystem adapters and final verification as one coherent vertical slice. Unavailable stores, remote providers, logs, replicas and backups must remain blocked; no stage may report success without authoritative evidence.
