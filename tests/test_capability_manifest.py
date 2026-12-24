@@ -79,6 +79,10 @@ class CapabilityManifestTests(unittest.TestCase):
             errors = validate_manifest([contract], repository_root=root_path)
             self.assertTrue(any("unsafe test evidence path" in error for error in errors))
 
+    def test_manifest_validator_rejects_non_contract_entries(self):
+        errors = validate_manifest([object()])
+        self.assertTrue(any("manifest entries must be CapabilityContract values" in error for error in errors))
+
     def test_malformed_contract_fields_return_validation_errors(self):
         malformed = replace(
             DEFAULT_CAPABILITIES[0],

@@ -296,14 +296,20 @@ def validate_manifest(contracts: Iterable[CapabilityContract] | None = None,
     entries = tuple(DEFAULT_CAPABILITIES if contracts is None else contracts)
     errors: list[str] = []
     seen: set[str] = set()
-    for item in entries:
-        prefix = item.capability_id or "<missing-id>"
+    for index, item in enumerate(entries):
+        if not isinstance(item, CapabilityContract):
+            errors.append(f"<entry-{index}>: manifest entries must be CapabilityContract values")
+            continue
+        raw_id = item.capability_id
+        prefix = raw_id if isinstance(raw_id, str) and raw_id else f"<entry-{index}>"
         for error in item.validate():
             errors.append(f"{prefix}: {error}")
-        if item.capability_id in seen:
-            errors.append(f"{prefix}: duplicate capability_id")
-        seen.add(item.capability_id)
-        for evidence in item.test_evidence:
+        if isinstance(raw_id, str) and raw_id:
+            if raw_id in seen:
+                errors.append(f"{prefix}: duplicate capability_id")
+            seen.add(raw_id)
+        evidence_items = item.test_evidence if isinstance(item.test_evidence, tuple) else ()
+        for evidence in evidence_items:
             if not isinstance(evidence, str):
                 continue
             path = Path(evidence)
