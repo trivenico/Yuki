@@ -8,10 +8,14 @@ grant runtime permissions.
 
 Each catalog instance requires an explicit `owner_id`. The catalog derives a
 domain-separated SHA-256 namespace from that identity and stores records below
-that owner-specific directory. The local CLI uses its stable local-owner
-identity. A desktop or hosted runtime must pass its authenticated actor
-identity; it must not reuse the local CLI identity or accept an owner ID from
-an untrusted request payload.
+that owner-specific directory. The CLI and desktop both derive the catalog owner from the authenticated
+account actor when the supported OS keyring is installed. The CLI requires
+`yuki auth login` in that mode and fails closed when the installed credential
+backend is unavailable. A source checkout without the optional keyring package
+retains a legacy machine-local CLI identity for development; that fallback is
+not the packaged authenticated-account path. Desktop composition always
+requires a live authenticated desktop identity. No API or presentation caller
+may submit an owner ID as request data.
 
 The owner ID is not written into record filenames or exposed by catalog list
 operations. This namespace is an isolation boundary, not authentication:
@@ -44,7 +48,7 @@ to system/developer instructions or used to bypass normal tool authorization.
 
 ## Storage and concurrency
 
-Records are stored as per-skill JSON documents under `data_root()/external_skill_catalog/<owner-namespace>/`. `data_root()` honors `YUKI_HOME`; installed builds otherwise use the platform user data directory. The CLI and desktop use the same catalog root but distinct owner identity namespaces.
+Records are stored as per-skill JSON documents under `data_root()/external_skill_catalog/<owner-namespace>/`. `data_root()` honors `YUKI_HOME`. When `YUKI_HOME` is set, it is the portable application data root. Without it, a source checkout that contains `config.yaml` uses the repository root; installed builds use the OS user data directory (Windows `%LOCALAPPDATA%`/`%APPDATA%`, Linux `$XDG_DATA_HOME` or `~/.local/share`, macOS Application Support). The CLI and desktop resolve the same catalog root and, in authenticated packaged use, the same account-owner namespace. Source-checkout legacy CLI identity mode is a compatibility fallback only; it does not establish desktop account identity.
 Writes use fsync followed by atomic replacement. A per-owner lock file uses
 OS-level advisory locking (POSIX `flock` or Windows byte-range locking) to
 serialize read-modify-write operations across processes; an in-process lock
@@ -100,8 +104,10 @@ skill execution remain unimplemented.
 
 The shared desktop controller composes `AuthenticatedDesktopSkillCatalog`
 from the trusted `AuthenticatedDesktopIdentity` and the session manager. The
-facade exposes list, inspect, stage, update, review, enable, disable, revoke
-and remove operations.
+authenticated facade exposes list, inspect, compatibility assessment, stage,
+update, review, enable, disable, revoke and remove operations. These are
+controller APIs; a complete end-user desktop management screen is still a
+separate UI deliverable.
 The facade derives its owner namespace from `identity.actor_id`; it accepts no
 owner ID from presentation code. Every list, read, stage, review, enable,
 disable and revoke operation revalidates the live session before and after the
@@ -111,8 +117,9 @@ desktop bridge logs out both chat and specialist surfaces.
 Desktop list and detail results omit raw imported instruction text. The
 underlying catalog remains metadata-only. An enabled state is not an execution
 grant, and the desktop integration does not load imported code or register
-external handlers. The CLI and desktop intentionally use different owner
-namespaces even though both resolve storage under the same portable data root.
+external handlers. In authenticated packaged use, the CLI and desktop resolve the same account
+owner namespace. The source-checkout legacy CLI fallback is intentionally
+separate from authenticated desktop identity.
 
 
 ## Declaring runtime requirements
