@@ -69,3 +69,29 @@ exact-head tests rather than wholesale branch merges.
 - GitHub Actions runs for the latest main commit were queued when checked.
 - No passing CI result or local test execution is claimed in this record.
 - The application is not declared production-ready by this increment.
+
+
+## OAuth local-store deletion increment
+
+A focused subset from PR #1600 was recovered to main:
+
+- `SQLiteOAuthCredentialVault.delete_owner(owner_id=...)` removes only that
+  owner's locally encrypted credential rows in one immediate SQLite
+  transaction.
+- `SQLiteOAuthConnectionRegistry.delete_owner(owner_id=...)` removes only
+  that owner's non-secret connection metadata in one immediate transaction.
+- Regression tests cover owner isolation, idempotent repeated deletion and
+  rollback when SQLite rejects a deletion.
+
+These are low-level local deletion primitives only. They do not revoke provider
+grants, do not prove provider-side disconnection, do not establish a durable
+OAuth erasure tombstone, and do not fence concurrent token writes. They must
+not be called as a complete OAuth erasure workflow.
+
+PR #1608's `OAuthErasureService` is not safe to import by itself. It expects
+additional registry/vault contracts including write-fence binding, per-owner
+erasure tombstones, key-reference inventory and a durable per-account remote
+revocation journal. Those contracts are not supplied by the small PR #1600
+patches recovered here. Remote revocation must be confirmed before deleting
+the only local token copy; ambiguous provider responses require operator
+reconciliation rather than blind retries.
