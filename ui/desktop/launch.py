@@ -1469,7 +1469,7 @@ MIGRATION COMPLETE — verified manifest written to destination."
                         detail = check.get("detail", "")
                         lines.append(f"- {kind}: {status} — {detail}")
                 QMessageBox.information(
-                    self, "External skill compatibility", "\\n".join(lines),
+                    self, "External skill compatibility", "\n".join(lines),
                 )
             except Exception as exc:
                 self.external_skill_status.setText(
