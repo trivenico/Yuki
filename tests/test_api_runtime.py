@@ -3,6 +3,11 @@ import unittest
 from pathlib import Path
 
 from api.runtime import build_conversation_runtime
+from api.agents import AuthenticatedAgentRegistryAPI
+from automation.agent_catalog import AgentManifestStore
+from automation.agent_coordinator import SpecialistAgentCoordinator
+from automation.task_runtime import TaskRuntime
+from automation.workflow_store import WorkflowRunStore
 from api.memory import AuthenticatedMemoryAPI
 from api.specialist_tool_audit import AuthenticatedSpecialistToolAuditAPI
 from automation.specialist_tool_audit import SpecialistToolAuditStore
@@ -410,6 +415,42 @@ class ConversationRuntimeTests(unittest.TestCase):
                     {"storage_backend": "sqlite", "workspace": directory},
                     auth_service=auth, agent_loop=_loop(),
                     specialist_tool_audit_store=object(),
+                )
+
+
+    def test_runtime_composes_authenticated_specialist_manifest_api(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            tasks = TaskRuntime(
+                WorkflowRunStore(str(root / "tasks.sqlite")),
+                authorize=lambda *_args: True,
+            )
+            coordinator = SpecialistAgentCoordinator(
+                tasks, str(root / "agents.sqlite"), (),
+                authorize=lambda *_args: True,
+            )
+            catalog = AgentManifestStore(str(root / "catalog.sqlite"))
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                agent_coordinator=coordinator, agent_manifest_store=catalog,
+            )
+            self.assertIsInstance(runtime.app, AuthenticatedAgentRegistryAPI)
+            self.assertIs(runtime.app.agent_manifest_store, catalog)
+            self.assertIs(runtime.app.coordinator, coordinator)
+            runtime.close()
+
+    def test_runtime_rejects_manifest_store_without_coordinator(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            catalog = AgentManifestStore(str(root / "catalog.sqlite"))
+            with self.assertRaisesRegex(ValueError, "requires the specialist agent coordinator"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(),
+                    agent_manifest_store=catalog,
                 )
 
 
