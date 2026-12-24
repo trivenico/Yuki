@@ -113,3 +113,22 @@ The first same-database revocation-fencing slice is now implemented on `main`:
 - Tests were added for queued/running job fencing, rejected post-revocation renewal/completion, and rollback when the reservation-ledger callback fails.
 
 This does **not** yet make cross-database revocation crash-atomic. The pairing/jobs database and reservation ledger are separate SQLite stores. A process crash between commits still requires a durable revocation outbox/reconciler and startup gating. The new tests have not yet been confirmed by exact-head CI; do not treat this slice as production-complete or enable inference dispatch on its strength alone.
+
+
+## Admission fail-closed guard — 24 December 2026
+
+The authenticated inference API rejects `POST /v1/inference/jobs` with
+`503 reservation_bound_admission_unavailable` whenever the production
+reservation service is configured. It does so before creating a job. This
+prevents the API from returning a successful queued-job response for work that
+the reservation-aware `claim_next()` correctly refuses to claim.
+
+The legacy service configuration without a reservation service remains
+available for isolated compatibility tests; it is not the standard production
+launcher configuration.
+
+This is a safety guard, not a completed scheduler. The next implementation
+must add owner-authorized queued-job reserve/bind intents, encrypted provider
+outcome recording, cross-database revocation recovery and startup gating before
+re-enabling production job admission. The guard does not enable worker
+dispatch or claim production readiness.

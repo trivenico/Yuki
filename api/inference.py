@@ -240,6 +240,14 @@ class AuthenticatedInferenceAPI:
                     isinstance(payload.get(k), str) for k in ("model_id", "device_id", "input_text")
                 ):
                     return await self._respond(send, 400, {"error": "invalid_request"})
+                # The production host injects a reservation-bound job service.
+                # Until authenticated queued-job reserve/bind orchestration is
+                # available, accepting an unbound job would create work that
+                # claim_next() correctly refuses to dispatch.
+                if self.reservation_service is not None:
+                    return await self._respond(send, 503, {
+                        "error": "reservation_bound_admission_unavailable",
+                    })
                 try:
                     job = await asyncio.to_thread(
                         self.jobs.create_job, user.user_id,
