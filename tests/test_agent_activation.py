@@ -142,11 +142,14 @@ class AgentActivationRegistryTests(unittest.TestCase):
 
     def test_audit_limit_returns_most_recent_events_in_chronological_order(self):
         records = [self.publish(version) for version in ("1.0.0", "1.1.0", "1.2.0")]
+        expected_active_version = None
         for record, version in zip(records, ("1.0.0", "1.1.0", "1.2.0")):
             self.registry.activate(
                 actor_id="admin", agent_id="research", version=version,
-                expected_digest=record["digest"], expected_active_version=version if version != "1.0.0" else None, now=self.now,
+                expected_digest=record["digest"],
+                expected_active_version=expected_active_version, now=self.now,
             )
+            expected_active_version = version
 
         events = self.registry.audit(agent_id="research", limit=2)
 
