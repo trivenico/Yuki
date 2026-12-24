@@ -459,3 +459,45 @@ terminal-release intents; make worker heartbeat renew both leases; fence
 completion, cancellation, and revocation; and prove crash/race recovery with
 focused tests. Keep dispatch disabled until that complete slice is integrated
 and exact-head CI plus release evidence pass.
+## 24 December 2026 — exact-main source reconciliation
+
+This checkpoint supersedes any older wording above that describes the device-revocation/job-fencing composition as absent. The current main source was fetched directly again; the following implementation is present:
+
+- core/inference_jobs.py contains encrypted reservation-operation journal primitives: begin_reservation_operation, record_reservation_operation_outcome, transition_reservation_operation, owner-scoped lookup, and bounded pending-operation listing. Reservation secrets and completion results use encrypted columns and operation-bound associated data. Focused tests cover encrypted-at-rest storage, field/AAD separation, missing keys, idempotency, live-claim binding, and concurrent terminal transitions.
+- core/device_agent.py accepts an inference_job_service, validates that it uses the exact pairing service and shared pairing database, and invokes revoke_device_jobs_in_transaction during device revocation.
+- api/launcher.py passes the same inference-job service into DeviceAgentService, reconciles pending device revocations before accepting traffic, and only then expires stale reservation rows.
+- api/runtime.py independently validates the exact inference-job/device-agent composition and repeats bounded revocation reconciliation as a fail-closed runtime boundary.
+- core/device_pairing.py exposes an in-transaction revocation callback while holding the pairing write lock. This is the same-database job-fencing step; reservation-ledger invalidation remains a separate database operation with durable revocation recovery.
+
+### Remaining reservation integration gap
+
+The above is meaningful progress, but it is not yet reservation-bound inference execution:
+
+- InferenceJobService still has no injected DeviceResourceReservationService dependency and its persisted job/claim contract does not yet bind every claim to a reservation ID and fencing generation.
+- api/inference.py still calls jobs.claim_next(device_token) directly for worker claims. It does not require a prior reservation-binding operation to have reached a validated terminal admission state.
+- automation/local_inference_worker.py renews the job lease, but does not renew and validate a resource reservation lease in lockstep.
+- api/launcher.py creates the reservation service separately from the encrypted inference-job factory. Constructing both services and wiring device revocation does not create a complete reserve/bind/claim/renew/complete/cancel saga.
+- The journal primitives are not proof that every operation path is orchestrated. The next implementation must connect reserve/bind, worker claim, dual-lease renewal, completion, cancellation, expiry and revocation to the same durable state machine.
+
+### Security and release constraints
+
+- Preserve encrypted operation payloads and operation/owner/job/field-bound AAD. Never port the historical PR #1088 plaintext result_text journal column.
+- Preserve the established pairing/jobs database → reservation ledger lock order; do not claim distributed atomicity across SQLite databases.
+- A lost reservation fence or job-lease fence must prevent provider output from being committed. Expired or uncertain inference must not be automatically replayed.
+- Keep reservation-backed dispatch disabled until crash/restart, cancellation/completion races, two-worker claims, device revocation, key-loss/tamper, and Windows/Linux/macOS acceptance tests pass.
+
+### Reproducible source and CI checkpoint
+
+Fetched current-main blob SHAs during this review:
+
+- core/inference_jobs.py: ca35631ed397236504732b2ed3f5437838f90cc4
+- core/device_agent.py: 2c22cb2e6bf7ecc8a729a324173e1d15b5e52f73
+- core/device_pairing.py: 18e98c74f195757ade46d6627cb6fdf4eadcb1b7
+- api/launcher.py: 513c96d1b53820fab6fcdc1763938bf6685f73d1
+- api/runtime.py: 1ca3cf2dec5016689645f93a29734ec8f2cde815
+- api/inference.py: 124c94252a917fd882255784d9ecdc7cdb33a947
+- automation/local_inference_worker.py: fa7ed8cc87da66d0b1411d1c9f0bfc54ba766317
+
+At commit 0e782f1bf5d555b73b4933f8b110644dacc1da59, the push-triggered snapshot contained 17 workflows and all 17 were still queued at the time of this check. No local tests were run in this environment; no green CI result or production-readiness claim is made.
+
+No PR was created or merged, no branch was rebased or deleted, and no reservation-backed dispatch was enabled by this documentation update.
