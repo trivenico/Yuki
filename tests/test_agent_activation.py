@@ -122,6 +122,19 @@ class AgentActivationRegistryTests(unittest.TestCase):
             ["activated", "activated", "rolled_back"],
         )
 
+    def test_audit_limit_returns_most_recent_events_in_chronological_order(self):
+        records = [self.publish(version) for version in ("1.0.0", "1.1.0", "1.2.0")]
+        for record, version in zip(records, ("1.0.0", "1.1.0", "1.2.0")):
+            self.registry.activate(
+                actor_id="admin", agent_id="research", version=version,
+                expected_digest=record["digest"], now=self.now,
+            )
+
+        events = self.registry.audit(agent_id="research", limit=2)
+
+        self.assertEqual([event["version"] for event in events], ["1.1.0", "1.2.0"])
+        self.assertEqual([event["action"] for event in events], ["activated", "activated"])
+
     def test_revoked_pin_fails_closed_and_deactivation_is_guarded(self):
         approved = self.publish("1.0.0")
         self.registry.activate(

@@ -268,6 +268,11 @@ class AgentActivationRegistry:
         with self._db() as db:
             rows = db.execute("""
                 SELECT actor_id, action, agent_id, version, digest, previous_version, occurred_at
-                FROM agent_activation_audit WHERE agent_id=? ORDER BY audit_id ASC LIMIT ?
-            """, (agent_id, limit)).fetchall()
+                FROM agent_activation_audit
+                WHERE agent_id=? AND audit_id IN (
+                    SELECT audit_id FROM agent_activation_audit
+                    WHERE agent_id=? ORDER BY audit_id DESC LIMIT ?
+                )
+                ORDER BY audit_id ASC
+            """, (agent_id, agent_id, limit)).fetchall()
         return tuple(dict(row) for row in rows)
