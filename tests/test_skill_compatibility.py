@@ -57,6 +57,16 @@ class SkillCompatibilityReportTests(unittest.TestCase):
             ["incompatible", "incompatible"],
         )
 
+    def test_untrusted_installed_version_metadata_is_bounded_and_unknown(self):
+        report = build_skill_compatibility_report(
+            {"runtime_requirements": {"packages": {"example": ">=1.0"}}},
+            package_version=lambda _name: "9" * 5000,
+        )
+        self.assertEqual(report["overall"], "unknown")
+        self.assertEqual(report["checks"][0]["status"], "unknown")
+        self.assertIsNone(report["checks"][0]["installed"])
+        self.assertEqual(report["checks"][0]["detail"], "installed_version_not_numeric")
+
     def test_unsupported_pep440_syntax_is_unknown_not_guessed(self):
         report = build_skill_compatibility_report(
             {"runtime_requirements": {"python": "~=3.10"}},
