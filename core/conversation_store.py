@@ -437,16 +437,33 @@ class ConversationStore:
                        WHERE c.owner_id=?""", (owner,),
                 ).fetchone()["count"]
                 db.execute("DELETE FROM conversations WHERE owner_id=?", (owner,))
-                remaining = db.execute(
+                remaining_conversations = db.execute(
                     "SELECT COUNT(*) AS count FROM conversations WHERE owner_id=?", (owner,)
                 ).fetchone()["count"]
-                if remaining:
+                remaining_messages = db.execute(
+                    """SELECT COUNT(*) AS count FROM conversation_messages m
+                       JOIN conversations c ON c.conversation_id=m.conversation_id
+                       WHERE c.owner_id=?""", (owner,),
+                ).fetchone()["count"]
+                remaining_leases = db.execute(
+                    "SELECT COUNT(*) AS count FROM conversation_generation_leases WHERE owner_id=?",
+                    (owner,),
+                ).fetchone()["count"]
+                remaining_runs = db.execute(
+                    "SELECT COUNT(*) AS count FROM conversation_generation_runs WHERE owner_id=?",
+                    (owner,),
+                ).fetchone()["count"]
+                if any((remaining_conversations, remaining_messages, remaining_leases, remaining_runs)):
                     raise ConversationConflict("owner_conversation_erasure_verification_failed")
                 db.commit()
                 return {
                     "owner_id": owner, "request_id": request,
                     "conversations_deleted": conversations, "messages_deleted": messages,
-                    "remaining_conversations": 0, "evidence_ref": "conversation-erasure:" + request,
+                    "remaining_conversations": remaining_conversations,
+                    "remaining_messages": remaining_messages,
+                    "remaining_generation_leases": remaining_leases,
+                    "remaining_generation_runs": remaining_runs,
+                    "evidence_ref": "conversation-erasure:" + request,
                 }
             except Exception:
                 db.rollback()
