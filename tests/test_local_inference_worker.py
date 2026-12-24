@@ -299,4 +299,39 @@ class LocalWorkerTests(unittest.TestCase):
   self.assertEqual(persisted.status,"failed")
   self.assertEqual(persisted.error_code,"inference_failed")
 
+
+ def test_provider_result_after_deadline_is_never_published(self):
+  import time
+
+  class DelayedGenerationExecutor(InlineProviderExecutor):
+   def execute(self, provider, operation, *, deadline_seconds, messages=None, tools=None, cancel_event=None):
+    if operation == "generate_chat":
+     time.sleep(0.05)
+    return super().execute(
+     provider, operation, deadline_seconds=deadline_seconds,
+     messages=messages, tools=tools, cancel_event=cancel_event,
+    )
+
+  class ShortDeadlineWorker(LocalInferenceWorker):
+   def _generate_with_heartbeat(self, job, provider):
+    return self._call_with_heartbeat(
+     job, provider, "generate_chat",
+     messages=[{"role": "user", "content": job.input_text}],
+     tools=[], deadline_seconds=0.01,
+    )
+
+  job=self.submit()
+  worker=ShortDeadlineWorker(
+   self.jobs,self.device.token,{"local/model":self.provider},
+   heartbeat_interval=0.002,
+   provider_executor=DelayedGenerationExecutor(),
+  )
+
+  result=worker.run_once()
+
+  self.assertEqual(result.status,"lease_lost")
+  persisted=self.jobs.get_job("owner",job.job_id)
+  self.assertEqual(persisted.status,"running")
+  self.assertIsNone(persisted.result_text)
+
 if __name__=="__main__": unittest.main()
