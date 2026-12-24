@@ -745,13 +745,16 @@ class YukiCliTests(unittest.TestCase):
         from types import SimpleNamespace
 
         class Sessions:
+            def __init__(self):
+                self.credentials = None
+
             def login(self, username, password):
-                self.assertEqual(username, "alice")
-                self.assertEqual(password, "Strong password 123!")
+                self.credentials = (username, password)
                 return SimpleNamespace(actor_id="authenticated-owner", session_id="secret-token")
 
+        sessions = Sessions()
         output = []
-        with patch("yuki_cli._build_cli_desktop_session_manager", return_value=Sessions()):
+        with patch("yuki_cli._build_cli_desktop_session_manager", return_value=sessions):
             code = run_cli(
                 ["auth", "login"],
                 input_fn=lambda _prompt: "alice",
@@ -759,6 +762,7 @@ class YukiCliTests(unittest.TestCase):
                 output_fn=output.append,
             )
         self.assertEqual(code, 0)
+        self.assertEqual(sessions.credentials, ("alice", "Strong password 123!"))
         payload = json.loads(output[0])
         self.assertTrue(payload["authenticated"])
         self.assertEqual(payload["owner_id"], "authenticated-owner")
