@@ -1,16 +1,16 @@
-"""Versioned declarative contracts for bounded specialist-agent tasks.
+"""Versioned declarative agent execution specifications.
 
-An execution spec describes intent and limits. It never grants authority,
-selects a provider, executes code, or bypasses the runtime authorization layer.
+Specs describe requested execution constraints; they never grant permissions,
+select providers, execute code, or bypass the task runtime's authorization.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 import json
-import math
 import re
-from types import MappingProxyType
 from typing import Any, Mapping
+from types import MappingProxyType
+
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")
 _CAPABILITY = re.compile(r"^[a-z][a-z0-9_.:-]{0,79}$")
@@ -19,31 +19,47 @@ _MAX_DEPENDENCIES = 32
 _MAX_CAPABILITIES = 32
 _MAX_INSTRUCTIONS = 4_000
 _MAX_SCHEMA_BYTES = 4 * 1024
+_MAX_JSON_DEPTH = 8
+_MAX_JSON_NODES = 256
+_MAX_JSON_STRING = 4_096
 _ALLOWED_OUTPUTS = frozenset({"text", "json", "markdown", "file_reference"})
 _ALLOWED_RETRY_POLICIES = frozenset({"manual_only", "idempotent_only"})
 _ALLOWED_APPROVAL_POLICIES = frozenset({"required", "per_action", "not_requested"})
 
 
-def _freeze_json(value: Any, *, depth: int = 0) -> Any:
-    if depth > 16:
-        raise ValueError("input_contract_nesting_exceeded")
+def _identifier(value: Any, field: str) -> str:
+    if not isinstance(value, str) or not _ID.fullmatch(value):
+        raise ValueError(f"{field} must be a bounded identifier.")
+    return value
+
+
+def _freeze_json(value: Any, *, depth: int = 0, budget: list[int] | None = None) -> Any:
+    """Copy JSON values into immutable containers under strict structural bounds."""
+    import math
+    if budget is None:
+        budget = [_MAX_JSON_NODES]
+    if depth > _MAX_JSON_DEPTH:
+        raise ValueError("input_contract exceeds its maximum nesting depth.")
+    budget[0] -= 1
+    if budget[0] < 0:
+        raise ValueError("input_contract exceeds its structural item limit.")
     if isinstance(value, Mapping):
-        if len(value) > 32 or any(not isinstance(key, str) for key in value):
-            raise ValueError("input_contract_object_invalid")
-        return MappingProxyType({
-            key: _freeze_json(item, depth=depth + 1)
-            for key, item in value.items()
-        })
+        if len(value) > 32 or any(not isinstance(key, str) or len(key) > 128 or chr(0) in key for key in value):
+            raise ValueError("input_contract object keys or field count are invalid.")
+        return MappingProxyType({key: _freeze_json(item, depth=depth + 1, budget=budget) for key, item in value.items()})
     if isinstance(value, (list, tuple)):
-        if len(value) > 128:
-            raise ValueError("input_contract_array_too_large")
-        return tuple(_freeze_json(item, depth=depth + 1) for item in value)
-    if value is None or isinstance(value, (str, bool, int)):
+        if len(value) > 64:
+            raise ValueError("input_contract array exceeds its item limit.")
+        return tuple(_freeze_json(item, depth=depth + 1, budget=budget) for item in value)
+    if isinstance(value, str):
+        if len(value) > _MAX_JSON_STRING or chr(0) in value:
+            raise ValueError("input_contract strings must be bounded text.")
+        return value
+    if value is None or isinstance(value, (bool, int)):
         return value
     if isinstance(value, float) and math.isfinite(value):
         return value
-    raise ValueError("input_contract_must_contain_finite_json_values")
-
+    raise ValueError("input_contract must contain finite JSON-compatible values.")
 
 def _thaw_json(value: Any) -> Any:
     if isinstance(value, Mapping):
@@ -53,25 +69,25 @@ def _thaw_json(value: Any) -> Any:
     return value
 
 
-def _bounded_json_object(value: Any, field: str, limit: int) -> Mapping[str, Any]:
+def _json_object(value: Any, field: str, limit: int) -> Mapping[str, Any]:
     if not isinstance(value, Mapping) or len(value) > 32:
-        raise ValueError(f"{field}_must_be_bounded_object")
-    frozen = _freeze_json(value)
+        raise ValueError(f"{field} must be an object with at most 32 fields.")
     try:
+        frozen = _freeze_json(value)
         encoded = json.dumps(
             _thaw_json(frozen), ensure_ascii=False, sort_keys=True,
             separators=(",", ":"), allow_nan=False,
         )
     except (TypeError, ValueError, RecursionError) as exc:
-        raise ValueError(f"{field}_must_be_finite_json") from exc
+        raise ValueError(f"{field} must contain finite, bounded JSON-compatible values.") from exc
     if len(encoded.encode("utf-8")) > limit:
-        raise ValueError(f"{field}_exceeds_byte_limit")
+        raise ValueError(f"{field} exceeds its {limit}-byte limit.")
     return frozen
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class ExecutionBudget:
-    """Requested hard ceilings; the runtime must independently enforce them."""
+    """Hard upper bounds requested by a spec; runtime enforcement is separate."""
 
     max_runtime_seconds: int = 300
     max_memory_mb: int = 512
@@ -88,10 +104,10 @@ class ExecutionBudget:
         for field, (minimum, maximum) in limits.items():
             value = getattr(self, field)
             if type(value) is not int or not minimum <= value <= maximum:
-                raise ValueError(f"{field}_out_of_range")
+                raise ValueError(f"{field} must be an integer from {minimum} to {maximum}.")
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class AgentExecutionSpec:
     """Immutable, versioned contract for one bounded agent role."""
 
@@ -108,49 +124,45 @@ class AgentExecutionSpec:
     version: int = 1
 
     def __post_init__(self) -> None:
-        for field, value in (("spec_id", self.spec_id), ("role", self.role)):
-            if not isinstance(value, str) or not _ID.fullmatch(value):
-                raise ValueError(f"{field}_invalid")
-        if (not isinstance(self.instructions, str) or not self.instructions.strip()
-                or len(self.instructions) > _MAX_INSTRUCTIONS or "\x00" in self.instructions):
-            raise ValueError("instructions_invalid")
+        _identifier(self.spec_id, "spec_id")
+        _identifier(self.role, "role")
+        if not isinstance(self.instructions, str) or not self.instructions.strip() or len(self.instructions) > _MAX_INSTRUCTIONS or "\x00" in self.instructions:
+            raise ValueError("instructions must be non-empty bounded text.")
         if type(self.version) is not int or not 1 <= self.version <= 1_000_000:
-            raise ValueError("version_out_of_range")
+            raise ValueError("execution spec version must be between 1 and 1000000.")
         if not isinstance(self.budget, ExecutionBudget):
-            raise TypeError("budget_must_be_execution_budget")
-
+            raise TypeError("budget must be an ExecutionBudget.")
         for field, values, maximum in (
             ("capabilities", self.capabilities, _MAX_CAPABILITIES),
             ("dependencies", self.dependencies, _MAX_DEPENDENCIES),
             ("output_types", self.output_types, len(_ALLOWED_OUTPUTS)),
         ):
             if not isinstance(values, tuple) or len(values) > maximum:
-                raise ValueError(f"{field}_must_be_bounded_tuple")
+                raise ValueError(f"{field} must be a bounded tuple.")
             if any(not isinstance(item, str) for item in values):
-                raise ValueError(f"{field}_entries_must_be_strings")
+                raise ValueError(f"{field} entries must be strings.")
             if len(set(values)) != len(values):
-                raise ValueError(f"{field}_duplicates_not_allowed")
-
-        if any(not _CAPABILITY.fullmatch(item) for item in self.capabilities):
-            raise ValueError("capability_identifier_invalid")
-        if any(not _ID.fullmatch(item) for item in self.dependencies):
-            raise ValueError("dependency_identifier_invalid")
+                raise ValueError(f"{field} must not contain duplicates.")
+        if any(not isinstance(item, str) or not _CAPABILITY.fullmatch(item) for item in self.capabilities):
+            raise ValueError("capabilities must be bounded lowercase capability identifiers.")
+        if any(not isinstance(item, str) or not _ID.fullmatch(item) for item in self.dependencies):
+            raise ValueError("dependencies must be bounded spec identifiers.")
         if self.spec_id in self.dependencies:
-            raise ValueError("self_dependency_not_allowed")
+            raise ValueError("a spec cannot depend on itself.")
         if not self.output_types or any(item not in _ALLOWED_OUTPUTS for item in self.output_types):
-            raise ValueError("output_type_unsupported")
-        if self.approval_policy not in _ALLOWED_APPROVAL_POLICIES:
-            raise ValueError("approval_policy_unsupported")
-        if self.retry_policy not in _ALLOWED_RETRY_POLICIES:
-            raise ValueError("retry_policy_unsupported")
+            raise ValueError("output_types must use the supported output contract types.")
+        if not isinstance(self.approval_policy, str) or self.approval_policy not in _ALLOWED_APPROVAL_POLICIES:
+            raise ValueError("unsupported approval_policy.")
+        if not isinstance(self.retry_policy, str) or self.retry_policy not in _ALLOWED_RETRY_POLICIES:
+            raise ValueError("unsupported retry_policy.")
         if self.input_contract is not None:
             object.__setattr__(
                 self, "input_contract",
-                _bounded_json_object(self.input_contract, "input_contract", _MAX_SCHEMA_BYTES),
+                _json_object(self.input_contract, "input_contract", _MAX_SCHEMA_BYTES),
             )
 
     def to_dict(self) -> dict[str, Any]:
-        """Return a canonical JSON-compatible representation."""
+        """Return a JSON-compatible canonical representation."""
         value = {
             "version": self.version,
             "spec_id": self.spec_id,
@@ -169,40 +181,42 @@ class AgentExecutionSpec:
                 "max_steps": self.budget.max_steps,
             },
         }
-        encoded = json.dumps(
-            value, ensure_ascii=False, sort_keys=True,
-            separators=(",", ":"), allow_nan=False,
-        )
+        encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
         if len(encoded.encode("utf-8")) > _MAX_SPEC_BYTES:
-            raise ValueError("execution_spec_exceeds_byte_limit")
+            raise ValueError("execution spec exceeds the 16384-byte limit.")
         return value
 
     @classmethod
     def from_dict(cls, value: Mapping[str, Any]) -> "AgentExecutionSpec":
         if not isinstance(value, Mapping):
-            raise TypeError("execution_spec_must_be_object")
+            raise TypeError("execution spec must be an object.")
         allowed = {
             "version", "spec_id", "role", "instructions", "capabilities",
             "dependencies", "input_contract", "output_types", "approval_policy",
             "retry_policy", "budget",
         }
         if set(value) - allowed:
-            raise ValueError("execution_spec_has_unknown_fields")
-
+            raise ValueError("execution spec contains unsupported fields.")
         def tuple_field(name: str, default: tuple[str, ...]) -> tuple[str, ...]:
             raw = value.get(name, default)
-            if not isinstance(raw, (list, tuple)) or any(not isinstance(item, str) for item in raw):
-                raise ValueError(f"{name}_must_be_string_array")
-            if len(raw) > 32:
-                raise ValueError(f"{name}_too_many_entries")
+            limits = {
+                "capabilities": _MAX_CAPABILITIES,
+                "dependencies": _MAX_DEPENDENCIES,
+                "output_types": len(_ALLOWED_OUTPUTS),
+            }
+            if (
+                not isinstance(raw, (list, tuple))
+                or len(raw) > limits[name]
+                or any(not isinstance(item, str) for item in raw)
+            ):
+                raise ValueError(f"{name} must be a bounded array of strings.")
             return tuple(raw)
 
         budget_data = value.get("budget", {})
-        budget_fields = {
+        if not isinstance(budget_data, Mapping) or set(budget_data) - {
             "max_runtime_seconds", "max_memory_mb", "max_tokens", "max_steps",
-        }
-        if not isinstance(budget_data, Mapping) or set(budget_data) - budget_fields:
-            raise ValueError("budget_fields_invalid")
+        }:
+            raise ValueError("budget contains unsupported fields.")
         spec = cls(
             spec_id=value.get("spec_id"),
             role=value.get("role"),
@@ -221,27 +235,27 @@ class AgentExecutionSpec:
 
 
 def validate_execution_graph(specs: tuple[AgentExecutionSpec, ...]) -> tuple[str, ...]:
-    """Validate references and cycles; return deterministic topological order."""
+    """Validate dependency references and cycles; return a deterministic topological order."""
     if not isinstance(specs, tuple) or not 1 <= len(specs) <= 64:
-        raise ValueError("execution_graph_must_contain_1_to_64_specs")
-    by_id: dict[str, AgentExecutionSpec] = {}
+        raise ValueError("specs must be a tuple containing 1-64 execution specs.")
+    by_id = {}
     for spec in specs:
         if not isinstance(spec, AgentExecutionSpec):
-            raise TypeError("execution_graph_entry_invalid")
+            raise TypeError("every graph entry must be an AgentExecutionSpec.")
         if spec.spec_id in by_id:
-            raise ValueError("execution_spec_ids_must_be_unique")
+            raise ValueError("execution spec IDs must be unique.")
         by_id[spec.spec_id] = spec
     for spec in specs:
-        if set(spec.dependencies) - set(by_id):
-            raise ValueError("execution_graph_dependency_missing")
-
+        missing = set(spec.dependencies) - set(by_id)
+        if missing:
+            raise ValueError(f"unknown dependencies for {spec.spec_id}: {sorted(missing)}.")
     visiting: set[str] = set()
     visited: set[str] = set()
     ordered: list[str] = []
 
     def visit(spec_id: str) -> None:
         if spec_id in visiting:
-            raise ValueError("execution_graph_cycle_detected")
+            raise ValueError("execution dependency graph contains a cycle.")
         if spec_id in visited:
             return
         visiting.add(spec_id)
