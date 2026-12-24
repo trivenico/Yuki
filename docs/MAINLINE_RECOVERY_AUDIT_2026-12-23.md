@@ -522,3 +522,56 @@ Reviewed ten more branch candidates and compared their changed-file summaries wi
 - `feat/conversation-generation-fencing` and `feat/conversation-data-lifecycle` are older conversation-store/API changes. Current main has since evolved its conversation lease, deletion and lifecycle contracts; compare individual invariants before considering any missing test.
 
 The candidate branch comparisons range from 3 to 2,040 commits behind main. The review did not modify any branch or PR. Current main is the baseline; no candidate above justified a safe code transplant in this pass.
+
+
+## Engineering increment — independent specialist evaluation — 2026-12-24
+
+### Selective recovery
+
+Reviewed branch `feat/independent-agent-evaluation` (3 commits ahead / 2,006 behind main; three changed files). Recovered only its independent review/quorum capability onto current main, without merging the stale branch.
+
+Added:
+- `automation/agent_evaluation.py`: deterministic, bounded review ledger; authenticated host authorization callback; reviewer identity binding; unique reviewer/subject constraints; idempotency digest; bounded rubric scores/findings; reject veto; revision-required and approval quorum; SQLite private-file preparation; fail-closed authorization callback handling; revoked reviewer IDs no longer count toward newly computed consensus.
+- `tests/test_agent_evaluation.py`: quorum, veto, revision, low-score, reviewer uniqueness, idempotency conflict, actor spoofing, authorization callback failure, reviewer revocation, persistence, private file permissions and invalid reviewer configuration.
+- `docs/AGENT_EVALUATION.md`: immutable evidence subject guidance, host trust boundary, quorum semantics and explicit limitations.
+
+This is a deterministic record-and-quorum primitive, not an AI judge. The host must bind each `subject_id` to an immutable commit/artifact digest and derive actor identity from authenticated application state. The module is not yet wired into release approval or autonomous execution; it does not merge, deploy, grant permissions or establish that reviewers are independent models.
+
+Commits pushed directly to main:
+- `08050c4f93b5a9a5cda7bf51847a69e1df65e1a7` — evaluation engine.
+- `37528727151de67a13fc1ed7dfbf4b9928ed3992` — regression tests.
+- `c1f86953664ce23b7451cba4559f48ced06df70b` — trust-boundary documentation.
+
+### Open integration PR review
+
+Refreshed existing draft PRs; none were merged or closed:
+
+- #1583 specialist activation: branch is based on `integration/event-inbox-on-bounded-desktop-runtime`, not main. Its runtime depends on `automation/agent_catalog.py`, `automation/agent_activation.py` and `automation/agent_health.py`, none of which currently exist on main. The PR changes only five files and does not include those dependencies. The base also carries broader event-inbox/runtime changes. Do not merge this stack without recovering the manifest/catalog API and its full authorization/lifecycle dependency graph.
+- #1595 preference learning: draft, 186 commits, 41 files, based on `integration/approval-bound-sandbox-execution-foundation`; not a safe direct merge. Current main has partial owner learning primitives, but consent lifecycle and runtime wiring must be reconciled file by file.
+- #1606 erasure/memory/knowledge integration: draft, 1,064 commits and 272 files, based on another integration branch. Keep it as a source of narrowly scoped candidates only; do not merge wholesale.
+- #1610 classified cloud consent: draft; existing blocking review notes that per-invocation authenticated Principal, immutable task ID, exact prompt digest and provider destination must be bound together. Keep remote cloud dispatch fail-closed.
+- #1611 host cloud-consent composition: draft and stacked on #1610. Its composition does not remove the underlying per-invocation identity/task/prompt/destination binding blocker.
+- #1591 release gate, #1427 host preflight and #1423 CI concurrency have prior selective mainline recoveries; no need to re-import older branch versions.
+- #1602 quality/fixture corrections are not a wholesale candidate; mainline test contracts are newer in several areas.
+
+### Broader branch scan
+
+Paged branch inventory through the first 500 results and compared additional candidates covering memory intelligence, hybrid retrieval, independent evaluation, deterministic agent routing, live reasoning context, evolution planning, owner memory management, activation control, health-aware routing, inference reservation fencing, central authorization and Agent Skills import. These pages are not the entire repository branch inventory.
+
+The standalone evaluation capability was the only small candidate with a useful, bounded contract that could be recovered without importing its stale runtime stack. Memory and collective-vault branches need stronger tenant/privacy/provenance/erasure review; large routing, activation and inference branches need contract-by-contract porting.
+
+### Exact-head CI snapshot
+
+For `c1f86953664ce23b7451cba4559f48ced06df70b`, GitHub Actions returned 17 workflow runs. At the last query:
+- 6 were in progress.
+- 9 were queued.
+- 2 were pending.
+- No completed success/failure conclusions were available.
+- The full quality-gates run was pending.
+- The combined commit status endpoint returned no status records.
+
+The quality-gate workflow runs `compileall` and `python -m unittest discover -s tests -v`, so the new module and test file are in the full-suite discovery path. No local test execution or passing CI result is claimed.
+
+### Current release boundary
+
+The new review ledger is not wired into a production approval route. The main release blockers remain inference reservation saga integration (#576), secure Windows descriptor-relative workspace access, specialist activation/lifecycle composition, cloud consent invocation binding, full cross-platform CI, clean install/upgrade and backup/restore acceptance. `main.py` remains the lightweight canonical dispatcher.
