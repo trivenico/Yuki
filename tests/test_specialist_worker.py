@@ -117,7 +117,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         task_id = plan.subtasks[0].task_id
         activations.activate(
             actor_id="admin", agent_id="code-review", version="1.0.0",
-            expected_digest=approved["digest"],
+            expected_digest=approved["digest"], expected_active_version=None
         )
         active = self.worker(
             {"code-review": lambda _: "untrusted-worker-override"},
