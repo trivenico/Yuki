@@ -28,7 +28,7 @@ class StrictWorkspaceToolArgumentTests(unittest.TestCase):
         self.addCleanup(self.tools.close)
         self.principal = ToolPrincipal("worker", frozenset({"workspace:read"}))
 
-    def assert_rejected_before_execution(self, arguments):
+    def assert_rejected_before_execution(self, arguments, expected_code):
         with self.assertRaises(ToolInputError):
             self.tools.execute(
                 principal=self.principal,
@@ -36,16 +36,22 @@ class StrictWorkspaceToolArgumentTests(unittest.TestCase):
                 arguments=arguments,
             )
         self.assertEqual([event["outcome"] for event in self.events], ["rejected"])
-        self.assertEqual(self.events[0]["code"], "invalid_arguments")
+        self.assertEqual(self.events[0]["code"], expected_code)
 
     def test_dict_subclass_is_not_accepted_as_json_object(self):
-        self.assert_rejected_before_execution(_DictSubclass(path="."))
+        self.assert_rejected_before_execution(
+            _DictSubclass(path="."), "invalid_arguments",
+        )
 
     def test_non_finite_number_is_rejected_before_tool_execution(self):
-        self.assert_rejected_before_execution({"path": math.nan})
+        self.assert_rejected_before_execution(
+            {"path": math.nan}, "arguments_not_json",
+        )
 
     def test_nested_non_finite_number_is_rejected_before_tool_execution(self):
-        self.assert_rejected_before_execution({"path": ".", "metadata": [math.inf]})
+        self.assert_rejected_before_execution(
+            {"path": ".", "metadata": [math.inf]}, "arguments_not_json",
+        )
 
     def test_exact_bounded_json_object_reaches_authorized_handler(self):
         result = self.tools.execute(
