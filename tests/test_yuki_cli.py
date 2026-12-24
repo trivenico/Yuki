@@ -734,5 +734,77 @@ class YukiCliTests(unittest.TestCase):
         self.assertEqual(parsed.limit, 12)
 
 
+    def test_auth_cli_exposes_shared_desktop_session_commands(self):
+        parser = build_parser()
+        for command in ("login", "logout", "status"):
+            args = parser.parse_args(["auth", command])
+            self.assertEqual(args.command, "auth")
+            self.assertEqual(args.auth_command, command)
+
+    def test_auth_login_uses_shared_session_manager_without_printing_token(self):
+        from types import SimpleNamespace
+
+        class Sessions:
+            def login(self, username, password):
+                self.assertEqual(username, "alice")
+                self.assertEqual(password, "Strong password 123!")
+                return SimpleNamespace(actor_id="authenticated-owner", session_id="secret-token")
+
+        output = []
+        with patch("yuki_cli._build_cli_desktop_session_manager", return_value=Sessions()):
+            code = run_cli(
+                ["auth", "login"],
+                input_fn=lambda _prompt: "alice",
+                password_input=lambda _prompt: "Strong password 123!",
+                output_fn=output.append,
+            )
+        self.assertEqual(code, 0)
+        payload = json.loads(output[0])
+        self.assertTrue(payload["authenticated"])
+        self.assertEqual(payload["owner_id"], "authenticated-owner")
+        self.assertFalse(payload["session_token_exposed"])
+        self.assertNotIn("secret-token", output[0])
+
+    def test_auth_status_and_logout_use_current_shared_identity(self):
+        from types import SimpleNamespace
+
+        class Sessions:
+            def __init__(self):
+                self.revoked = None
+
+            def current_identity(self):
+                return SimpleNamespace(actor_id="authenticated-owner", session_id="secret-token")
+
+            def logout(self, *, expected_identity):
+                self.revoked = expected_identity.session_id
+                return True
+
+        sessions = Sessions()
+        with patch("yuki_cli._build_cli_desktop_session_manager", return_value=sessions):
+            status_output = []
+            status_code = run_cli(["auth", "status"], output_fn=status_output.append)
+            logout_output = []
+            logout_code = run_cli(["auth", "logout"], output_fn=logout_output.append)
+        self.assertEqual(status_code, 0)
+        self.assertTrue(json.loads(status_output[0])["authenticated"])
+        self.assertNotIn("secret-token", status_output[0])
+        self.assertEqual(logout_code, 0)
+        self.assertEqual(sessions.revoked, "secret-token")
+        self.assertTrue(json.loads(logout_output[0])["session_revoked"])
+
+    def test_external_skill_owner_prefers_authenticated_desktop_identity(self):
+        import sys
+        from types import ModuleType, SimpleNamespace
+
+        class Sessions:
+            def current_identity(self):
+                return SimpleNamespace(actor_id="desktop-account-owner")
+
+        with patch.dict(sys.modules, {"keyring": ModuleType("keyring")}):
+            with patch("yuki_cli._build_cli_desktop_session_manager", return_value=Sessions()):
+                from yuki_cli import _external_skill_owner
+                self.assertEqual(_external_skill_owner(Path(".")), "desktop-account-owner")
+
+
 if __name__ == "__main__":
     unittest.main()
