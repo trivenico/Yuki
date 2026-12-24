@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from api.runtime import ConversationRuntime
 from api.memory import AuthenticatedMemoryAPI
+from api.agents import AuthenticatedAgentRegistryAPI
 from api import launcher as run_web
 from yuki_cli import run_cli
 
@@ -76,6 +77,17 @@ class WebLauncherTests(unittest.TestCase):
                 base_api = base_api.app
             self.assertTrue(callable(base_api.provider_selector))
             self.assertTrue(callable(base_api.provider_catalog))
+            agent_api = app.app
+            while not isinstance(agent_api, AuthenticatedAgentRegistryAPI):
+                agent_api = agent_api.app
+            self.assertEqual(len(agent_api.agent_activation_registry.handler_bindings), 104)
+            self.assertIs(
+                agent_api.agent_activation_registry.catalog,
+                agent_api.agent_manifest_store,
+            )
+            self.assertIsNone(
+                agent_api.agent_activation_registry.resolve(agent_id="yuki_market_research")
+            )
             app.close()
             self.assertTrue(provider.closed)
 
