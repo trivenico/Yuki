@@ -1,9 +1,9 @@
 """Bounded local Ollama worker for authenticated, lease-fenced inference jobs.
 
-The worker is deliberately pull-based: callers invoke run_once from an
-application-managed process. The parent retains lease authority while a
-spawned, killable child performs each provider operation; one bounded
-lease-heartbeat thread renews the exact claim token.
+The worker is deliberately host-managed: an application-owned process
+invokes run_once for finite work or run_forever for bounded polling. The parent
+retains lease authority while a spawned, killable child performs each provider
+operation; one bounded lease-heartbeat thread renews the exact claim token.
 """
 from __future__ import annotations
 
@@ -216,7 +216,7 @@ class LocalInferenceWorker:
         if stopped_reason is None:
             stopped_reason = "stop_requested"
         return WorkerServiceHealth(
-            status="stopped",
+            status="degraded" if status == "degraded" else "stopped",
             cycles=cycles,
             processed_jobs=processed,
             succeeded_jobs=succeeded,

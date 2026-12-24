@@ -307,6 +307,31 @@ class LocalWorkerTests(unittest.TestCase):
   self.assertEqual(waits,[0.1])
   self.assertEqual(worker.run_once().status,"stopped")
 
+ def test_run_forever_reports_degraded_after_error_limit(self):
+  jobs=InferenceJobService(self.jobs.database_path,self.jobs.pairing,lease_seconds=30)
+  worker=LocalInferenceWorker(
+   jobs,self.device.token,{"local/model":self.provider},
+   provider_executor=InlineProviderExecutor(),
+  )
+  attempts=[]
+  def broken_claim(_token):
+   attempts.append(1)
+   raise RuntimeError("storage unavailable")
+  jobs.claim_next=broken_claim
+  waits=[]
+  health=worker.run_forever(
+   wait=waits.append,
+   error_backoff_initial_seconds=0.1,
+   error_backoff_max_seconds=0.2,
+   max_consecutive_errors=3,
+  )
+  self.assertEqual(len(attempts),3)
+  self.assertEqual(waits,[0.1,0.2])
+  self.assertEqual(health.status,"degraded")
+  self.assertEqual(health.stopped_reason,"consecutive_error_limit")
+  self.assertEqual(health.last_error_code,"worker_cycle_failed")
+  self.assertEqual(health.consecutive_errors,3)
+
  def test_close_cancels_inflight_provider_without_publishing_result(self):
   import threading
   import time
@@ -346,7 +371,7 @@ class LocalWorkerTests(unittest.TestCase):
   )
   jobs.claim_next=lambda token: (_ for _ in ()).throw(PermissionError("revoked"))
   health=worker.run_forever(wait=lambda _seconds: self.fail("must not back off"))
-  self.assertEqual(health.status,"stopped")
+  self.assertEqual(health.status,"degraded")
   self.assertEqual(health.last_error_code,"authorization_denied")
   self.assertEqual(health.stopped_reason,"authorization_failed")
   self.assertEqual(health.consecutive_errors,1)
