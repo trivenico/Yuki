@@ -234,6 +234,29 @@ class AgentActivationRegistry:
             """, (actor_id, agent_id, expected_version, expected_digest, expected_version, timestamp))
         return {"agent_id": agent_id, "version": expected_version, "state": "inactive"}
 
+
+    def resolve_authority(
+        self, *, agent_id: str,
+    ) -> tuple[TrustedHandlerBinding, frozenset[str]] | None:
+        """Resolve the host binding and exact manifest grants for the active pin."""
+        if not isinstance(agent_id, str) or not _AGENT_ID.fullmatch(agent_id):
+            raise ValueError("agent_id_invalid")
+        with self._db() as db:
+            row = db.execute(
+                "SELECT version, digest FROM agent_active_versions WHERE agent_id=?",
+                (agent_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        try:
+            record, binding = self._approved_binding(
+                agent_id, row["version"], row["digest"],
+            )
+        except AgentActivationConflict:
+            return None
+        grants = frozenset(record["manifest"]["permissions"])
+        return binding, grants
+
     def resolve(self, *, agent_id: str) -> TrustedHandlerBinding | None:
         """Resolve only the pinned approved version against current host policy."""
         if not isinstance(agent_id, str) or not _AGENT_ID.fullmatch(agent_id):
