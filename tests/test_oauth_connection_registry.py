@@ -94,9 +94,8 @@ class OAuthConnectionRegistryTests(unittest.TestCase):
         with self.assertRaises(OwnerErasureTombstoned):
             registry.register(owner_id="owner-a", provider_id="p", account_id="a", scopes=())
         self.assertEqual(registry.list_for_owner(owner_id="owner-a"), [])
-        self.assertEqual(len(registry.register(
-            owner_id="owner-b", provider_id="p", account_id="a", scopes=()
-        ) and registry.list_for_owner(owner_id="owner-b")), 1)
+        registry.register(owner_id="owner-b", provider_id="p", account_id="a", scopes=())
+        self.assertEqual(len(registry.list_for_owner(owner_id="owner-b")), 1)
 
 
 if __name__ == "__main__":

@@ -225,6 +225,27 @@ class OAuthCredentialVaultTests(unittest.TestCase):
                         access_token="access.token", refresh_token=None,
                         expires_at=2000, scopes=[]), 1)
 
+    def test_shared_owner_erasure_tombstone_blocks_refresh_rotation(self):
+        from core.owner_erasure_fence import OwnerErasureFence, OwnerErasureTombstoned
+        self.store()
+        fence = OwnerErasureFence(str(Path(self.tmp.name) / "owner-erasure.sqlite3"))
+        fenced_vault = SQLiteOAuthCredentialVault(
+            self.path, cipher=self.cipher, hmac_key=b"h" * 32,
+            clock=lambda: 1000, erasure_fence=fence,
+        )
+        fence.create_tombstone(owner_id="owner-a", request_id="erase-1")
+        with self.assertRaises(OwnerErasureTombstoned):
+            fenced_vault.rotate(
+                owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+                expected_version=1, expected_refresh_token="refresh.token-1",
+                access_token="access.token-2", refresh_token="refresh.token-2",
+                expires_at=2000, scopes=[],
+            )
+        self.assertEqual(
+            fenced_vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1").version,
+            1,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
