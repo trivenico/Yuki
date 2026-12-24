@@ -37,6 +37,19 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def test_api_rejects_inference_jobs_with_a_different_pairing_service(self):
+        other_database = Path(self.tmp.name) / "other-inference.sqlite"
+        other_pairing = DevicePairingService(other_database)
+        other_jobs = InferenceJobService(other_database, other_pairing)
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "inference_jobs_must_use_configured_device_pairing_service",
+        ):
+            AuthenticatedInferenceAPI(
+                _Downstream(), self.auth, self.pairing, other_jobs
+            )
+
     def request(self, method, path, payload=None, token=None):
         async def run():
             body = json.dumps(payload).encode() if payload is not None else b""

@@ -30,6 +30,8 @@ class AuthenticatedInferenceAPI:
             raise TypeError("pairing must be a DevicePairingService")
         if not isinstance(jobs, InferenceJobService):
             raise TypeError("jobs must be an InferenceJobService")
+        if jobs.pairing is not pairing:
+            raise ValueError("inference_jobs_must_use_configured_device_pairing_service")
         self.app = app
         self.auth = auth_service
         self.pairing = pairing
