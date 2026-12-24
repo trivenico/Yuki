@@ -7,6 +7,9 @@ from core.planner import Planner
 
 from automation.specialist_catalog import specialist_catalog
 
+from automation.agent_activation import AgentActivationRegistry
+from automation.agent_catalog import AgentManifestStore
+
 from automation.local_worker_runtime import (
     LOCAL_OPERATOR_ACTOR,
     WORKER_SERVICE_ACTOR,
@@ -23,6 +26,27 @@ class FakeProvider:
 
 
 class LocalWorkerRuntimeTests(unittest.TestCase):
+    def test_factory_wires_optional_approved_activation_registry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            catalog = AgentManifestStore(str(root / "manifests.sqlite3"))
+            registry = AgentActivationRegistry(
+                str(root / "activation.sqlite3"), catalog, {},
+            )
+            built = build_local_worker_runtime(
+                root, FakeProvider(), activation_registry=registry,
+            )
+            self.assertIs(built.activation_registry, registry)
+            self.assertIs(built.supervisor.worker.activation_registry, registry)
+            built.close()
+
+    def test_factory_rejects_invalid_activation_registry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(TypeError, "activation_registry"):
+                build_local_worker_runtime(
+                    directory, FakeProvider(), activation_registry=object(),
+                )
+
     def test_factory_shares_runtime_and_builds_all_specialists(self):
         with tempfile.TemporaryDirectory() as directory:
             built = build_local_worker_runtime(Path(directory), FakeProvider())
