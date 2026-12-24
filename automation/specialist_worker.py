@@ -102,7 +102,7 @@ def observe_provider_handler(
         raise TypeError("handler_must_be_callable")
     if not callable(getattr(health_store, "provider_available", None)) or not callable(
         getattr(health_store, "record_outcome", None)
-    ):
+    ) or not callable(getattr(health_store, "record_probe", None)):
         raise TypeError("health_store_invalid")
     validate_provider = getattr(health_store, "_validate_provider", None)
     validate_agent = getattr(health_store, "_validate_agent", None)
