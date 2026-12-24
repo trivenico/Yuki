@@ -36,6 +36,22 @@ class MainEntrypointTests(unittest.TestCase):
             self.assertEqual(main.main(["desktop", "--unsafe"]), 2)
         self.assertIn("does not accept additional arguments", stderr.getvalue())
 
+    def test_terminal_alias_dispatches_to_integrated_terminal(self):
+        with patch("integrated_terminal.main") as run_terminal:
+            self.assertEqual(main.main(["terminal"]), 0)
+        run_terminal.assert_called_once_with()
+
+    def test_standby_alias_dispatches_to_integrated_terminal(self):
+        with patch("integrated_terminal.main") as run_terminal:
+            self.assertEqual(main.main(["standby"]), 0)
+        run_terminal.assert_called_once_with()
+
+    def test_standby_rejects_extra_arguments(self):
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            self.assertEqual(main.main(["standby", "--unsafe"]), 2)
+        self.assertIn("does not accept additional arguments", stderr.getvalue())
+
     def test_no_arguments_start_the_integrated_terminal(self):
         with patch("integrated_terminal.main") as run_terminal:
             self.assertEqual(main.main([]), 0)
