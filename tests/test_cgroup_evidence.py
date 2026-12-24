@@ -95,13 +95,13 @@ class CgroupV2EvidenceTests(unittest.TestCase):
             mountpoint = base / "cgroup-mount"
             leaf = mountpoint / "yuki" / "task-1"
             leaf.mkdir(parents=True)
-            (mountpoint / "cgroup.controllers").write_text("cpu memory pids\\n", encoding="ascii")
-            (leaf / "cpu.max").write_text("50000 100000\\n", encoding="ascii")
-            (leaf / "memory.max").write_text("536870912\\n", encoding="ascii")
-            (leaf / "memory.swap.max").write_text("0\\n", encoding="ascii")
-            (leaf / "pids.max").write_text("64\\n", encoding="ascii")
+            (mountpoint / "cgroup.controllers").write_text("cpu memory pids\n", encoding="ascii")
+            (leaf / "cpu.max").write_text("50000 100000\n", encoding="ascii")
+            (leaf / "memory.max").write_text("536870912\n", encoding="ascii")
+            (leaf / "memory.swap.max").write_text("0\n", encoding="ascii")
+            (leaf / "pids.max").write_text("64\n", encoding="ascii")
             (process / "mountinfo").write_text(
-                f"36 25 0:32 /slice {mountpoint} rw - cgroup2 cgroup rw\\n",
+                f"36 25 0:32 /slice {mountpoint} rw - cgroup2 cgroup rw\n",
                 encoding="ascii",
             )
 
@@ -126,16 +126,16 @@ class CgroupV2EvidenceTests(unittest.TestCase):
             narrow_leaf = narrow / "task-1"
             broad_leaf.mkdir(parents=True)
             narrow_leaf.mkdir(parents=True)
-            (broad / "cgroup.controllers").write_text("cpu memory pids\\n", encoding="ascii")
-            (narrow / "cgroup.controllers").write_text("cpu memory pids\\n", encoding="ascii")
+            (broad / "cgroup.controllers").write_text("cpu memory pids\n", encoding="ascii")
+            (narrow / "cgroup.controllers").write_text("cpu memory pids\n", encoding="ascii")
             for leaf, quota in ((broad_leaf, "90000"), (narrow_leaf, "25000")):
-                (leaf / "cpu.max").write_text(f"{quota} 100000\\n", encoding="ascii")
-                (leaf / "memory.max").write_text("536870912\\n", encoding="ascii")
-                (leaf / "memory.swap.max").write_text("0\\n", encoding="ascii")
-                (leaf / "pids.max").write_text("64\\n", encoding="ascii")
+                (leaf / "cpu.max").write_text(f"{quota} 100000\n", encoding="ascii")
+                (leaf / "memory.max").write_text("536870912\n", encoding="ascii")
+                (leaf / "memory.swap.max").write_text("0\n", encoding="ascii")
+                (leaf / "pids.max").write_text("64\n", encoding="ascii")
             (process / "mountinfo").write_text(
-                f"36 25 0:32 /slice {broad} rw - cgroup2 cgroup rw\\n"
-                f"37 36 0:33 /slice/yuki {narrow} rw - cgroup2 cgroup rw\\n",
+                f"36 25 0:32 /slice {broad} rw - cgroup2 cgroup rw\n"
+                f"37 36 0:33 /slice/yuki {narrow} rw - cgroup2 cgroup rw\n",
                 encoding="ascii",
             )
 
@@ -156,8 +156,8 @@ class CgroupV2EvidenceTests(unittest.TestCase):
             one.mkdir()
             two.mkdir()
             (process / "mountinfo").write_text(
-                f"36 25 0:32 /slice {one} rw - cgroup2 cgroup rw\\n"
-                f"37 25 0:33 /slice {two} rw - cgroup2 cgroup rw\\n",
+                f"36 25 0:32 /slice {one} rw - cgroup2 cgroup rw\n"
+                f"37 25 0:33 /slice {two} rw - cgroup2 cgroup rw\n",
                 encoding="ascii",
             )
             with self.assertRaisesRegex(SandboxRuntimeError, "ambiguous"):
