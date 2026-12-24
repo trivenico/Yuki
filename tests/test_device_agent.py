@@ -321,6 +321,68 @@ class DeviceAgentServiceTests(unittest.TestCase):
         self.assertEqual(jobs.get_job("owner-a", job.job_id).error_code,
                          "device_revoked")
 
+    def test_pending_revocation_blocks_device_heartbeat_until_reconciled(self):
+        owner_id = "owner-a"
+        device_id = self.credential.device.device_id
+        self.pairing.begin_device_revocation(owner_id, device_id)
+
+        with self.assertRaisesRegex(PermissionError, "device_revocation_pending"):
+            self.heartbeat(sequence=1)
+
+        self.assertEqual(
+            self.pairing.pending_device_revocations(),
+            [(owner_id, device_id)],
+        )
+        result = self.agent.reconcile_device_revocations()
+        self.assertEqual(result, {"completed": 1, "deferred": 0})
+        self.assertEqual(self.pairing.pending_device_revocations(), [])
+
+        with self.assertRaises(PermissionError):
+            self.heartbeat(sequence=2)
+
+    def test_revocation_ledger_failure_remains_pending_and_recovers_idempotently(self):
+        class FailingReservationService:
+            def __init__(self, pairing):
+                self.pairing_service = pairing
+                self.fail = True
+
+            def _publish_capacity_for_device(self, *args, **kwargs):
+                return None
+
+            def _advance_capacity_sequence_for_device(self, *args, **kwargs):
+                return None
+
+            def revoke_device_reservations(self, owner_id, device_id):
+                if self.fail:
+                    raise OSError("reservation ledger unavailable")
+                return 1
+
+        reservations = FailingReservationService(self.pairing)
+        agent = DeviceAgentService(
+            self.database, self.pairing, reservation_service=reservations,
+        )
+        owner_id = "owner-a"
+        device_id = self.credential.device.device_id
+
+        with self.assertRaisesRegex(OSError, "ledger unavailable"):
+            agent.revoke_device(owner_id, device_id)
+
+        self.assertEqual(
+            self.pairing.pending_device_revocations(),
+            [(owner_id, device_id)],
+        )
+        with self.assertRaisesRegex(PermissionError, "device_revocation_pending"):
+            self.heartbeat(sequence=1)
+
+        reservations.fail = False
+        self.assertEqual(
+            agent.reconcile_device_revocations(),
+            {"completed": 1, "deferred": 0},
+        )
+        self.assertEqual(self.pairing.pending_device_revocations(), [])
+        self.assertFalse(agent.revoke_device(owner_id, device_id))
+        self.assertEqual(self.pairing.pending_device_revocations(), [])
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -365,4 +427,5 @@ if __name__ == "__main__":
         self.assertIsNone(row[1])
         self.assertEqual(jobs.get_job("owner-a", job.job_id).error_code,
                          "device_revoked")
+
 
