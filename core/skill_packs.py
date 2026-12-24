@@ -23,7 +23,7 @@ MAX_PACK_BYTES = 64 * 1024
 NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{1,47}$")
 ALLOWED_RISKS = {"low", "medium", "high"}
 REQUIRED_KEYS = {"schema_version", "name", "description", "instructions", "risk"}
-OPTIONAL_KEYS = {"source_format", "license", "author", "version", "compatibility", "upstream_metadata"}
+OPTIONAL_KEYS = {"source_format", "license", "author", "version", "compatibility", "platforms", "upstream_metadata"}
 _ALLOWED_SKILL_MD_FIELDS = {
     "name", "description", "license", "compatibility", "metadata",
     "allowed-tools", "version", "author", "platforms", "homepage",
@@ -142,6 +142,19 @@ def validate_skill_pack(value: Any) -> dict[str, Any]:
             if not isinstance(item, str) or len(item) > limit:
                 raise ValueError(f"Skill pack {key} metadata is invalid.")
             result[key] = item.strip()
+    if "platforms" in value:
+        platforms = value["platforms"]
+        if (
+            not isinstance(platforms, list) or not 1 <= len(platforms) <= 8
+            or any(
+                not isinstance(item, str)
+                or not re.fullmatch(r"[A-Za-z0-9_.-]{1,32}", item)
+                for item in platforms
+            )
+            or len(set(platforms)) != len(platforms)
+        ):
+            raise ValueError("Skill pack platforms must be a unique bounded list of identifiers.")
+        result["platforms"] = list(platforms)
     if "upstream_metadata" in value:
         metadata = value["upstream_metadata"]
         if not isinstance(metadata, dict) or len(metadata) > 32:
@@ -209,6 +222,8 @@ def _read_agent_skill_markdown(source: Path | bytes) -> dict[str, Any]:
             if not isinstance(item, str):
                 raise ValueError(f"SKILL.md {source_key} must be a string.")
             value[source_key] = item
+    if "platforms" in metadata:
+        value["platforms"] = metadata["platforms"]
     return validate_skill_pack(value)
 
 
