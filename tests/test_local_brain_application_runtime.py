@@ -5,6 +5,7 @@ from unittest.mock import Mock, patch
 
 from automation.local_worker_runtime import LocalWorkerRuntime
 from core.brain_runtime import BrainRuntime
+from automation.specialist_catalog import SpecialistIntentPlanner
 from core.local_brain_application_runtime import (
     LocalBrainApplicationRuntime,
     build_local_brain_application_runtime,
@@ -48,6 +49,27 @@ class LocalBrainApplicationRuntimeTests(unittest.TestCase):
                          "provider-selection.json")
         build_workers.assert_called_once_with(
             directory, provider_manager=manager, allow_cloud=False)
+
+
+    def test_factory_composes_specialist_intent_planner(self):
+        provider_runtime = Mock()
+        provider_runtime.manager.current_provider.return_value = Mock()
+        provider_runtime.closed = False
+        workers = self._workers()
+        with tempfile.TemporaryDirectory() as directory, patch(
+            "core.local_brain_application_runtime.build_provider_application_runtime",
+            return_value=provider_runtime,
+        ), patch(
+            "core.local_brain_application_runtime.build_local_worker_runtime",
+            return_value=workers,
+        ):
+            runtime = build_local_brain_application_runtime(
+                {"workspace": directory, "max_agent_steps": 4},
+            )
+        self.assertIsInstance(runtime.brain._planner, SpecialistIntentPlanner)
+        tasks = runtime.brain._planner.decompose("Research the market size")
+        research = next(task for task in tasks if task.task_id == "research")
+        self.assertEqual(research.required_capabilities, ("market_research",))
 
     def test_factory_rejects_invalid_step_limit_before_provider_startup(self):
         with tempfile.TemporaryDirectory() as directory, patch(
