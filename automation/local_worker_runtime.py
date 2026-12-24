@@ -11,6 +11,7 @@ from pathlib import Path
 from secrets import token_urlsafe
 
 from automation.agent_activation import AgentActivationRegistry
+from automation.learning_reconciliation import LearningReconciliationWorker
 from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator
 from automation.agent_health import AgentHealthStore
 from automation.provider_health import ProviderHealthStore
@@ -46,6 +47,7 @@ class LocalWorkerRuntime:
     agent_health_store: AgentHealthStore
     provider_health_store: ProviderHealthStore
     activation_registry: AgentActivationRegistry | None
+    learning_reconciliation_worker: LearningReconciliationWorker
 
     def close(self) -> None:
         """Release provider-backed handler resources owned by this worker runtime."""
@@ -53,6 +55,7 @@ class LocalWorkerRuntime:
         close = getattr(worker, "close", None)
         if callable(close):
             close()
+        self.learning_reconciliation_worker.close()
 
 
 def build_local_worker_runtime(
@@ -201,6 +204,11 @@ def build_local_worker_runtime(
         handlers=handlers,
         activation_registry=activation_registry,
     )
+    learning_reconciliation_worker = LearningReconciliationWorker(
+        runtime,
+        owner_authorizer=lambda candidate: candidate == owner_actor_id,
+        max_owners_per_run=1,
+    )
     supervisor = WorkerSupervisor(
         runtime,
         worker,
@@ -219,4 +227,5 @@ def build_local_worker_runtime(
         agent_health_store=agent_health_store,
         provider_health_store=provider_health_store,
         activation_registry=activation_registry,
+        learning_reconciliation_worker=learning_reconciliation_worker,
     )
