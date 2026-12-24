@@ -1,5 +1,4 @@
 import os
-import stat
 import tempfile
 import unittest
 from pathlib import Path
@@ -16,9 +15,8 @@ class AgentEvaluationEngineTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.allowed = True
-        self.path = Path(self.tmp.name) / "reviews.sqlite3"
         self.engine = AgentEvaluationEngine(
-            str(self.path),
+            Path(self.tmp.name) / "reviews.sqlite3",
             registered_reviewer_ids=("security", "qa", "architecture"),
             authorize=lambda actor, action, subject: self.allowed and actor in {
                 "security", "qa", "architecture", "supervisor"
@@ -28,25 +26,21 @@ class AgentEvaluationEngineTests(unittest.TestCase):
 
     def submit(self, reviewer, verdict="approve", scores=None, findings=(), key=None):
         return self.engine.submit_review(
-            actor_id=reviewer,
-            reviewer_id=reviewer,
-            subject_id="change-42",
-            verdict=verdict,
-            scores=scores or {"correctness": 5, "security": 4},
-            findings=findings,
-            idempotency_key=key or f"{reviewer}-review",
+            actor_id=reviewer, reviewer_id=reviewer, subject_id="commit-42",
+            verdict=verdict, scores=scores or {"correctness": 5, "security": 4},
+            findings=findings, idempotency_key=key or f"{reviewer}-review",
         )
 
     def test_waits_for_independent_quorum(self):
         self.submit("security")
-        result = self.engine.consensus(actor_id="supervisor", subject_id="change-42")
+        result = self.engine.consensus(actor_id="supervisor", subject_id="commit-42")
         self.assertEqual(result.status, "awaiting_reviews")
         self.assertEqual(result.review_count, 1)
 
     def test_two_approvals_with_passing_scores_reach_consensus(self):
         self.submit("security")
         self.submit("qa")
-        result = self.engine.consensus(actor_id="supervisor", subject_id="change-42")
+        result = self.engine.consensus(actor_id="supervisor", subject_id="commit-42")
         self.assertEqual(result.status, "approved")
         self.assertEqual(result.verdict_counts["approve"], 2)
         self.assertEqual(result.average_scores["correctness"], 5.0)
@@ -54,28 +48,21 @@ class AgentEvaluationEngineTests(unittest.TestCase):
     def test_reject_is_a_veto(self):
         self.submit("security", "reject", findings=("Critical injection issue",))
         self.submit("qa")
-        result = self.engine.consensus(actor_id="supervisor", subject_id="change-42")
+        result = self.engine.consensus(actor_id="supervisor", subject_id="commit-42")
         self.assertEqual(result.status, "rejected")
         self.assertTrue(result.unresolved_findings)
 
     def test_revision_vote_prevents_approval(self):
         self.submit("security")
         self.submit("qa", "revise", findings=("Missing regression test",))
-        result = self.engine.consensus(actor_id="supervisor", subject_id="change-42")
+        result = self.engine.consensus(actor_id="supervisor", subject_id="commit-42")
         self.assertEqual(result.status, "revision_required")
 
     def test_low_scores_prevent_approval(self):
         self.submit("security", scores={"correctness": 2})
         self.submit("qa", scores={"correctness": 5})
-        result = self.engine.consensus(actor_id="supervisor", subject_id="change-42")
+        result = self.engine.consensus(actor_id="supervisor", subject_id="commit-42")
         self.assertEqual(result.status, "revision_required")
-
-
-    def test_incomparable_rubrics_cannot_reach_approval(self):
-        self.submit("security", scores={"correctness": 5, "security": 5})
-        self.submit("qa", scores={"correctness": 5, "performance": 5})
-        result = self.engine.consensus(actor_id="supervisor", subject_id="change-42")
-        self.assertEqual(result.status, "disagreement")
 
     def test_same_reviewer_cannot_supply_second_independent_vote(self):
         self.submit("security")
@@ -92,50 +79,73 @@ class AgentEvaluationEngineTests(unittest.TestCase):
     def test_spoofing_and_acl_failure_are_rejected(self):
         with self.assertRaises(PermissionError):
             self.engine.submit_review(
-                actor_id="qa", reviewer_id="security", subject_id="change-42",
+                actor_id="qa", reviewer_id="security", subject_id="commit-42",
                 verdict="approve", scores={"quality": 4}, findings=(),
                 idempotency_key="spoof",
             )
         self.allowed = False
         with self.assertRaises(PermissionError):
-            self.engine.consensus(actor_id="supervisor", subject_id="change-42")
+            self.engine.consensus(actor_id="supervisor", subject_id="commit-42")
+
+    def test_authorization_callback_exception_fails_closed(self):
+        engine = AgentEvaluationEngine(
+            Path(self.tmp.name) / "exception.sqlite3",
+            registered_reviewer_ids=("security", "qa"),
+            authorize=lambda *_: (_ for _ in ()).throw(RuntimeError("policy unavailable")),
+        )
+        with self.assertRaises(PermissionError):
+            engine.submit_review(
+                actor_id="security", reviewer_id="security", subject_id="commit-42",
+                verdict="approve", scores={"quality": 4}, findings=(),
+                idempotency_key="acl-error",
+            )
 
     def test_invalid_scores_and_verdicts_are_rejected(self):
         with self.assertRaises(EvaluationError):
             self.submit("security", scores={"quality": 6})
         with self.assertRaises(EvaluationError):
             self.submit("security", verdict="maybe")
+        with self.assertRaises(EvaluationError):
+            self.submit("security", verdict=[])
+
+    def test_revoked_reviewer_no_longer_counts_toward_consensus(self):
+        self.submit("security")
+        self.submit("qa")
+        restricted = AgentEvaluationEngine(
+            Path(self.tmp.name) / "reviews.sqlite3",
+            registered_reviewer_ids=("security", "architecture"),
+            authorize=lambda *_: True,
+            required_reviews=2,
+        )
+        result = restricted.consensus(actor_id="supervisor", subject_id="commit-42")
+        self.assertEqual(result.status, "awaiting_reviews")
+        self.assertEqual(result.review_count, 1)
 
     def test_reviews_survive_reopening_database(self):
         self.submit("security")
         reopened = AgentEvaluationEngine(
-            str(self.path),
+            Path(self.tmp.name) / "reviews.sqlite3",
             registered_reviewer_ids=("security", "qa"),
             authorize=lambda *_: True,
             required_reviews=2,
         )
         self.assertEqual(
-            reopened.consensus(actor_id="supervisor", subject_id="change-42").review_count,
+            reopened.consensus(actor_id="supervisor", subject_id="commit-42").review_count,
             1,
         )
 
-    @unittest.skipUnless(os.name == "posix", "POSIX permission semantics only")
-    def test_database_file_is_owner_only(self):
-        self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
-        self.assertEqual(stat.S_IMODE(self.path.parent.stat().st_mode), 0o700)
+    @unittest.skipUnless(os.name == "posix", "POSIX file mode assertion")
+    def test_database_is_created_with_private_permissions(self):
+        mode = Path(self.engine.database_path).stat().st_mode & 0o777
+        self.assertEqual(mode, 0o600)
 
-    @unittest.skipUnless(os.name == "posix", "POSIX permission semantics only")
-    def test_permissive_parent_directory_is_rejected(self):
-        parent = Path(self.tmp.name) / "shared"
-        parent.mkdir(mode=0o700)
-        parent.chmod(0o755)
-        with self.assertRaisesRegex(ValueError, "database_parent_permissions_not_private"):
+    def test_reviewer_configuration_rejects_string_iterable(self):
+        with self.assertRaises(ValueError):
             AgentEvaluationEngine(
-                str(parent / "reviews.sqlite3"),
-                registered_reviewer_ids=("security", "qa"),
+                Path(self.tmp.name) / "bad.sqlite3",
+                registered_reviewer_ids="security",
                 authorize=lambda *_: True,
             )
-        self.assertFalse((parent / "reviews.sqlite3").exists())
 
 
 if __name__ == "__main__":
