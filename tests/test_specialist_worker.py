@@ -688,12 +688,14 @@ class SpecialistWorkerTests(unittest.TestCase):
         plan = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
         second = plan.subtasks[0].task_id
         started = Barrier(2, timeout=5)
+        both_started = Event()
         release = Event()
         close_calls = []
 
         class BlockingHandler:
             def __call__(self, argument):
                 started.wait()
+                both_started.set()
                 if not release.wait(timeout=5):
                     raise TimeoutError("parallel shutdown test handler timed out")
                 return "completed: " + argument
@@ -716,7 +718,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         )
         execution_thread.start()
         try:
-            started.wait(timeout=5)
+            self.assertTrue(both_started.wait(timeout=5))
             close_thread.start()
             # close() must wait for both child executions, not just the parent.
             sleep(0.05)
