@@ -135,7 +135,7 @@ def build_skill_compatibility_report(
         matched, detail = _matches_spec(".".join(map(str, environment_python)), python_spec)
         report["checks"].append({
             "kind": "python",
-            "declared": python_spec if isinstance(python_spec, str) else None,
+            "declared": python_spec if isinstance(python_spec, str) and len(python_spec) <= 160 else None,
             "status": "compatible" if matched is True else "incompatible" if matched is False else "unknown",
             "detail": detail,
         })
@@ -184,20 +184,23 @@ def build_skill_compatibility_report(
                     installed = package_version(name)
                 except importlib.metadata.PackageNotFoundError:
                     report["checks"].append({
-                        "kind": "package", "name": name, "declared": spec,
+                        "kind": "package", "name": name,
+                        "declared": spec if isinstance(spec, str) and len(spec) <= 160 else None,
                         "status": "incompatible", "detail": "Required distribution is not installed.",
                     })
                     continue
                 except Exception:
                     report["checks"].append({
-                        "kind": "package", "name": name, "declared": spec,
+                        "kind": "package", "name": name,
+                        "declared": spec if isinstance(spec, str) and len(spec) <= 160 else None,
                         "status": "unknown", "detail": "Installed distribution version could not be read.",
                     })
                     continue
                 matched, detail = _matches_spec(installed, spec)
                 report["checks"].append({
-                    "kind": "package", "name": name, "installed": installed if isinstance(installed, str) and len(installed) <= 64 else None,
-                    "declared": spec if isinstance(spec, str) else None,
+                    "kind": "package", "name": name,
+                    "installed": installed if isinstance(installed, str) and len(installed) <= 64 else None,
+                    "declared": spec if isinstance(spec, str) and len(spec) <= 160 else None,
                     "status": "compatible" if matched is True else "incompatible" if matched is False else "unknown",
                     "detail": detail,
                 })
