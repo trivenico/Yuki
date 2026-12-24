@@ -641,3 +641,6 @@ A second evaluation-engine review tightened the evidence identity contract:
 Commit: `7c3526fcc661dfeae1be777d7cdd7fc6563cff77`.
 
 CI snapshot for the preceding audit commit `ad34952c38eb217ba2a6b6a5bc5a5f87ee8141ae`: workflow engine safety, durable workflow store, capability contract and dependency audit jobs completed successfully; several other component jobs were still in progress; several jobs and the full quality-gates run were cancelled. The follow-up code commit `7c3526f` had no push-triggered workflow runs returned at the time of inspection. Therefore no full-suite or exact-head CI pass is claimed.
+
+
+CI status clarification after the prior snapshot: all 17 workflow runs associated with `ad34952c38eb217ba2a6b6a5bc5a5f87ee8141ae` have now completed. Five workflows completed successfully (workflow engine safety, durable workflow store, capability contract, dependency audit, approved workspace changes). Several component workflows had successful Ubuntu jobs but cancelled Windows jobs; others were cancelled, including the full `Yuki quality gates` workflow, which returned no job records. This is not a full-suite pass. No push-triggered run was returned for the later code commit `7c3526f` or current audit commit at the time of the final check. Exact-head CI remains unverified.
