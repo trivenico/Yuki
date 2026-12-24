@@ -777,8 +777,10 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         self.assertEqual(set(public), {
             "job_id", "owner_id", "model_id", "device_id", "status",
             "error_code", "created_at", "updated_at", "lease_expires_at",
-            "retry_of_job_id",
+            "reservation_id", "reservation_fencing_token", "retry_of_job_id",
         })
+        self.assertIsNone(public["reservation_id"])
+        self.assertIsNone(public["reservation_fencing_token"])
         self.assertNotIn("input_text", public)
         self.assertNotIn("result_text", public)
         self.assertNotIn("lease_token", public)
