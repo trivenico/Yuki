@@ -109,6 +109,7 @@ def create_app():
         device_agent = DeviceAgentService(
             inference_database, device_pairing,
             reservation_service=resource_reservations,
+            inference_job_service=inference_jobs,
         )
         income_opportunities = SQLiteIncomeOpportunityStore(
             str(workspace / "income-opportunities.sqlite3")
