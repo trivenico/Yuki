@@ -196,6 +196,8 @@ class DevicePairingService:
         """, (_digest(token),)).fetchone()
         if row is None:
             return None
+        if self.device_revocation_pending_in_transaction(db, row["owner_id"], row["device_id"]):
+            raise PermissionError("device_revocation_pending")
         now = _stamp(_now())
         db.execute("UPDATE paired_devices SET last_seen_at=? WHERE device_id=? AND revoked_at IS NULL",
                    (now, row["device_id"]))
