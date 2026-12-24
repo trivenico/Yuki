@@ -188,10 +188,13 @@ def build_skill_compatibility_report(
                 "detail": "Package requirements must be a mapping of names to version specifiers.",
             })
         else:
-            for name, spec in sorted(packages.items(), key=lambda item: str(item[0]).lower()):
+            for name, spec in sorted(
+                packages.items(),
+                key=lambda item: item[0].lower() if isinstance(item[0], str) else "",
+            ):
                 if not isinstance(name, str) or not _PACKAGE_RE.fullmatch(name):
                     report["checks"].append({
-                        "kind": "package", "name": str(name)[:128],
+                        "kind": "package", "name": name if isinstance(name, str) else "<non-string>",
                         "status": "unknown", "detail": "Invalid distribution name.",
                     })
                     continue
@@ -231,7 +234,7 @@ def build_skill_compatibility_report(
             for name in commands:
                 if not isinstance(name, str) or not _COMMAND_RE.fullmatch(name):
                     report["checks"].append({
-                        "kind": "command", "name": str(name)[:128],
+                        "kind": "command", "name": name if isinstance(name, str) else "<non-string>",
                         "status": "unknown", "detail": "Invalid command name.",
                     })
                     continue

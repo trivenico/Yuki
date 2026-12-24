@@ -218,5 +218,27 @@ class SkillCompatibilityReportTests(unittest.TestCase):
         self.assertEqual(report["overall"], "unknown")
 
 
+    def test_non_string_requirement_names_are_never_stringified(self):
+        class HostileKey:
+            def __str__(self):
+                raise AssertionError("untrusted metadata must not be stringified")
+
+        hostile = HostileKey()
+        report = build_skill_compatibility_report(
+            {"runtime_requirements": {
+                "packages": {hostile: ">=1.0", "requests": ">=2.0"},
+                "commands": [hostile],
+            }},
+            package_version=lambda _name: "2.31.0",
+        )
+        self.assertEqual(report["overall"], "unknown")
+        package_checks = [item for item in report["checks"] if item["kind"] == "package"]
+        command_checks = [item for item in report["checks"] if item["kind"] == "command"]
+        self.assertEqual(package_checks[0]["name"], "<non-string>")
+        self.assertEqual(package_checks[0]["status"], "unknown")
+        self.assertEqual(command_checks[0]["name"], "<non-string>")
+        self.assertEqual(command_checks[0]["status"], "unknown")
+
+
 if __name__ == "__main__":
     unittest.main()
