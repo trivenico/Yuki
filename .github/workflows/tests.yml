@@ -1,0 +1,122 @@
+name: Yuki quality gates
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Key each immutable commit separately. A branch-scoped group keeps only one
+  # pending run, so a follow-up documentation commit can silently replace the
+  # full-suite run for the code commit we actually need to validate.
+  group: yuki-ci-${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.event.pull_request.head.sha || github.sha }}
+  # Preserve exact-commit evidence; duplicate events for the same SHA still
+  # share a group, while later commits cannot supersede this commit's run.
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Full suite Python ${{ matrix.python-version }} / ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      # Run the full suite on every supported Python minor on Linux and
+      # the primary supported interpreter on the supported Windows target.
+      # Desktop and CLI platform validation is limited to Windows and Linux.
+      matrix:
+        include:
+          - os: ubuntu-latest
+            python-version: "3.10"
+          - os: ubuntu-latest
+            python-version: "3.11"
+          - os: ubuntu-latest
+            python-version: "3.12"
+          - os: windows-latest
+            python-version: "3.11"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install dependencies
+        run: python -m pip install --requirement requirements.txt
+      - name: Validate dependency consistency
+        run: python -m pip check
+      - name: Compile Python sources
+        run: python -m compileall -q .
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+
+  installed-cli:
+    name: Installed CLI Python ${{ matrix.python-version }} / ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.10", "3.11", "3.12"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Build and install Yuki package
+        run: python -m pip install .
+      - name: Verify first-run configuration and installed command outside source tree
+        working-directory: ${{ runner.temp }}
+        run: |
+          python -c "from core.config import load_config; assert load_config()['name'] == 'Yuki'"
+          yuki doctor
+
+  desktop-qt-smoke:
+    name: Desktop Qt offscreen smoke / Ubuntu
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Install Qt runtime system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes libegl1 libgl1
+      - name: Install core and desktop UI dependencies
+        run: |
+          python -m pip install --requirement requirements.txt
+          python -m pip install --requirement requirements-desktop.txt
+      - name: Validate dependency consistency
+        run: python -m pip check
+      - name: Launch the native Qt runtime without a display server
+        run: python -m ui.desktop.launch --smoke-test
+
+  isolated-provider-macos:
+    name: Isolated provider process tests / macOS
+    timeout-minutes: 15
+    runs-on: macos-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Install core dependencies
+        run: python -m pip install --requirement requirements.txt
+      - name: Verify killable provider execution on macOS
+        run: |
+          python -m unittest discover -s tests -p "test_isolated_ollama_execution.py" -v
+          python -m unittest discover -s tests -p "test_local_inference_worker.py" -v

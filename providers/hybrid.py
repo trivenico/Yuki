@@ -1,0 +1,99 @@
+"""Explicit per-task hybrid routing with local-first privacy defaults."""
+from __future__ import annotations
+
+from threading import RLock
+
+
+class HybridProvider:
+    """Route only explicitly named cloud tasks to cloud; all other work stays local.
+
+    This router only generates text. It never executes tools or actions. A missing
+    local provider never triggers an implicit cloud fallback. Child provider
+    lifecycle is external by default and can be explicitly transferred to this
+    wrapper with owns_providers=True.
+    """
+
+    def __init__(self, local_provider, cloud_provider=None, *, cloud_tasks=(), owns_providers=False):
+        if not callable(getattr(local_provider, "generate", None)) or not callable(
+            getattr(local_provider, "is_available", None)
+        ):
+            raise TypeError("A compatible local provider is required.")
+        if cloud_provider is not None and (
+            not callable(getattr(cloud_provider, "generate", None))
+            or not callable(getattr(cloud_provider, "is_available", None))
+        ):
+            raise TypeError("Cloud provider must implement generate() and is_available().")
+        if isinstance(cloud_tasks, str):
+            raise TypeError("cloud_tasks must be an iterable of task names, not a string.")
+        normalized = set()
+        for task in cloud_tasks:
+            if not isinstance(task, str) or not task.strip():
+                raise ValueError("Cloud task names must be non-empty strings.")
+            normalized.add(task.strip().lower())
+        if not isinstance(owns_providers, bool):
+            raise TypeError("owns_providers must be a boolean.")
+        self.local_provider = local_provider
+        self.cloud_provider = cloud_provider
+        self.cloud_tasks = frozenset(normalized)
+        self._owns_providers = owns_providers
+        self._closed = False
+        self._close_lock = RLock()
+
+    def is_available(self):
+        if self._closed:
+            return False
+        try:
+            return self.local_provider.is_available() is True
+        except Exception:
+            return False
+
+    def generate(self, prompt: str) -> str:
+        """Default route is local; callers must opt in to a named cloud task."""
+        return self.generate_for("general", prompt)
+
+    @property
+    def cloud_routing_enabled(self) -> bool:
+        """Cloud routing stays disabled until trusted task-bound grants are composed."""
+        return False
+
+    def generate_for(self, task: str, prompt: str) -> str:
+        if self._closed:
+            raise RuntimeError("Hybrid provider is closed.")
+        if not isinstance(task, str) or not task.strip():
+            raise ValueError("A task name is required.")
+        task_key = task.strip().lower()
+        if task_key in self.cloud_tasks:
+            raise RuntimeError(
+                "Cloud routing is disabled until authenticated, one-shot, "
+                "task-bound owner consent is enforced at provider dispatch."
+            )
+        try:
+            if self.local_provider.is_available() is not True:
+                raise RuntimeError("Local provider is not available; cloud fallback is disabled.")
+        except Exception as exc:
+            raise RuntimeError("Local provider is not available; cloud fallback is disabled.") from exc
+        return self.local_provider.generate(prompt)
+
+    def close(self) -> None:
+        """Close child providers only when ownership was explicitly transferred."""
+        with self._close_lock:
+            if self._closed:
+                return
+            if not self._owns_providers:
+                self._closed = True
+                return
+            errors = []
+            seen = set()
+            for provider in (self.cloud_provider, self.local_provider):
+                if provider is None or id(provider) in seen:
+                    continue
+                seen.add(id(provider))
+                close = getattr(provider, "close", None)
+                if callable(close):
+                    try:
+                        close()
+                    except Exception as exc:
+                        errors.append(exc)
+            if errors:
+                raise RuntimeError("One or more owned hybrid providers could not be closed.") from errors[0]
+            self._closed = True
