@@ -46,6 +46,25 @@ class YukiCliTests(unittest.TestCase):
         self.assertEqual(args.command, "release")
         self.assertEqual(args.release_command, "gate")
 
+    def test_agent_catalog_list_returns_100_bounded_profiles_without_execution(self):
+        output = []
+        code = run_cli(["agents", "catalog", "list"], output_fn=output.append)
+        self.assertEqual(code, 0)
+        profiles = json.loads(output[0])
+        self.assertEqual(len(profiles), 100)
+        self.assertEqual(len({item["agent_id"] for item in profiles}), 100)
+        self.assertEqual(
+            {item["family"] for item in profiles},
+            {"research", "coding", "testing", "reporting"},
+        )
+        self.assertTrue(all(item["focus"] for item in profiles))
+
+    def test_agent_catalog_list_command_is_exposed_in_parser(self):
+        args = build_parser().parse_args(["agents", "catalog", "list"])
+        self.assertEqual(args.command, "agents")
+        self.assertEqual(args.agent_command, "catalog")
+        self.assertEqual(args.catalog_command, "list")
+
     def test_agent_readiness_command_reports_catalog_without_claiming_execution(self):
         output = []
         code = run_cli(["agents", "readiness"], output_fn=output.append)
