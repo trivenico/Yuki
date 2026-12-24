@@ -207,5 +207,24 @@ class OAuthCredentialVaultTests(unittest.TestCase):
             self.vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1")
 
 
+    def test_shared_owner_erasure_tombstone_blocks_new_credentials(self):
+        from core.owner_erasure_fence import OwnerErasureFence, OwnerErasureTombstoned
+        fence = OwnerErasureFence(str(Path(self.temp.name) / "owner-erasure.sqlite3"))
+        vault = SQLiteOAuthCredentialVault(
+            str(Path(self.temp.name) / "fenced-vault.sqlite3"),
+            cipher=self.cipher, hmac_key=b"h" * 32, clock=lambda: 1000,
+            erasure_fence=fence,
+        )
+        fence.create_tombstone(owner_id="owner-a", request_id="erase-1")
+        with self.assertRaises(OwnerErasureTombstoned):
+            vault.store(owner_id="owner-a", provider_id="p", account_id="a",
+                        access_token="access.token", refresh_token=None,
+                        expires_at=2000, scopes=[])
+        self.assertEqual(vault.list_accounts(owner_id="owner-a"), [])
+        self.assertEqual(vault.store(owner_id="owner-b", provider_id="p", account_id="a",
+                        access_token="access.token", refresh_token=None,
+                        expires_at=2000, scopes=[]), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

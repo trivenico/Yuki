@@ -4,10 +4,12 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 import time
 from dataclasses import dataclass
+
+from core.owner_erasure_fence import OwnerErasureFence
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@+-]{0,255}$")
 _SCOPE = re.compile(r"^[\x21\x23-\x5B\x5D-\x7E]{1,128}$")
@@ -24,7 +26,7 @@ class OAuthConnectionRecord:
 class SQLiteOAuthConnectionRegistry:
     """Persist connection metadata only; bearer and refresh tokens never enter here."""
 
-    def __init__(self, database_path: str, *, clock=time.time):
+    def __init__(self, database_path: str, *, clock=time.time, erasure_fence: OwnerErasureFence | None = None):
         if not isinstance(database_path, str) or not database_path.strip():
             raise ValueError("database_path must be non-empty")
         if not callable(clock):
@@ -32,6 +34,9 @@ class SQLiteOAuthConnectionRegistry:
         self.database_path = str(Path(database_path).expanduser())
         Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
         self._clock = clock
+        if erasure_fence is not None and not callable(getattr(erasure_fence, "owner_write_guard", None)):
+            raise ValueError("erasure_fence must provide owner_write_guard")
+        self._erasure_fence = erasure_fence
         with self._connection() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("""
@@ -45,6 +50,11 @@ class SQLiteOAuthConnectionRegistry:
                 )
             """)
             db.execute("CREATE INDEX IF NOT EXISTS idx_oauth_connections_owner ON oauth_connections(owner_id, connected_at DESC)")
+
+    def _owner_write_guard(self, owner_id):
+        if self._erasure_fence is None:
+            return nullcontext()
+        return self._erasure_fence.owner_write_guard(owner_id=owner_id)
 
     def _connect(self):
         db = sqlite3.connect(self.database_path, timeout=5.0)
@@ -78,19 +88,20 @@ class SQLiteOAuthConnectionRegistry:
         return tuple(sorted(values))
 
     def register(self, *, owner_id, provider_id, account_id, scopes):
-        owner_id = self._identifier(owner_id, "owner_id")
-        provider_id = self._identifier(provider_id, "provider_id")
-        account_id = self._identifier(account_id, "account_id")
-        scopes = self._scopes(scopes)
-        connected_at = int(self._clock())
-        with self._connection() as db:
-            db.execute("""
-                INSERT INTO oauth_connections(owner_id, provider_id, account_id, scopes_json, connected_at)
-                VALUES(?,?,?,?,?)
-                ON CONFLICT(owner_id, provider_id, account_id) DO UPDATE SET
-                    scopes_json=excluded.scopes_json, connected_at=excluded.connected_at
-            """, (owner_id, provider_id, account_id, json.dumps(scopes), connected_at))
-        return OAuthConnectionRecord(provider_id, account_id, scopes, connected_at)
+        with self._owner_write_guard(owner_id):
+            owner_id = self._identifier(owner_id, "owner_id")
+            provider_id = self._identifier(provider_id, "provider_id")
+            account_id = self._identifier(account_id, "account_id")
+            scopes = self._scopes(scopes)
+            connected_at = int(self._clock())
+            with self._connection() as db:
+                db.execute("""
+                    INSERT INTO oauth_connections(owner_id, provider_id, account_id, scopes_json, connected_at)
+                    VALUES(?,?,?,?,?)
+                    ON CONFLICT(owner_id, provider_id, account_id) DO UPDATE SET
+                        scopes_json=excluded.scopes_json, connected_at=excluded.connected_at
+                """, (owner_id, provider_id, account_id, json.dumps(scopes), connected_at))
+            return OAuthConnectionRecord(provider_id, account_id, scopes, connected_at)
 
     def list_for_owner(self, *, owner_id):
         owner_id = self._identifier(owner_id, "owner_id")
