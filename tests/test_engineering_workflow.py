@@ -103,7 +103,7 @@ class EngineeringWorkflowTests(unittest.TestCase):
         )
         change = FileChange(
             "README.md", hashlib.sha256(self.readme.read_bytes()).hexdigest(),
-            "should not apply\\n",
+            "should not apply\n",
         )
         with self.assertRaises(ToolAuthorizationError):
             denied_workflow.run(
@@ -111,7 +111,7 @@ class EngineeringWorkflowTests(unittest.TestCase):
                 inspection_calls=[{"name": "workspace.read", "arguments": {"path": "README.md"}}],
                 proposed_changes=[change], test_module="test_sample",
             )
-        self.assertEqual(self.readme.read_text(encoding="utf-8"), "Yuki project.\\n")
+        self.assertEqual(self.readme.read_text(encoding="utf-8"), "Yuki project.\n")
 
     def test_unknown_inspection_tool_stops_before_edit(self):
         change = FileChange(
