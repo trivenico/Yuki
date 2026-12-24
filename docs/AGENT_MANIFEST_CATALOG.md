@@ -60,3 +60,27 @@ health routes return an unavailable response until a trusted
 explicitly composed. A reviewed manifest remains inert: activation still
 requires a separate digest-pinned registry, trusted host handler binding,
 capability ceiling, worker enforcement and deactivation/recovery controls.
+
+
+## Digest-pinned activation boundary
+
+The optional `AgentActivationRegistry` adds a second, explicit transition
+after catalog approval. A host supplies an immutable mapping of trusted
+handler bindings and each binding's capability/permission ceiling. Activation
+requires the exact approved manifest digest and rejects any declaration that
+exceeds that host ceiling. The registry stores a version pin and audit events;
+rollback is compare-and-set, and deactivation is guarded by the expected
+version and digest.
+
+When supplied to the authenticated API runtime, administrators can activate,
+roll back and deactivate a pin; readers can inspect active state and audit
+history. The specialist worker can be configured with the same registry. In
+that mode it ignores fallback handler mappings for dispatch and resolves only
+the active trusted host binding. Missing, revoked or mismatched pins fail the
+task with `agent_activation_required`.
+
+Activation remains opt-in at host composition time. The default web launcher
+does not invent or automatically enable trusted handler bindings, and a
+manifest cannot provide Python import paths or executable source. Production
+deployment still requires an explicit host handler inventory, worker lifecycle,
+resource limits, end-to-end approval tests and operational recovery evidence.
