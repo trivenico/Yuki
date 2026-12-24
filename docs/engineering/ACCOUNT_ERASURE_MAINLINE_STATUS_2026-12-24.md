@@ -1,0 +1,71 @@
+# Account-erasure mainline status — 2026-12-24
+
+## Scope of this increment
+
+The account-erasure ledger previously landed on `main`, but the canonical
+`ConversationStore` did not yet expose the owner-work fence contract consumed
+by the coordinator proposed in PR #1606. This increment adds that contract at
+the conversation persistence boundary without importing the divergent PR's
+runtime, API, worker fleet, OAuth or Knowledge Core stack.
+
+## Mainline implementation
+
+- `core/conversation_store.py`
+  - Adds a durable `owner_work_fences` table keyed by the authenticated owner
+    identifier, with a request binding that cannot be rebound.
+  - Adds idempotent `fence_owner_work`, `is_owner_work_fenced`, and a bounded
+    `owner_work_write_guard` for coordinating external owner-store writes.
+  - Rejects new conversation creation, message appends, generation leases,
+    lease renewal, checkpoint updates, archival and per-conversation deletion
+    after the fence is committed.
+  - Converts a running generation to `cancelled` when it attempts to finish
+    after its owner has been fenced. Lease release remains available so
+    already-running work can drain.
+  - Adds `delete_all_owner_conversations`, which requires the matching fence,
+    refuses deletion while any generation lease or run remains, deletes only
+    the target owner's conversations, and verifies remaining conversation,
+    message, lease and run counts before committing.
+  - The permanent fence row is retained after deletion to prevent later writes.
+
+- `tests/test_conversation_store_erasure_fence.py`
+  - Covers write rejection, idempotent request binding, active-work blocking,
+    deletion verification, retained tombstones and cancellation behavior.
+
+## Safety boundary
+
+This is a conversation-store primitive, not a completed account-erasure
+service. The following are still not composed into the canonical runtime:
+authenticated erasure intake/status API, trusted coordinator, service
+supervisor and scheduler, memory and learning deletion, Knowledge Core
+deletion, OAuth remote revocation and local credential deletion, paired-device
+revocation, artifact/backup/replica inventory, and final cross-store
+verification. A completed ledger stage must never be inferred merely because
+a request was accepted or a local conversation store was cleared.
+
+The separate `core/owner_erasure_fence.py` primitive also remains present.
+Its relationship to the conversation-store fence must be reconciled before
+claiming one unified owner-erasure boundary across every writer and restore
+path. Every owner-data writer and backup/restore path must participate in the
+same durable fence protocol before account-wide erasure can be enabled.
+
+## Legacy PR reconciliation
+
+PR #1606 contains a broad 272-file integration stack. Its account-erasure
+coordinator/runtime/scheduler/supervisor/worker and authenticated API are
+valuable recovery candidates, but the PR also changes device revocation,
+cloud consent, skill installation, storage routing, backup/restore, learning,
+Knowledge Core and many unrelated runtime files. The entire branch is not
+safe to merge as one unit.
+
+PR #1608 is only a host-composition layer over an OAuth erasure service that
+is not on `main`; its imports must not be cherry-picked independently.
+PR #1599 contains useful owner-memory and storage hardening, but it is also a
+large divergent stack. Continue with dependency-ordered vertical slices and
+exact-head tests rather than wholesale branch merges.
+
+## Validation status
+
+- Source and regression-test changes were pushed directly to `main`.
+- GitHub Actions runs for the latest main commit were queued when checked.
+- No passing CI result or local test execution is claimed in this record.
+- The application is not declared production-ready by this increment.
