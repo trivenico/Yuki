@@ -3,7 +3,8 @@
 ## Snapshot and scope
 
 - Canonical branch: `main`
-- Main head at inspection: `a000183b33a90066dcca551eb1c4181ebca4d9f0`
+- Initial review head: `a000183b33a90066dcca551eb1c4181ebca4d9f0`
+- Latest main head after selective ledger recovery and this document update: recorded in the GitHub commit history.
 - This review inspected four pages of branch search results (400 branch names), selected PR file inventories, current mainline modules, and the exact PR #1606 head's GitHub Actions run.
 - This is a selective integration assessment, not a complete repository-wide audit. More branch pages and open PRs remain to review.
 
@@ -19,6 +20,18 @@
 - The PR description explicitly states that its owner-memory deletion primitive is not a complete account-erasure workflow and that a real distributed fence must be supplied by the host.
 
 **Decision:** do not merge or copy the PR wholesale. Review the coordinator and memory lifecycle as a dependency chain, then port only after compatibility and exact-head tests.
+
+## PR #1598 — selective account-erasure ledger recovery
+
+- PR: https://github.com/trivenico/Yuki/pull/1598
+- Reviewed head: `6afab8689ee3921137011f244afb6074b86f3209`
+- Changed-file inventory: 63 files.
+- Selectively recovered only `core/account_erasure_ledger.py` and `tests/test_account_erasure_ledger.py` onto current `main`.
+- The ledger persists owner-bound idempotent requests and 13 ordered stages, exposes sanitized status, keeps a permanent erasure/restore tombstone, and requires current lease ownership plus evidence for stage completion.
+- Expired worker leases are not stolen merely because time elapsed: reclaim requires a trusted external worker-fence callback and a separate verifier for one-time evidence bound to owner, request, stage, prior worker, lease-token digest and attempt.
+- The ledger uses the existing `core.sqlite_file_security.prepare_private_sqlite_path` helper. It performs metadata/state coordination only; it does not itself delete conversations, memories, credentials, backups, or remote grants.
+
+**Decision:** this is a foundation-only port. The coordinator, supervisor, worker, API, and subsystem adapters remain unintegrated. No account-erasure request can be presented as complete merely because this ledger exists.
 
 ## PR #1606 — account erasure and runtime integration
 
@@ -57,7 +70,7 @@ Other focused workflows on that PR head completed successfully, including specia
 
 ## Mainline integration gaps
 
-1. **Account erasure:** build the durable request ledger, ordered stage coordinator, active-work fence, bounded worker/supervisor, authenticated intake, and final verification as a coherent vertical slice. Unavailable stores, remote providers, logs, replicas and backups must remain blocked; no stage may report success without authoritative evidence.
+1. **Account erasure:** the durable 13-stage request ledger is now present on `main`; next integrate the coordinator, active-work fence, bounded worker/supervisor, authenticated intake, subsystem adapters and final verification as one coherent vertical slice. Unavailable stores, remote providers, logs, replicas and backups must remain blocked; no stage may report success without authoritative evidence.
 2. **Owner-operation fencing:** integrate the PostgreSQL coordinator only with explicit migration and production-storage acceptance; make every relevant owner-data write and read boundary enforce the current lease/generation.
 3. **OAuth and device credentials:** bind all credential writers to the same owner-work fence; remote revocation must be confirmed and ambiguous outcomes must require operator reconciliation.
 4. **Cloud inference:** the current hybrid provider has a request-scoped principal gate, but the ordinary conversation execution path does not yet supply a trusted principal end-to-end. Cloud dispatch remains fail-closed.
@@ -71,7 +84,7 @@ Other focused workflows on that PR head completed successfully, including specia
 
 ## Validation and change policy
 
-- At inspection time, 17 push-triggered workflows for main head `a000183` were queued or pending; no passing result was established by that listing.
-- No local test suite was run during this review.
+- At the initial inspection, 17 push-triggered workflows for main head `a000183` were queued. The selective ledger commits have no confirmed completed workflow result in the available run query yet.
+- No local test suite was run during this review; the newly ported ledger regression suite is awaiting GitHub Actions validation.
 - No PR was created, merged or closed. No branch was deleted or retargeted.
 - This document records findings and decisions; it does not claim that account erasure, cloud authorization, or production readiness is complete.
