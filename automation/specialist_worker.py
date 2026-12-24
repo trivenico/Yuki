@@ -8,13 +8,13 @@ from __future__ import annotations
 import re
 from concurrent.futures import ThreadPoolExecutor
 from threading import BoundedSemaphore, Condition, Event, Lock, Thread
+from time import monotonic
 from typing import Callable, Mapping
 from uuid import uuid4
 
-from automation.task_runtime import TaskRuntime, TaskRecord
-from automation.specialist_result import SpecialistResult
 from automation.agent_activation import AgentActivationRegistry
-from time import monotonic
+from automation.specialist_result import SpecialistResult
+from automation.task_runtime import TaskRuntime, TaskRecord
 from core.resource_lifecycle import ResourceLifecycle
 
 _MAX_INPUT_CHARS = 2_000
