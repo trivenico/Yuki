@@ -151,16 +151,30 @@ class LocalInferenceWorker:
             raise ValueError("invalid_max_consecutive_errors")
         if stop_event is not None and not callable(getattr(stop_event, "is_set", None)):
             raise TypeError("stop_event_must_provide_is_set")
-        wait_fn = wait if wait is not None else getattr(stop_event, "wait", None)
-        if wait_fn is None:
-            wait_fn = self._shutdown_event.wait
-        if not callable(wait_fn):
+        if wait is not None and not callable(wait):
             raise TypeError("wait_must_be_callable")
 
         def stopped():
             return self._shutdown_event.is_set() or (
                 stop_event is not None and stop_event.is_set()
             )
+
+        def wait_for_stop(seconds: float) -> None:
+            if wait is not None:
+                wait(seconds)
+                return
+            deadline = time.monotonic() + seconds
+            while not stopped():
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return
+                # Observe both host cancellation and close() without waiting
+                # for a potentially long idle/backoff interval to expire.
+                self._shutdown_event.wait(min(remaining, 0.25))
+                if stop_event is not None and not stopped():
+                    stop_wait = getattr(stop_event, "wait", None)
+                    if callable(stop_wait):
+                        stop_wait(min(remaining, 0.25))
 
         cycles = processed = succeeded = failed = consecutive = 0
         last_cycle_at = last_error_code = stopped_reason = None
@@ -180,7 +194,7 @@ class LocalInferenceWorker:
                 last_cycle_at = datetime.now(timezone.utc).isoformat()
                 status = "running"
                 if result.status == "idle":
-                    wait_fn(float(idle_interval_seconds))
+                    wait_for_stop(float(idle_interval_seconds))
             except PermissionError:
                 consecutive += 1
                 last_error_code = "authorization_denied"
@@ -198,7 +212,7 @@ class LocalInferenceWorker:
                     float(error_backoff_max_seconds),
                     float(error_backoff_initial_seconds) * (2 ** (consecutive - 1)),
                 )
-                wait_fn(delay)
+                wait_for_stop(delay)
         if stopped_reason is None:
             stopped_reason = "stop_requested"
         return WorkerServiceHealth(
