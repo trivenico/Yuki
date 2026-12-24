@@ -644,3 +644,47 @@ CI snapshot for the preceding audit commit `ad34952c38eb217ba2a6b6a5bc5a5f87ee81
 
 
 CI status clarification after the prior snapshot: all 17 workflow runs associated with `ad34952c38eb217ba2a6b6a5bc5a5f87ee8141ae` have now completed. Five workflows completed successfully (workflow engine safety, durable workflow store, capability contract, dependency audit, approved workspace changes). Several component workflows had successful Ubuntu jobs but cancelled Windows jobs; others were cancelled, including the full `Yuki quality gates` workflow, which returned no job records. This is not a full-suite pass. No push-triggered run was returned for the later code commit `7c3526f` or current audit commit at the time of the final check. Exact-head CI remains unverified.
+
+
+## Latest engineering pass — 2026-12-24 (code head `d1d26dad572072b1ef3ebe40db97de0750f25714`)
+
+### Specialist evaluation concurrency regression
+
+Added `test_concurrent_submissions_cannot_exceed_subject_review_limit` to `tests/test_agent_evaluation.py`. Three concurrent reviewer submissions race against a two-review subject limit; the expected invariant is exactly two accepted reviews and one bounded rejection. This complements the existing transactional `BEGIN IMMEDIATE` limit enforcement.
+
+Commit: `d1d26dad572072b1ef3ebe40db97de0750f25714`.
+
+### Inference reservation saga: current exact source boundary
+
+Current mainline file inspection:
+- `core/inference_jobs.py` includes an encrypted idempotent operation-intent/outcome journal, claim-token hash binding, encrypted reservation secret/completion payloads, CAS terminal transitions, cancellation release-intent enqueue, and a bounded pending-operation scan (1–100).
+- `core/device_resource_reservations.py` provides `with_active_reservation`, `renew_active_reservation`, and `release_active_reservation` callbacks. Caller must acquire pairing/jobs transaction first, reservation ledger second. Callback failure rolls back the ledger transaction.
+- These primitives do not provide a coordinator. The journal methods do not invoke the reservation service or authenticate a provider adapter; outcome recording is a trusted-caller contract, not cryptographic provider attestation.
+- `automation/local_inference_worker.py` renews only the inference job claim. It does not carry a reservation ID/fencing generation and does not renew or validate the resource lease.
+- `api/launcher.py` constructs `DeviceResourceReservationService` separately from the encrypted inference-job service. No reservation-aware worker/reconciler is composed into the application lifecycle.
+- Therefore reservation-backed dispatch remains disabled. Do not expose low-level outcome recording as an untrusted API operation.
+
+### Historical reservation PR comparison
+
+Compared current main with the two stacked reservation branches:
+- #1087 branch `feat/inference-job-reservation-binding-20261121`: 60 commits ahead / 1,252 behind; comparison reports 12 changed files.
+- #1088 branch `fix/inference-cancel-releases-reservation-20261121`: 289 ahead / 1,252 behind; comparison reports 12 changed files. It is stacked on #1087 and its full diff includes broad API, device-agent, job-service and test changes.
+- Both are divergent from current main. Their historical implementation is useful as a behavioral specification, not as a safe wholesale merge into the current encrypted job schema. No PR/branch operations were performed.
+
+### Other intelligence and skill branches
+
+- `feat/provenance-aware-memory-evidence-ledger`: 7 ahead / 1,894 behind. The candidate has a useful owner-scoped claim/evidence/review model, but its own documentation states storage is not encrypted at rest and reviewer authentication is the caller's responsibility. It is not connected to canonical source deletion/re-indexing or authenticated memory runtime. Do not import it into personal memory until encrypted storage, authenticated review, source lifecycle and erasure propagation are integrated.
+- `feat/verified-skill-staging`: 42 ahead / 1,966 behind. Adds a substantial skill execution manifest, approval and staging surface. This requires a separate invocation-grant, sandbox, resource-limit and per-invocation authorization review before selective recovery; no script execution surface was imported.
+- `feat/safe-self-evolution-worktrees`: 17 ahead / 2,016 behind. Adds a worktree helper and docs/tests. Requires review of repository path trust, git hook/config isolation, network/credential exposure, command execution boundaries and cleanup/recovery before adoption.
+- `feat/unified-frontier-intelligence`: 96 ahead / 2,016 behind and changes a broad provider/worker/verification/workflow surface. Not a safe bulk merge.
+- Existing `feat/skill-inspect-command-mainline` inspect implementation was previously confirmed byte-identical to main.
+
+### Exact-head CI snapshot
+
+For code commit `d1d26dad572072b1ef3ebe40db97de0750f25714`, GitHub Actions created 17 push workflow runs. At the latest poll:
+- Completed success: dependency manifest audit, workflow engine safety, durable workflow store, capability contract, execution evidence staging.
+- In progress: task runtime, specialist read tools, specialist worker, supervised worker recovery, engineering workflow, approved workspace changes, agent coordinator, authentication tests, authorized retries, native desktop packages.
+- Pending: full `Yuki quality gates` run (no job records yet).
+- No failure result was visible in this snapshot.
+
+This is not a full-suite pass. Await completion of the full Python 3.10/3.11/3.12 Ubuntu and Python 3.11 Windows matrix, plus desktop and macOS focused jobs, before claiming exact-head acceptance.
