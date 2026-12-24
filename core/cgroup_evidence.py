@@ -126,8 +126,17 @@ def _resolve_cgroup_v2_mount(
     if len(best) != 1:
         raise SandboxRuntimeError("cgroup v2 mount resolution is ambiguous")
     _, root, relative = best[0]
-    if not root.is_absolute():
-        raise SandboxRuntimeError("cgroup v2 mount point must be absolute")
+    if not root.is_absolute() or any(part in (".", "..") for part in root.parts):
+        raise SandboxRuntimeError("cgroup v2 mount point must be canonical and absolute")
+    current = Path(root.anchor)
+    for part in root.parts[1:]:
+        current = current / part
+        try:
+            metadata = current.lstat()
+        except OSError as exc:
+            raise SandboxRuntimeError("cgroup v2 mount point is unavailable") from exc
+        if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISDIR(metadata.st_mode):
+            raise SandboxRuntimeError("cgroup v2 mount point contains a symlink or non-directory")
     return root, "/" + relative if relative else "/"
 
 
@@ -146,6 +155,8 @@ def inspect_cgroup_v2_limits(
     """
     if os.name != "posix":
         raise SandboxRuntimeError("cgroup v2 inspection requires a POSIX host")
+    reported_membership = membership
+    used_mountinfo = pid is not None
     if pid is not None:
         if type(pid) is not int or pid <= 0:
             raise SandboxRuntimeError("process ID must be a positive integer")
@@ -185,7 +196,7 @@ def inspect_cgroup_v2_limits(
         "host-side process identity binding",
     )
     return CgroupV2Limits(
-        cgroup_path=membership,
+        cgroup_path=reported_membership,
         available_controllers=controllers,
         cpu_quota=cpu_quota,
         cpu_period=cpu_period,
@@ -193,6 +204,13 @@ def inspect_cgroup_v2_limits(
         memory_swap_max_bytes=swap_max,
         pids_max=pids_max,
         unknown_controls=unknown,
-        observed_sources=("cgroup2:cgroup.controllers", "cgroup2:cpu.max", "cgroup2:memory.max", "cgroup2:memory.swap.max", "cgroup2:pids.max"),
+        observed_sources=(
+            *(("procfs:mountinfo",) if used_mountinfo else ()),
+            "cgroup2:cgroup.controllers",
+            "cgroup2:cpu.max",
+            "cgroup2:memory.max",
+            "cgroup2:memory.swap.max",
+            "cgroup2:pids.max",
+        ),
         attested=False,
     )
