@@ -77,6 +77,9 @@ def build_provider_application_runtime(
     *,
     state_path: str | Path,
     environ: Mapping[str, str] | None = None,
+    cloud_authorization_gateway: Any | None = None,
+    cloud_principal: Any | None = None,
+    cloud_policy_revision: str | None = None,
 ) -> ProviderApplicationRuntime:
     """Construct the shared provider stack, rolling back partial startup safely."""
     if not isinstance(config, dict):
@@ -84,12 +87,26 @@ def build_provider_application_runtime(
     if not isinstance(state_path, (str, Path)):
         raise TypeError("state_path must be a path")
     environment = os.environ if environ is None else environ
-    initial_provider = create_provider(config, environ=environment)
+    cloud_auth = (cloud_authorization_gateway, cloud_principal, cloud_policy_revision)
+    if any(value is not None for value in cloud_auth) and not all(value is not None for value in cloud_auth):
+        raise TypeError("cloud authorization requires gateway, principal and policy revision together.")
+
+    def provider_factory(provider_config, *, environ):
+        selected = str(provider_config.get("provider", "openai")).strip().lower()
+        if cloud_authorization_gateway is None or selected != "hybrid":
+            return create_provider(provider_config, environ=environ)
+        return create_provider(
+            provider_config, environ=environ, cloud_authorization_gateway=cloud_authorization_gateway,
+            cloud_principal=cloud_principal, cloud_policy_revision=cloud_policy_revision,
+        )
+
+    initial_provider = provider_factory(config, environ=environment)
     manager = None
     try:
         adapter = ProviderAgentAdapter(initial_provider)
         manager = ProviderRuntimeManager(
             config, adapter, Path(state_path).expanduser(), environ=environment,
+            provider_factory=provider_factory,
         )
         protocol = StructuredToolProtocol(GuardedToolRuntime({}, DenyAllTools()))
         agent_loop = AgentExecutionLoop(
