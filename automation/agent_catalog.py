@@ -240,7 +240,10 @@ class AgentManifestStore:
             ).fetchone()
         return self._row_public(updated)
 
-    def audit(self, *, agent_id: str, version: str, limit: int = 100) -> tuple[dict, ...]:
+    def audit(self, *, owner_id: str, agent_id: str, version: str,
+              limit: int = 100) -> tuple[dict, ...]:
+        """Return audit history only to the authenticated manifest owner."""
+        owner_id = self._identity(owner_id, "owner_id")
         if not isinstance(agent_id, str) or not _AGENT_ID.fullmatch(agent_id):
             raise ValueError("agent_id_invalid")
         if not isinstance(version, str) or not _VERSION.fullmatch(version):
@@ -249,11 +252,13 @@ class AgentManifestStore:
             raise ValueError("limit_out_of_range")
         with self._connection() as db:
             rows = db.execute("""
-                SELECT actor_id, action, agent_id, version, digest, occurred_at
-                FROM agent_manifest_audit
-                WHERE agent_id=? AND version=?
-                ORDER BY audit_id ASC LIMIT ?
-            """, (agent_id, version, limit)).fetchall()
+                SELECT a.actor_id, a.action, a.agent_id, a.version, a.digest, a.occurred_at
+                FROM agent_manifest_audit AS a
+                INNER JOIN agent_manifest_versions AS v
+                    ON v.agent_id=a.agent_id AND v.version=a.version
+                WHERE v.owner_id=? AND a.agent_id=? AND a.version=?
+                ORDER BY a.audit_id ASC LIMIT ?
+            """, (owner_id, agent_id, version, limit)).fetchall()
         return tuple(dict(row) for row in rows)
 
     def get(self, *, agent_id: str, version: str) -> dict | None:
