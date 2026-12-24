@@ -108,14 +108,17 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
                 return ciphertext[len(prefix):]
 
         paired = self._pair_device()
-        jobs = InferenceJobService(self.database, self.pairing, cipher=TestCipher())
-        job = jobs.create_job(
-            self.owner_one.user.user_id, model_id="local/model",
-            device_id=paired["device"]["device_id"], input_text="cancel me",
-        )
         reservations = DeviceResourceReservationService(
             str(Path(self.tmp.name) / "reservations.sqlite"),
             self.auth, self.pairing,
+        )
+        jobs = InferenceJobService(
+            self.database, self.pairing, cipher=TestCipher(),
+            reservation_service=reservations,
+        )
+        job = jobs.create_job(
+            self.owner_one.user.user_id, model_id="local/model",
+            device_id=paired["device"]["device_id"], input_text="cancel me",
         )
         self.app = AuthenticatedInferenceAPI(
             _Downstream(), self.auth, self.pairing, jobs,

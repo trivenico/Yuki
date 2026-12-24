@@ -117,11 +117,12 @@ class ConversationRuntimeTests(unittest.TestCase):
                     if key_id != "test-key" or not ciphertext.startswith(prefix):
                         raise ValueError("associated_data_mismatch")
                     return ciphertext[len(prefix):]
-            jobs = InferenceJobService(
-                root / "inference.sqlite", pairing, cipher=TestCipher(),
-            )
             reservations = DeviceResourceReservationService(
                 str(root / "reservations.sqlite"), auth, pairing,
+            )
+            jobs = InferenceJobService(
+                root / "inference.sqlite", pairing, cipher=TestCipher(),
+                reservation_service=reservations,
             )
             runtime = build_conversation_runtime(
                 {"storage_backend": "sqlite", "workspace": directory},
