@@ -106,6 +106,44 @@ class EffectiveContainerResourceTests(unittest.TestCase):
             (root / "cpu.max").write_text("150000 100000")
             self.assertEqual(_effective_cpu_millicores(affinity=8, paths={"v2": root}), 1500)
 
+    def test_malformed_v2_cpu_quota_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for raw in ("-50000 100000", "0 100000", "50000 0", "50000 100000 extra"):
+                with self.subTest(raw=raw):
+                    (root / "cpu.max").write_text(raw)
+                    self.assertEqual(
+                        _effective_cpu_millicores(affinity=8, paths={"v2": root}),
+                        0,
+                    )
+
+    def test_unreadable_v2_cpu_quota_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertEqual(
+                _effective_cpu_millicores(affinity=8, paths={"v2": root}),
+                0,
+            )
+
+    def test_v1_unlimited_cpu_quota_preserves_affinity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "cpu.cfs_quota_us").write_text("-1")
+            (root / "cpu.cfs_period_us").write_text("100000")
+            self.assertEqual(_effective_cpu_millicores(affinity=3, paths={"cpu": root}), 3000)
+
+    def test_malformed_v1_cpu_quota_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "cpu.cfs_period_us").write_text("100000")
+            for quota in ("-2", "0", "not-a-number"):
+                with self.subTest(quota=quota):
+                    (root / "cpu.cfs_quota_us").write_text(quota)
+                    self.assertEqual(
+                        _effective_cpu_millicores(affinity=8, paths={"cpu": root}),
+                        0,
+                    )
+
     def test_mountinfo_path_uses_posix_hierarchy_on_macos(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -201,25 +201,46 @@ def _effective_cpu_millicores(*, affinity: int | None = None, paths: dict[str, P
     affinity = max(1, affinity)
     if paths is None:
         paths = _linux_cgroup_paths() if sys.platform.startswith("linux") else {}
-    quota = None
-    period = None
+    capacity = affinity * 1000
     v2 = paths.get("v2")
     if v2:
+        # A present cgroup path with an unreadable or malformed quota is
+        # unknown capacity, not evidence of an unlimited CPU allocation.
         try:
-            raw_quota, raw_period = (v2 / "cpu.max").read_text(encoding="ascii").split()[:2]
-            if raw_quota != "max":
-                quota, period = int(raw_quota), int(raw_period)
-        except (OSError, ValueError):
-            pass
-    else:
-        cpu = paths.get("cpu")
-        if cpu:
-            quota = _read_cgroup_int(cpu / "cpu.cfs_quota_us")
-            period = _read_cgroup_int(cpu / "cpu.cfs_period_us")
-    capacity = affinity * 1000
-    if quota is not None and period is not None and quota > 0 and period > 0:
-        capacity = min(capacity, (quota * 1000) // period)
-    return max(0, capacity)
+            fields = (v2 / "cpu.max").read_text(encoding="ascii").split()
+            if len(fields) != 2:
+                return 0
+            raw_quota, raw_period = fields
+            period = int(raw_period)
+            if period <= 0:
+                return 0
+            if raw_quota == "max":
+                return capacity
+            if not raw_quota.isdecimal():
+                return 0
+            quota = int(raw_quota)
+            if quota <= 0:
+                return 0
+            return min(capacity, (quota * 1000) // period)
+        except (OSError, UnicodeError, ValueError):
+            return 0
+
+    cpu = paths.get("cpu")
+    if cpu:
+        try:
+            quota = int((cpu / "cpu.cfs_quota_us").read_text(encoding="ascii").strip())
+            period = int((cpu / "cpu.cfs_period_us").read_text(encoding="ascii").strip())
+        except (OSError, UnicodeError, ValueError):
+            return 0
+        if period <= 0 or quota < -1 or quota == 0:
+            return 0
+        # The v1 kernel sentinel -1 means unlimited; all other negative
+        # values are malformed and must not silently become unlimited.
+        if quota == -1:
+            return capacity
+        return min(capacity, (quota * 1000) // period)
+
+    return capacity
 
 
 def _effective_cpu_cores() -> int:
