@@ -32,6 +32,8 @@ from core.authorized_skill_proposals import AuthorizedSkillProposalService
 from learning.service import OwnerLearningService
 from automation.specialist_tool_audit import SpecialistToolAuditStore
 from automation.agent_catalog import AgentManifestStore
+from automation.agent_activation import AgentActivationRegistry
+from automation.hosted_agent_activation import build_hosted_agent_activation_registry
 from companion.memory import MemoryConsentStore
 from companion.secure_memory import EncryptedMemoryStore
 from core.owner_memory_service import OwnerMemoryService
@@ -130,11 +132,16 @@ def create_app():
         specialist_tool_audit_store = SpecialistToolAuditStore(
             str(profile_root / "specialist-tool-audit.sqlite3"),
         )
-        # Manifest review is enabled independently of worker activation. A
-        # reviewed manifest remains inert until a separately composed,
-        # digest-pinned activation runtime is available.
+        # Compose the authenticated activation registry from trusted,
+        # host-defined specialist handlers. Manifests supply metadata and
+        # requested authority only; they never supply executable code.
         agent_manifest_store = AgentManifestStore(
             str(profile_root / "agent-manifests.sqlite3"),
+        )
+        agent_activation_registry = build_hosted_agent_activation_registry(
+            profile_root,
+            provider_manager=provider_manager,
+            manifest_store=agent_manifest_store,
         )
         memory_consent = MemoryConsentStore(profile_root / "memory-consent.json")
         def encrypted_owner_memory_store(path: Path, owner_id: str):
@@ -172,6 +179,7 @@ def create_app():
             learning_service=learning_service,
             specialist_tool_audit_store=specialist_tool_audit_store,
             agent_manifest_store=agent_manifest_store,
+            agent_activation_registry=agent_activation_registry,
             memory_service=memory_service,
             skill_proposal_service=skill_proposal_service,
             owned_resources=owned_resources,
