@@ -46,7 +46,7 @@ class AgentActivationRegistryTests(unittest.TestCase):
         with self.assertRaises(AgentActivationConflict):
             self.registry.activate(
                 actor_id="admin", agent_id="research", version="1.0.0",
-                expected_digest=pending["digest"], now=self.now,
+                expected_digest=pending["digest"], expected_active_version=None, now=self.now,
             )
         self.assertIsNone(self.registry.get_active(agent_id="research"))
 
@@ -55,7 +55,7 @@ class AgentActivationRegistryTests(unittest.TestCase):
         with self.assertRaises(AgentActivationConflict):
             self.registry.activate(
                 actor_id="admin", agent_id="research", version="1.0.0",
-                expected_digest=approved["digest"], now=self.now,
+                expected_digest=approved["digest"], expected_active_version=None, now=self.now,
             )
         no_handler = AgentActivationRegistry(
             str(Path(self.tmp.name) / "empty.sqlite3"), self.catalog, {},
@@ -64,7 +64,7 @@ class AgentActivationRegistryTests(unittest.TestCase):
         with self.assertRaises(AgentActivationConflict):
             no_handler.activate(
                 actor_id="admin", agent_id="research", version="1.1.0",
-                expected_digest=approved2["digest"], now=self.now,
+                expected_digest=approved2["digest"], expected_active_version=None, now=self.now,
             )
 
         permission_escalation = self.publish("1.2.0", permissions=["secrets:read"])
@@ -83,14 +83,32 @@ class AgentActivationRegistryTests(unittest.TestCase):
         first = self.publish("1.0.0")
         result = self.registry.activate(
             actor_id="admin", agent_id="research", version="1.0.0",
-            expected_digest=first["digest"], now=self.now,
+            expected_digest=first["digest"], expected_active_version=None, now=self.now,
         )
         self.assertEqual(result["state"], "active")
         self.assertEqual(self.registry.resolve(agent_id="research").handler("query"), "handled:query")
         second = self.publish("1.1.0")
         self.registry.activate(
             actor_id="admin", agent_id="research", version="1.1.0",
-            expected_digest=second["digest"], now=self.now,
+            expected_digest=second["digest"], expected_active_version="1.0.0", now=self.now,
+        )
+        self.assertEqual(self.registry.get_active(agent_id="research")["version"], "1.1.0")
+
+    def test_activation_is_compare_and_set_and_rejects_stale_operator_state(self):
+        first = self.publish("1.0.0")
+        second = self.publish("1.1.0")
+        self.registry.activate(
+            actor_id="admin", agent_id="research", version="1.0.0",
+            expected_digest=first["digest"], expected_active_version=None, now=self.now,
+        )
+        with self.assertRaises(AgentActivationConflict):
+            self.registry.activate(
+                actor_id="admin", agent_id="research", version="1.1.0",
+                expected_digest=second["digest"], expected_active_version=None, now=self.now,
+            )
+        self.registry.activate(
+            actor_id="admin", agent_id="research", version="1.1.0",
+            expected_digest=second["digest"], expected_active_version="1.0.0", now=self.now,
         )
         self.assertEqual(self.registry.get_active(agent_id="research")["version"], "1.1.0")
 
@@ -127,7 +145,7 @@ class AgentActivationRegistryTests(unittest.TestCase):
         for record, version in zip(records, ("1.0.0", "1.1.0", "1.2.0")):
             self.registry.activate(
                 actor_id="admin", agent_id="research", version=version,
-                expected_digest=record["digest"], now=self.now,
+                expected_digest=record["digest"], expected_active_version=version if version != "1.0.0" else None, now=self.now,
             )
 
         events = self.registry.audit(agent_id="research", limit=2)

@@ -105,12 +105,13 @@ class AuthenticatedAgentRegistryAPI:
                     return await self._respond(send, 200, {"activation": result})
                 if operation is None and method == "POST":
                     body = await self._body(receive)
-                    if set(body) != {"version", "digest"}:
+                    if set(body) != {"version", "digest", "expected_active_version"}:
                         return await self._respond(send, 400, {"error": "invalid_body"})
                     result = await asyncio.to_thread(
                         self.agent_activation_registry.activate,
                         actor_id=user.user_id, agent_id=agent_id,
                         version=body["version"], expected_digest=body["digest"],
+                        expected_active_version=body["expected_active_version"],
                     )
                     return await self._respond(send, 200, {"activation": result})
                 if operation is None and method == "DELETE":

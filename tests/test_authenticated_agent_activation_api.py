@@ -83,13 +83,13 @@ class AuthenticatedAgentActivationAPITests(unittest.TestCase):
     def test_activation_requires_admin_and_exact_approved_digest(self):
         path = "/v1/agent-activations/research"
         self.assertEqual(self.request("POST", path, "reader", {
-            "version": "1.0.0", "digest": self.approved["digest"],
+            "version": "1.0.0", "digest": self.approved["digest"], "expected_active_version": None,
         })[0], 403)
         self.assertEqual(self.request("POST", path, "admin", {
-            "version": "1.0.0", "digest": "0" * 64,
+            "version": "1.0.0", "digest": "0" * 64, "expected_active_version": None,
         })[0], 409)
         status, result = self.request("POST", path, "admin", {
-            "version": "1.0.0", "digest": self.approved["digest"],
+            "version": "1.0.0", "digest": self.approved["digest"], "expected_active_version": None,
         })
         self.assertEqual(status, 200)
         self.assertEqual(result["activation"]["state"], "active")
@@ -104,10 +104,10 @@ class AuthenticatedAgentActivationAPITests(unittest.TestCase):
         self.assertEqual(self.request("GET", path, "reader")[0], 200)
         self.assertEqual(self.request("GET", path + "/audit", "reader")[0], 200)
         self.assertEqual(self.request("DELETE", path, "reader", {
-            "version": "1.0.0", "digest": self.approved["digest"],
+            "version": "1.0.0", "digest": self.approved["digest"], "expected_active_version": None,
         })[0], 403)
         self.assertEqual(self.request("DELETE", path, "admin", {
-            "version": "1.0.0", "digest": self.approved["digest"],
+            "version": "1.0.0", "digest": self.approved["digest"], "expected_active_version": None,
         })[0], 200)
         self.assertIsNone(self.activation.get_active(agent_id="research"))
 

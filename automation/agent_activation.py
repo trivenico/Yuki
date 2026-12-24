@@ -139,9 +139,13 @@ class AgentActivationRegistry:
 
     def activate(
         self, *, actor_id: str, agent_id: str, version: str,
-        expected_digest: str, now: datetime | None = None,
+        expected_digest: str, expected_active_version: str | None,
+        now: datetime | None = None,
     ) -> dict:
         actor_id = self._validate_identity(actor_id, "actor_id")
+        if (expected_active_version is not None and
+                (not isinstance(expected_active_version, str) or not _VERSION.fullmatch(expected_active_version))):
+            raise ValueError("expected_active_version_invalid")
         record, _ = self._approved_binding(agent_id, version, expected_digest)
         timestamp = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat()
         with self._db() as db:
@@ -150,6 +154,8 @@ class AgentActivationRegistry:
                 "SELECT version FROM agent_active_versions WHERE agent_id=?", (agent_id,)
             ).fetchone()
             previous_version = previous["version"] if previous else None
+            if previous_version != expected_active_version:
+                raise AgentActivationConflict("active_version_changed")
             db.execute("""
                 INSERT INTO agent_active_versions(agent_id, version, digest, activated_by, activated_at)
                 VALUES (?, ?, ?, ?, ?)
