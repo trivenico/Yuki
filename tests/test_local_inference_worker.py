@@ -307,6 +307,37 @@ class LocalWorkerTests(unittest.TestCase):
   self.assertEqual(waits,[0.1])
   self.assertEqual(worker.run_once().status,"stopped")
 
+ def test_close_cancels_inflight_provider_without_publishing_result(self):
+  import threading
+  import time
+  from concurrent.futures import ThreadPoolExecutor
+
+  entered=threading.Event()
+  class CancellableExecutor:
+   def execute(self, provider, operation, *, deadline_seconds, messages=None, tools=None, cancel_event=None):
+    entered.set()
+    deadline=time.monotonic()+2
+    while not cancel_event.is_set() and time.monotonic()<deadline:
+     time.sleep(0.005)
+    if cancel_event.is_set():
+     raise RuntimeError("provider operation cancelled")
+    return {"text":"late result"}
+
+  job=self.submit()
+  worker=LocalInferenceWorker(
+   self.jobs,self.device.token,{"local/model":self.provider},
+   provider_executor=CancellableExecutor(),
+  )
+  with ThreadPoolExecutor(max_workers=1) as pool:
+   future=pool.submit(worker.run_once)
+   self.assertTrue(entered.wait(1))
+   worker.close()
+   result=future.result(timeout=2)
+  self.assertEqual(result.status,"lease_lost")
+  persisted=self.jobs.get_job(job.owner_id,job.job_id)
+  self.assertEqual(persisted.status,"running")
+  self.assertIsNone(persisted.result_text)
+
  def test_run_forever_stops_on_device_authorization_failure(self):
   jobs=InferenceJobService(self.jobs.database_path,self.jobs.pairing,lease_seconds=30)
   worker=LocalInferenceWorker(
