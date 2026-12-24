@@ -75,7 +75,7 @@ class InferenceJobReservationBindingTests(unittest.TestCase):
         self.assertEqual(self.jobs.get_job(self.owner_id, claimed.job_id).status, "running")
 
     def test_worker_lease_renewal_also_extends_reservation_lease(self):
-        from datetime import datetime, timezone, timedelta
+        from datetime import datetime
         reservation, _ = self._reserve_and_bind()
         claimed = self.jobs.claim_next(self.device.token)
         before = datetime.fromisoformat(reservation.expires_at)
@@ -131,6 +131,16 @@ class InferenceJobReservationBindingTests(unittest.TestCase):
         self.assertEqual(pending[0].reservation_id, reservation.reservation_id)
         self.assertEqual(pending[0].fencing_token, reservation.fencing_token)
         self.assertIsNone(pending[0].reservation_secret)
+        reconciled = jobs.reconcile_pending_reservation_releases(
+            self.reservations, limit=10,
+        )
+        self.assertEqual(reconciled, {"processed": 1, "remaining": 0})
+        with sqlite3.connect(self.reservations.path) as db:
+            state = db.execute(
+                "SELECT status FROM resource_reservations WHERE reservation_id=?",
+                (reservation.reservation_id,),
+            ).fetchone()[0]
+        self.assertEqual(state, "released")
 
     def test_failed_completion_also_journals_reservation_release(self):
         class TestCipher:
