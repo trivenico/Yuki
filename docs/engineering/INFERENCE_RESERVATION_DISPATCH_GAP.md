@@ -99,3 +99,17 @@ The safe same-database revocation transition is therefore:
 5. Keep the existing reservation-ledger device revocation as a separate fenced operation. Because it is a different SQLite database, pair/job state and ledger state are not one atomic transaction; startup recovery must reconcile both stores before worker traffic is admitted.
 
 This refines the earlier checklist item that said to abandon pending journal rows: only an operation authoritatively known not to have taken effect may be abandoned. Unknown outcomes remain durable and non-replayable until reconciled. The implementation must include restart/fault-injection tests for both known and unknown reservation outcomes before claiming revocation complete.
+
+
+## Mainline implementation status — 24 Dec 2026
+
+The first same-database revocation-fencing slice is now implemented on `main`:
+
+- `DevicePairingService.revoke_device()` accepts a typed in-transaction callback while preserving the existing zero-argument `before_commit` callback contract.
+- `InferenceJobService.revoke_device_jobs_in_transaction()` marks queued/running jobs for the exact owner/device as `failed/device_revoked` and clears their persisted lease expiry and token hash.
+- Pending `reserve`, `bind`, and `renew` journal rows retain their operation identity and encrypted payloads, but lose the worker lease-token hash and receive `device_revoked_reconciliation_required`. They remain pending and must not be replayed or accepted as late worker acknowledgements.
+- Pending host release operations are deliberately not marked as device-revoked worker operations; trusted cleanup must remain possible.
+- `DeviceAgentService` composes job fencing inside the pairing transaction, then invokes the existing reservation-ledger revocation callback. The API launcher injects the exact shared `InferenceJobService`, and the API runtime validates that identity.
+- Tests were added for queued/running job fencing, rejected post-revocation renewal/completion, and rollback when the reservation-ledger callback fails.
+
+This does **not** yet make cross-database revocation crash-atomic. The pairing/jobs database and reservation ledger are separate SQLite stores. A process crash between commits still requires a durable revocation outbox/reconciler and startup gating. The new tests have not yet been confirmed by exact-head CI; do not treat this slice as production-complete or enable inference dispatch on its strength alone.
