@@ -810,5 +810,19 @@ class YukiCliTests(unittest.TestCase):
                 self.assertEqual(_external_skill_owner(Path(".")), "desktop-account-owner")
 
 
+    def test_external_skill_owner_requires_login_when_keyring_is_available(self):
+        import sys
+        from types import ModuleType
+
+        class Sessions:
+            def current_identity(self):
+                return None
+
+        with patch.dict(sys.modules, {"keyring": ModuleType("keyring")}):
+            with patch("yuki_cli._build_cli_desktop_session_manager", return_value=Sessions()):
+                from yuki_cli import _external_skill_owner
+                with self.assertRaisesRegex(PermissionError, "yuki auth login"):
+                    _external_skill_owner(Path("."))
+
 if __name__ == "__main__":
     unittest.main()
