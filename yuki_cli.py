@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import uuid
 from getpass import getpass
@@ -208,10 +209,18 @@ def _external_skill_owner(workspace):
     closed rather than silently switching catalog namespaces.
     """
     try:
-        import keyring  # noqa: F401
-    except ImportError:
+        keyring_spec = importlib.util.find_spec("keyring")
+    except (ImportError, ValueError) as exc:
+        raise RuntimeError(
+            "Yuki could not safely determine whether the OS keyring is installed."
+        ) from exc
+    if keyring_spec is None:
         from core.local_owner_identity import load_or_create_local_owner_id
         return load_or_create_local_owner_id(workspace)
+    # A discovered package that fails during import is a broken installed
+    # credential backend, not an absent optional dependency. Let that failure
+    # propagate rather than changing the skill catalog's owner namespace.
+    import keyring  # noqa: F401
     manager = _build_cli_desktop_session_manager()
     identity = manager.current_identity()
     if identity is None:
