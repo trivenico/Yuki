@@ -73,6 +73,19 @@ class AuthenticatedAgentManifestAPITests(unittest.TestCase):
         response = next(item for item in sent if item["type"] == "http.response.body")
         return start["status"], json.loads(response["body"] or b"{}")
 
+    def test_manifest_governance_does_not_enable_agent_execution_routes(self):
+        api = AuthenticatedAgentRegistryAPI(
+            _App(), _Auth(), agent_manifest_store=self.catalog,
+        )
+        previous = self.api
+        self.api = api
+        try:
+            status, response = self.request("GET", "/v1/agents", "admin")
+        finally:
+            self.api = previous
+        self.assertEqual(status, 503)
+        self.assertEqual(response["error"], "agent_runtime_unavailable")
+
     def test_owner_submission_uses_authenticated_identity_and_admin_review(self):
         status, response = self.request(
             "POST", "/v1/agent-manifests", "owner", {"manifest": self.manifest},
