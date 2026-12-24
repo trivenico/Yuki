@@ -674,6 +674,84 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(current.state, "running")
         self.assertEqual(current.lease_owner, "shutdown-heartbeat-worker")
 
+    def test_close_drains_parallel_child_workers_before_closing_shared_handler(self):
+        from time import sleep
+
+        first = self.create_task()
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="parallel-close-second",
+            subtasks=[SubtaskSpec(
+                "implement-second", "Propose another safe patch", ("coding",),
+                requires_approval=False,
+            )],
+        )
+        plan = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        second = plan.subtasks[0].task_id
+        started = Barrier(2, timeout=5)
+        release = Event()
+        close_calls = []
+
+        class BlockingHandler:
+            def __call__(self, argument):
+                started.wait()
+                if not release.wait(timeout=5):
+                    raise TimeoutError("parallel shutdown test handler timed out")
+                return "completed: " + argument
+
+            def close(self):
+                close_calls.append("closed")
+
+        handler = BlockingHandler()
+        worker = SpecialistTaskWorker(
+            self.runtime, worker_id="parallel-close-worker",
+            service_actor_id="worker-service", handlers={"code-review": handler},
+        )
+        execution = {}
+        execution_thread = Thread(
+            target=lambda: self._capture_parallel_outcome(worker, execution),
+        )
+        close_outcome = {}
+        close_thread = Thread(
+            target=lambda: self._capture_close_outcome(worker, close_outcome),
+        )
+        execution_thread.start()
+        try:
+            started.wait(timeout=5)
+            close_thread.start()
+            # close() must wait for both child executions, not just the parent.
+            sleep(0.05)
+            self.assertTrue(close_thread.is_alive())
+            self.assertEqual(close_calls, [])
+        finally:
+            release.set()
+            execution_thread.join(timeout=5)
+            if close_thread.ident is not None:
+                close_thread.join(timeout=5)
+
+        self.assertFalse(execution_thread.is_alive())
+        self.assertFalse(close_thread.is_alive())
+        self.assertNotIn("error", close_outcome)
+        self.assertEqual(close_calls, ["closed"])
+        for task_id in (first, second):
+            current = self.store.get(task_id)
+            self.assertEqual(current.state, "running")
+            self.assertIsNone(current.result)
+        self.assertIn("error", execution)
+
+    @staticmethod
+    def _capture_parallel_outcome(worker, outcome):
+        try:
+            outcome["result"] = worker.run_concurrently(max_workers=2, max_tasks=2)
+        except Exception as exc:
+            outcome["error"] = exc
+
+    @staticmethod
+    def _capture_close_outcome(worker, outcome):
+        try:
+            worker.close()
+        except Exception as exc:
+            outcome["error"] = exc
+
     @staticmethod
     def _capture_worker_outcome(worker, outcome):
         try:
