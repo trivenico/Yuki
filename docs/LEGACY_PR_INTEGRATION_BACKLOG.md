@@ -3051,3 +3051,51 @@ Therefore issues #576, #562 and #568 remain open. Keep reservation-backed dispat
 ### Repository hygiene
 
 No PR was created, merged, closed, retargeted or force-updated. No branch was deleted or pushed into main. This pass made no source-code change and did not claim tests passed or production readiness. The open-PR endpoint returned its first 100 entries; that page is not proof that the repository has only 100 open PRs.
+
+
+## Mainline recovery audit — 2026-12-24 (08:50 UTC)
+
+**Verified canonical main HEAD:** `00927e5cb7020ac60d7d05511548705415c30a93` — `fix(devices): bind capacity reservations to pairing authority`.
+
+This update records a fresh exact-main review of the inference reservation boundary and the active stacked PR cluster. It is a selective audit, not an exhaustive review of every repository file, PR, or branch.
+
+### Exact-head CI snapshot
+
+- The push-triggered workflow query for `00927e5cb7020ac60d7d05511548705415c30a93` returned 17 runs: 6 pending and 11 queued; none had a completed conclusion at the observation time.
+- The combined commit-status endpoint returned no status entries.
+- No local test execution is claimed. This is not a green CI result or a release approval.
+
+### Current inference reservation boundary
+
+Fresh reads of `core/inference_jobs.py`, `core/device_resource_reservations.py`, `api/inference.py`, `api/launcher.py`, `core/inference_runtime.py` and `automation/local_inference_worker.py` confirm:
+
+- Main has an encrypted reservation-operation journal with durable intent, provider-outcome recording, compare-and-set transitions and bounded pending-operation reads.
+- The reservation ledger has exact active-reservation callback fences and renewal/release helpers. The documented lock order remains pairing/jobs transaction first, reservation ledger second.
+- The launcher constructs a reservation ledger and injects it into `DeviceAgentService`, but the current inference-job factory and local worker do not compose a reservation coordinator.
+- The authenticated inference worker-claim route still calls `jobs.claim_next(token)` directly. The local worker renews only the job lease; it does not renew a paired reservation lease.
+- The operation journal is not itself a coordinator: it does not call the reservation provider, prove a trusted correlated provider result, or complete the cross-store cancellation/completion/reconciliation saga.
+
+**Decision:** keep reservation-backed inference dispatch disabled. Do not bolt a reservation heartbeat onto the worker without a durable owner/device/job/claim/reservation/fencing contract. The next implementation must bind both leases, persist provider outcomes before terminal acknowledgement, compensate cancellation/revocation, reconcile bounded pending operations after restart, and reject late/stale results. The pairing/jobs and reservation ledgers are separate SQLite databases; do not claim cross-database atomicity.
+
+### Active stacked PRs compared with canonical main
+
+GitHub compare results against `00927e5cb7020ac60d7d05511548705415c30a93` report these branches as divergent. Each comparison hit the API's 300-file response cap, so the file lists are incomplete and the commit counts are not merge recommendations.
+
+| PR | State | Ahead | Behind | Review decision |
+|---|---|---:|---:|---|
+| #1606 conversation erasure / Knowledge integration | Open, draft | 2,105 | 1,192 | Contains substantial recovery work (device-revocation saga, reservation lifecycle and cloud-consent port); too divergent for wholesale merge. Recover only a dependency-ordered, testable vertical slice. |
+| #1608 OAuth erasure host composition | Open, draft | 1,876 | 1,192 | Stacked on #1606's integration lineage; review exact OAuth lifecycle contracts against current main before any selective port. |
+| #1610 classified cloud-consent integration | Open, draft | 1,880 | 1,192 | Depends on authorization identity/gateway/audit and consent-store contracts not yet integrated as a complete mainline host boundary. Keep cloud routing fail-closed. |
+| #1611 trusted cloud-consent composition | Open, draft | 1,892 | 1,192 | Stacked on #1610; do not port provider wiring without the complete trusted grant, identity, policy, audit and revocation chain. |
+
+No PR was merged, closed, retargeted or modified; no branch was deleted or pushed into main. The repository branch search returned a continuation cursor after its first 100 names, and the PR search returned a capped page; neither inventory is exhaustive.
+
+### Mainline priorities and operating rules
+
+1. Implement and test the host-owned reservation saga before enabling reservation-backed inference dispatch.
+2. Continue selective recovery of account-erasure and cloud-consent capabilities only after their trusted host dependencies and migration contracts are reconciled with main.
+3. Preserve the existing consent-aware owner-memory/preference-learning implementation; ordinary conversation should update owner-controlled memory/retrieval/approved strategies, not silently retrain foundation-model weights.
+4. Keep `main.py` a lightweight, import-safe dispatcher and compose domain services through modular runtimes.
+5. Treat AGI/ASI as research ambitions expressed through measurable memory, reasoning, planning, evaluation and reliability benchmarks—not as achieved capabilities. Add CUDA/C++, Triton, Rust, JAX or Mojo/MAX only when representative profiling demonstrates a material benefit and a tested fallback exists.
+
+No source code changed in this audit. Yuki is not declared production-ready; exact-head CI, local tests, clean-install/upgrade, security review, recovery and supported-platform acceptance remain required.
