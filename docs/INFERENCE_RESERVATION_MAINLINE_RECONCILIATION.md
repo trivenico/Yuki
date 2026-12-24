@@ -501,3 +501,33 @@ Fetched current-main blob SHAs during this review:
 At commit 0e782f1bf5d555b73b4933f8b110644dacc1da59, the push-triggered snapshot contained 17 workflows and all 17 were still queued at the time of this check. No local tests were run in this environment; no green CI result or production-readiness claim is made.
 
 No PR was created or merged, no branch was rebased or deleted, and no reservation-backed dispatch was enabled by this documentation update.
+
+## 24 December 2026 — follow-up exact-head and historical-branch audit
+
+The latest main commit observed in this pass is `f032dc8723e49e30a1e745e033ef39bb4f1ed1be`. This supersedes the older CI checkpoint above, which referenced commit `0e782f1`.
+
+### Current CI snapshot
+
+The push-triggered workflow query for `f032dc8` returned 17 workflows: 12 queued and 5 pending, with no completed result at query time. This is neither a pass nor a failure. No local checkout or test runner was available, so no local test result is claimed.
+
+### Current branch divergence
+
+Compared directly against current `main`:
+
+| Historical branch | Ahead | Behind | Changed paths |
+|---|---:|---:|---:|
+| `feat/inference-job-reservation-binding-20261121` | 60 | 1,399 | 12 |
+| `fix/inference-cancel-releases-reservation-20261121` | 289 | 1,399 | 13 |
+| `feat/inference-worker-central-authorization` | 163 | 1,374 | 49 |
+| `feat/inference-lease-renewal-after-no-replay-20261121` | 12 | 1,399 | 6 |
+| `feat/inference-reservation-lease-fencing-20261121` | 46 | 1,399 | 12 |
+
+The focused reservation branches are useful source references but are all divergent. Recover individual state transitions and tests into current encrypted mainline files; do not merge their histories wholesale. The central-authorization branch additionally touches specialist/task runtime files and must be audited separately from inference reservation work.
+
+### Confirmed integration boundary
+
+The encrypted mainline job service already persists idempotent reservation-operation intents, encrypted reservation secrets/completion results, and provider outcome records. The missing work is the end-to-end coordinator: the API worker claim path still calls `claim_next(device_token)` directly, and the local worker's heartbeat renews only the job lease. Until admission is made reservation-aware and both leases are renewed/fenced together, a planned device or a separately created reservation is not sufficient authority to run inference.
+
+The next code change must introduce a single coordinator used by both API claim and local worker paths. It must validate the journal's terminal admission state, exact owner/device/job/reservation/fencing tuple, and both lease expiries; serialize job and reservation transitions using the documented lock order; and refuse completion after either fence is lost. Keep this change behind tests for duplicate operation keys, crash after provider reserve, crash after bind, cancellation between reserve and bind, simultaneous claims, renewal races, stale completion, revocation, and encrypted-at-rest payloads.
+
+No dispatch enablement, PR merge, branch mutation, or production-readiness claim is authorized by this audit.
