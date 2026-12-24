@@ -168,6 +168,12 @@ def build_conversation_runtime(
             recovery = device_agent.reconcile_device_revocations(limit=100)
             if recovery["deferred"]:
                 raise RuntimeError("device_revocation_recovery_incomplete")
+        if reservation_service is not None:
+            release_recovery = inference_jobs.reconcile_pending_reservation_releases(
+                reservation_service, limit=1000,
+            )
+            if release_recovery["remaining"]:
+                raise RuntimeError("inference_reservation_release_recovery_incomplete")
         if income_opportunities is not None and not isinstance(
             income_opportunities, SQLiteIncomeOpportunityStore
         ):
