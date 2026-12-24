@@ -408,15 +408,6 @@ class SpecialistWorkerTests(unittest.TestCase):
     def test_worker_close_timeout_keeps_handler_resources_open_for_retry(self):
         started = Event()
         release = Event()
-        handler = type("Handler", (), {})()
-        handler.close_calls = 0
-        def invoke(_argument):
-            started.set()
-            release.wait(timeout=5)
-            return "late output"
-        def close_handler():
-            handler.close_calls += 1
-        handler.__call__ = invoke
         # Use a real callable object so its close callback is owned by the worker.
         class BlockingHandler:
             close_calls = 0
