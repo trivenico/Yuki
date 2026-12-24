@@ -33,7 +33,7 @@ def create_provider(
     selected = str(cfg.get("provider", "openai")).strip().lower()
     cloud_auth = (cloud_authorization_gateway, cloud_policy_revision)
     if any(value is not None for value in cloud_auth) and not all(value is not None for value in cloud_auth):
-        raise TypeError("cloud authorization requires gateway, principal and policy revision together.")
+        raise TypeError("cloud authorization requires gateway and policy revision together.")
     if any(value is not None for value in cloud_auth) and selected != "hybrid":
         raise ValueError("cloud authorization dependencies are only valid for the hybrid provider.")
     if selected == "mock":
