@@ -86,6 +86,85 @@ class CgroupV2EvidenceTests(unittest.TestCase):
         with self.assertRaises(SandboxRuntimeError):
             inspect_cgroup_v2_limits("/yuki/task-1", cgroup_root=str(self.root))
 
+    def test_resolves_nested_cgroup_mount_root_from_process_mountinfo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            proc = base / "proc"
+            process = proc / "123"
+            process.mkdir(parents=True)
+            mountpoint = base / "cgroup-mount"
+            leaf = mountpoint / "yuki" / "task-1"
+            leaf.mkdir(parents=True)
+            (mountpoint / "cgroup.controllers").write_text("cpu memory pids\\n", encoding="ascii")
+            (leaf / "cpu.max").write_text("50000 100000\\n", encoding="ascii")
+            (leaf / "memory.max").write_text("536870912\\n", encoding="ascii")
+            (leaf / "memory.swap.max").write_text("0\\n", encoding="ascii")
+            (leaf / "pids.max").write_text("64\\n", encoding="ascii")
+            (process / "mountinfo").write_text(
+                f"36 25 0:32 /slice {mountpoint} rw - cgroup2 cgroup rw\\n",
+                encoding="ascii",
+            )
+
+            result = inspect_cgroup_v2_limits(
+                "/slice/yuki/task-1", pid=123, proc_root=str(proc)
+            )
+
+            self.assertEqual(result.cgroup_path, "/slice/yuki/task-1")
+            self.assertEqual(result.cpu_quota, 50000)
+            self.assertIn("procfs:mountinfo", result.observed_sources)
+            self.assertFalse(result.attested)
+
+    def test_prefers_most_specific_matching_cgroup_mount_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            proc = base / "proc"
+            process = proc / "123"
+            process.mkdir(parents=True)
+            broad = base / "broad"
+            narrow = base / "narrow"
+            broad_leaf = broad / "yuki" / "task-1"
+            narrow_leaf = narrow / "task-1"
+            broad_leaf.mkdir(parents=True)
+            narrow_leaf.mkdir(parents=True)
+            (broad / "cgroup.controllers").write_text("cpu memory pids\\n", encoding="ascii")
+            (narrow / "cgroup.controllers").write_text("cpu memory pids\\n", encoding="ascii")
+            for leaf, quota in ((broad_leaf, "90000"), (narrow_leaf, "25000")):
+                (leaf / "cpu.max").write_text(f"{quota} 100000\\n", encoding="ascii")
+                (leaf / "memory.max").write_text("536870912\\n", encoding="ascii")
+                (leaf / "memory.swap.max").write_text("0\\n", encoding="ascii")
+                (leaf / "pids.max").write_text("64\\n", encoding="ascii")
+            (process / "mountinfo").write_text(
+                f"36 25 0:32 /slice {broad} rw - cgroup2 cgroup rw\\n"
+                f"37 36 0:33 /slice/yuki {narrow} rw - cgroup2 cgroup rw\\n",
+                encoding="ascii",
+            )
+
+            result = inspect_cgroup_v2_limits(
+                "/slice/yuki/task-1", pid=123, proc_root=str(proc)
+            )
+
+            self.assertEqual(result.cpu_quota, 25000)
+
+    def test_rejects_ambiguous_cgroup_mount_resolution(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            proc = base / "proc"
+            process = proc / "123"
+            process.mkdir(parents=True)
+            one = base / "one"
+            two = base / "two"
+            one.mkdir()
+            two.mkdir()
+            (process / "mountinfo").write_text(
+                f"36 25 0:32 /slice {one} rw - cgroup2 cgroup rw\\n"
+                f"37 25 0:33 /slice {two} rw - cgroup2 cgroup rw\\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(SandboxRuntimeError, "ambiguous"):
+                inspect_cgroup_v2_limits(
+                    "/slice/yuki/task-1", pid=123, proc_root=str(proc)
+                )
+
     def test_rejects_symlinked_root(self):
         alias = self.root.parent / (self.root.name + "-cgroup-link")
         alias.symlink_to(self.root, target_is_directory=True)
