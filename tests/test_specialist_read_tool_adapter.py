@@ -5,6 +5,7 @@ from pathlib import Path
 
 from automation.authorized_read_tools import (
     AuthorizedReadOnlyTools,
+    SECURE_DESCRIPTOR_ACCESS,
     ToolAuthorizationError,
     ToolInputError,
     ToolPrincipal,
@@ -54,6 +55,7 @@ class SpecialistReadToolAdapterTests(unittest.TestCase):
     def request(self, task="Review the source tree.", calls=None):
         return json.dumps({"task": task, "tool_calls": calls or []})
 
+    @unittest.skipUnless(SECURE_DESCRIPTOR_ACCESS, "secure descriptor-relative workspace access is unavailable")
     def test_reads_allowlisted_workspace_file_and_passes_untrusted_evidence(self):
         output = self.handler(self.request(calls=[
             {"name": "workspace.read", "arguments": {"path": "README.md"}},
@@ -66,6 +68,7 @@ class SpecialistReadToolAdapterTests(unittest.TestCase):
         self.assertIn("Never claim files were changed", prompt)
         self.assertEqual([event["outcome"] for event in self.audit_events], ["started", "succeeded"])
 
+    @unittest.skipUnless(SECURE_DESCRIPTOR_ACCESS, "secure descriptor-relative workspace access is unavailable")
     def test_audited_handler_persists_real_correlated_tool_invocations(self):
         store = SpecialistToolAuditStore(str(Path(self.tmp.name) / "specialist-audit.sqlite3"))
         handler = build_audited_read_tool_specialist_handler(
@@ -108,6 +111,7 @@ class SpecialistReadToolAdapterTests(unittest.TestCase):
         self.assertIsInstance(raised.exception.__cause__, OSError)
         self.assertEqual(self.provider.prompts, [])
 
+    @unittest.skipUnless(SECURE_DESCRIPTOR_ACCESS, "secure descriptor-relative workspace access is unavailable")
     def test_search_tool_is_available_to_specialist(self):
         self.handler(self.request(calls=[
             {"name": "workspace.search", "arguments": {"query": "greet", "path": "src"}},
