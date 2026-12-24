@@ -14,6 +14,7 @@ from uuid import uuid4
 
 from automation.task_runtime import TaskRuntime, TaskRecord
 from automation.specialist_result import SpecialistResult
+from automation.agent_activation import AgentActivationRegistry
 from core.resource_lifecycle import ResourceLifecycle
 
 _MAX_INPUT_CHARS = 2_000
@@ -225,6 +226,8 @@ class SpecialistTaskWorker:
             raise ValueError("service_actor_id must be bounded non-empty text.")
         if not isinstance(handlers, Mapping) or not handlers:
             raise ValueError("at least one explicit specialist handler is required.")
+        if activation_registry is not None and not isinstance(activation_registry, AgentActivationRegistry):
+            raise TypeError("activation_registry must be an AgentActivationRegistry")
         validated = {}
         for agent_id, handler in handlers.items():
             if not isinstance(agent_id, str) or not _AGENT_ID.fullmatch(agent_id):
@@ -248,6 +251,7 @@ class SpecialistTaskWorker:
         ):
             raise ValueError("heartbeat_join_timeout must be between 0.05 and 30 seconds.")
         self.handlers = validated
+        self.activation_registry = activation_registry
         # Handlers may own provider sessions, pinned workspace descriptors, or
         # other resources. Deduplicate bound close methods by their true owner
         # and function so shared provider adapters are closed exactly once.
@@ -367,11 +371,14 @@ class SpecialistTaskWorker:
 
         agent_id = self._agent_id(claimed.workflow_name, self.handlers.keys())
         handler = self.handlers.get(agent_id)
+        if self.activation_registry is not None:
+            active_binding = self.activation_registry.resolve(agent_id=agent_id)
+            handler = active_binding.handler if active_binding is not None else None
         if handler is None:
             return self.runtime.fail(
                 actor_id=self.service_actor_id, task_id=claimed.run_id,
                 expected_version=claimed.version, worker_id=self.worker_id,
-                error_code="unknown_specialist",
+                error_code=("agent_activation_required" if self.activation_registry is not None else "unknown_specialist"),
             )
 
         stop_heartbeat = Event()
