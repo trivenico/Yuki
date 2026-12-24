@@ -149,5 +149,32 @@ class ManifestAuthorizedReadTests(unittest.TestCase):
         self.assertEqual(self.provider.prompts, [])
 
 
+    def test_deactivation_between_reads_blocks_the_next_tool_call(self):
+        approved = self.approve()
+        original_execute = self.tools.execute
+        executed = []
+
+        def execute_then_revoke(**kwargs):
+            result = original_execute(**kwargs)
+            executed.append(kwargs["tool_name"])
+            if len(executed) == 1:
+                self.activation.deactivate(
+                    actor_id="admin", agent_id="research",
+                    expected_version="1.0.0", expected_digest=approved["digest"],
+                    now=self.now,
+                )
+            return result
+
+        self.tools.execute = execute_then_revoke
+        with self.assertRaises(PermissionError):
+            self.handler(self.request([
+                {"name": "workspace.read", "arguments": {"path": "README.md"}},
+                {"name": "workspace.list", "arguments": {}},
+            ]))
+
+        self.assertEqual(executed, ["workspace.read"])
+        self.assertEqual(self.provider.prompts, [])
+
+
 if __name__ == "__main__":
     unittest.main()
