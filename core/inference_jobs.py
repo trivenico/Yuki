@@ -518,6 +518,7 @@ class InferenceJobService:
     and state=="completed"
     and current.reservation_id is not None
     and current.fencing_token is not None
+    and current.error_code is None
     and completion_result is None
     and target_status is None
     and error_code is None
@@ -665,6 +666,37 @@ class InferenceJobService:
   (operation_id,owner_id,job_id,device_id,idempotency_key,"release",
    source["memory_bytes"],source["cpu_millicores"],source["gpu_memory_bytes"],
    reservation_id,fencing_token,secret_key,secret_cipher,stamp,stamp))
+
+ def revoke_device_jobs_in_transaction(self,db,owner_id,device_id):
+  """Fence jobs and worker-owned journal acknowledgements for a revoked device.
+
+  The caller must hold the pairing database's BEGIN IMMEDIATE transaction.
+  Pending reservation operations remain durable reconciliation work because
+  their provider outcome may be unknown. They are never abandoned or replayed.
+  """
+  if not isinstance(owner_id,str) or not owner_id.strip() or len(owner_id)>128:
+   raise ValueError("invalid_owner")
+  if not isinstance(device_id,str) or not _DEVICE.fullmatch(device_id):
+   raise ValueError("invalid_device_id")
+  if not isinstance(db,sqlite3.Connection) or not db.in_transaction:
+   raise ValueError("active_pairing_database_transaction_required")
+  stamp=_stamp(self._clock_now())
+  changed=db.execute(
+   """UPDATE inference_jobs
+      SET status='failed',error_code='device_revoked',
+          lease_expires_at=NULL,lease_token_hash=NULL,updated_at=?
+      WHERE owner_id=? AND device_id=? AND status IN ('queued','running')""",
+   (stamp,owner_id,device_id),
+  ).rowcount
+  db.execute(
+   """UPDATE inference_reservation_operations
+      SET lease_token_hash=NULL,
+          error_code=COALESCE(error_code,'device_revoked_reconciliation_required'),
+          updated_at=?
+      WHERE owner_id=? AND device_id=? AND state='pending'""",
+   (stamp,owner_id,device_id),
+  )
+  return changed
 
  def cancel_job(self,owner_id,job_id):
   if not isinstance(owner_id,str) or not owner_id.strip() or len(owner_id)>128:
