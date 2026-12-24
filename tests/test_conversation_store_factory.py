@@ -108,5 +108,16 @@ class ConversationStoreFactoryTests(unittest.TestCase):
                     db.execute("DELETE FROM conversations WHERE conversation_id=%s", (conversation_id,))
             store.close()
 
+    def test_sqlite_factory_composes_shared_owner_erasure_fence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = create_conversation_store({"storage_backend": "sqlite", "workspace": directory})
+            self.assertIsInstance(store, ConversationStore)
+            self.assertIsNotNone(store.erasure_fence)
+            self.assertEqual(
+                Path(store.erasure_fence.database_path),
+                Path(directory) / "owner-erasure.sqlite3",
+            )
+
+
 if __name__ == "__main__":
     unittest.main()

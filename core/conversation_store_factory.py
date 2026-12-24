@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from core.conversation_store import ConversationStore
+from core.owner_erasure_fence import OwnerErasureFence
 
 
 def create_conversation_store(config: dict[str, Any]):
@@ -16,8 +17,10 @@ def create_conversation_store(config: dict[str, Any]):
         workspace = config.get("workspace")
         if not isinstance(workspace, str) or not workspace.strip():
             raise ValueError("workspace is required for SQLite storage.")
-        path = Path(workspace).expanduser() / "conversations.sqlite3"
-        return ConversationStore(path)
+        root = Path(workspace).expanduser()
+        path = root / "conversations.sqlite3"
+        erasure_fence = OwnerErasureFence(root / "owner-erasure.sqlite3")
+        return ConversationStore(path, erasure_fence=erasure_fence)
     if backend == "postgres":
         database_url = config.get("database_url")
         if not isinstance(database_url, str) or not database_url.strip():

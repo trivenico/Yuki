@@ -6,6 +6,7 @@ the application must pass the authenticated principal's stable owner_id.
 from __future__ import annotations
 
 from contextlib import contextmanager
+from functools import wraps
 from datetime import datetime, timezone
 from pathlib import Path
 import sqlite3
@@ -21,6 +22,21 @@ MAX_TITLE_CHARS = 160
 MAX_USER_CHARS = 20_000
 MAX_ASSISTANT_CHARS = 24_000
 MAX_MESSAGES_PER_CONVERSATION = 5_000
+
+
+def _shared_owner_write_fenced(method):
+    """Serialize an owner mutation with the durable cross-store erasure fence."""
+    @wraps(method)
+    def guarded(self, *args, **kwargs):
+        fence = self.erasure_fence
+        if fence is None:
+            return method(self, *args, **kwargs)
+        owner_id = kwargs.get("owner_id")
+        if owner_id is None:
+            raise ValueError("owner_id_required_for_erasure_fence")
+        with fence.owner_write_guard(owner_id=owner_id):
+            return method(self, *args, **kwargs)
+    return guarded
 
 
 class ConversationError(RuntimeError):
@@ -42,10 +58,11 @@ class AccountErasureInProgress(ConversationConflict):
 class ConversationStore:
     """SQLite conversation store with owner scoping and optimistic concurrency."""
 
-    def __init__(self, database_path: str | Path):
+    def __init__(self, database_path: str | Path, *, erasure_fence=None):
         if not isinstance(database_path, (str, Path)) or not str(database_path).strip():
             raise ValueError("database_path must be a non-empty path.")
         self.database_path = prepare_private_sqlite_path(database_path)
+        self.erasure_fence = erasure_fence
         with self._connect() as db:
             db.executescript("""
                 PRAGMA journal_mode=WAL;
@@ -147,6 +164,7 @@ class ConversationStore:
         finally:
             db.close()
 
+    @_shared_owner_write_fenced
     def create_conversation(self, *, owner_id: str, title: str = "New conversation") -> dict[str, Any]:
         owner = self._owner(owner_id)
         if not isinstance(title, str) or not title.strip() or len(title.strip()) > MAX_TITLE_CHARS:
@@ -200,6 +218,7 @@ class ConversationStore:
             ).fetchall()
         return [self._conversation(row) for row in rows]
 
+    @_shared_owner_write_fenced
     def append_message(
         self, *, owner_id: str, conversation_id: str, role: str, content: str,
         idempotency_key: str, expected_version: int | None = None,
@@ -335,6 +354,8 @@ class ConversationStore:
                 or any(ord(ch) < 32 or ord(ch) == 127 for ch in request_id)):
             raise ValueError("request_id must be non-empty text of at most 100 characters.")
         request = request_id.strip()
+        if self.erasure_fence is not None:
+            self.erasure_fence.create_tombstone(owner_id=owner, request_id=request)
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
@@ -469,6 +490,7 @@ class ConversationStore:
                 db.rollback()
                 raise
 
+    @_shared_owner_write_fenced
     def acquire_generation_lease(self, *, owner_id: str, conversation_id: str, lease_token: str, ttl_seconds: int = 600) -> dict[str, Any]:
         """Atomically claim one conversation's generation slot across processes."""
         owner = self._owner(owner_id)
@@ -516,6 +538,7 @@ class ConversationStore:
         return {"conversation_id": conversation_id, "expires_at": expires_at}
 
 
+    @_shared_owner_write_fenced
     def renew_generation_lease(
         self, *, owner_id: str, conversation_id: str, lease_token: str,
         ttl_seconds: int = 600,
@@ -563,6 +586,7 @@ class ConversationStore:
             return cursor.rowcount == 1
 
 
+    @_shared_owner_write_fenced
     def update_generation_checkpoint(
         self, *, owner_id: str, conversation_id: str, request_id: str,
         checkpoint: dict[str, Any],
@@ -634,6 +658,7 @@ class ConversationStore:
             "started_at": row["started_at"], "updated_at": row["updated_at"],
         } for row in rows]
 
+    @_shared_owner_write_fenced
     def delete_conversation(self, *, owner_id: str, conversation_id: str) -> bool:
         """Permanently delete an owner's conversation after generation has drained.
 
@@ -676,6 +701,7 @@ class ConversationStore:
             db.commit()
             return True
 
+    @_shared_owner_write_fenced
     def archive_conversation(self, *, owner_id: str, conversation_id: str) -> dict[str, Any]:
         owner = self._owner(owner_id)
         with self._connect() as db:

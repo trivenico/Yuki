@@ -87,5 +87,46 @@ class ConversationErasureFenceTests(unittest.TestCase):
         self.assertEqual(status, "cancelled")
 
 
+    def test_shared_tombstone_fences_conversation_writes_and_keeps_cleanup_available(self):
+        from core.owner_erasure_fence import OwnerErasureFence, OwnerErasureTombstoned
+
+        shared_path = Path(self.temp.name) / "shared-owner-erasure.sqlite3"
+        fence = OwnerErasureFence(shared_path)
+        store = ConversationStore(
+            Path(self.temp.name) / "shared-conversations.sqlite3",
+            erasure_fence=fence,
+        )
+        conversation = store.create_conversation(owner_id=self.owner)
+        store.append_message(
+            owner_id=self.owner, conversation_id=conversation["conversation_id"],
+            role="user", content="before erasure", idempotency_key="before-1",
+        )
+
+        # A tombstone created by another service/process must fence this store.
+        other_fence_instance = OwnerErasureFence(shared_path)
+        other_fence_instance.create_tombstone(owner_id=self.owner, request_id="erase-shared")
+
+        with self.assertRaises(OwnerErasureTombstoned):
+            store.create_conversation(owner_id=self.owner)
+        with self.assertRaises(OwnerErasureTombstoned):
+            store.append_message(
+                owner_id=self.owner, conversation_id=conversation["conversation_id"],
+                role="user", content="after erasure", idempotency_key="after-1",
+            )
+        with self.assertRaises(OwnerErasureTombstoned):
+            store.acquire_generation_lease(
+                owner_id=self.owner, conversation_id=conversation["conversation_id"],
+                lease_token="late-worker",
+            )
+
+        # Cleanup remains possible after the tombstone so an erasure worker can drain.
+        self.assertEqual(store.fence_owner_work(
+            owner_id=self.owner, request_id="erase-shared"
+        )["active_generation_leases"], 0)
+        self.assertEqual(store.delete_all_owner_conversations(
+            owner_id=self.owner, request_id="erase-shared"
+        )["conversations_deleted"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()
