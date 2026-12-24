@@ -67,6 +67,22 @@ class SkillCompatibilityReportTests(unittest.TestCase):
         self.assertIsNone(report["checks"][0]["installed"])
         self.assertEqual(report["checks"][0]["detail"], "installed_version_not_numeric")
 
+    def test_oversized_requirement_text_is_not_echoed_into_report(self):
+        oversized = "x" * 5000
+        python_report = build_skill_compatibility_report(
+            {"runtime_requirements": {"python": oversized}},
+            python_version=(3, 11, 0),
+        )
+        self.assertEqual(python_report["checks"][0]["status"], "unknown")
+        self.assertIsNone(python_report["checks"][0]["declared"])
+
+        package_report = build_skill_compatibility_report(
+            {"runtime_requirements": {"packages": {"example": oversized}}},
+            package_version=lambda _name: "1.0",
+        )
+        self.assertEqual(package_report["checks"][0]["status"], "unknown")
+        self.assertIsNone(package_report["checks"][0]["declared"])
+
     def test_unsupported_pep440_syntax_is_unknown_not_guessed(self):
         report = build_skill_compatibility_report(
             {"runtime_requirements": {"python": "~=3.10"}},
