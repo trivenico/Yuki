@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
+from automation.specialist_worker import build_handlers_from_provider_manager
 from providers.runtime_manager import ProviderRuntimeManager
 
 
@@ -62,6 +63,40 @@ class ProviderRuntimeManagerTests(unittest.TestCase):
             self.assertEqual(first.name, "initial")
             self.assertIs(second, adapter.provider)
             self.assertEqual(second.name, "ollama")
+
+    def test_selected_adapter_satisfies_specialist_handler_contract_across_switches(self):
+        class Provider:
+            def __init__(self, name):
+                self.name = name
+
+            def is_available(self):
+                return True
+
+            def generate(self, _prompt):
+                return self.name
+
+        with tempfile.TemporaryDirectory() as directory:
+            initial = Provider("openai")
+            manager = ProviderRuntimeManager(
+                {"provider": "openai"},
+                SimpleNamespace(provider=initial),
+                Path(directory) / "selection.json",
+                environ={"YUKI_OLLAMA_MODEL": "qwen3"},
+                provider_factory=lambda cfg, environ: Provider(cfg["provider"]),
+                catalog_factory=_catalog,
+            )
+            handlers = build_handlers_from_provider_manager(
+                manager, {"research-specialist": "research"},
+            )
+            handler = handlers["research-specialist"]
+            self.assertEqual(handler("first request"), "openai")
+
+            manager.select("ollama")
+            self.assertEqual(handler("second request"), "ollama")
+
+            manager.close()
+            with self.assertRaisesRegex(RuntimeError, "provider_runtime_closed"):
+                handler("after shutdown")
 
     def test_current_selection_returns_provider_and_id_as_one_snapshot(self):
         with tempfile.TemporaryDirectory() as directory:

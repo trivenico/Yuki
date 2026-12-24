@@ -24,7 +24,24 @@ class _SelectedProviderAdapter:
         self._manager = manager
 
     def resolve_provider(self):
+        """Return the current provider, rejecting use after manager shutdown."""
         return self._manager.current_provider()
+
+    def is_available(self) -> bool:
+        """Expose the selected provider's availability contract to handlers."""
+        provider = self.resolve_provider()
+        check = getattr(provider, "is_available", None)
+        if not callable(check):
+            raise RuntimeError("selected_provider_availability_unsupported")
+        return check()
+
+    def generate(self, prompt: str) -> str:
+        """Generate with the provider selected for this invocation."""
+        provider = self.resolve_provider()
+        generate = getattr(provider, "generate", None)
+        if not callable(generate):
+            raise RuntimeError("selected_provider_text_generation_unsupported")
+        return generate(prompt)
 
 
 class ProviderRuntimeManager:
