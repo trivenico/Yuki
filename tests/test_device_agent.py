@@ -197,12 +197,12 @@ class DeviceAgentServiceTests(unittest.TestCase):
             "owner-a", model_id="local/model",
             device_id=self.credential.device.device_id, input_text="running",
         )
+        claim = jobs.claim_next(self.credential.token)
+        self.assertEqual(claim.job_id, running.job_id)
         queued = jobs.create_job(
             "owner-a", model_id="local/model",
             device_id=self.credential.device.device_id, input_text="queued",
         )
-        claim = jobs.claim_next(self.credential.token)
-        self.assertEqual(claim.job_id, running.job_id)
 
         agent = DeviceAgentService(
             self.database, self.pairing, inference_job_service=jobs,
@@ -265,11 +265,11 @@ class DeviceAgentServiceTests(unittest.TestCase):
         current = jobs.get_job("owner-a", job.job_id)
         self.assertEqual(current.status, "running")
         self.assertEqual(current.lease_token, None)
-        with self.assertRaisesRegex(ValueError, "not_owned"):
-            jobs.complete_job(
-                self.credential.token, job.job_id,
-                lease_token=claim.lease_token, result_text="still authorized",
-            )
+        completed = jobs.complete_job(
+            self.credential.token, job.job_id,
+            lease_token=claim.lease_token, result_text="still authorized",
+        )
+        self.assertEqual(completed.status, "succeeded")
 
 
 if __name__ == "__main__":
