@@ -119,5 +119,31 @@ class ConversationStoreFactoryTests(unittest.TestCase):
             )
 
 
+    def test_postgres_factory_passes_host_owned_erasure_fence(self):
+        class Fence:
+            @staticmethod
+            def owner_write_guard(*, owner_id):
+                raise AssertionError("factory must not acquire the fence")
+
+        fence = Fence()
+        with patch("core.postgres_conversation_store.ConnectionPool") as pool:
+            pool.return_value.wait.return_value = None
+            with patch.object(PostgresConversationStore, "_initialize_schema"):
+                store = create_conversation_store({
+                    "storage_backend": "postgres",
+                    "database_url": "postgresql://localhost/yuki",
+                    "erasure_fence": fence,
+                })
+        self.assertIs(store.erasure_fence, fence)
+        store.pool.close()
+
+    def test_postgres_store_rejects_invalid_erasure_fence(self):
+        with self.assertRaisesRegex(TypeError, "erasure_fence"):
+            PostgresConversationStore(
+                "postgresql://localhost/yuki",
+                erasure_fence=object(),
+            )
+
+
 if __name__ == "__main__":
     unittest.main()

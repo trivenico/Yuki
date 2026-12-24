@@ -30,5 +30,6 @@ def create_conversation_store(config: dict[str, Any]):
             database_url,
             min_pool_size=config.get("database_pool_min", 1),
             max_pool_size=config.get("database_pool_max", 10),
+            erasure_fence=config.get("erasure_fence"),
         )
     raise ValueError("storage_backend must be sqlite or postgres.")

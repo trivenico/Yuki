@@ -29,6 +29,7 @@ class PostgresConversationStore(ConversationStore):
         min_pool_size: int = 1,
         max_pool_size: int = 10,
         pool_timeout: float = 10.0,
+        erasure_fence: Any | None = None,
     ):
         if not isinstance(database_url, str) or not database_url.strip() or len(database_url) > 4096:
             raise ValueError("database_url must be non-empty PostgreSQL connection text.")
@@ -42,6 +43,11 @@ class PostgresConversationStore(ConversationStore):
         if not isinstance(pool_timeout, (int, float)) or isinstance(pool_timeout, bool) or not 1 <= pool_timeout <= 120:
             raise ValueError("pool_timeout must be between 1 and 120 seconds.")
 
+        if erasure_fence is not None and not callable(
+            getattr(erasure_fence, "owner_write_guard", None)
+        ):
+            raise TypeError("erasure_fence must provide owner_write_guard(owner_id=...).")
+        self.erasure_fence = erasure_fence
         self.database_url = database_url
         self.pool = ConnectionPool(
             conninfo=database_url,
