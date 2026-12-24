@@ -599,7 +599,11 @@ class InferenceJobService:
      continue
     operation=self._reservation_operation_from_row(row)
     if (not operation.reservation_id or type(operation.fencing_token)!=int
-        or operation.fencing_token<=0 or not operation.reservation_secret):
+        or operation.fencing_token<=0
+        or not isinstance(operation.owner_id,str) or not operation.owner_id.strip()
+        or len(operation.owner_id)>128
+        or not _DEVICE.fullmatch(operation.device_id)
+        or not re.fullmatch(r"[0-9a-f]{32}",operation.job_id)):
      raise RuntimeError("pending_reservation_release_identity_incomplete")
     job=db.execute(
      "SELECT owner_id,device_id,status FROM inference_jobs WHERE job_id=?",
