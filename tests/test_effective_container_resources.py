@@ -45,6 +45,39 @@ class EffectiveContainerResourceTests(unittest.TestCase):
         self.assertEqual(total, 2 * 1024**3)
         self.assertEqual(available, 0)
 
+    def test_missing_or_malformed_v2_memory_limit_fails_closed(self):
+        for raw in (None, "not-a-limit", "-1"):
+            with self.subTest(raw=raw), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                if raw is not None:
+                    (root / "memory.max").write_text(raw)
+                total, available = _effective_linux_memory(
+                    16 * 1024**3, 12 * 1024**3, paths={"v2": root}
+                )
+                self.assertEqual(total, 16 * 1024**3)
+                self.assertEqual(available, 0)
+
+    def test_unlimited_v2_memory_limit_preserves_host_values(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "memory.max").write_text("max")
+            total, available = _effective_linux_memory(
+                8 * 1024**3, 3 * 1024**3, paths={"v2": root}
+            )
+        self.assertEqual((total, available), (8 * 1024**3, 3 * 1024**3))
+
+    def test_missing_or_malformed_v1_memory_limit_fails_closed(self):
+        for raw in (None, "not-a-limit", "-1"):
+            with self.subTest(raw=raw), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                if raw is not None:
+                    (root / "memory.limit_in_bytes").write_text(raw)
+                total, available = _effective_linux_memory(
+                    8 * 1024**3, 6 * 1024**3, paths={"memory": root}
+                )
+                self.assertEqual(total, 8 * 1024**3)
+                self.assertEqual(available, 0)
+
     def test_unlimited_or_missing_cgroup_limits_preserve_host_values(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
