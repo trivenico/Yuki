@@ -48,7 +48,6 @@ class LocalWorkerRuntime:
     agent_health_store: AgentHealthStore
     provider_health_store: ProviderHealthStore
     activation_registry: AgentActivationRegistry | None
-    agent_manifest_store: AgentManifestStore | None
     learning_reconciliation_worker: LearningReconciliationWorker
 
     def close(self) -> None:
@@ -255,6 +254,5 @@ def build_local_worker_runtime(
         agent_health_store=agent_health_store,
         provider_health_store=provider_health_store,
         activation_registry=activation_registry,
-        agent_manifest_store=agent_manifest_store,
         learning_reconciliation_worker=learning_reconciliation_worker,
     )
