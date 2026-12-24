@@ -211,6 +211,7 @@ class SpecialistTaskWorker:
         worker_id: str,
         service_actor_id: str,
         handlers: Mapping[str, Callable[[str], str]],
+        activation_registry: AgentActivationRegistry | None = None,
         lease_seconds: int = 60,
         lease_renew_interval: float = 20.0,
         heartbeat_join_timeout: float = 5.0,
@@ -256,7 +257,13 @@ class SpecialistTaskWorker:
         # other resources. Deduplicate bound close methods by their true owner
         # and function so shared provider adapters are closed exactly once.
         close_resources = {}
-        for handler in validated.values():
+        owned_handlers = list(validated.values())
+        if self.activation_registry is not None:
+            owned_handlers.extend(
+                binding.handler
+                for binding in self.activation_registry.handler_bindings.values()
+            )
+        for handler in owned_handlers:
             close = getattr(handler, "close", None)
             if not callable(close):
                 continue
@@ -323,6 +330,7 @@ class SpecialistTaskWorker:
             worker = SpecialistTaskWorker(
                 self.runtime, worker_id=worker_id,
                 service_actor_id=self.service_actor_id, handlers=self.handlers,
+                activation_registry=self.activation_registry,
                 lease_seconds=self.lease_seconds,
                 lease_renew_interval=self.lease_renew_interval,
                 heartbeat_join_timeout=self.heartbeat_join_timeout,
