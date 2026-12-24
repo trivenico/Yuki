@@ -83,6 +83,30 @@ class SkillCompatibilityReportTests(unittest.TestCase):
         self.assertEqual(package_report["checks"][0]["status"], "unknown")
         self.assertIsNone(package_report["checks"][0]["declared"])
 
+    def test_unknown_requirement_fields_are_bounded_and_truncated(self):
+        long_key = "untrusted-" + ("x" * 5000)
+        report = build_skill_compatibility_report(
+            {"runtime_requirements": {long_key: "ignored"}},
+            system="Linux",
+        )
+        self.assertEqual(report["overall"], "unknown")
+        detail = report["checks"][0]["detail"]
+        self.assertLessEqual(len(detail), 100)
+        self.assertNotIn("x" * 100, detail)
+
+    def test_excessive_requirement_field_count_is_not_enumerated(self):
+        requirements = {f"unknown_{index}": "ignored" for index in range(1000)}
+        report = build_skill_compatibility_report(
+            {"runtime_requirements": requirements},
+            system="Linux",
+        )
+        self.assertEqual(report["overall"], "unknown")
+        self.assertEqual(report["checks"][0], {
+            "kind": "metadata",
+            "status": "unknown",
+            "detail": "runtime_requirements contains too many fields; unsupported metadata was not fully enumerated.",
+        })
+
     def test_unsupported_pep440_syntax_is_unknown_not_guessed(self):
         report = build_skill_compatibility_report(
             {"runtime_requirements": {"python": "~=3.10"}},
