@@ -59,6 +59,24 @@ class ConversationRuntimeTests(unittest.TestCase):
             self.assertEqual(callback.__func__, OwnerMemoryService.context_for_owner)
             runtime.close()
 
+    def test_runtime_mounts_manifest_governance_without_worker_runtime(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(
+                str(root / "auth.sqlite"), password_iterations=100_000
+            )
+            catalog = AgentManifestStore(str(root / "agent-manifests.sqlite"))
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth,
+                agent_loop=_loop(),
+                agent_manifest_store=catalog,
+            )
+            self.assertIsInstance(runtime.app, AuthenticatedAgentRegistryAPI)
+            self.assertIs(runtime.app.agent_manifest_store, catalog)
+            self.assertIsNone(runtime.app.coordinator)
+            runtime.close()
+
     def test_runtime_uses_configured_store_and_closes_idempotently(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
