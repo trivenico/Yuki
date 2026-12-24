@@ -330,3 +330,42 @@ For push workflows associated with this exact head, the latest observed snapshot
 Continue with a narrow host-owned reservation provider adapter contract, durable cross-store saga coordinator/reconciler, dual job/reservation lease fencing, exact-fence terminal release and launcher-owned lifecycle. Add crash/restart and cancellation/completion/revocation race tests before enabling dispatch. Do not claim cross-database atomicity or replay uncertain provider calls. Keep the current dispatch path disabled until these gates pass.
 
 No PR was created, merged, closed, retargeted or deleted. No historical branch was merged, force-updated or deleted.
+
+
+## CI and branch recovery refresh — 2026-12-24 (HEAD `4642e3dc9e7d7b8f5f9cea9f90ecc18544267c92`)
+
+### Exact-head quality-gate evidence
+
+Workflow: [Yuki quality gates](https://github.com/trivenico/Yuki/actions/runs/51336439821), push run for this exact commit.
+
+Attempt 1 ended with workflow conclusion `failure`. The following completed successfully:
+- Installed CLI checks on Python 3.10, 3.11 and 3.12 on Ubuntu and Windows.
+- Desktop Qt offscreen smoke on Ubuntu.
+- The separate Phase 82–93, specialist worker/coordinator, durable workflow, execution-evidence, dependency-audit, authentication-security and workflow-safety component runs queried for this commit.
+
+The full-suite matrix did not complete. The Python 3.12 Ubuntu job log emitted these test statuses before the runner received a shutdown signal:
+- `ERROR`: `test_owner_scoped_job_lifecycle_and_separate_worker_credential`
+- `FAIL`: `test_cancel_atomically_journals_encrypted_release_for_known_reservation`
+- `ERROR`: `test_claim_bound_reservation_operation_rejects_expired_job_lease`
+- `FAIL`: `test_completion_result_is_encrypted_and_redacted_in_operation_journal`
+- `FAIL`: `test_concurrent_conflicting_reservation_terminal_transitions_cannot_both_commit`
+
+The runner was shut down before unittest printed its traceback/failure summary. The log therefore identifies suspect tests but does not establish their root causes. The remaining full-suite matrix jobs were cancelled; do not treat this as a complete suite result or infer that all listed test failures share one cause.
+
+Attempt 2 was explicitly started for the failed Python 3.12 Ubuntu full-suite job (job ID `159122499935`). At the time of this audit refresh it was still in progress; no rerun outcome is claimed.
+
+### Focused branch comparisons against current main
+
+- `fix/inference-cancel-releases-reservation-20261121`: 289 ahead / 1,228 behind. Its diff touches inference API/runtime, device agent, pairing, resource reservation and job lifecycle plus large test changes. It remains a useful saga design reference, not a safe wholesale merge.
+- `learning/preference-feedback-clean`: 1,554 ahead / 1,121 behind, with a comparison truncated to 300 changed files. Do not merge the stack; review owner/consent-scoped learning worker and lifecycle components individually.
+- `fix/quality-gate-skill-and-desktop-contracts`: 1,710 ahead / 1,121 behind. Broad divergent workflow/runtime stack; inspect individual missing fixes only after matching them to current-main CI evidence.
+- `integration/activation-gated-provider-health-workers`: 601 ahead / 1,121 behind. Broad specialist catalog, authorization, worker deployment and lifecycle stack; no wholesale merge.
+
+### Immediate verification priorities
+
+1. Retrieve the rerun's complete unittest traceback and fix the first confirmed root cause, not the test names by guesswork.
+2. Re-run the focused inference API and reservation-journal tests on the supported Python matrix.
+3. Re-run all cancelled full-suite matrix jobs after the root cause is resolved.
+4. Keep reservation-backed dispatch disabled until the trusted provider adapter, bounded saga coordinator, dual job/reservation lease fencing, exact-fence terminal release and launcher-owned lifecycle have end-to-end acceptance evidence.
+
+No PR was created, merged, closed or retargeted. No branch was merged, force-updated or deleted in this refresh.
