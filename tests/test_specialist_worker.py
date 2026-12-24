@@ -13,6 +13,7 @@ from automation.agent_activation import AgentActivationRegistry, TrustedHandlerB
 from automation.specialist_worker import (
     SpecialistTaskWorker, build_provider_specialist_handlers, build_handlers_from_provider_manager,
 )
+from automation.provider_health import ProviderHealthStore
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
 
@@ -914,6 +915,65 @@ class SpecialistWorkerTests(unittest.TestCase):
             self.worker({})
         with self.assertRaises(ValueError):
             self.worker({"not valid": lambda _: "no"})
+
+
+    def test_provider_health_gate_probes_and_records_success(self):
+        health = ProviderHealthStore(str(Path(self.tmp.name) / "provider-health.sqlite3"))
+        provider = FakeProvider(output="healthy result", available=True)
+
+        class Manager:
+            def create_selected_adapter(self):
+                return provider
+
+        handlers = build_handlers_from_provider_manager(
+            Manager(), {"research-agent": "research"},
+            provider_health_store=health,
+            provider_ids={"research-agent": "local-provider"},
+        )
+        self.assertEqual(handlers["research-agent"]("research this"), "healthy result")
+        self.assertTrue(health.provider_available("local-provider"))
+        metrics = health.agent_metrics("research-agent")
+        self.assertEqual(metrics["outcome_count"], 1)
+        self.assertEqual(metrics["success_rate"], 1.0)
+
+    def test_provider_health_gate_blocks_failed_live_probe(self):
+        health = ProviderHealthStore(str(Path(self.tmp.name) / "provider-down.sqlite3"))
+        provider = FakeProvider(output="must not run", available=False)
+
+        class Manager:
+            def create_selected_adapter(self):
+                return provider
+
+        handlers = build_handlers_from_provider_manager(
+            Manager(), {"research-agent": "research"},
+            provider_health_store=health,
+            provider_ids={"research-agent": "local-provider"},
+        )
+        with self.assertRaisesRegex(RuntimeError, "live probe failed"):
+            handlers["research-agent"]("research this")
+        self.assertFalse(health.provider_available("local-provider"))
+        metrics = health.agent_metrics("research-agent")
+        self.assertEqual(metrics["outcome_count"], 1)
+        self.assertEqual(metrics["success_rate"], 0.0)
+
+    def test_provider_health_configuration_requires_exact_agent_mapping(self):
+        health = ProviderHealthStore(str(Path(self.tmp.name) / "provider-config.sqlite3"))
+
+        class Manager:
+            def create_selected_adapter(self):
+                return FakeProvider()
+
+        with self.assertRaises(ValueError):
+            build_handlers_from_provider_manager(
+                Manager(), {"research-agent": "research"},
+                provider_health_store=health,
+            )
+        with self.assertRaises(ValueError):
+            build_handlers_from_provider_manager(
+                Manager(), {"research-agent": "research"},
+                provider_health_store=health,
+                provider_ids={"other-agent": "local-provider"},
+            )
 
 
 if __name__ == "__main__":
