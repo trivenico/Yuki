@@ -296,10 +296,16 @@ class DevicePairingService:
         owner_id = self._owner(owner_id)
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            rows = db.execute(
-                "SELECT device_id FROM paired_devices WHERE owner_id=? AND revoked_at IS NULL",
-                (owner_id,),
-            ).fetchall()
+            rows = db.execute("""
+                SELECT device.device_id FROM paired_devices AS device
+                WHERE device.owner_id=? AND device.revoked_at IS NULL
+                  AND NOT EXISTS (
+                    SELECT 1 FROM device_revocation_operations AS revocation
+                    WHERE revocation.owner_id=device.owner_id
+                      AND revocation.device_id=device.device_id
+                      AND revocation.state='pending'
+                  )
+            """, (owner_id,)).fetchall()
             return operation({row["device_id"] for row in rows})
 
     def authenticate_device(self, token: str) -> PairedDevice | None:
