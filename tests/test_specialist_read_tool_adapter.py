@@ -89,6 +89,23 @@ class SpecialistReadToolAdapterTests(unittest.TestCase):
         self.assertEqual(len(store.list_events(agent_id="reviewer", limit=10)), 2)
         self.assertTrue(store.verify_integrity()["valid"])
 
+    def test_audited_handler_exposes_idempotent_owned_resource_cleanup(self):
+        from unittest.mock import patch
+
+        store = SpecialistToolAuditStore(str(Path(self.tmp.name) / "cleanup-audit.sqlite3"))
+        with patch("automation.specialist_read_tool_adapter.AuthorizedReadOnlyTools.close") as close:
+            handler = build_audited_read_tool_specialist_handler(
+                self.provider, str(self.root),
+                agent_id="reviewer",
+                audit_store=store,
+                principal_resolver=lambda: self.principal,
+                principal_is_trusted=lambda principal: principal.actor_id == "worker-service",
+            )
+            self.assertTrue(callable(handler))
+            self.assertTrue(callable(getattr(handler, "close", None)))
+            handler.close()
+            close.assert_called_once_with()
+
     def test_audit_persistence_failure_prevents_workspace_read_and_provider_call(self):
         class FailingAuditStore(SpecialistToolAuditStore):
             def append(self, **_kwargs):

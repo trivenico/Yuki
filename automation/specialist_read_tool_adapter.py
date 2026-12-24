@@ -42,10 +42,15 @@ def build_audited_read_tool_specialist_handler(
         audit=build_authorized_read_tool_audit_callback(audit_store, agent_id=agent_id),
         principal_is_trusted=principal_is_trusted,
     )
-    return build_read_tool_specialist_handler(
+    handler = build_read_tool_specialist_handler(
         provider, tools, principal_resolver=principal_resolver,
         allowed_tool_names=allowed_tool_names,
     )
+    # This builder creates and owns the workspace registry (including its
+    # pinned directory descriptor). Expose deterministic teardown to the
+    # worker/application ResourceLifecycle instead of relying on GC.
+    handler.close = tools.close
+    return handler
 
 
 _MAX_REQUEST_CHARS = 8_000
