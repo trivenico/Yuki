@@ -20,6 +20,26 @@ The child never writes the job database. An uncertain provider operation is
 not automatically replayed; the job lease is allowed to expire and the owner
 must explicitly retry under the existing retry policy.
 
+## Worker lifecycle
+
+The inference worker exposes two host-owned entrypoints:
+
+- `run_once()` performs one finite claim/execute cycle.
+- `run_forever()` performs bounded polling with capped idle waits, exponential
+  error backoff, a consecutive-error shutdown threshold, and a health summary.
+- `close()` requests shutdown and signals cancellation to an in-flight
+  isolated provider operation. Late provider output is not committed.
+- The worker does not create its own service process, daemon thread, listener,
+  or automatic restart loop. A trusted local service host must own process
+  creation, OS resource limits, health monitoring, and shutdown/join semantics.
+- The authenticated web/API launcher does not start local inference workers.
+  A paired device runtime must supply the authenticated device credential and
+  the allowlisted local provider configuration before a worker can be composed.
+
+A stopped worker reports `status="stopped"`; authorization failure or repeated
+cycle failures report `status="degraded"` and a stable stop reason. Operators
+must treat degraded health as requiring intervention, not as an idle worker.
+
 ## Boundaries and limits
 
 - Each executor instance serializes its own provider operations.
