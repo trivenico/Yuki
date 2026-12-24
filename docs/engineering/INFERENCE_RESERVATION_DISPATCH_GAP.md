@@ -85,3 +85,17 @@ Consequently, device credential revocation invalidates the credential and active
 6. Wire startup reconciliation before accepting worker traffic. Do not claim immediate cross-store revocation until the durable recovery path is implemented and tested.
 
 The existing draft stack #1088 contains a much broader durable revocation journal design. It is useful reference material, but its branch remains unmerged and requires a careful port against the current mainline service contracts and encrypted journal schema.
+
+## Revocation implementation refinement — preserve uncertain reservation outcomes
+
+A transaction-only job invalidation must not blindly mark every pending reservation operation `abandoned`. A pending reserve/bind/renew row with no recorded reservation ID represents an uncertain external outcome: the reservation may have been created or renewed even if the acknowledgement was lost. Abandoning that row would erase the durable reconciliation handle and could leak capacity or permit unsafe replay.
+
+The safe same-database revocation transition is therefore:
+
+1. Under the pairing/jobs database write lock, terminalize every queued/running job for the exact owner/device as `failed` with `device_revoked`; clear `lease_expires_at` and `lease_token_hash`. This immediately fences worker renewal and completion.
+2. Clear worker lease-token hashes from pending reservation operations for that owner/device and mark them as requiring revocation reconciliation. Do not replay them and do not discard their immutable operation/idempotency identity.
+3. For operations with a known reservation ID and positive fencing token, create an idempotent, encrypted release intent bound to that exact reservation generation. Never release by device alone when a newer generation could exist.
+4. For operations without a known reservation ID, retain a durable unresolved state for a trusted host reconciler. The reconciler must query authoritative ledger/provider state and either bind the exact discovered generation for release or record authoritative absence. It must not use worker credentials or accept a late worker acknowledgement.
+5. Keep the existing reservation-ledger device revocation as a separate fenced operation. Because it is a different SQLite database, pair/job state and ledger state are not one atomic transaction; startup recovery must reconcile both stores before worker traffic is admitted.
+
+This refines the earlier checklist item that said to abandon pending journal rows: only an operation authoritatively known not to have taken effect may be abandoned. Unknown outcomes remain durable and non-replayable until reconciled. The implementation must include restart/fault-injection tests for both known and unknown reservation outcomes before claiming revocation complete.
