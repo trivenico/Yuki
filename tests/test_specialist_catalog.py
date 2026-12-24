@@ -1,6 +1,8 @@
 import tempfile
 import unittest
 
+import automation.specialist_catalog as specialist_catalog_module
+
 from automation.specialist_catalog import (
     build_specialist_agents,
     build_specialist_handlers,
@@ -50,6 +52,28 @@ class SpecialistCatalogTests(unittest.TestCase):
         self.assertEqual(
             resolve_specialist_capabilities(("research",), "A brisk overview"),
             ("research",),
+        )
+
+
+    def test_every_intent_rule_targets_a_catalog_capability_in_its_family(self):
+        catalog = specialist_catalog()
+        capabilities_by_family = {
+            family: {item.capability for item in catalog if item.family == family}
+            for family in ("research", "coding", "testing", "reporting")
+        }
+        for family, rules in specialist_catalog_module._INTENT_RULES.items():
+            self.assertIn(family, capabilities_by_family)
+            for _phrases, capability in rules:
+                self.assertIn(capability, capabilities_by_family[family])
+
+    def test_intent_matching_handles_case_and_punctuation(self):
+        self.assertEqual(
+            resolve_specialist_capabilities(("research",), "Please RESEARCH the MARKET!"),
+            ("market_research",),
+        )
+        self.assertEqual(
+            resolve_specialist_capabilities(("coding",), "Build a BACKEND-API."),
+            ("backend_engineering",),
         )
 
     def test_coordinator_definitions_are_valid_and_unique(self):
