@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from automation.local_worker_runtime import LocalWorkerRuntime, build_local_worker_runtime
+from automation.agent_catalog import AgentManifestStore
 from automation.specialist_catalog import SpecialistIntentPlanner
 from core.brain_runtime import BrainRuntime
 from core.config import load_config
@@ -88,10 +89,12 @@ def build_local_brain_application_runtime(
     try:
         # Provider-backed handlers resolve the active provider per task, so a
         # later operator-approved provider switch applies only to new tasks.
+        manifest_store = AgentManifestStore(str(root / "agent-manifests.sqlite3"))
         workers = build_local_worker_runtime(
             root,
             provider_manager=provider_runtime.manager,
             allow_cloud=False,
+            agent_manifest_store=manifest_store,
         )
         planner = SpecialistIntentPlanner(Planner(max_steps=max_steps))
         brain = BrainRuntime(planner, workers)
