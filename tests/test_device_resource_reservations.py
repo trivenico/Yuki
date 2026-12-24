@@ -300,6 +300,44 @@ class AuthenticatedReservationTests(unittest.TestCase):
         self.assertEqual(result, "accepted")
         self.assertEqual(observed, [("active", reservation.fencing_token)])
 
+    def test_release_active_reservation_replays_exact_terminal_fence(self):
+        reservation = self.reserve(task="inference-release", key="inference-release")
+        calls = []
+
+        def acknowledge(row):
+            calls.append((row["status"], row["fencing_token"]))
+            return "acknowledged"
+
+        first = self.service.release_active_reservation(
+            self.session.user.user_id, self.device.device.device_id,
+            "inference-release", reservation.reservation_id,
+            reservation.fencing_token, acknowledge,
+        )
+        replay = self.service.release_active_reservation(
+            self.session.user.user_id, self.device.device.device_id,
+            "inference-release", reservation.reservation_id,
+            reservation.fencing_token, acknowledge,
+        )
+
+        self.assertEqual(first, "acknowledged")
+        self.assertEqual(replay, "acknowledged")
+        self.assertEqual(
+            calls,
+            [("active", reservation.fencing_token), ("released", reservation.fencing_token)],
+        )
+        with self.assertRaisesRegex(StaleReservation, "fence_not_active"):
+            self.service.release_active_reservation(
+                self.session.user.user_id, self.device.device.device_id,
+                "inference-release", reservation.reservation_id,
+                reservation.fencing_token + 1, acknowledge,
+            )
+        with self.assertRaisesRegex(StaleReservation, "fence_not_active"):
+            self.service.release_active_reservation(
+                self.session.user.user_id, self.device.device.device_id,
+                "different-task", reservation.reservation_id,
+                reservation.fencing_token, acknowledge,
+            )
+
     def test_active_reservation_fence_rejects_wrong_task_or_fence(self):
         reservation = self.reserve(task="inference-task", key="inference-key")
         for task_id, fence in (

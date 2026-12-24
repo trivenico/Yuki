@@ -567,8 +567,15 @@ class DeviceResourceReservationService:
                 row is None or row["owner_id"] != owner_id
                 or row["device_id"] != device_id or row["task_id"] != task_id
                 or int(row["fencing_token"]) != fencing_token
-                or row["status"] != "active" or row["expires_at"] <= now
             ):
+                raise StaleReservation("reservation_fence_not_active")
+            # A release reconciler may crash after the ledger commit but before
+            # its dependent journal acknowledgement commits. Replaying the
+            # exact same owner/device/task/fence is safe: invoke the dependent
+            # callback again without changing the already-terminal ledger row.
+            if row["status"] == "released":
+                return operation(dict(row))
+            if row["status"] != "active" or row["expires_at"] <= now:
                 raise StaleReservation("reservation_fence_not_active")
             changed = db.execute(
                 """UPDATE resource_reservations SET status='released'
