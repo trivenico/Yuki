@@ -125,6 +125,10 @@ class ConversationStoreFactoryTests(unittest.TestCase):
             def owner_write_guard(*, owner_id):
                 raise AssertionError("factory must not acquire the fence")
 
+            @staticmethod
+            def is_tombstoned(*, owner_id):
+                return False
+
         fence = Fence()
         with patch("core.postgres_conversation_store.ConnectionPool") as pool:
             pool.return_value.wait.return_value = None

@@ -618,6 +618,16 @@ class ConversationStore:
         owner = self._owner(owner_id)
         if status not in {"completed", "interrupted", "failed", "cancelled"}:
             raise ValueError("invalid generation terminal status.")
+        # Generation finalization is cleanup, so it must remain possible after
+        # erasure fencing. It must, however, never report successful completion
+        # once the shared tombstone has been committed by another store/process.
+        shared_tombstoned = False
+        if self.erasure_fence is not None:
+            is_tombstoned = getattr(self.erasure_fence, "is_tombstoned", None)
+            if not callable(is_tombstoned):
+                raise RuntimeError("erasure_fence_must_support_is_tombstoned")
+            shared_tombstoned = bool(is_tombstoned(owner_id=owner))
+        terminal_status = "cancelled" if shared_tombstoned else status
         now = self._now()
         with self._connect() as db:
             cursor = db.execute(
@@ -627,7 +637,7 @@ class ConversationStore:
                        ) THEN 'cancelled' ELSE ? END,
                        updated_at=?, finished_at=?
                    WHERE owner_id=? AND conversation_id=? AND request_id=? AND status='running'""",
-                (owner, status, now, now, owner, conversation_id, request_id.strip()),
+                (owner, terminal_status, now, now, owner, conversation_id, request_id.strip()),
             )
             return cursor.rowcount == 1
 

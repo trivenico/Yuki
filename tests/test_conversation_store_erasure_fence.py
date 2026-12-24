@@ -87,6 +87,46 @@ class ConversationErasureFenceTests(unittest.TestCase):
         self.assertEqual(status, "cancelled")
 
 
+    def test_shared_tombstone_cancels_generation_completion_but_allows_cleanup(self):
+        from core.owner_erasure_fence import OwnerErasureFence
+
+        shared_path = Path(self.temp.name) / "generation-owner-erasure.sqlite3"
+        fence = OwnerErasureFence(shared_path)
+        store = ConversationStore(
+            Path(self.temp.name) / "generation-conversations.sqlite3",
+            erasure_fence=fence,
+        )
+        conversation = store.create_conversation(owner_id=self.owner)
+        store.append_message(
+            owner_id=self.owner, conversation_id=conversation["conversation_id"],
+            role="user", content="start generation", idempotency_key="generation-user-1",
+            generation_request_id="generation-1",
+        )
+        store.acquire_generation_lease(
+            owner_id=self.owner, conversation_id=conversation["conversation_id"],
+            lease_token="generation-lease-1",
+        )
+        OwnerErasureFence(shared_path).create_tombstone(
+            owner_id=self.owner, request_id="erase-generation",
+        )
+
+        # A late worker may finish its bookkeeping, but cannot mark its output
+        # as completed after the owner-wide tombstone exists.
+        self.assertTrue(store.finish_generation(
+            owner_id=self.owner, conversation_id=conversation["conversation_id"],
+            request_id="generation-1", status="completed",
+        ))
+        with sqlite3.connect(store.database_path) as db:
+            status = db.execute(
+                "SELECT status FROM conversation_generation_runs WHERE owner_id=? AND request_id=?",
+                (self.owner, "generation-1"),
+            ).fetchone()[0]
+        self.assertEqual(status, "cancelled")
+        self.assertTrue(store.release_generation_lease(
+            owner_id=self.owner, conversation_id=conversation["conversation_id"],
+            lease_token="generation-lease-1",
+        ))
+
     def test_shared_tombstone_fences_conversation_writes_and_keeps_cleanup_available(self):
         from core.owner_erasure_fence import OwnerErasureFence, OwnerErasureTombstoned
 
