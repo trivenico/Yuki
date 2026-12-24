@@ -7,6 +7,7 @@ from pathlib import Path
 
 from core.device_agent import DeviceAgentService, heartbeat_to_dict
 from core.device_pairing import DevicePairingService
+from core.inference_jobs import InferenceJobService
 
 
 class DeviceAgentServiceTests(unittest.TestCase):
@@ -188,6 +189,87 @@ class DeviceAgentServiceTests(unittest.TestCase):
             "device_id", "status", "sequence", "reported_at", "last_seen_at",
             "capabilities", "online",
         })
+
+
+    def test_revocation_fences_running_and_queued_inference_jobs(self):
+        jobs = InferenceJobService(self.database, self.pairing)
+        running = jobs.create_job(
+            "owner-a", model_id="local/model",
+            device_id=self.credential.device.device_id, input_text="running",
+        )
+        queued = jobs.create_job(
+            "owner-a", model_id="local/model",
+            device_id=self.credential.device.device_id, input_text="queued",
+        )
+        claim = jobs.claim_next(self.credential.token)
+        self.assertEqual(claim.job_id, running.job_id)
+
+        agent = DeviceAgentService(
+            self.database, self.pairing, inference_job_service=jobs,
+        )
+        self.assertTrue(agent.revoke_device(
+            "owner-a", self.credential.device.device_id,
+        ))
+
+        for job_id in (running.job_id, queued.job_id):
+            with self.subTest(job_id=job_id):
+                revoked = jobs.get_job("owner-a", job_id)
+                self.assertEqual(revoked.status, "failed")
+                self.assertEqual(revoked.error_code, "device_revoked")
+                self.assertIsNone(revoked.lease_expires_at)
+                self.assertIsNone(revoked.lease_token)
+
+        with self.assertRaisesRegex(PermissionError, "invalid_device_credential"):
+            jobs.renew_job_lease(
+                self.credential.token, running.job_id,
+                lease_token=claim.lease_token,
+            )
+        with self.assertRaisesRegex(PermissionError, "invalid_device_credential"):
+            jobs.complete_job(
+                self.credential.token, running.job_id,
+                lease_token=claim.lease_token, result_text="late result",
+            )
+
+    def test_revocation_callback_failure_rolls_back_job_fencing(self):
+        jobs = InferenceJobService(self.database, self.pairing)
+        job = jobs.create_job(
+            "owner-a", model_id="local/model",
+            device_id=self.credential.device.device_id, input_text="still running",
+        )
+        claim = jobs.claim_next(self.credential.token)
+
+        class FailingReservationAdapter:
+            def __init__(self, pairing_service):
+                self.pairing_service = pairing_service
+
+            def _publish_capacity_for_device(self, *args, **kwargs):
+                pass
+
+            def _advance_capacity_sequence_for_device(self, *args, **kwargs):
+                pass
+
+            def revoke_device_reservations(self, *args, **kwargs):
+                raise RuntimeError("reservation_revocation_failed")
+
+        agent = DeviceAgentService(
+            self.database, self.pairing,
+            reservation_service=FailingReservationAdapter(self.pairing),
+            inference_job_service=jobs,
+        )
+        with self.assertRaisesRegex(RuntimeError, "reservation_revocation_failed"):
+            agent.revoke_device("owner-a", self.credential.device.device_id)
+
+        self.assertTrue(self.pairing.owns_active_device(
+            "owner-a", self.credential.device.device_id,
+        ))
+        current = jobs.get_job("owner-a", job.job_id)
+        self.assertEqual(current.status, "running")
+        self.assertEqual(current.lease_token, None)
+        with self.assertRaisesRegex(ValueError, "not_owned"):
+            jobs.complete_job(
+                self.credential.token, job.job_id,
+                lease_token=claim.lease_token, result_text="still authorized",
+            )
 
 
 if __name__ == "__main__":
