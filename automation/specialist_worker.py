@@ -121,31 +121,41 @@ def build_handlers_from_provider_manager(
     routed_factory = getattr(provider_manager, "create_routed_adapter", None)
     cache = {}
     handlers = {}
-    for agent_id, role in agent_roles.items():
-        preferences = normalized_preferences.get(agent_id)
-        cache_key = ("routed", preferences, allow_cloud) if preferences else ("selected",)
-        if cache_key not in cache:
-            if preferences:
-                if not callable(routed_factory):
-                    raise TypeError("provider_manager must expose create_routed_adapter() for routed agents.")
-                cache[cache_key] = routed_factory(
-                    required=("text",), preference=preferences, allow_cloud=allow_cloud,
-                )
-            else:
-                current_factory = getattr(provider_manager, "current", None)
-                current_info = current_factory() if callable(current_factory) else None
-                selected_name = getattr(current_info, "name", None)
-                if callable(routed_factory) and isinstance(selected_name, str) and selected_name:
+    try:
+        for agent_id, role in agent_roles.items():
+            preferences = normalized_preferences.get(agent_id)
+            cache_key = ("routed", preferences, allow_cloud) if preferences else ("selected",)
+            if cache_key not in cache:
+                if preferences:
+                    if not callable(routed_factory):
+                        raise TypeError("provider_manager must expose create_routed_adapter() for routed agents.")
                     cache[cache_key] = routed_factory(
-                        required=("text",), preference=(selected_name,),
-                        allow_cloud=allow_cloud,
+                        required=("text",), preference=preferences, allow_cloud=allow_cloud,
                     )
                 else:
-                    cache[cache_key] = selected_factory()
-            if cache[cache_key] is None:
-                raise RuntimeError("no provider is available for a specialist agent.")
-        role_handlers = build_provider_specialist_handlers(cache[cache_key])
-        handlers[agent_id] = role_handlers[role]
+                    current_factory = getattr(provider_manager, "current", None)
+                    current_info = current_factory() if callable(current_factory) else None
+                    selected_name = getattr(current_info, "name", None)
+                    if callable(routed_factory) and isinstance(selected_name, str) and selected_name:
+                        cache[cache_key] = routed_factory(
+                            required=("text",), preference=(selected_name,),
+                            allow_cloud=allow_cloud,
+                        )
+                    else:
+                        cache[cache_key] = selected_factory()
+                if cache[cache_key] is None:
+                    raise RuntimeError("no provider is available for a specialist agent.")
+            role_handlers = build_provider_specialist_handlers(cache[cache_key])
+            handlers[agent_id] = role_handlers[role]
+    except BaseException as startup_error:
+        # Until the complete handler map is returned, this factory owns every
+        # adapter it created. On success ownership transfers to the worker via
+        # each handler's close callback; on failure release partial construction.
+        try:
+            ResourceLifecycle(tuple(cache.values()), stop_on_error=True).close()
+        except Exception as cleanup_error:
+            raise startup_error from cleanup_error
+        raise
     return handlers
 
 

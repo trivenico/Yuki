@@ -80,6 +80,42 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(self.runtime.events(actor_id="worker-service", task_id=task_id)[-1].kind,
                          "task.completed")
 
+    def test_provider_manager_closes_partial_adapters_when_handler_build_fails(self):
+        class ClosableProvider(FakeProvider):
+            def __init__(self):
+                super().__init__()
+                self.close_calls = 0
+
+            def close(self):
+                self.close_calls += 1
+
+        provider = ClosableProvider()
+
+        class FailingProviderManager:
+            def __init__(self):
+                self.calls = 0
+
+            def create_selected_adapter(self):
+                return provider
+
+            def create_routed_adapter(self, **_kwargs):
+                self.calls += 1
+                if self.calls == 1:
+                    return provider
+                raise RuntimeError("second provider route failed")
+
+        manager = FailingProviderManager()
+        with self.assertRaisesRegex(RuntimeError, "second provider route failed"):
+            build_handlers_from_provider_manager(
+                manager,
+                {"first": "coding", "second": "testing"},
+                provider_preferences={
+                    "first": ("local-a",),
+                    "second": ("local-b",),
+                },
+            )
+        self.assertEqual(provider.close_calls, 1)
+
     def test_worker_does_not_claim_unowned_legacy_workflow(self):
         legacy = self.store.create(
             idempotency_key="legacy-unowned-specialist",
