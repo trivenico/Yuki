@@ -109,7 +109,7 @@ class ClassifiedHybridProviderTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             provider.generate_classified(
                 "summarize", "hello", data_classification="public",
-                cloud_consent=True, cloud_consent_id="opaque-consent")
+                cloud_consent=True, cloud_consent_id="opaque-consent", principal=self.principal)
         self.assertEqual(self.cloud.calls, [])
 
 
