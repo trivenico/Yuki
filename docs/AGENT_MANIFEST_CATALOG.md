@@ -43,3 +43,20 @@ enforced by the API/application boundary before calling `review`.
 The store uses private SQLite storage and is intended for a single host with
 local filesystem semantics. Multi-host deployments need a shared transactional
 database and distributed coordination before using this store across workers.
+
+
+## Authenticated web integration
+
+The loopback web launcher persists the manifest catalog and mounts its
+authenticated governance routes independently of the specialist worker
+runtime. Owners can submit and inspect their own pending manifests; users with
+the registry-read permission can browse approved metadata; administrators
+can review, reject, revoke and inspect governance history. Owner identity is
+taken from the authenticated session, never request JSON.
+
+This does not enable executable agents. The legacy `/v1/agents` registry and
+health routes return an unavailable response until a trusted
+`SpecialistAgentCoordinator` and its host-owned worker lifecycle are
+explicitly composed. A reviewed manifest remains inert: activation still
+requires a separate digest-pinned registry, trusted host handler binding,
+capability ceiling, worker enforcement and deactivation/recovery controls.
