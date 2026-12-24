@@ -40,3 +40,28 @@ This means the presence of reservation tables, operation journals, device heartb
 - Operational evidence for bounded reconciliation, health reporting, shutdown and backup/restore.
 
 No tests are claimed as passing by this audit. This document records a verified integration gap; it does not enable dispatch or change existing PR/branch state.
+
+## Follow-up audit — reserve intent ordering and worker claim contradiction
+
+**Reviewed against:** `main` after documentation commit `d92d08dd9f524272194202c44599a16b01b8b576` (24 December 2026).
+
+The current `InferenceJobService.begin_reservation_operation()` rejects `reserve`, `bind`, and `renew` intents when `lease_token` is absent (`reservation_operation_requires_live_job_claim`). When a token is supplied, it requires the job to be `running` with a live matching claim.
+
+That precondition conflicts with the safe admission sequence in `docs/INFERENCE_RESERVATION_SAGA.md`: create a queued job and durable reserve intent, acquire capacity, bind the exact reservation/fencing generation, and only then permit a worker claim. Requiring a worker claim before the reserve intent creates a circular dependency if `claim_next()` itself is to require a bound reservation.
+
+The old draft stack (#1087/#1088) contains a reservation-bound claim implementation and extensive cancellation/recovery tests, but it is not a safe direct port:
+- Its reservation service uses a `with_active_reservation()` API that is not the current mainline reservation API; mainline has callback-based `renew_active_reservation()` and `release_active_reservation()` methods with a different contract.
+- Its inference job implementation predates current mainline encrypted input/result payload storage and operation-specific AAD.
+- PR #1088 is stacked on a non-main branch and includes a large historical diff. Its implementation and workflow results are not evidence for current `main`.
+
+### Required correction before coordinator integration
+
+1. Define distinct state preconditions: owner-authorized `reserve`/`bind` intent may be created only for an eligible queued job; `renew` must require the exact live worker claim. Do not make all three operations share one lease-token requirement.
+2. Bind queued reserve/bind intents to authenticated owner, device, job, operation ID, idempotency key and immutable resource request. The API/runtime must derive owner identity from the authenticated session; a caller-supplied owner ID is never authorization.
+3. Permit provider-outcome acknowledgement for a queued reserve/bind operation only through a trusted host adapter, with exact operation/idempotency/owner/device/job binding and no worker-claim privilege. Keep lease-token-hash checks mandatory for renew and worker completion.
+4. Keep the reservation secret and completion result encrypted with `inference_reservation_operation_aad`; never add plaintext journal columns or weaken existing job payload encryption/AAD.
+5. Implement the exact reservation-ledger fencing callback using the current service API, not the historical `with_active_reservation()` name unless a reviewed compatibility adapter is introduced.
+6. Add state-machine tests for queued reserve intent, idempotent reserve outcome, bind-before-claim, rejected unbound claim, live-claim-only renew, cancellation racing reserve/bind, stale outcome, and crash recovery.
+7. Do not wire or enable worker claim until this lifecycle is complete and exact-head CI passes.
+
+This is an additional verified integration blocker. It is intentionally recorded before code changes because relaxing the live-claim check without simultaneously adding owner-authorized queued-job state validation and a trusted adapter would widen the operation journal's authority.
