@@ -52,6 +52,15 @@
           <div><span class="status-dot"></span><span id="connection-label">Connected</span></div>
           <span id="provider-label" class="provider-label">Checking model…</span><label class="provider-control" for="provider-select">Model <select id="provider-select" aria-label="Active Yuki model provider" hidden></select></label><span class="topbar-brand">YUKI AI</span>
         </header>
+        <section class="cockpit" aria-label="Yuki system overview">
+          <div class="cockpit-heading"><div><p class="eyebrow">PERSONAL AI OPERATING SYSTEM</p><h2>Good to have you here.</h2><p class="cockpit-subtitle">Your Yuki command center · live status from this session</p></div><button id="refresh-cockpit" class="quiet-button" type="button">Refresh status</button></div>
+          <div class="cockpit-grid">
+            <article class="cockpit-card"><span class="cockpit-label">INTELLIGENCE</span><strong id="cockpit-model">Checking model…</strong><span id="cockpit-model-detail" class="cockpit-detail">Provider configuration</span></article>
+            <article class="cockpit-card"><span class="cockpit-label">CONNECTED SERVICES</span><strong id="cockpit-integrations">Checking…</strong><span class="cockpit-detail">Owner-authorized integrations</span></article>
+            <article class="cockpit-card"><span class="cockpit-label">CONVERSATION HISTORY</span><strong id="cockpit-conversations">Checking…</strong><span class="cockpit-detail">Your saved conversations</span></article>
+          </div>
+          <p class="cockpit-footnote"><span class="status-dot"></span>Authenticated session active · No background microphone or camera listening is enabled by this dashboard.</p>
+        </section>
         <div id="messages" class="messages" aria-live="polite">
           <div class="welcome">
             <div class="brand-mark">雪</div>
