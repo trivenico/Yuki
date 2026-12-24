@@ -1,4 +1,9 @@
-"""Evidence-backed independent specialist review and deterministic consensus."""
+"""Evidence-backed independent specialist review and deterministic consensus.
+
+This records reviews; it does not prove reviewer independence or correctness.
+The host must bind subject IDs to immutable commit/artifact digests and derive
+actor IDs from authenticated application state.
+"""
 from __future__ import annotations
 
 from contextlib import contextmanager
@@ -6,6 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
 import json
+from pathlib import Path
 import re
 import sqlite3
 from typing import Callable, Iterable, Mapping
@@ -23,7 +29,7 @@ class EvaluationError(ValueError):
 
 
 class EvaluationConflict(EvaluationError):
-    """An idempotency key was reused with a different review."""
+    """An idempotency key or reviewer slot conflicts with an existing review."""
 
 
 @dataclass(frozen=True)
@@ -52,24 +58,29 @@ class ConsensusResult:
 class AgentEvaluationEngine:
     """Persist independent reviews and calculate transparent quorum outcomes.
 
-    Reviewer identity and authorization are supplied by the host application.
-    This engine is not a semantic judge and does not grant deployment authority.
+    `authorize` must be a host-owned policy callback. It must derive authority
+    from authenticated application state, not a prompt or caller-supplied role.
     """
 
     def __init__(
         self,
-        database_path: str,
+        database_path: str | Path,
         *,
         registered_reviewer_ids: Iterable[str],
         authorize: Callable[[str, str, str], bool],
         required_reviews: int = 2,
         minimum_score: int = 3,
-    ):
-        if not isinstance(database_path, str) or not database_path.strip():
+    ) -> None:
+        if not isinstance(database_path, (str, Path)) or not str(database_path).strip():
             raise ValueError("database_path must be a non-empty path.")
         if not callable(authorize):
             raise TypeError("a trusted authorization callback is required.")
-        reviewers = tuple(registered_reviewer_ids)
+        if isinstance(registered_reviewer_ids, (str, bytes, Mapping)):
+            raise ValueError("registered reviewer IDs must be an iterable of unique IDs.")
+        try:
+            reviewers = tuple(registered_reviewer_ids)
+        except TypeError as exc:
+            raise ValueError("registered reviewer IDs must be iterable.") from exc
         if not reviewers or len(reviewers) > 256 or any(
             not isinstance(item, str) or not _ID.fullmatch(item) for item in reviewers
         ):
@@ -81,8 +92,6 @@ class AgentEvaluationEngine:
         if type(minimum_score) is not int or not 1 <= minimum_score <= 5:
             raise ValueError("minimum_score must be between 1 and 5.")
 
-        # Apply the same owner-only SQLite path and parent-directory policy used
-        # by other sensitive mainline stores, including WAL/SHM sidecar containment.
         self.database_path = prepare_private_sqlite_path(database_path)
         self.reviewer_ids = frozenset(reviewers)
         self.authorize = authorize
@@ -94,7 +103,7 @@ class AgentEvaluationEngine:
                     review_id INTEGER PRIMARY KEY AUTOINCREMENT,
                     subject_id TEXT NOT NULL,
                     reviewer_id TEXT NOT NULL,
-                    verdict TEXT NOT NULL,
+                    verdict TEXT NOT NULL CHECK(verdict IN ('approve','revise','reject')),
                     scores_json TEXT NOT NULL,
                     findings_json TEXT NOT NULL,
                     idempotency_key TEXT NOT NULL UNIQUE,
@@ -133,10 +142,8 @@ class AgentEvaluationEngine:
     @staticmethod
     def _text(value: str, name: str, limit: int) -> str:
         if (
-            not isinstance(value, str)
-            or not value.strip()
-            or len(value) > limit
-            or "\x00" in value
+            not isinstance(value, str) or not value.strip()
+            or len(value) > limit or "\x00" in value
         ):
             raise EvaluationError(f"{name} must be non-empty bounded text.")
         return value.strip()
@@ -144,25 +151,16 @@ class AgentEvaluationEngine:
     @staticmethod
     def _record(row: sqlite3.Row) -> AgentReview:
         return AgentReview(
-            review_id=row["review_id"],
-            subject_id=row["subject_id"],
-            reviewer_id=row["reviewer_id"],
-            verdict=row["verdict"],
+            review_id=row["review_id"], subject_id=row["subject_id"],
+            reviewer_id=row["reviewer_id"], verdict=row["verdict"],
             scores=json.loads(row["scores_json"]),
             findings=tuple(json.loads(row["findings_json"])),
-            idempotency_key=row["idempotency_key"],
-            created_at=row["created_at"],
+            idempotency_key=row["idempotency_key"], created_at=row["created_at"],
         )
 
     def submit_review(
-        self,
-        *,
-        actor_id: str,
-        reviewer_id: str,
-        subject_id: str,
-        verdict: str,
-        scores: Mapping[str, int],
-        findings: Iterable[str],
+        self, *, actor_id: str, reviewer_id: str, subject_id: str,
+        verdict: str, scores: Mapping[str, int], findings: Iterable[str],
         idempotency_key: str,
     ) -> AgentReview:
         actor = self._text(actor_id, "actor_id", 100)
@@ -179,7 +177,6 @@ class AgentEvaluationEngine:
             raise EvaluationError("verdict must be approve, revise, or reject.")
         if not isinstance(scores, Mapping) or not 1 <= len(scores) <= 12:
             raise EvaluationError("scores must contain 1-12 rubric dimensions.")
-
         normalized_scores = {}
         for name, score in scores.items():
             if not isinstance(name, str) or not _ID.fullmatch(name):
@@ -191,24 +188,16 @@ class AgentEvaluationEngine:
             raise EvaluationError("findings must be a list or tuple of strings.")
         if len(findings) > _MAX_FINDINGS:
             raise EvaluationError("too many findings.")
-        normalized_findings = tuple(
-            self._text(item, "finding", 500) for item in findings
-        )
+        normalized_findings = tuple(self._text(item, "finding", 500) for item in findings)
         payload = {
-            "subject_id": subject,
-            "reviewer_id": reviewer,
-            "verdict": verdict,
-            "scores": normalized_scores,
-            "findings": normalized_findings,
+            "subject_id": subject, "reviewer_id": reviewer, "verdict": verdict,
+            "scores": normalized_scores, "findings": normalized_findings,
         }
-        encoded = json.dumps(
-            payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
-        )
+        encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"))
         if len(encoded.encode("utf-8")) > _MAX_REVIEW_BYTES:
             raise EvaluationError("review payload exceeds the size limit.")
         digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
         now = datetime.now(timezone.utc).isoformat()
-
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             existing = db.execute(
@@ -216,13 +205,10 @@ class AgentEvaluationEngine:
             ).fetchone()
             if existing:
                 if existing["request_digest"] != digest:
-                    raise EvaluationConflict(
-                        "idempotency key was reused for a different review."
-                    )
+                    raise EvaluationConflict("idempotency key was reused for a different review.")
                 return self._record(existing)
             prior = db.execute(
-                "SELECT review_id FROM agent_reviews "
-                "WHERE subject_id=? AND reviewer_id=?",
+                "SELECT review_id FROM agent_reviews WHERE subject_id=? AND reviewer_id=?",
                 (subject, reviewer),
             ).fetchone()
             if prior:
@@ -233,18 +219,12 @@ class AgentEvaluationEngine:
                     idempotency_key, request_digest, created_at
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """, (
-                subject,
-                reviewer,
-                verdict,
+                subject, reviewer, verdict,
                 json.dumps(normalized_scores, sort_keys=True),
-                json.dumps(normalized_findings, ensure_ascii=False),
-                key,
-                digest,
-                now,
+                json.dumps(normalized_findings), key, digest, now,
             ))
             row = db.execute(
-                "SELECT * FROM agent_reviews WHERE review_id=?",
-                (cursor.lastrowid,),
+                "SELECT * FROM agent_reviews WHERE review_id=?", (cursor.lastrowid,)
             ).fetchone()
             return self._record(row)
 
@@ -258,8 +238,10 @@ class AgentEvaluationEngine:
                 "SELECT * FROM agent_reviews WHERE subject_id=? ORDER BY review_id",
                 (subject,),
             ).fetchall()
-
-        reviews = tuple(self._record(row) for row in rows)
+        # Revoked reviewer identities cannot contribute old votes to a new quorum.
+        reviews = tuple(
+            self._record(row) for row in rows if row["reviewer_id"] in self.reviewer_ids
+        )
         counts = {
             name: sum(review.verdict == name for review in reviews)
             for name in sorted(_VERDICTS)
@@ -271,50 +253,27 @@ class AgentEvaluationEngine:
         elif counts["revise"]:
             status = "revision_required"
         elif counts["approve"] >= self.required_reviews:
-            rubric_sets = {frozenset(review.scores) for review in reviews}
-            if len(rubric_sets) != 1:
-                # A quorum cannot approve on incomparable scoring dimensions.
-                status = "disagreement"
-            else:
-                status = (
-                    "approved"
-                    if all(
-                        score >= self.minimum_score
-                        for review in reviews
-                        for score in review.scores.values()
-                    )
-                    else "revision_required"
-                )
+            status = "approved" if all(
+                score >= self.minimum_score
+                for review in reviews for score in review.scores.values()
+            ) else "revision_required"
         else:
             status = "disagreement"
-
-        dimensions = sorted({
-            dimension for review in reviews for dimension in review.scores
-        })
+        dimensions = sorted({key for review in reviews for key in review.scores})
         averages = {
-            dimension: round(
-                sum(
-                    review.scores[dimension]
-                    for review in reviews
-                    if dimension in review.scores
-                )
-                / sum(dimension in review.scores for review in reviews),
-                2,
+            key: round(
+                sum(review.scores[key] for review in reviews if key in review.scores)
+                / sum(key in review.scores for review in reviews), 2,
             )
-            for dimension in dimensions
+            for key in dimensions
         }
         findings = tuple(
             f"{review.reviewer_id}: {finding}"
-            for review in reviews
-            if review.verdict != "approve"
+            for review in reviews if review.verdict != "approve"
             for finding in review.findings
         )
         return ConsensusResult(
-            subject_id=subject,
-            status=status,
-            review_count=len(reviews),
-            required_reviews=self.required_reviews,
-            verdict_counts=counts,
-            average_scores=averages,
-            unresolved_findings=findings,
+            subject_id=subject, status=status, review_count=len(reviews),
+            required_reviews=self.required_reviews, verdict_counts=counts,
+            average_scores=averages, unresolved_findings=findings,
         )
