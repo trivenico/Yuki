@@ -289,6 +289,37 @@ class LocalWorkerTests(unittest.TestCase):
   self.assertIsNone(persisted.result_text)
   release_renewal.set()
 
+ def test_run_forever_stops_after_idle_signal(self):
+  jobs=InferenceJobService(self.jobs.database_path,self.jobs.pairing,lease_seconds=30)
+  worker=LocalInferenceWorker(
+   jobs,self.device.token,{"local/model":self.provider},
+   provider_executor=InlineProviderExecutor(),
+  )
+  waits=[]
+  def stop_after_idle(seconds):
+   waits.append(seconds)
+   worker.close()
+  health=worker.run_forever(wait=stop_after_idle,idle_interval_seconds=0.1)
+  self.assertEqual(health.status,"stopped")
+  self.assertEqual(health.cycles,1)
+  self.assertEqual(health.processed_jobs,0)
+  self.assertEqual(health.stopped_reason,"stop_requested")
+  self.assertEqual(waits,[0.1])
+  self.assertEqual(worker.run_once().status,"stopped")
+
+ def test_run_forever_stops_on_device_authorization_failure(self):
+  jobs=InferenceJobService(self.jobs.database_path,self.jobs.pairing,lease_seconds=30)
+  worker=LocalInferenceWorker(
+   jobs,self.device.token,{"local/model":self.provider},
+   provider_executor=InlineProviderExecutor(),
+  )
+  jobs.claim_next=lambda token: (_ for _ in ()).throw(PermissionError("revoked"))
+  health=worker.run_forever(wait=lambda _seconds: self.fail("must not back off"))
+  self.assertEqual(health.status,"stopped")
+  self.assertEqual(health.last_error_code,"authorization_denied")
+  self.assertEqual(health.stopped_reason,"authorization_failed")
+  self.assertEqual(health.consecutive_errors,1)
+
  def test_provider_permission_error_is_not_treated_as_device_revocation(self):
   job=self.submit()
   self.provider.error=PermissionError("provider rejected request")

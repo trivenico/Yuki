@@ -8,10 +8,11 @@ lease-heartbeat thread renews the exact claim token.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 import math
 import threading
 import time
-from typing import Mapping, TYPE_CHECKING
+from typing import Callable, Mapping, TYPE_CHECKING
 
 from providers.ollama import OllamaProvider
 from providers.isolated_ollama import IsolatedOllamaExecutor
@@ -34,6 +35,28 @@ class WorkerRun:
     job_id: str | None
     status: str
     error_code: str | None = None
+
+@dataclass(frozen=True)
+class WorkerServiceHealth:
+    status: str
+    cycles: int
+    processed_jobs: int
+    succeeded_jobs: int
+    failed_jobs: int
+    consecutive_errors: int
+    last_cycle_at: str | None
+    last_error_code: str | None
+    stopped_reason: str | None
+
+
+class _CancellationSignal:
+    """Read-only combination of worker shutdown and claim-loss signals."""
+
+    def __init__(self, *events):
+        self._events = events
+
+    def is_set(self) -> bool:
+        return any(event.is_set() for event in self._events)
 
 
 class LocalInferenceWorker:
@@ -93,6 +116,102 @@ class LocalInferenceWorker:
         # A worker instance owns at most one provider operation at a time.
         # Fleet-wide limits remain the supervisor/deployment responsibility.
         self._run_lock = threading.Lock()
+        self._shutdown_event = threading.Event()
+
+    def close(self) -> None:
+        """Request graceful stop and cancel any in-flight isolated provider call."""
+        self._shutdown_event.set()
+
+    def run_forever(
+        self,
+        *,
+        stop_event=None,
+        idle_interval_seconds: float = 1.0,
+        error_backoff_initial_seconds: float = 0.5,
+        error_backoff_max_seconds: float = 30.0,
+        max_consecutive_errors: int = 8,
+        wait: Callable[[float], object] | None = None,
+    ) -> WorkerServiceHealth:
+        """Run bounded polling cycles under an explicitly owned host lifecycle.
+
+        Stop is observed between cycles and during provider execution when
+        close() is called. Expired or interrupted claims are never replayed.
+        """
+        for name, value, low, high in (
+            ("idle_interval_seconds", idle_interval_seconds, 0.05, 300.0),
+            ("error_backoff_initial_seconds", error_backoff_initial_seconds, 0.05, 60.0),
+            ("error_backoff_max_seconds", error_backoff_max_seconds, 0.05, 300.0),
+        ):
+            if (isinstance(value, bool) or not isinstance(value, (int, float))
+                    or not math.isfinite(value) or not low <= value <= high):
+                raise ValueError(name + "_out_of_bounds")
+        if error_backoff_max_seconds < error_backoff_initial_seconds:
+            raise ValueError("error_backoff_max_below_initial")
+        if type(max_consecutive_errors) is not int or not 1 <= max_consecutive_errors <= 100:
+            raise ValueError("invalid_max_consecutive_errors")
+        if stop_event is not None and not callable(getattr(stop_event, "is_set", None)):
+            raise TypeError("stop_event_must_provide_is_set")
+        wait_fn = wait if wait is not None else getattr(stop_event, "wait", None)
+        if wait_fn is None:
+            wait_fn = self._shutdown_event.wait
+        if not callable(wait_fn):
+            raise TypeError("wait_must_be_callable")
+
+        def stopped():
+            return self._shutdown_event.is_set() or (
+                stop_event is not None and stop_event.is_set()
+            )
+
+        cycles = processed = succeeded = failed = consecutive = 0
+        last_cycle_at = last_error_code = stopped_reason = None
+        status = "running"
+        while not stopped():
+            try:
+                result = self.run_once()
+                if result.status == "stopped":
+                    break
+                cycles += 1
+                if result.claimed:
+                    processed += 1
+                    succeeded += result.status == "succeeded"
+                    failed += result.status == "failed"
+                consecutive = 0
+                last_error_code = None
+                last_cycle_at = datetime.now(timezone.utc).isoformat()
+                status = "running"
+                if result.status == "idle":
+                    wait_fn(float(idle_interval_seconds))
+            except PermissionError:
+                consecutive += 1
+                last_error_code = "authorization_denied"
+                status = "degraded"
+                stopped_reason = "authorization_failed"
+                break
+            except Exception:
+                consecutive += 1
+                last_error_code = "worker_cycle_failed"
+                status = "degraded"
+                if consecutive >= max_consecutive_errors:
+                    stopped_reason = "consecutive_error_limit"
+                    break
+                delay = min(
+                    float(error_backoff_max_seconds),
+                    float(error_backoff_initial_seconds) * (2 ** (consecutive - 1)),
+                )
+                wait_fn(delay)
+        if stopped_reason is None:
+            stopped_reason = "stop_requested"
+        return WorkerServiceHealth(
+            status="stopped",
+            cycles=cycles,
+            processed_jobs=processed,
+            succeeded_jobs=succeeded,
+            failed_jobs=failed,
+            consecutive_errors=consecutive,
+            last_cycle_at=last_cycle_at,
+            last_error_code=last_error_code,
+            stopped_reason=stopped_reason,
+        )
 
     def _complete(self, job, *, result_text=None, error_code=None):
         lease_token = getattr(job, "lease_token", None)
@@ -131,9 +250,14 @@ class LocalInferenceWorker:
         lost = threading.Event()
         deadline = time.monotonic() + float(deadline_seconds)
 
+        cancellation = _CancellationSignal(lost, self._shutdown_event)
+
         def renew():
             while not stop.wait(self.heartbeat_interval):
                 if stop.is_set():
+                    return
+                if self._shutdown_event.is_set():
+                    lost.set()
                     return
                 if time.monotonic() >= deadline:
                     lost.set()
@@ -164,7 +288,7 @@ class LocalInferenceWorker:
         try:
             response = self.provider_executor.execute(
                 provider, operation_name, deadline_seconds=deadline_seconds,
-                messages=messages, tools=tools, cancel_event=lost,
+                messages=messages, tools=tools, cancel_event=cancellation,
             )
         except Exception as exc:
             provider_error = exc
@@ -178,7 +302,7 @@ class LocalInferenceWorker:
             if heartbeat.is_alive():
                 lost.set()
 
-        if lost.is_set() or time.monotonic() >= deadline:
+        if lost.is_set() or self._shutdown_event.is_set() or time.monotonic() >= deadline:
             raise _LeaseLost("inference_lease_lost_or_deadline_exceeded")
         if provider_error is not None:
             # Provider implementations may themselves raise PermissionError.
@@ -198,6 +322,8 @@ class LocalInferenceWorker:
 
     def run_once(self) -> WorkerRun:
         """Claim and execute at most one job concurrently per worker instance."""
+        if self._shutdown_event.is_set():
+            return WorkerRun(False, None, "stopped")
         if not self._run_lock.acquire(blocking=False):
             return WorkerRun(False, None, "busy")
         try:
@@ -206,6 +332,8 @@ class LocalInferenceWorker:
             self._run_lock.release()
 
     def _run_once_locked(self) -> WorkerRun:
+        if self._shutdown_event.is_set():
+            return WorkerRun(False, None, "stopped")
         job = self.jobs.claim_next(self.device_token)
         if job is None:
             return WorkerRun(False, None, "idle")
