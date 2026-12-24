@@ -22,6 +22,7 @@ _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$")
 _VERDICTS = frozenset({"approve", "revise", "reject"})
 _MAX_FINDINGS = 30
 _MAX_REVIEW_BYTES = 16_000
+_MAX_REVIEWS_PER_SUBJECT = 256
 
 
 class EvaluationError(ValueError):
@@ -70,6 +71,7 @@ class AgentEvaluationEngine:
         authorize: Callable[[str, str, str], bool],
         required_reviews: int = 2,
         minimum_score: int = 3,
+        max_reviews_per_subject: int = _MAX_REVIEWS_PER_SUBJECT,
     ) -> None:
         if not isinstance(database_path, (str, Path)) or not str(database_path).strip():
             raise ValueError("database_path must be a non-empty path.")
@@ -91,12 +93,18 @@ class AgentEvaluationEngine:
             raise ValueError("required_reviews must be between 2 and the reviewer count.")
         if type(minimum_score) is not int or not 1 <= minimum_score <= 5:
             raise ValueError("minimum_score must be between 1 and 5.")
+        if (
+            type(max_reviews_per_subject) is not int
+            or not 1 <= max_reviews_per_subject <= _MAX_REVIEWS_PER_SUBJECT
+        ):
+            raise ValueError("max_reviews_per_subject must be between 1 and 256.")
 
         self.database_path = prepare_private_sqlite_path(database_path)
         self.reviewer_ids = frozenset(reviewers)
         self.authorize = authorize
         self.required_reviews = required_reviews
         self.minimum_score = minimum_score
+        self.max_reviews_per_subject = max_reviews_per_subject
         with self._connect() as db:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS agent_reviews (
@@ -213,6 +221,11 @@ class AgentEvaluationEngine:
             ).fetchone()
             if prior:
                 raise EvaluationConflict("reviewer has already reviewed this subject.")
+            review_count = db.execute(
+                "SELECT COUNT(*) FROM agent_reviews WHERE subject_id=?", (subject,)
+            ).fetchone()[0]
+            if review_count >= self.max_reviews_per_subject:
+                raise EvaluationError("subject has reached its bounded reviewer limit.")
             cursor = db.execute("""
                 INSERT INTO agent_reviews(
                     subject_id, reviewer_id, verdict, scores_json, findings_json,
@@ -235,9 +248,11 @@ class AgentEvaluationEngine:
             raise PermissionError("review results are not authorized.")
         with self._connect() as db:
             rows = db.execute(
-                "SELECT * FROM agent_reviews WHERE subject_id=? ORDER BY review_id",
-                (subject,),
+                "SELECT * FROM agent_reviews WHERE subject_id=? ORDER BY review_id LIMIT ?",
+                (subject, self.max_reviews_per_subject + 1),
             ).fetchall()
+        if len(rows) > self.max_reviews_per_subject:
+            raise EvaluationError("stored reviews exceed the configured subject limit.")
         # Revoked reviewer identities cannot contribute old votes to a new quorum.
         reviews = tuple(
             self._record(row) for row in rows if row["reviewer_id"] in self.reviewer_ids

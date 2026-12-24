@@ -30,8 +30,11 @@ a semantic judge and not proof that reviewers are independent models.
 - Conflicting or insufficient evidence is not converted into approval.
 - Scores are averaged per rubric dimension for transparent reporting.
 
-Reviews are bounded, persisted in private SQLite storage, idempotent, and unique
-per reviewer/subject. Authorization callback exceptions fail closed. Review
+Reviews are bounded to at most 256 per subject by default (configurable to a
+smaller limit), persisted in private SQLite storage, idempotent, and unique per
+reviewer/subject. Submission checks the cap inside the same immediate SQLite
+transaction, and consensus reads at most the configured limit plus one row to
+detect legacy over-limit data without unbounded materialization. Authorization callback exceptions fail closed. Review
 records are not automatically shared across owners; the host authorization
 callback must enforce subject-level access.
 

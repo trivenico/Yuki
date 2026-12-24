@@ -139,6 +139,41 @@ class AgentEvaluationEngineTests(unittest.TestCase):
         mode = Path(self.engine.database_path).stat().st_mode & 0o777
         self.assertEqual(mode, 0o600)
 
+
+    def test_subject_review_count_is_bounded_across_reviewer_registry_changes(self):
+        limited = AgentEvaluationEngine(
+            Path(self.tmp.name) / "bounded.sqlite3",
+            registered_reviewer_ids=("security", "qa", "architecture"),
+            authorize=lambda *_: True,
+            required_reviews=2,
+            max_reviews_per_subject=2,
+        )
+        for reviewer in ("security", "qa"):
+            limited.submit_review(
+                actor_id=reviewer, reviewer_id=reviewer, subject_id="immutable-sha",
+                verdict="approve", scores={"quality": 4}, findings=(),
+                idempotency_key=f"{reviewer}-bounded",
+            )
+        with self.assertRaises(EvaluationError):
+            limited.submit_review(
+                actor_id="architecture", reviewer_id="architecture",
+                subject_id="immutable-sha", verdict="approve",
+                scores={"quality": 4}, findings=(),
+                idempotency_key="architecture-bounded",
+            )
+        result = limited.consensus(actor_id="supervisor", subject_id="immutable-sha")
+        self.assertEqual(result.review_count, 2)
+
+    def test_subject_review_limit_configuration_is_validated(self):
+        for value in (0, 257, True, 1.5):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                AgentEvaluationEngine(
+                    Path(self.tmp.name) / f"bad-limit-{value}.sqlite3",
+                    registered_reviewer_ids=("security", "qa"),
+                    authorize=lambda *_: True,
+                    max_reviews_per_subject=value,
+                )
+
     def test_reviewer_configuration_rejects_string_iterable(self):
         with self.assertRaises(ValueError):
             AgentEvaluationEngine(
