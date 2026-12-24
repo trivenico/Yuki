@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from automation.local_worker_runtime import LocalWorkerRuntime, build_local_worker_runtime
+from automation.specialist_catalog import SpecialistIntentPlanner
 from core.brain_runtime import BrainRuntime
 from core.config import load_config
 from core.planner import Planner
@@ -85,7 +86,8 @@ def build_local_brain_application_runtime(
             provider_manager=provider_runtime.manager,
             allow_cloud=False,
         )
-        brain = BrainRuntime(Planner(max_steps=max_steps), workers)
+        planner = SpecialistIntentPlanner(Planner(max_steps=max_steps))
+        brain = BrainRuntime(planner, workers)
         return LocalBrainApplicationRuntime(provider_runtime, workers, brain)
     except Exception:
         try:
