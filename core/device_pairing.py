@@ -314,7 +314,8 @@ class DevicePairingService:
             return [self._device(row) for row in rows]
 
     def revoke_device(self, owner_id: str, device_id: str, *,
-                      before_commit: Callable[[], object] | None = None) -> bool:
+                      before_commit: Callable[[], object] | None = None,
+                      in_transaction: Callable[[sqlite3.Connection], object] | None = None) -> bool:
         """Revoke a device and invalidate dependent leases before commit.
 
         The callback runs while the pairing write lock is held. If it fails,
@@ -332,6 +333,10 @@ class DevicePairingService:
             """, (_stamp(_now()), owner_id, device_id)).rowcount
             if changed != 1:
                 return False
+            if in_transaction is not None:
+                if not callable(in_transaction):
+                    raise TypeError("in_transaction_must_be_callable")
+                in_transaction(db)
             if before_commit is not None:
                 if not callable(before_commit):
                     raise TypeError("before_commit_must_be_callable")
