@@ -344,6 +344,109 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(self.runtime.events(actor_id="worker-service", task_id=task_id)[-1].kind,
                          "task.failed")
 
+    def test_worker_close_drains_active_handler_before_closing_provider(self):
+        import time
+
+        task_id = self.create_task()
+        started = Event()
+        release = Event()
+        outcomes = {}
+
+        class ClosableHandler:
+            def __init__(self):
+                self.close_calls = 0
+            def __call__(self, _argument):
+                started.set()
+                if not release.wait(timeout=5):
+                    raise TimeoutError("test handler timed out")
+                return "late output"
+            def close(self):
+                self.close_calls += 1
+
+        handler = ClosableHandler()
+        worker = self.worker({"code-review": handler})
+
+        def execute():
+            try:
+                outcomes["result"] = worker.run_once()
+            except Exception as exc:
+                outcomes["error"] = exc
+
+        def close_worker():
+            try:
+                worker.close()
+                outcomes["closed"] = True
+            except Exception as exc:
+                outcomes["close_error"] = exc
+
+        run_thread = Thread(target=execute)
+        close_thread = Thread(target=close_worker)
+        run_thread.start()
+        self.assertTrue(started.wait(timeout=5), "worker did not start handler")
+        close_thread.start()
+        try:
+            deadline = time.monotonic() + 5
+            while not worker.shutdown_event.is_set() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertTrue(worker.shutdown_event.is_set())
+            self.assertTrue(close_thread.is_alive(), "close should wait for the active handler")
+            self.assertEqual(handler.close_calls, 0)
+        finally:
+            release.set()
+            run_thread.join(timeout=5)
+            close_thread.join(timeout=5)
+
+        self.assertFalse(run_thread.is_alive())
+        self.assertFalse(close_thread.is_alive())
+        self.assertTrue(outcomes.get("closed"))
+        self.assertEqual(handler.close_calls, 1)
+        current = self.store.get(task_id)
+        self.assertEqual(current.state, "running")
+        self.assertIsNone(current.result)
+        self.assertRegex(str(outcomes.get("error")), "shutdown requested")
+
+    def test_worker_close_timeout_keeps_handler_resources_open_for_retry(self):
+        started = Event()
+        release = Event()
+        handler = type("Handler", (), {})()
+        handler.close_calls = 0
+        def invoke(_argument):
+            started.set()
+            release.wait(timeout=5)
+            return "late output"
+        def close_handler():
+            handler.close_calls += 1
+        handler.__call__ = invoke
+        # Use a real callable object so its close callback is owned by the worker.
+        class BlockingHandler:
+            close_calls = 0
+            def __call__(self, _argument):
+                started.set()
+                release.wait(timeout=5)
+                return "late output"
+            def close(self):
+                self.close_calls += 1
+        blocking = BlockingHandler()
+        worker = SpecialistTaskWorker(
+            self.runtime, worker_id="drain-timeout-worker",
+            service_actor_id="worker-service", handlers={"code-review": blocking},
+            shutdown_drain_timeout=0.05,
+        )
+        task_id = self.create_task()
+        thread = Thread(target=lambda: self._capture_worker_outcome(worker, {}))
+        thread.start()
+        self.assertTrue(started.wait(timeout=5))
+        try:
+            with self.assertRaisesRegex(RuntimeError, "timed out"):
+                worker.close()
+            self.assertEqual(blocking.close_calls, 0)
+        finally:
+            release.set()
+            thread.join(timeout=5)
+        worker.close()
+        self.assertEqual(blocking.close_calls, 1)
+        self.assertEqual(self.store.get(task_id).state, "running")
+
     def test_worker_closes_owned_handler_resources_once(self):
         class ClosableProvider(FakeProvider):
             def __init__(self):

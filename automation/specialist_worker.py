@@ -7,7 +7,8 @@ from __future__ import annotations
 
 import re
 from concurrent.futures import ThreadPoolExecutor
-from threading import BoundedSemaphore, Event, Lock, Thread
+from threading import BoundedSemaphore, Condition, Event, Lock, Thread
+from time import monotonic
 from typing import Callable, Mapping
 from uuid import uuid4
 
@@ -169,6 +170,36 @@ class _OwnedHandlerResource:
         self._close()
 
 
+class _WorkerExecutionState:
+    """Track active calls across a parent worker and its parallel child workers."""
+
+    def __init__(self) -> None:
+        self.condition = Condition()
+        self.active_runs = 0
+
+    def enter(self, shutdown_event: Event) -> bool:
+        with self.condition:
+            if shutdown_event.is_set():
+                return False
+            self.active_runs += 1
+            return True
+
+    def leave(self) -> None:
+        with self.condition:
+            self.active_runs -= 1
+            self.condition.notify_all()
+
+    def wait_until_idle(self, timeout: float) -> bool:
+        deadline = monotonic() + timeout
+        with self.condition:
+            while self.active_runs:
+                remaining = deadline - monotonic()
+                if remaining <= 0:
+                    return False
+                self.condition.wait(remaining)
+            return True
+
+
 class SpecialistTaskWorker:
     """Execute one queued specialist task with store-enforced approval and task leases."""
 
@@ -183,6 +214,8 @@ class SpecialistTaskWorker:
         lease_renew_interval: float = 20.0,
         heartbeat_join_timeout: float = 5.0,
         shutdown_event: Event | None = None,
+        shutdown_drain_timeout: float = 30.0,
+        _execution_state: _WorkerExecutionState | None = None,
     ):
         if not isinstance(runtime, TaskRuntime):
             raise TypeError("runtime must be a TaskRuntime.")
@@ -233,12 +266,30 @@ class SpecialistTaskWorker:
         self.lease_seconds = lease_seconds
         self.lease_renew_interval = float(lease_renew_interval)
         self.heartbeat_join_timeout = float(heartbeat_join_timeout)
+        if (
+            isinstance(shutdown_drain_timeout, bool)
+            or not isinstance(shutdown_drain_timeout, (int, float))
+            or not 0.05 <= shutdown_drain_timeout <= 300.0
+        ):
+            raise ValueError("shutdown_drain_timeout must be between 0.05 and 300 seconds.")
+        self.shutdown_drain_timeout = float(shutdown_drain_timeout)
+        if _execution_state is not None and not isinstance(_execution_state, _WorkerExecutionState):
+            raise TypeError("_execution_state must be a worker execution state.")
+        self._execution_state = _execution_state or _WorkerExecutionState()
         if shutdown_event is not None and not isinstance(shutdown_event, Event):
             raise TypeError("shutdown_event must be a threading.Event or None.")
         self.shutdown_event = shutdown_event if shutdown_event is not None else Event()
 
     def close(self) -> None:
-        """Release resources owned by specialist handlers; safe to retry."""
+        """Stop new claims, drain active handlers, then release owned resources.
+
+        A blocked handler cannot be forcefully interrupted by Python. If it does
+        not drain within the configured bound, resources remain open and close
+        can be retried after the handler exits.
+        """
+        self.shutdown_event.set()
+        if not self._execution_state.wait_until_idle(self.shutdown_drain_timeout):
+            raise RuntimeError("specialist worker shutdown timed out waiting for active tasks.")
         self._lifecycle.close()
 
     def run_concurrently(
@@ -272,6 +323,8 @@ class SpecialistTaskWorker:
                 lease_renew_interval=self.lease_renew_interval,
                 heartbeat_join_timeout=self.heartbeat_join_timeout,
                 shutdown_event=self.shutdown_event,
+                shutdown_drain_timeout=self.shutdown_drain_timeout,
+                _execution_state=self._execution_state,
             )
             while permits.acquire(blocking=False):
                 result = worker.run_once()
@@ -289,6 +342,15 @@ class SpecialistTaskWorker:
 
     def run_once(self) -> TaskRecord | None:
         """Claim and execute at most one task; returns None if no approved task is ready."""
+        if not self._execution_state.enter(self.shutdown_event):
+            return None
+        try:
+            return self._run_once()
+        finally:
+            self._execution_state.leave()
+
+    def _run_once(self) -> TaskRecord | None:
+        """Run a task while holding a shared active-execution slot."""
         if self.shutdown_event.is_set():
             return None
         claimed = self.runtime.store.claim_next(
