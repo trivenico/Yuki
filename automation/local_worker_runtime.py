@@ -12,10 +12,12 @@ from secrets import token_urlsafe
 
 from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator
 from automation.agent_health import AgentHealthStore
+from automation.provider_health import ProviderHealthStore
 from automation.specialist_worker import (
     SpecialistTaskWorker,
     build_handlers_from_provider_manager,
     build_provider_specialist_handlers,
+    observe_provider_handler,
 )
 from automation.task_runtime import TaskRuntime
 from automation.specialist_catalog import build_specialist_agents, build_specialist_handlers
@@ -41,6 +43,7 @@ class LocalWorkerRuntime:
     approval_session_id: str
     learning_service: OwnerLearningService
     agent_health_store: AgentHealthStore
+    provider_health_store: ProviderHealthStore
 
     def close(self) -> None:
         """Release provider-backed handler resources owned by this worker runtime."""
@@ -62,6 +65,7 @@ def build_local_worker_runtime(
     owner_actor_id: str = LOCAL_OPERATOR_ACTOR,
     approval_session_id: str | None = None,
     agent_health_store: AgentHealthStore | None = None,
+    provider_health_store: ProviderHealthStore | None = None,
 ) -> LocalWorkerRuntime:
     """Build shared SQLite task state and provider-backed specialists.
 
@@ -89,6 +93,8 @@ def build_local_worker_runtime(
     owner_actor_id = owner_actor_id.strip()
     if agent_health_store is not None and not isinstance(agent_health_store, AgentHealthStore):
         raise TypeError("agent_health_store must be an AgentHealthStore.")
+    if provider_health_store is not None and not isinstance(provider_health_store, ProviderHealthStore):
+        raise TypeError("provider_health_store must be a ProviderHealthStore.")
     if approval_session_id is not None and (
         not isinstance(approval_session_id, str) or not approval_session_id.strip()
         or len(approval_session_id) > 512 or "\x00" in approval_session_id
@@ -112,6 +118,10 @@ def build_local_worker_runtime(
         return False
 
     database_path = str(root / "yuki_tasks.sqlite3")
+    if agent_health_store is None:
+        agent_health_store = AgentHealthStore(str(root / "agent-health.sqlite3"))
+    if provider_health_store is None:
+        provider_health_store = ProviderHealthStore(str(root / "provider-health.sqlite3"))
     learning_service = OwnerLearningService(root / "learning")
     runtime = TaskRuntime(
         WorkflowRunStore(database_path),
@@ -141,21 +151,35 @@ def build_local_worker_runtime(
             and action in {"agent:plan", "agent:dispatch", "agent:read", "agent:cancel"}
         ),
     )
+    provider_ids = {role: f"local-{role}" for role in role_names}
     if provider_manager is not None:
         role_handlers = build_handlers_from_provider_manager(
             provider_manager,
             {role: role for role in role_names},
             provider_preferences=provider_preferences,
             allow_cloud=allow_cloud,
+            provider_health_store=provider_health_store,
+            provider_ids=provider_ids,
         )
     else:
-        role_handlers = build_provider_specialist_handlers(provider)
+        raw_handlers = build_provider_specialist_handlers(provider)
+        role_handlers = {}
+        for role, handler in raw_handlers.items():
+            observed = observe_provider_handler(
+                handler,
+                health_store=provider_health_store,
+                provider_id=provider_ids[role],
+                agent_id=role,
+                probe=provider.is_available,
+            )
+            close = getattr(handler, "close", None)
+            if callable(close):
+                observed.close = close
+            role_handlers[role] = observed
     handlers = {
         **role_handlers,
         **build_specialist_handlers(role_handlers),
     }
-    if agent_health_store is None:
-        agent_health_store = AgentHealthStore(str(root / "agent-health.sqlite3"))
     worker = SpecialistTaskWorker(
         runtime,
         worker_id="yuki-local-worker",
@@ -177,4 +201,6 @@ def build_local_worker_runtime(
         operator_actor_id=owner_actor_id,
         approval_session_id=resolved_approval_session_id,
         learning_service=learning_service,
+        agent_health_store=agent_health_store,
+        provider_health_store=provider_health_store,
     )

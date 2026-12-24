@@ -48,7 +48,36 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             built = build_local_worker_runtime(directory, FakeProvider())
             self.assertIs(built.supervisor.agent_health_store, built.agent_health_store)
+            self.assertIs(built.runtime.agent_health_store, built.agent_health_store)
             self.assertTrue((Path(directory) / "agent-health.sqlite3").is_file())
+            self.assertTrue((Path(directory) / "provider-health.sqlite3").is_file())
+            self.assertIs(built.provider_health_store, built.provider_health_store)
+
+    def test_factory_records_provider_probe_and_specialist_outcome(self):
+        with tempfile.TemporaryDirectory() as directory:
+            built = build_local_worker_runtime(directory, FakeProvider())
+            self.assertEqual(
+                built.supervisor.worker.handlers["research"]("inspect this"),
+                "bounded specialist output",
+            )
+            self.assertTrue(built.provider_health_store.provider_available("local-research"))
+            metrics = built.provider_health_store.agent_metrics("research")
+            self.assertEqual(metrics["outcome_count"], 1)
+            self.assertEqual(metrics["success_rate"], 1.0)
+
+    def test_factory_blocks_specialist_when_provider_probe_fails(self):
+        class OfflineProvider(FakeProvider):
+            def is_available(self):
+                return False
+
+        with tempfile.TemporaryDirectory() as directory:
+            built = build_local_worker_runtime(directory, OfflineProvider())
+            with self.assertRaisesRegex(RuntimeError, "live probe failed"):
+                built.supervisor.worker.handlers["research"]("inspect this")
+            self.assertFalse(built.provider_health_store.provider_available("local-research"))
+            metrics = built.provider_health_store.agent_metrics("research")
+            self.assertEqual(metrics["outcome_count"], 1)
+            self.assertEqual(metrics["success_rate"], 0.0)
 
     def test_factory_accepts_shared_agent_health_store(self):
         from automation.agent_health import AgentHealthStore
@@ -56,6 +85,15 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
             store = AgentHealthStore(str(Path(directory) / "shared-health.sqlite3"))
             built = build_local_worker_runtime(directory, FakeProvider(), agent_health_store=store)
             self.assertIs(built.agent_health_store, store)
+
+    def test_factory_accepts_shared_provider_health_store(self):
+        from automation.provider_health import ProviderHealthStore
+        with tempfile.TemporaryDirectory() as directory:
+            store = ProviderHealthStore(str(Path(directory) / "shared-provider-health.sqlite3"))
+            built = build_local_worker_runtime(
+                directory, FakeProvider(), provider_health_store=store,
+            )
+            self.assertIs(built.provider_health_store, store)
 
     def test_factory_binds_owner_and_approval_to_trusted_host_inputs(self):
         with tempfile.TemporaryDirectory() as directory:
