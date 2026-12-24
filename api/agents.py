@@ -24,13 +24,15 @@ _MAX_BODY = 8_000
 class AuthenticatedAgentRegistryAPI:
     """ASGI registry API with explicit role/permission checks and bounded input."""
 
-    def __init__(self, app, auth_service, coordinator: SpecialistAgentCoordinator,
+    def __init__(self, app, auth_service, coordinator: SpecialistAgentCoordinator | None = None,
                  health_store: Any | None = None,
                  agent_manifest_store: AgentManifestStore | None = None):
-        if not isinstance(coordinator, SpecialistAgentCoordinator):
+        if coordinator is not None and not isinstance(coordinator, SpecialistAgentCoordinator):
             raise TypeError("coordinator must be a SpecialistAgentCoordinator")
         if health_store is not None and not callable(getattr(health_store, "snapshot", None)):
             raise TypeError("health_store must provide snapshot()")
+        if health_store is not None and coordinator is None:
+            raise ValueError("health_store requires a specialist agent coordinator")
         self.app, self.auth, self.coordinator = app, auth_service, coordinator
         self.health_store = health_store
         if agent_manifest_store is not None and not isinstance(agent_manifest_store, AgentManifestStore):
@@ -149,6 +151,12 @@ class AuthenticatedAgentRegistryAPI:
                         expected_digest=body["digest"],
                     )
                 return await self._respond(send, 200, {"manifest": record})
+
+            # Manifest governance is useful independently of executable agent
+            # orchestration. Keep registry/health routes unavailable until a
+            # trusted coordinator is explicitly composed by the host.
+            if self.coordinator is None:
+                return await self._respond(send, 503, {"error": "agent_runtime_unavailable"})
 
             if path == _PREFIX + "/health":
                 if method != "GET":
