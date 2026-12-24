@@ -138,6 +138,13 @@ def build_skill_compatibility_report(
                 "status": "unknown",
                 "detail": "Platform declaration is malformed or contains unsupported values.",
             })
+        elif environment_platform == "unknown":
+            report["checks"].append({
+                "kind": "platform",
+                "declared": list(platforms),
+                "status": "unknown",
+                "detail": "Current platform could not be identified safely.",
+            })
         else:
             supported = environment_platform in platforms
             report["checks"].append({
