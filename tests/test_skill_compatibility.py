@@ -86,6 +86,19 @@ class SkillCompatibilityReportTests(unittest.TestCase):
         self.assertEqual(report["checks"][1]["status"], "unknown")
 
 
+    def test_unknown_host_platform_is_not_misreported_as_incompatible(self):
+        report = build_skill_compatibility_report(
+            {"runtime_requirements": {"platforms": ["linux", "windows"]}},
+            system="Plan9",
+        )
+        self.assertEqual(report["overall"], "unknown")
+        self.assertEqual(report["checks"], [{
+            "kind": "platform",
+            "declared": ["linux", "windows"],
+            "status": "unknown",
+            "detail": "Current platform could not be identified safely.",
+        }])
+
     def test_command_lookup_failure_is_reported_unknown(self):
         def unavailable(_name):
             raise OSError("PATH lookup failed")
