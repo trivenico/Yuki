@@ -69,12 +69,17 @@ def build_manifest_authorized_read_handler(
     def effective_principal(service: ToolPrincipal) -> ToolPrincipal:
         # Pin authenticated service identity for the invocation, but re-resolve
         # manifest grants before every privileged operation.
-        binding = activation_registry.resolve(agent_id=agent_id)
-        if binding is None:
+        authority = activation_registry.resolve_authority(agent_id=agent_id)
+        if authority is None:
             raise PermissionError("specialist_activation_unavailable")
+        binding, manifest_permissions = authority
         return ToolPrincipal(
             actor_id=service.actor_id,
-            permissions=frozenset(service.permissions.intersection(binding.permissions)),
+            permissions=frozenset(
+                service.permissions.intersection(binding.permissions).intersection(
+                    manifest_permissions
+                )
+            ),
         )
 
     def audit(correlation_id: str, event_type: str, outcome: str, payload: dict) -> None:
