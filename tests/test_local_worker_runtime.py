@@ -67,6 +67,27 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
                     directory, FakeProvider(), activation_registry=object(),
                 )
 
+    def test_factory_exposes_explicit_owner_scoped_learning_reconciliation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            built = build_local_worker_runtime(directory, FakeProvider())
+            result = built.learning_reconciliation_worker.run_once(
+                [LOCAL_OPERATOR_ACTOR], batch_size=10,
+            )
+            self.assertEqual(
+                result, {"owners": 1, "scanned": 0, "recorded": 0, "skipped": 0},
+            )
+            built.close()
+            self.assertTrue(built.learning_reconciliation_worker.closed)
+
+    def test_learning_reconciliation_rejects_other_owner(self):
+        with tempfile.TemporaryDirectory() as directory:
+            built = build_local_worker_runtime(directory, FakeProvider())
+            with self.assertRaisesRegex(
+                RuntimeError, "owner_not_authorized",
+            ):
+                built.learning_reconciliation_worker.run_once(["another-owner"])
+            built.close()
+
     def test_factory_shares_runtime_and_builds_all_specialists(self):
         with tempfile.TemporaryDirectory() as directory:
             built = build_local_worker_runtime(Path(directory), FakeProvider())
