@@ -693,7 +693,8 @@ class InferenceJobService:
       SET lease_token_hash=NULL,
           error_code=COALESCE(error_code,'device_revoked_reconciliation_required'),
           updated_at=?
-      WHERE owner_id=? AND device_id=? AND state='pending'""",
+      WHERE owner_id=? AND device_id=? AND state='pending'
+        AND operation_kind IN ('reserve','bind','renew')""",
    (stamp,owner_id,device_id),
   )
   return changed
