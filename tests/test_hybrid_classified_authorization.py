@@ -84,6 +84,26 @@ class ClassifiedHybridProviderTests(unittest.TestCase):
                     cloud_consent=True, cloud_consent_id=token, principal=self.principal)
             self.assertEqual(self.cloud.calls, ["hello"])
 
+    def test_cloud_dispatch_requires_request_scoped_principal(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = SQLiteCloudConsentStore(Path(directory) / "consent.sqlite3")
+            prompt = "hello"
+            destination = hashlib.sha256(
+                HybridProvider._cloud_provider_identity(self.cloud).encode("utf-8")
+            ).hexdigest()
+            token = store.issue(
+                owner_id="owner-1", task_id="summarize", classification="public",
+                prompt_digest=hashlib.sha256(prompt.encode("utf-8")).hexdigest(),
+                destination_digest=destination)
+            policy = CloudConsentAuthorizationPolicy(self.policy, store)
+            gateway = AuthorizationGateway(policy, audit=lambda *_: None)
+            provider = self.make_provider(gateway)
+            with self.assertRaises(PermissionError):
+                provider.generate_classified(
+                    "summarize", prompt, data_classification="public",
+                    cloud_consent=True, cloud_consent_id=token)
+            self.assertEqual(self.cloud.calls, [])
+
     def test_public_and_boolean_consent_without_gateway_never_dispatches(self):
         provider = self.make_provider()
         with self.assertRaises(PermissionError):

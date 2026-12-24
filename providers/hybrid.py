@@ -40,7 +40,7 @@ class HybridProvider:
             normalized.add(task.strip().lower())
         supplied = (cloud_authorization_gateway is not None, cloud_policy_revision is not None)
         if any(supplied) and not all(supplied):
-            raise TypeError("cloud authorization requires gateway, principal and policy revision together.")
+            raise TypeError("cloud authorization requires gateway and policy revision together.")
         if cloud_authorization_gateway is not None and not isinstance(cloud_authorization_gateway, AuthorizationGateway):
             raise TypeError("cloud_authorization_gateway must be an AuthorizationGateway.")
         if cloud_policy_revision is not None and (not isinstance(cloud_policy_revision, str) or not cloud_policy_revision.strip() or cloud_policy_revision != cloud_policy_revision.strip() or len(cloud_policy_revision) > 128):
