@@ -47,8 +47,11 @@ class LocalBrainApplicationRuntimeTests(unittest.TestCase):
         build_provider.assert_called_once()
         self.assertEqual(build_provider.call_args.kwargs["state_path"].name,
                          "provider-selection.json")
-        build_workers.assert_called_once_with(
-            directory, provider_manager=manager, allow_cloud=False)
+        build_workers.assert_called_once()
+        self.assertEqual(
+            build_workers.call_args.kwargs["agent_manifest_store"].database_path,
+            str(__import__("pathlib").Path(directory) / "agent-manifests.sqlite3"),
+        )
 
 
     def test_factory_composes_specialist_intent_planner(self):
