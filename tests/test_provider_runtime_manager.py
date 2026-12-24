@@ -98,6 +98,52 @@ class ProviderRuntimeManagerTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "provider_runtime_closed"):
                 handler("after shutdown")
 
+    def test_selected_adapter_rejects_non_boolean_availability_contract(self):
+        class Provider:
+            def is_available(self):
+                return 1
+
+            def generate(self, _prompt):
+                return "ok"
+
+        with tempfile.TemporaryDirectory() as directory:
+            manager = ProviderRuntimeManager(
+                {"provider": "openai"},
+                SimpleNamespace(provider=Provider()),
+                Path(directory) / "selection.json",
+                environ={},
+                provider_factory=lambda cfg, environ: Provider(),
+                catalog_factory=_catalog,
+            )
+            selected = manager.create_selected_adapter()
+            with self.assertRaisesRegex(
+                RuntimeError, "selected_provider_availability_result_invalid"
+            ):
+                selected.is_available()
+
+    def test_selected_adapter_rejects_non_text_generation_result(self):
+        class Provider:
+            def is_available(self):
+                return True
+
+            def generate(self, _prompt):
+                return {"unexpected": "structured output"}
+
+        with tempfile.TemporaryDirectory() as directory:
+            manager = ProviderRuntimeManager(
+                {"provider": "openai"},
+                SimpleNamespace(provider=Provider()),
+                Path(directory) / "selection.json",
+                environ={},
+                provider_factory=lambda cfg, environ: Provider(),
+                catalog_factory=_catalog,
+            )
+            selected = manager.create_selected_adapter()
+            with self.assertRaisesRegex(
+                RuntimeError, "selected_provider_generation_result_invalid"
+            ):
+                selected.generate("hello")
+
     def test_current_selection_returns_provider_and_id_as_one_snapshot(self):
         with tempfile.TemporaryDirectory() as directory:
             initial = object()

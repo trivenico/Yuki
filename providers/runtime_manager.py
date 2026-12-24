@@ -33,7 +33,10 @@ class _SelectedProviderAdapter:
         check = getattr(provider, "is_available", None)
         if not callable(check):
             raise RuntimeError("selected_provider_availability_unsupported")
-        return check()
+        available = check()
+        if type(available) is not bool:
+            raise RuntimeError("selected_provider_availability_result_invalid")
+        return available
 
     def generate(self, prompt: str) -> str:
         """Generate with the provider selected for this invocation."""
@@ -41,7 +44,10 @@ class _SelectedProviderAdapter:
         generate = getattr(provider, "generate", None)
         if not callable(generate):
             raise RuntimeError("selected_provider_text_generation_unsupported")
-        return generate(prompt)
+        result = generate(prompt)
+        if not isinstance(result, str):
+            raise RuntimeError("selected_provider_generation_result_invalid")
+        return result
 
 
 class ProviderRuntimeManager:
