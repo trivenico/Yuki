@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from secrets import token_urlsafe
 
+from automation.agent_activation import AgentActivationRegistry
 from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator
 from automation.agent_health import AgentHealthStore
 from automation.provider_health import ProviderHealthStore
@@ -44,6 +45,7 @@ class LocalWorkerRuntime:
     learning_service: OwnerLearningService
     agent_health_store: AgentHealthStore
     provider_health_store: ProviderHealthStore
+    activation_registry: AgentActivationRegistry | None
 
     def close(self) -> None:
         """Release provider-backed handler resources owned by this worker runtime."""
@@ -66,6 +68,7 @@ def build_local_worker_runtime(
     approval_session_id: str | None = None,
     agent_health_store: AgentHealthStore | None = None,
     provider_health_store: ProviderHealthStore | None = None,
+    activation_registry: AgentActivationRegistry | None = None,
 ) -> LocalWorkerRuntime:
     """Build shared SQLite task state and provider-backed specialists.
 
@@ -95,6 +98,8 @@ def build_local_worker_runtime(
         raise TypeError("agent_health_store must be an AgentHealthStore.")
     if provider_health_store is not None and not isinstance(provider_health_store, ProviderHealthStore):
         raise TypeError("provider_health_store must be a ProviderHealthStore.")
+    if activation_registry is not None and not isinstance(activation_registry, AgentActivationRegistry):
+        raise TypeError("activation_registry must be an AgentActivationRegistry.")
     if approval_session_id is not None and (
         not isinstance(approval_session_id, str) or not approval_session_id.strip()
         or len(approval_session_id) > 512 or "\x00" in approval_session_id
@@ -185,6 +190,7 @@ def build_local_worker_runtime(
         worker_id="yuki-local-worker",
         service_actor_id=WORKER_SERVICE_ACTOR,
         handlers=handlers,
+        activation_registry=activation_registry,
     )
     supervisor = WorkerSupervisor(
         runtime,
@@ -203,4 +209,5 @@ def build_local_worker_runtime(
         learning_service=learning_service,
         agent_health_store=agent_health_store,
         provider_health_store=provider_health_store,
+        activation_registry=activation_registry,
     )
