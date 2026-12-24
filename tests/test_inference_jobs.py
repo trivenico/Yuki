@@ -323,6 +323,95 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
             jobs.get_job("owner", claimed.job_id).status, "cancelled"
         )
 
+    def test_cancelled_job_reservation_release_is_reconciled_idempotently(self):
+        jobs = InferenceJobService(
+            self.database, self.pairing, cipher=self._reservation_test_cipher()
+        )
+        claimed = jobs.claim_next(self.device.token)
+        operation = jobs.begin_reservation_operation(
+            "owner", claimed.job_id, device_id=self.device.device.device_id,
+            idempotency_key="reconcile-cancelled-reservation",
+            operation_kind="reserve", memory_bytes=128, cpu_millicores=250,
+            gpu_memory_bytes=0, lease_token=claimed.lease_token,
+        )
+        jobs.record_reservation_operation_outcome(
+            "owner", operation.operation_id, lease_token=claimed.lease_token,
+            reservation_id="00000000000000000000000000000031",
+            fencing_token=23, reservation_secret="reservation-secret-for-reconcile",
+        )
+        jobs.transition_reservation_operation(
+            "owner", operation.operation_id, state="completed",
+        )
+        self.assertTrue(jobs.cancel_job("owner", claimed.job_id))
+
+        class Ledger:
+            def __init__(self):
+                self.status = "active"
+                self.calls = []
+
+            def release_active_reservation(
+                self, owner_id, device_id, task_id, reservation_id, fencing_token, callback
+            ):
+                self.calls.append((owner_id, device_id, task_id, reservation_id, fencing_token))
+                return callback({
+                    "owner_id": owner_id, "device_id": device_id, "task_id": task_id,
+                    "reservation_id": reservation_id, "fencing_token": fencing_token,
+                    "status": self.status,
+                })
+
+        ledger = Ledger()
+        result = jobs.reconcile_pending_reservation_releases(ledger)
+        self.assertEqual(result, {"processed": 1, "remaining": 0})
+        self.assertEqual(
+            ledger.calls,
+            [("owner", self.device.device.device_id, claimed.job_id,
+              "00000000000000000000000000000031", 23)],
+        )
+        pending = [
+            item for item in jobs.list_pending_reservation_operations()
+            if item.operation_kind == "release"
+        ]
+        self.assertEqual(pending, [])
+        self.assertEqual(
+            jobs.get_reservation_operation("owner", operation.operation_id).state,
+            "completed",
+        )
+
+    def test_release_reconciler_rejects_invalid_ledger_identity_without_acknowledging(self):
+        jobs = InferenceJobService(
+            self.database, self.pairing, cipher=self._reservation_test_cipher()
+        )
+        claimed = jobs.claim_next(self.device.token)
+        operation = jobs.begin_reservation_operation(
+            "owner", claimed.job_id, device_id=self.device.device.device_id,
+            idempotency_key="reconcile-invalid-ledger-identity",
+            operation_kind="reserve", lease_token=claimed.lease_token,
+        )
+        jobs.record_reservation_operation_outcome(
+            "owner", operation.operation_id, lease_token=claimed.lease_token,
+            reservation_id="00000000000000000000000000000032",
+            fencing_token=24, reservation_secret="reservation-secret-for-reconcile",
+        )
+        jobs.transition_reservation_operation("owner", operation.operation_id, state="completed")
+        jobs.cancel_job("owner", claimed.job_id)
+
+        class WrongLedger:
+            def release_active_reservation(self, owner_id, device_id, task_id,
+                                           reservation_id, fencing_token, callback):
+                return callback({
+                    "owner_id": owner_id, "device_id": device_id, "task_id": "wrong-task",
+                    "reservation_id": reservation_id, "fencing_token": fencing_token,
+                    "status": "active",
+                })
+
+        with self.assertRaisesRegex(RuntimeError, "reservation_release_ledger_identity_mismatch"):
+            jobs.reconcile_pending_reservation_releases(WrongLedger())
+        release = next(
+            item for item in jobs.list_pending_reservation_operations()
+            if item.operation_kind == "release"
+        )
+        self.assertEqual(release.state, "pending")
+
     def test_wrong_lease_token_cannot_complete_job(self):
         claimed = self.jobs.claim_next(self.device.token)
         with self.assertRaisesRegex(ValueError, "not_owned"):

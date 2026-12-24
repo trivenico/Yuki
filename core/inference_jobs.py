@@ -564,6 +564,81 @@ class InferenceJobService:
    updated=db.execute("SELECT * FROM inference_reservation_operations WHERE owner_id=? AND operation_id=?",(owner_id,operation_id)).fetchone()
   return self._reservation_operation_from_row(updated)
 
+ def reconcile_pending_reservation_releases(self,reservation_service,*,limit=100):
+  """Release a bounded batch of durable cancellation intents.
+
+  Lock order is pairing/jobs database first, reservation ledger second. The
+  exact owner, device, job-as-task, reservation ID and fencing token are
+  checked by the ledger while the journal acknowledgement is committed in
+  the caller's jobs transaction. Replays are safe if either database commit
+  is interrupted.
+  """
+  if type(limit)!=int or not 1<=limit<=1000:
+   raise ValueError("invalid_reservation_release_reconcile_limit")
+  release_active=getattr(reservation_service,"release_active_reservation",None)
+  if not callable(release_active):
+   raise TypeError("reservation_service_must_support_fenced_release")
+  if self._cipher is None:
+   raise RuntimeError("inference_payload_cipher_required")
+  with self._connect() as db:
+   rows=db.execute(
+    """SELECT operation_id FROM inference_reservation_operations
+       WHERE state='pending' AND operation_kind='release'
+       ORDER BY created_at,operation_id LIMIT ?""",(limit,)
+   ).fetchall()
+  processed=0
+  for candidate in rows:
+   with self._connect() as db:
+    db.execute("BEGIN IMMEDIATE")
+    row=db.execute(
+     """SELECT * FROM inference_reservation_operations
+        WHERE operation_id=? AND operation_kind='release' AND state='pending'""",
+     (candidate["operation_id"],)
+    ).fetchone()
+    if row is None:
+     continue
+    operation=self._reservation_operation_from_row(row)
+    if (not operation.reservation_id or type(operation.fencing_token)!=int
+        or operation.fencing_token<=0 or not operation.reservation_secret):
+     raise RuntimeError("pending_reservation_release_identity_incomplete")
+    job=db.execute(
+     "SELECT owner_id,device_id,status FROM inference_jobs WHERE job_id=?",
+     (operation.job_id,)
+    ).fetchone()
+    if (job is None or job["owner_id"]!=operation.owner_id
+        or job["device_id"]!=operation.device_id or job["status"]!="cancelled"):
+     raise RuntimeError("pending_reservation_release_job_binding_invalid")
+    stamp=_stamp(self._clock_now())
+    def acknowledge(ledger_row):
+     if (ledger_row.get("owner_id")!=operation.owner_id
+         or ledger_row.get("device_id")!=operation.device_id
+         or ledger_row.get("task_id")!=operation.job_id
+         or ledger_row.get("reservation_id")!=operation.reservation_id
+         or int(ledger_row.get("fencing_token",0))!=operation.fencing_token
+         or ledger_row.get("status") not in {"active","released","expired"}):
+      raise RuntimeError("reservation_release_ledger_identity_mismatch")
+     changed=db.execute(
+      """UPDATE inference_reservation_operations
+         SET state='completed',updated_at=?
+         WHERE owner_id=? AND operation_id=? AND operation_kind='release'
+           AND state='pending' AND reservation_id=? AND fencing_token=?""",
+      (stamp,operation.owner_id,operation.operation_id,
+       operation.reservation_id,operation.fencing_token)
+     ).rowcount
+     if changed!=1:
+      raise ValueError("reservation_release_journal_transition_conflict")
+     return True
+    release_active(
+     operation.owner_id,operation.device_id,operation.job_id,
+     operation.reservation_id,operation.fencing_token,acknowledge,
+    )
+    processed+=1
+  with self._connect() as db:
+   remaining=db.execute(
+    "SELECT COUNT(*) FROM inference_reservation_operations WHERE state='pending' AND operation_kind='release'"
+   ).fetchone()[0]
+  return {"processed":processed,"remaining":int(remaining)}
+
  def get_reservation_operation(self,owner_id,operation_id):
   if not isinstance(owner_id,str) or not owner_id.strip() or len(owner_id)>128: raise ValueError("invalid_owner")
   if not isinstance(operation_id,str) or not re.fullmatch(r"[0-9a-f]{32}",operation_id): raise ValueError("invalid_reservation_operation_id")

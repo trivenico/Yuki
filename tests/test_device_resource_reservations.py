@@ -338,6 +338,20 @@ class AuthenticatedReservationTests(unittest.TestCase):
                 reservation.fencing_token, acknowledge,
             )
 
+    def test_release_active_reservation_replays_expired_terminal_fence(self):
+        reservation = self.reserve(task="expired-release", key="expired-release")
+        self.clock.advance(31)
+        self.assertEqual(self.service.expire_stale_reservations(limit=10), 1)
+        calls = []
+        result = self.service.release_active_reservation(
+            self.session.user.user_id, self.device.device.device_id,
+            "expired-release", reservation.reservation_id,
+            reservation.fencing_token,
+            lambda row: calls.append(row["status"]) or "acknowledged",
+        )
+        self.assertEqual(result, "acknowledged")
+        self.assertEqual(calls, ["expired"])
+
     def test_active_reservation_fence_rejects_wrong_task_or_fence(self):
         reservation = self.reserve(task="inference-task", key="inference-key")
         for task_id, fence in (

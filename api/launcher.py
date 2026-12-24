@@ -112,7 +112,16 @@ def create_app():
         revocation_recovery = device_agent.reconcile_device_revocations(limit=100)
         if revocation_recovery["deferred"]:
             raise RuntimeError("device_revocation_recovery_incomplete")
-        # Expiry recovery is safe only after all revocation intents are reconciled.
+        # Drain durable cancellation releases before serving requests. The
+        # journal is encrypted and each release is bound to its original job,
+        # owner, device and ledger fence. A remaining batch fails startup closed.
+        release_recovery = inference_jobs.reconcile_pending_reservation_releases(
+            resource_reservations, limit=1000,
+        )
+        if release_recovery["remaining"]:
+            raise RuntimeError("inference_reservation_release_recovery_incomplete")
+        # Expiry recovery is safe only after all revocation intents and known
+        # cancellation releases have been reconciled.
         resource_reservations.expire_stale_reservations(limit=1000)
         income_opportunities = SQLiteIncomeOpportunityStore(
             str(workspace / "income-opportunities.sqlite3")

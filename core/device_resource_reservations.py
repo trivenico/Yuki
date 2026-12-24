@@ -573,7 +573,7 @@ class DeviceResourceReservationService:
             # its dependent journal acknowledgement commits. Replaying the
             # exact same owner/device/task/fence is safe: invoke the dependent
             # callback again without changing the already-terminal ledger row.
-            if row["status"] == "released":
+            if row["status"] in {"released", "expired"}:
                 return operation(dict(row))
             if row["status"] != "active" or row["expires_at"] <= now:
                 raise StaleReservation("reservation_fence_not_active")
