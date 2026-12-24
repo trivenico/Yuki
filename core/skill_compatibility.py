@@ -20,9 +20,12 @@ _PLATFORMS = {"linux", "windows", "macos"}
 
 
 def _version(value: str) -> tuple[int, ...] | None:
-    if not isinstance(value, str) or not _VERSION_RE.fullmatch(value):
+    if not isinstance(value, str) or len(value) > 64 or not _VERSION_RE.fullmatch(value):
         return None
-    return tuple(int(part) for part in value.split("."))
+    parts = value.split(".")
+    if any(len(part) > 12 for part in parts):
+        return None
+    return tuple(int(part) for part in parts)
 
 
 def _matches_spec(version_value: str, spec: str) -> tuple[bool | None, str]:
@@ -193,7 +196,7 @@ def build_skill_compatibility_report(
                     continue
                 matched, detail = _matches_spec(installed, spec)
                 report["checks"].append({
-                    "kind": "package", "name": name, "installed": installed,
+                    "kind": "package", "name": name, "installed": installed if isinstance(installed, str) and len(installed) <= 64 else None,
                     "declared": spec if isinstance(spec, str) else None,
                     "status": "compatible" if matched is True else "incompatible" if matched is False else "unknown",
                     "detail": detail,
