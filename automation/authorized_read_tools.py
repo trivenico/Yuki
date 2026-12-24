@@ -11,6 +11,7 @@ import json
 import os
 import stat
 import weakref
+from uuid import uuid4
 from pathlib import Path
 import re
 from typing import Any, Callable, Mapping
