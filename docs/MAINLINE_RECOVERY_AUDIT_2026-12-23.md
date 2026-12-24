@@ -628,3 +628,16 @@ No skill branch was merged.
 ### CI status
 
 GitHub returned no push-triggered workflow runs for `fd76e1a10ae1359cdcfc9e61d54de141a45a52e4` at the time of this check, despite the current workflow file declaring a push trigger. No CI pass is claimed. Investigate repository Actions settings/trigger delivery and obtain exact-head Linux/Windows full-suite evidence before treating this increment as verified.
+
+
+### Evidence subject binding follow-up
+
+A second evaluation-engine review tightened the evidence identity contract:
+- Review submission and consensus now require `subject_id` to be a lowercase 64-character SHA-256 digest.
+- Mutable branch names and free-form task labels are rejected by the engine, not merely discouraged in documentation.
+- Added tests for invalid mutable subjects and updated examples to use digest-shaped subjects.
+- Updated `docs/AGENT_EVALUATION.md`.
+
+Commit: `7c3526fcc661dfeae1be777d7cdd7fc6563cff77`.
+
+CI snapshot for the preceding audit commit `ad34952c38eb217ba2a6b6a5bc5a5f87ee8141ae`: workflow engine safety, durable workflow store, capability contract and dependency audit jobs completed successfully; several other component jobs were still in progress; several jobs and the full quality-gates run were cancelled. The follow-up code commit `7c3526f` had no push-triggered workflow runs returned at the time of inspection. Therefore no full-suite or exact-head CI pass is claimed.
