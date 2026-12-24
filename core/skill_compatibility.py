@@ -79,7 +79,11 @@ def build_skill_compatibility_report(
 ) -> dict[str, Any]:
     """Assess explicitly declared requirements without executing third-party code."""
     source = metadata if isinstance(metadata, Mapping) else {}
+    upstream = source.get("upstream_metadata")
+    upstream = upstream if isinstance(upstream, Mapping) else {}
     requirements = source.get("runtime_requirements")
+    if requirements is None:
+        requirements = upstream.get("runtime_requirements")
     environment_python = python_version or tuple(sys.version_info[:3])
     environment_platform = _current_platform(system or platform.system())
     package_version = package_version or importlib.metadata.version
@@ -97,14 +101,18 @@ def build_skill_compatibility_report(
         "checks": [],
         "overall": "not_declared",
         "limitations": [
-            "Only explicitly declared runtime_requirements are assessed.",
+            "Only structured requirements and explicit platform metadata are assessed; free-form compatibility notes remain unverified.",
             "Version comparison supports numeric dotted versions and simple comparison clauses only.",
             "A compatible report does not establish that a skill is safe or authorized to execute.",
         ],
     }
-    if requirements is None:
+    declared_platforms = source.get("platforms", upstream.get("platforms"))
+    compatibility_note = source.get("compatibility", upstream.get("compatibility"))
+    if requirements is None and declared_platforms is None and compatibility_note is None:
         report["summary"] = "No structured runtime requirements were declared."
         return report
+    if requirements is None:
+        requirements = {}
     if not isinstance(requirements, Mapping):
         report["overall"] = "unknown"
         report["summary"] = "runtime_requirements must be a mapping."
@@ -129,7 +137,7 @@ def build_skill_compatibility_report(
             "detail": detail,
         })
 
-    platforms = requirements.get("platforms")
+    platforms = requirements.get("platforms", declared_platforms)
     if platforms is not None:
         if (not isinstance(platforms, list) or not platforms or len(platforms) > 8
                 or any(not isinstance(item, str) or item not in _PLATFORMS for item in platforms)):
@@ -223,6 +231,21 @@ def build_skill_compatibility_report(
                     "status": "compatible" if present else "incompatible",
                     "detail": "Command is available on PATH." if present else "Command is not available on PATH.",
                 })
+
+    if compatibility_note is not None:
+        if isinstance(compatibility_note, str) and 0 < len(compatibility_note) <= 500:
+            report["checks"].append({
+                "kind": "compatibility_note",
+                "declared": compatibility_note,
+                "status": "unknown",
+                "detail": "Free-form compatibility text requires human interpretation and cannot be verified automatically.",
+            })
+        else:
+            report["checks"].append({
+                "kind": "compatibility_note",
+                "status": "unknown",
+                "detail": "Compatibility metadata is malformed or exceeds its size limit.",
+            })
 
     statuses = [item["status"] for item in report["checks"]]
     if "incompatible" in statuses:
