@@ -2,8 +2,8 @@
 
 Yuki Desktop is an optional PySide6 client. Core and CLI installations do not
 need Qt, PyInstaller, or keyring. Installed desktop data is stored under the
-current user's platform application-data directory (Windows LocalAppData,
-macOS Application Support, or Linux XDG data home). An explicit `YUKI_HOME`
+current user's platform application-data directory (Windows LocalAppData
+or Linux XDG data home). An explicit `YUKI_HOME`
 overrides that location and places desktop state under `$YUKI_HOME/.yuki`.
 
 ## Local source run
@@ -30,8 +30,8 @@ OS keyring; the encrypted data file is stored under the desktop profile root.
 
 ## Build an unsigned developer bundle
 
-Build on the target operating system; PyInstaller does not provide reliable
-cross-compilation between Windows, macOS, and Linux.
+Yuki Desktop currently supports Windows and Linux only. Build on the target
+operating system; PyInstaller does not provide reliable cross-compilation.
 
 ```bash
 python -m pip install -r requirements.txt -r requirements-desktop.txt -r requirements-desktop-voice.txt -r requirements-desktop-build.txt
@@ -39,12 +39,13 @@ python -m pip check
 python -m PyInstaller --noconfirm --clean --windowed --onedir --name Yuki --paths . --collect-all PySide6 --collect-all shiboken6 --collect-all keyring --collect-submodules keyring.backends --collect-all faster_whisper --collect-all ctranslate2 --collect-all av --collect-all sounddevice --collect-all numpy --collect-all huggingface_hub --collect-all tokenizers --collect-all certifi ui/desktop/launch.py
 ```
 
-The output is under `dist/Yuki/` on Windows/Linux and `dist/Yuki.app/` on macOS. Keep the complete directory or app bundle; the executable depends on its bundled support files. The developer bundle includes the optional local speech-recognition runtime; its model is downloaded on first use after the desktop consent prompt and is not embedded in the executable.
+The output is under `dist/Yuki/` on Windows and Linux. Keep the complete
+directory; the executable depends on its bundled support files. The developer bundle includes the optional local speech-recognition runtime; its model is downloaded on first use after the desktop consent prompt and is not embedded in the executable.
 
 ## CI coverage and release blockers
 
 The `Native desktop packages` workflow builds unsigned PyInstaller
-bundles on native Windows, macOS, and Linux runners. Each packaged executable
+bundles on native Windows and Linux runners. Each packaged executable
 is launched with `--smoke-test`, which verifies Qt widget initialization and
 loads the bundled first-run configuration template into an isolated temporary
 profile. The workflow also emits a CycloneDX SBOM for the Python build
@@ -64,7 +65,9 @@ Before distributing a production installer, complete and review:
 - Real clean-machine install, launch, login, logout, upgrade, uninstall, and
   rollback tests on each supported OS.
 - Qt/PySide6 and transitive dependency license and notice review.
-- macOS code signing and notarization; Windows signing; Linux package strategy.
+- Windows code signing and a documented Linux distribution/package strategy.
+- A tested Windows installer and portable artifact, plus a Linux AppImage or
+  another documented Linux distribution artifact.
 - OS credential-store behavior on clean user profiles and supported Linux
   desktop environments.
 - Migration of data from earlier repository-local desktop installs, backup/restore, crash recovery, and safe uninstall.
