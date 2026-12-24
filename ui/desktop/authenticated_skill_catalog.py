@@ -104,6 +104,30 @@ class AuthenticatedDesktopSkillCatalog:
         self._require_live()
         return self._metadata(record)
 
+    def inspect(self, skill_id: str) -> dict[str, Any]:
+        """Return owner-scoped skill metadata without exposing imported instructions."""
+        return self.get(skill_id)
+
+    def compatibility(self, skill_id: str) -> dict[str, Any]:
+        """Assess declared dependencies without executing or installing skill code."""
+        self._require_live()
+        record = self._catalog.get(skill_id)
+        from core.skill_compatibility import build_skill_compatibility_report
+        report = build_skill_compatibility_report(record)
+        report["skill_id"] = record["skill_id"]
+        source = record.get("source")
+        if isinstance(source, dict):
+            report["content_sha256"] = source.get("content_sha256")
+            report["source"] = {
+                "repository": source.get("repository"),
+                "path": source.get("path"),
+                "commit": source.get("commit"),
+            }
+        report["trust_state"] = record.get("trust_state")
+        report["execution_enabled"] = False
+        self._require_live()
+        return report
+
     def review(self, skill_id: str, *, security_reviewed: bool,
                license_reviewed: bool, note: str, confirm: bool) -> dict[str, Any]:
         actor = self._require_live()
