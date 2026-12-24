@@ -95,3 +95,25 @@ revocation journal. Those contracts are not supplied by the small PR #1600
 patches recovered here. Remote revocation must be confirmed before deleting
 the only local token copy; ambiguous provider responses require operator
 reconciliation rather than blind retries.
+
+
+## Shared OAuth writer-fence composition
+
+The OAuth credential vault and connection registry now accept the same
+`OwnerErasureFence` instance used by the account-erasure system. When supplied,
+credential creation, refresh-token rotation and connection registration hold
+the shared fence's bounded write guard for the complete local transaction.
+Tombstone creation therefore serializes with those writes: an in-flight write
+finishes before the tombstone, or a later write observes the tombstone and is
+rejected.
+
+The explicit host factory `build_oauth_credential_vault` now accepts the fence
+and passes it into the vault. Tests cover tombstone rejection through the host
+factory and directly through both stores.
+
+This is an opt-in composition contract, not yet a claim that every OAuth
+runtime instance is protected. The production host must construct one durable
+fence database and pass that same instance to the vault and connection
+registry, as well as all future owner-scoped OAuth writers. The current standard
+web launcher does not initialize or mount the OAuth runtime, so no implicit
+OAuth key initialization or credential migration has been introduced.

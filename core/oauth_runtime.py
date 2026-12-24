@@ -8,12 +8,14 @@ from __future__ import annotations
 from core.oauth_aead import AESGCMCredentialCipher
 from core.oauth_credential_vault import SQLiteOAuthCredentialVault
 from core.oauth_os_key_provider import OSKeyringOAuthKeyProvider
+from core.owner_erasure_fence import OwnerErasureFence
 
 
 def build_oauth_credential_vault(
     database_path: str,
     *,
     key_provider: OSKeyringOAuthKeyProvider | None = None,
+    erasure_fence: OwnerErasureFence | None = None,
 ) -> SQLiteOAuthCredentialVault:
     """Build the vault from the native OS key store; never bootstrap implicitly."""
     provider = key_provider or OSKeyringOAuthKeyProvider()
@@ -23,4 +25,5 @@ def build_oauth_credential_vault(
         database_path,
         cipher=cipher,
         hmac_key=provider.hmac_key(),
+        erasure_fence=erasure_fence,
     )

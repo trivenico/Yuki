@@ -59,5 +59,22 @@ class OAuthRuntimeTests(unittest.TestCase):
         ).hmac_key())
 
 
+    def test_vault_factory_binds_shared_owner_erasure_fence(self):
+        from core.owner_erasure_fence import OwnerErasureFence, OwnerErasureTombstoned
+        self.provider.initialize()
+        fence = OwnerErasureFence(str(Path(self.temp.name) / "owner-erasure.sqlite3"))
+        vault = build_oauth_credential_vault(
+            self.path, key_provider=self.provider, erasure_fence=fence,
+        )
+        fence.create_tombstone(owner_id="owner-1", request_id="erase-1")
+        with self.assertRaises(OwnerErasureTombstoned):
+            vault.store(
+                owner_id="owner-1", provider_id="provider-1", account_id="account-1",
+                access_token="access-token-123", refresh_token=None,
+                expires_at=int(time.time()) + 3600, scopes=["read"],
+            )
+
+
+
 if __name__ == "__main__":
     unittest.main()
