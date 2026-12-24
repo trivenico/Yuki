@@ -1,6 +1,7 @@
 import unittest
 from dataclasses import replace
 from pathlib import Path
+import tempfile
 
 from core.capability_manifest import (
     CAPABILITY_STATUSES,
@@ -58,6 +59,43 @@ class CapabilityManifestTests(unittest.TestCase):
         self.assertTrue(any("does not exist" in error for error in validate_manifest(
             [contract], repository_root=Path(__file__).resolve().parents[1]
         )))
+
+    def test_evidence_symlink_cannot_escape_repository_root(self):
+        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as outside:
+            root_path = Path(root)
+            evidence_dir = root_path / "tests"
+            evidence_dir.mkdir()
+            outside_file = Path(outside) / "external_test.py"
+            outside_file.write_text("pass\n", encoding="utf-8")
+            link = evidence_dir / "escaped.py"
+            try:
+                link.symlink_to(outside_file)
+            except (OSError, NotImplementedError):
+                self.skipTest("symlinks are unavailable on this platform")
+            contract = replace(
+                DEFAULT_CAPABILITIES[0],
+                test_evidence=("tests/escaped.py",),
+            )
+            errors = validate_manifest([contract], repository_root=root_path)
+            self.assertTrue(any("unsafe test evidence path" in error for error in errors))
+
+    def test_malformed_contract_fields_return_validation_errors(self):
+        malformed = replace(
+            DEFAULT_CAPABILITIES[0],
+            capability_id=[],
+            status=[],
+            risk={},
+            name=None,
+            entrypoints=["not-a-tuple"],
+            deployments=("local", "remote"),
+        )
+        errors = malformed.validate()
+        self.assertTrue(any("capability_id" in error for error in errors))
+        self.assertTrue(any("unsupported status" in error for error in errors))
+        self.assertTrue(any("unsupported risk" in error for error in errors))
+        self.assertTrue(any("entrypoints" in error for error in errors))
+        self.assertTrue(any("deployments" in error for error in errors))
+
 
     def test_manifest_export_is_json_safe(self):
         from json import dumps, loads

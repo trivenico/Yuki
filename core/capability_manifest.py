@@ -31,26 +31,44 @@ class CapabilityContract:
     limitations: tuple[str, ...] = ()
 
     def validate(self) -> list[str]:
-        errors = []
-        if not self.capability_id or not self.capability_id.replace("-", "").replace("_", "").isalnum():
+        errors: list[str] = []
+        if (
+            not isinstance(self.capability_id, str)
+            or not self.capability_id
+            or not self.capability_id.replace("-", "").replace("_", "").isalnum()
+        ):
             errors.append("capability_id must be a non-empty simple identifier")
-        if self.status not in CAPABILITY_STATUSES:
-            errors.append(f"unsupported status: {self.status}")
-        if self.risk not in RISK_LEVELS:
-            errors.append(f"unsupported risk: {self.risk}")
-        if not self.name.strip() or not self.summary.strip():
-            errors.append("name and summary are required")
-        if not self.entrypoints:
+        if not isinstance(self.status, str) or self.status not in CAPABILITY_STATUSES:
+            errors.append(f"unsupported status: {self.status if isinstance(self.status, str) else '<invalid>'}")
+        if not isinstance(self.risk, str) or self.risk not in RISK_LEVELS:
+            errors.append(f"unsupported risk: {self.risk if isinstance(self.risk, str) else '<invalid>'}")
+        if not isinstance(self.name, str) or not self.name.strip():
+            errors.append("name is required")
+        if not isinstance(self.summary, str) or not self.summary.strip():
+            errors.append("summary is required")
+
+        list_fields = (
+            "entrypoints", "dependencies", "permissions", "side_effects",
+            "deployments", "test_evidence", "limitations",
+        )
+        normalized: dict[str, tuple[str, ...]] = {}
+        for field_name in list_fields:
+            value = getattr(self, field_name)
+            if not isinstance(value, tuple):
+                errors.append(f"{field_name} must be a tuple of non-empty strings")
+                normalized[field_name] = ()
+                continue
+            if any(not isinstance(item, str) or not item.strip() for item in value):
+                errors.append("contract list fields must contain non-empty strings")
+            normalized[field_name] = tuple(item for item in value if isinstance(item, str))
+
+        if not normalized["entrypoints"]:
             errors.append("at least one entrypoint/module is required")
-        if not self.deployments or not set(self.deployments) <= DEPLOYMENTS:
+        deployments = normalized["deployments"]
+        if not deployments or not set(deployments) <= DEPLOYMENTS:
             errors.append("deployments must be a non-empty subset of local, hosted")
-        if self.status == "implemented" and not self.test_evidence:
+        if self.status == "implemented" and not normalized["test_evidence"]:
             errors.append("implemented capabilities require test evidence")
-        if any(not isinstance(item, str) or not item.strip() for item in (
-            self.entrypoints + self.dependencies + self.permissions +
-            self.side_effects + self.deployments + self.test_evidence + self.limitations
-        )):
-            errors.append("contract list fields must contain non-empty strings")
         return errors
 
 
@@ -286,11 +304,20 @@ def validate_manifest(contracts: Iterable[CapabilityContract] | None = None,
             errors.append(f"{prefix}: duplicate capability_id")
         seen.add(item.capability_id)
         for evidence in item.test_evidence:
+            if not isinstance(evidence, str):
+                continue
             path = Path(evidence)
             if path.is_absolute() or ".." in path.parts:
                 errors.append(f"{prefix}: unsafe test evidence path {evidence!r}")
                 continue
-            if not (root / path).is_file():
+            candidate = root / path
+            try:
+                resolved = candidate.resolve(strict=False)
+                resolved.relative_to(root)
+            except (OSError, ValueError):
+                errors.append(f"{prefix}: unsafe test evidence path {evidence!r}")
+                continue
+            if not resolved.is_file():
                 errors.append(f"{prefix}: test evidence file does not exist: {evidence}")
     return errors
 
