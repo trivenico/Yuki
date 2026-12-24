@@ -120,9 +120,9 @@ class SkillCompatibilityReportTests(unittest.TestCase):
 
     def test_skill_markdown_platforms_are_preserved_and_assessed(self):
         raw = (
-            b"---\\nname: platform-helper\\ndescription: Platform helper\\n"
-            b"platforms:\\n  - linux\\n  - windows\\n---\\n"
-            b"Use the platform-specific workflow.\\n"
+            b"---\nname: platform-helper\ndescription: Platform helper\n"
+            b"platforms:\n  - linux\n  - windows\n---\n"
+            b"Use the platform-specific workflow.\n"
         )
         pack = read_skill_pack_bytes(raw, "SKILL.md")
         self.assertEqual(pack["platforms"], ["linux", "windows"])
