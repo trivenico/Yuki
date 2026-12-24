@@ -149,6 +149,21 @@ class ManifestAuthorizedReadTests(unittest.TestCase):
         self.assertEqual(self.provider.prompts, [])
 
 
+    def test_effective_principal_is_limited_to_manifest_grants(self):
+        self.approve(("workspace:read",))
+        original_execute = self.tools.execute
+        observed = []
+
+        def capture_principal(**kwargs):
+            observed.append(kwargs["principal"].permissions)
+            return original_execute(**kwargs)
+
+        self.tools.execute = capture_principal
+        self.handler(self.request([{
+            "name": "workspace.read", "arguments": {"path": "README.md"},
+        }]))
+        self.assertEqual(observed, [frozenset({"workspace:read"})])
+
     def test_deactivation_between_reads_blocks_the_next_tool_call(self):
         approved = self.approve()
         original_execute = self.tools.execute
