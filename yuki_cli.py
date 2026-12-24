@@ -212,7 +212,7 @@ def _run_external_skill_command(args, *, config_loader, input_fn, output_fn) -> 
         if args.external_command == "compatibility":
             from core.skill_compatibility import build_skill_compatibility_report
             record = catalog.get(args.skill_id)
-            report = build_skill_compatibility_report(record.get("upstream_metadata", {}))
+            report = build_skill_compatibility_report(record)
             report["skill_id"] = record["skill_id"]
             report["content_sha256"] = record["source"]["content_sha256"]
             report["trust_state"] = record["trust_state"]
