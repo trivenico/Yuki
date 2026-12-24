@@ -413,3 +413,24 @@ The log ends with a runner shutdown signal and cancellation. No final unittest s
 Do not push speculative code changes based only on interrupted test names. Obtain a complete non-cancelled full-suite run and traceback evidence first; then fix confirmed subsystem failures with focused regressions. Maintain the reservation-backed dispatch, hosted specialist execution and other not-yet-integrated high-risk capabilities in fail-closed states until their end-to-end lifecycle and authorization gates pass. Continue to keep `main.py` a lightweight composition entry point rather than copying stale monolithic branch implementations into it.
 
 No PR was created, merged, closed, retargeted or deleted. No historical branch was merged, force-updated or deleted in this refresh.
+
+
+## Selective security recovery — descriptor-safe workspace reads (2026-12-24)
+
+Recovered the focused workspace filesystem hardening from draft PR #1574 without merging its divergent integration branch.
+
+Code commits:
+- `001a41bd7d4f106afd7bf06d0349f2003fc2897c` — descriptor-relative workspace read/list/search implementation.
+- `cfa3e1f6134c32010ed2288b45d5241ea1552f2d` — regression tests.
+
+Files changed:
+- `automation/authorized_read_tools.py`
+- `tests/test_authorized_read_tools.py`
+
+The implementation pins the workspace root descriptor, uses component-by-component no-follow opens, verifies regular single-link files, applies strict bounded JSON validation, bounds directory enumeration and recursive search, counts actual bytes read, and limits search depth to 32. It exposes explicit `close()` with a finalizer fallback. Crucially, mainline correlation IDs and rejection auditing were retained from the newer main implementation instead of copying the draft PR's older audit behavior.
+
+Tests added/extended for symlink-swap races, external hard links, bounded directory enumeration, unsupported-platform fail-closed behavior and maximum search depth. These tests have not yet been observed passing on CI; exact-head Phase 88/91 and full quality-gate evidence is required.
+
+Platform limitation: systems without secure no-follow/dir-fd/scandir support fail closed. This is intentionally not replaced with a weaker path-based fallback. Before hosted activation, every adapter construction site must be confirmed as app-lifecycle-owned and explicitly closed; this change does not enable hosted provider access or bypass manifest activation/grants/audit.
+
+PR #1574 remains open/draft. No PR was merged or closed, and no branch was modified or deleted.
