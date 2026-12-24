@@ -430,7 +430,7 @@ class DevicePairingService:
                 if not callable(before_commit):
                     raise TypeError("before_commit_must_be_callable")
                 before_commit()
-            return True
+            return not already_revoked
 
 
 
