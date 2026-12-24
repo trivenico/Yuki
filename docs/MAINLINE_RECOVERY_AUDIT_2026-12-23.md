@@ -506,3 +506,19 @@ The memory integration and 100-specialist catalog capabilities are already on ma
 ### Intelligence capability framing
 
 The specialist catalog is a set of bounded task profiles, not evidence of AGI or ASI. Continue capability development as measurable engineering outcomes: owner-approved memory retrieval with provenance and erasure; multi-step planning with explicit budgets and checkpoints; evidence-grounded reasoning and calibrated uncertainty; safe tool execution with one-shot grants and audit; offline evaluation for task success, factuality, latency, cost and recovery; and learning from explicit feedback without silently retraining foundation-model weights. Any CUDA/C++, Triton, Rust, JAX, Mojo/MAX or TypeScript component must have a defined interface and measured benefit before adoption.
+
+
+### Additional specialist, agent-result and memory branch review — 2026-12-24
+
+Reviewed ten more branch candidates and compared their changed-file summaries with current main.
+
+- `feat/agent-result-validation` is 4 ahead / 1,134 behind. Its strict bounded JSON result validator is already present on main. Current main additionally rejects oversized container fan-out before allocating the traversal stack. The branch's tests are older and contain fewer cases than main's current orchestration tests. Do not port its older validator or replace current tests.
+- `feat/bounded-parallel-specialist-workers` is 3 ahead / 2,040 behind. Its worker implementation predates current main's per-agent provider preference routing, explicit cloud opt-in, specialist result contract, lease-renewal capability and recovery-race coverage. Main's worker is the stronger baseline; do not copy the branch.
+- `feat/catalog-specialist-worker-factory` adds an older catalog/provider wiring helper. Main already has `automation/specialist_worker_factory.py` and a stable capability catalog/worker composition boundary. No duplicate helper should be added without a demonstrated missing contract.
+- `feat/catalog-validation-hardening` adds a component catalog candidate; current main's component catalog path is organized differently and this candidate is too far behind for bulk recovery. Reconcile only a specific failing contract if found.
+- `feat/collective-memory-vault` adds a cross-owner collective memory vault. Do not adopt it without a fresh privacy threat model covering explicit opt-in, owner/tenant isolation, source provenance, consent withdrawal, erasure propagation, retrieval authorization and poisoning resistance. Personal memory must not become shared by default.
+- `feat/companion-role-personalization` adds an older conversation facade and CLI integration. Current main already has role guidance in `ConversationService` and the shared application runtime; avoid duplicate facades.
+- `feat/atomic-device-resource-reservations-v2` and `feat/atomic-device-resource-reservations` are broad, stale integration branches. Main already contains the device pairing/agent/resource reservation foundations; issue #576 tracks the remaining inference-worker integration. No wholesale merge.
+- `feat/conversation-generation-fencing` and `feat/conversation-data-lifecycle` are older conversation-store/API changes. Current main has since evolved its conversation lease, deletion and lifecycle contracts; compare individual invariants before considering any missing test.
+
+The candidate branch comparisons range from 3 to 2,040 commits behind main. The review did not modify any branch or PR. Current main is the baseline; no candidate above justified a safe code transplant in this pass.
