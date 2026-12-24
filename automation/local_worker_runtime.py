@@ -57,11 +57,17 @@ def build_local_worker_runtime(
     allow_cloud: bool = False,
     max_tasks_per_cycle: int = 3,
     max_workers: int = 2,
+    owner_actor_id: str = LOCAL_OPERATOR_ACTOR,
+    approval_session_id: str | None = None,
 ) -> LocalWorkerRuntime:
     """Build shared SQLite task state and provider-backed specialists.
 
     This factory creates no threads, scheduler, daemon, or automatic work.
     Provider calls happen only after the operator explicitly runs a cycle.
+
+    ``owner_actor_id`` and ``approval_session_id`` are trusted host inputs. A
+    desktop/API host must derive them from its authenticated session, never
+    from user prompts, request bodies, or workspace configuration.
     """
     if provider is not None and provider_manager is not None:
         raise ValueError("Pass either provider or provider_manager, not both.")
@@ -71,6 +77,21 @@ def build_local_worker_runtime(
         raise ValueError("provider_preferences and allow_cloud require provider_manager.")
     if type(allow_cloud) is not bool:
         raise ValueError("allow_cloud must be a boolean.")
+    if (
+        not isinstance(owner_actor_id, str) or not owner_actor_id.strip()
+        or len(owner_actor_id) > 200
+        or any(ord(char) < 32 or ord(char) == 127 for char in owner_actor_id)
+    ):
+        raise ValueError("owner_actor_id must be non-empty bounded trusted text.")
+    owner_actor_id = owner_actor_id.strip()
+    if approval_session_id is not None and (
+        not isinstance(approval_session_id, str) or not approval_session_id.strip()
+        or len(approval_session_id) > 512 or "\x00" in approval_session_id
+    ):
+        raise ValueError("approval_session_id must be non-empty bounded text.")
+    resolved_approval_session_id = (
+        approval_session_id if approval_session_id is not None else token_urlsafe(32)
+    )
     root = Path(workspace).expanduser()
     root.mkdir(parents=True, exist_ok=True)
     if type(max_tasks_per_cycle) is not int or not 1 <= max_tasks_per_cycle <= 10:
@@ -79,7 +100,7 @@ def build_local_worker_runtime(
         raise ValueError("max_workers must be between 1 and 4.")
 
     def authorize(actor_id: str, action: str, task_id: str) -> bool:
-        if actor_id == LOCAL_OPERATOR_ACTOR:
+        if actor_id == owner_actor_id:
             return action in _OPERATOR_ACTIONS
         if actor_id == WORKER_SERVICE_ACTOR:
             return action in _WORKER_ACTIONS
@@ -91,7 +112,7 @@ def build_local_worker_runtime(
         WorkflowRunStore(database_path),
         authorize=authorize,
         learning_service=learning_service,
-        learning_owner_resolver=lambda _run: LOCAL_OPERATOR_ACTOR,
+        learning_owner_resolver=lambda _run: owner_actor_id,
         worker_service_actor_ids=(WORKER_SERVICE_ACTOR,),
     )
     role_names = ("research", "coding", "testing", "reporting")
@@ -110,7 +131,7 @@ def build_local_worker_runtime(
         database_path,
         (*base_agents, *specialist_agents),
         authorize=lambda actor_id, action, _resource: (
-            actor_id == LOCAL_OPERATOR_ACTOR
+            actor_id == owner_actor_id
             and action in {"agent:plan", "agent:dispatch", "agent:read", "agent:cancel"}
         ),
     )
@@ -144,7 +165,7 @@ def build_local_worker_runtime(
         runtime=runtime,
         supervisor=supervisor,
         coordinator=coordinator,
-        operator_actor_id=LOCAL_OPERATOR_ACTOR,
-        approval_session_id=token_urlsafe(32),
+        operator_actor_id=owner_actor_id,
+        approval_session_id=resolved_approval_session_id,
         learning_service=learning_service,
     )

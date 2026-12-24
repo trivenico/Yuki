@@ -44,6 +44,41 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
             ))
 
 
+    def test_factory_binds_owner_and_approval_to_trusted_host_inputs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            built = build_local_worker_runtime(
+                directory, FakeProvider(), owner_actor_id="desktop-account-42",
+                approval_session_id="authenticated-session-abc",
+            )
+            self.assertEqual(built.operator_actor_id, "desktop-account-42")
+            self.assertEqual(built.approval_session_id, "authenticated-session-abc")
+            self.assertTrue(built.runtime._allowed(
+                "desktop-account-42", "task:approve", "task-1",
+            ))
+            self.assertFalse(built.runtime._allowed(
+                LOCAL_OPERATOR_ACTOR, "task:approve", "task-1",
+            ))
+            self.assertEqual(
+                built.runtime.learning_owner_resolver(None), "desktop-account-42",
+            )
+            self.assertEqual(
+                built.learning_service.get_consent("desktop-account-42"),
+                {"local_learning": False, "model_training": False},
+            )
+
+    def test_factory_rejects_invalid_trusted_owner_or_session(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for owner in ("", "  ", "x" * 201, "bad\nowner"):
+                with self.subTest(owner=owner):
+                    with self.assertRaises(ValueError):
+                        build_local_worker_runtime(
+                            directory, FakeProvider(), owner_actor_id=owner,
+                        )
+            with self.assertRaises(ValueError):
+                build_local_worker_runtime(
+                    directory, FakeProvider(), approval_session_id="bad\x00session",
+                )
+
     def test_local_learning_requires_explicit_owner_consent(self):
         with tempfile.TemporaryDirectory() as directory:
             built = build_local_worker_runtime(directory, FakeProvider())
