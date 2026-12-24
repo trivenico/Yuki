@@ -140,12 +140,16 @@ class AgentManifestStoreTests(unittest.TestCase):
             expected_digest=submitted["digest"], now=self.now,
         )
         reopened = AgentManifestStore(str(Path(self.tmp.name) / "catalog.sqlite3"))
-        events = reopened.audit(agent_id="research", version="1.2.0")
+        events = reopened.audit(owner_id="owner-a", agent_id="research", version="1.2.0")
         self.assertEqual(
             [event["action"] for event in events],
             ["submitted", "approved", "revoked"],
         )
         self.assertEqual([event["actor_id"] for event in events], ["owner-a", "reviewer", "admin"])
+        self.assertEqual(
+            reopened.audit(owner_id="owner-b", agent_id="research", version="1.2.0"),
+            (),
+        )
         self.assertEqual(reopened.get(agent_id="research", version="1.2.0")["state"], "revoked")
 
     def test_manifest_revocation_requires_approved_state_and_exact_digest(self):
