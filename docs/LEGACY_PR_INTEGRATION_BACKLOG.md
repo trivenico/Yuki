@@ -3134,3 +3134,38 @@ The mainline `OwnerErasureFence` and conversation/learning/memory guards remain 
 - Everyday adaptation remains consent-controlled memory, retrieval, feedback and reviewed skill/policy changes—not online foundation-model weight updates from private conversations.
 
 No PR state, branch ref or release gate was changed in this review. No code test was run or claimed. Exact-head CI and end-to-end acceptance remain prerequisites for production readiness.
+
+
+
+## Exact-main branch and release-gate recheck — 2026-12-25 (follow-up)
+
+**Canonical main HEAD verified before this update:** `c0c2c89c167fdd19fc8a41767fd5b232616f15d9`.
+
+### Branch comparisons
+
+The following comparisons were run against current `main`. These are historical/divergent branches, not fast-forward candidates:
+
+| Branch | Ahead | Behind | Decision |
+|---|---:|---:|---|
+| `architecture/canonical-main-entrypoint` | 3 | 1,520 | Its 3-commit diff restores a large monolithic `main.py` runtime and removes current web/desktop dispatch and optional dependency boundaries. Do not merge; current main is the safer import-light lazy dispatcher. |
+| `agents/100-specialist-catalog` | 112 | 1,520 | Broad runtime, memory, provider and CLI changes; compare individual missing capabilities only. Current main already contains the intelligence catalog and specialist governance foundations. |
+| `privacy/account-erasure-contract-clean` | 1,871 | 1,520 | Broad divergent integration with hundreds of unrelated workflow/runtime changes. Do not merge wholesale; reconcile its evidence contracts with the current owner-erasure fence and ledger. |
+| `docs/agentic-intelligence-roadmap-dec19` | 1,717 | 1,520 | Broad historical integration lineage; inspect isolated research/benchmark documentation only where current main has a verified gap. |
+
+The repository branch search returned its first 100 results with a continuation cursor. These comparisons are targeted samples, not an exhaustive audit of every branch or commit.
+
+### Canonical entrypoint check
+
+Current `main.py` imports only standard-library modules at module load and lazily dispatches to terminal, desktop, web/API and CLI entrypoints. This is the intended architecture: a single command entrypoint with domain logic and lifecycle composition kept in modular services. The historical canonical-entrypoint branch predates this implementation and must not replace it.
+
+### Account-erasure and inference safety
+
+- The ledger's `complete_stage` still accepts a non-empty evidence reference; it does not cryptographically or semantically verify deletion, revocation, inventory completeness, backup purge or key destruction. Adding a URI-format check would not close this trust gap. A trusted, stage-specific receipt verifier and complete inventory/recovery contracts are required before a coordinator can mark stages complete.
+- Issue #576 remains open. Reservation-backed inference admission must remain fail-closed until the owner-authorized pre-claim reserve/bind saga and cross-database crash recovery are implemented and accepted.
+- Issue #562 remains open. The specialist worker manager is not yet a spawn-safe production bootstrap or OS-enforced sandbox; authenticated parent-owned broker, resource quotas and supported-platform acceptance remain outstanding.
+
+### Exact-head Actions snapshot
+
+The push-triggered workflow query for the exact main SHA above returned 17 runs: 15 queued and 2 pending, with no completed conclusions. This is not a passing CI result. No local test execution is claimed.
+
+No PR was created, merged, closed, retargeted or modified. No branch was deleted or force-updated. No production-readiness claim is made.
