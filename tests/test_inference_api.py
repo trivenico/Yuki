@@ -554,8 +554,6 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
                 self.assertIsNone(AuthenticatedInferenceAPI._bearer(scope))
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
     def test_authenticated_device_heartbeat_and_owner_registry(self):
@@ -594,3 +592,6 @@ if __name__ == "__main__":
         self.assertEqual((status, body["error"]), (401, "device_authentication_required"))
         status, body = self.request("GET", "/v1/devices/registry")
         self.assertEqual((status, body["error"]), (401, "authentication_required"))
+
+if __name__ == "__main__":
+    unittest.main()
