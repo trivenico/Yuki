@@ -68,6 +68,7 @@ class WorkerFleetAPITests(unittest.TestCase):
             "query_string": query,
             "headers": headers if headers is not None else [
                 (b"authorization", f"Bearer {token}".encode()),
+                *([(b"content-type", b"application/json")] if method.upper() == "POST" else []),
             ],
         }
         asyncio.run(self.app(scope, receive, send))
@@ -112,6 +113,44 @@ class WorkerFleetAPITests(unittest.TestCase):
         self.assertEqual(self.states, {"worker-a": "stopped", "worker-b": "stopped"})
         self.assertEqual(self.audit.verify_integrity()["verified_entries"], 1)
 
+    def test_stop_requires_one_explicit_json_content_type(self):
+        invalid_headers = (
+            [(b"authorization", b"Bearer admin")],
+            [
+                (b"authorization", b"Bearer admin"),
+                (b"content-type", b"text/plain"),
+            ],
+            [
+                (b"authorization", b"Bearer admin"),
+                (b"content-type", b"application/json"),
+                (b"content-type", b"application/json"),
+            ],
+            [
+                (b"authorization", b"Bearer admin"),
+                (b"content-type", b"application/json; charset=utf-16"),
+            ],
+        )
+        for headers in invalid_headers:
+            with self.subTest(headers=headers):
+                status, _ = self.request(
+                    "POST", "/v1/worker-fleet/stop",
+                    token="admin", body={"confirm": True}, headers=headers,
+                )
+                self.assertEqual(status, 415)
+                self.assertEqual(
+                    self.states, {"worker-a": "running", "worker-b": "running"},
+                )
+
+        status, _ = self.request(
+            "POST", "/v1/worker-fleet/stop", token="admin",
+            body={"confirm": True},
+            headers=[
+                (b"authorization", b"Bearer admin"),
+                (b"content-type", b"application/json; charset=utf-8"),
+            ],
+        )
+        self.assertEqual(status, 200)
+
     def test_unauthenticated_duplicate_headers_and_unknown_routes(self):
         self.assertEqual(self.request("GET", "/v1/worker-fleet", token="bad")[0], 401)
         self.assertEqual(self.request("GET", "/v1/worker-fleet/nope")[0], 404)
@@ -137,7 +176,10 @@ class WorkerFleetAPITests(unittest.TestCase):
             scope = {
                 "type": "http", "method": "POST", "path": "/v1/worker-fleet/stop",
                 "query_string": b"",
-                "headers": [(b"authorization", b"Bearer admin")],
+                "headers": [
+                    (b"authorization", b"Bearer admin"),
+                    (b"content-type", b"application/json"),
+                ],
             }
             asyncio.run(self.app(scope, receive, send))
             self.assertEqual(sent[0]["status"], 400)
