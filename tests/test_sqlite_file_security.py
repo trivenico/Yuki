@@ -178,6 +178,17 @@ class SQLiteFileSecurityTests(unittest.TestCase):
                     self.assertEqual(stat.S_IMODE(sidecar.stat().st_mode), 0o600)
         self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
 
+    def test_auth_database_and_wal_artifacts_are_gitignored(self):
+        ignore_file = Path(__file__).resolve().parents[1] / ".gitignore"
+        patterns = {
+            line.strip()
+            for line in ignore_file.read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.lstrip().startswith("#")
+        }
+        self.assertIn("*.sqlite3", patterns)
+        self.assertIn("*.sqlite3-wal", patterns)
+        self.assertIn("*.sqlite3-shm", patterns)
+
 
 if __name__ == "__main__":
     unittest.main()
