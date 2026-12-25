@@ -134,6 +134,16 @@ def _validate_provider_envelope(envelope: Any, operation: str, max_result_bytes:
             raise ProviderProcessError("provider_child_returned_invalid_value") from None
         if text_size > max_result_bytes:
             raise ProviderProcessError("provider_child_returned_oversized_value")
+        calls = value["tool_calls"]["tool_calls"]
+        if (bool(calls) != (value["finish_reason"] == "tool_calls")):
+            raise ProviderProcessError("provider_child_returned_invalid_value")
+        try:
+            from core.structured_tool_protocol import parse_tool_calls
+            parse_tool_calls(json.dumps(
+                value["tool_calls"], ensure_ascii=False, separators=(",", ":")
+            ))
+        except (TypeError, ValueError, UnicodeEncodeError):
+            raise ProviderProcessError("provider_child_returned_invalid_tool_calls") from None
         return value
     raise ProviderProcessError("provider_child_returned_invalid_operation")
 
