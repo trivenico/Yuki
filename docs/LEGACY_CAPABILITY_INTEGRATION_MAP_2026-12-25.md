@@ -33,3 +33,15 @@
 This is a source-level integration audit, not a test run. No local tests were executed. The previous mainline documentation commit is the reviewed parent; its push CI showed queued/pending jobs only. This document does not claim production readiness or a passing CI result.
 
 No PR was created, merged, closed or retargeted. No side branch was changed or deleted.
+
+
+## Follow-up review — PR #1611 patch compatibility and authorization boundary
+
+A closer patch-level review found two additional blockers in the historical PR #1611 proposal:
+
+1. The PR changes `providers/factory.py` to pass `cloud_principal` into `HybridProvider(...)`, but the current mainline `HybridProvider.__init__` signature does not accept or retain a `cloud_principal` argument. The proposal's own constructor patch only changes the `generate()` docstring. As written, that path is incompatible and would raise a constructor `TypeError` when enabled.
+2. The PR propagates a `Principal` object through application-runtime construction. A principal captured at startup is not sufficient evidence of the currently authenticated conversation request. The cloud authorization decision must receive a request-scoped principal and one-shot consent reference at the actual provider dispatch boundary; provider selection or a long-lived runtime must not retain user consent as ambient authority.
+
+The current mainline remains safer: hybrid compatibility methods stay local-only, and classified cloud dispatch requires the caller to supply a principal, consent reference and policy revision to the provider authorization path. Do not merge PR #1611 as written. Recover only after redesigning the API to carry a request-scoped authorization context per call, and add tests for principal swapping, cross-owner consent replay, provider switching, prompt/provider digest binding, and denied/expired consent.
+
+This is a source/patch review, not a test run. No code execution, provider dispatch, PR mutation or branch mutation was performed.
