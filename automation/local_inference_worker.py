@@ -257,7 +257,7 @@ class LocalInferenceWorker:
         if (isinstance(deadline_seconds, bool)
                 or not isinstance(deadline_seconds, (int, float))
                 or not math.isfinite(deadline_seconds)
-                or deadline_seconds <= 0):
+                or not 0 < deadline_seconds <= 180.0):
             raise ValueError("invalid_provider_operation_deadline")
 
         stop = threading.Event()
