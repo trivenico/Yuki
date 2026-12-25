@@ -249,5 +249,103 @@ class AuthenticatedLearningAPITests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((status, body), (400, {"error": "invalid_task_type"}))
 
 
+    async def test_proposal_generation_listing_and_dismissal_are_authenticated_and_consent_gated(self):
+        status, body = await self.request(
+            "/v1/learning/proposals", token=self.one.token,
+        )
+        self.assertEqual((status, body), (200, {"proposals": []}))
+
+        status, body = await self.request(
+            "/v1/learning/proposals/generate", method="POST",
+            payload={}, token=self.one.token,
+        )
+        self.assertEqual((status, body["proposals"]), (200, []))
+
+        await self.request(
+            "/v1/learning/consent", method="PUT",
+            payload={"local_learning": True, "model_training": False, "confirm": True},
+            token=self.one.token,
+        )
+        for index in range(5):
+            self.learning.record_task_outcome(
+                self.one.user, "failure", source_event_id=f"proposal-api-{index}",
+            )
+
+        status, body = await self.request(
+            "/v1/learning/proposals/generate", method="POST",
+            payload={}, token=self.one.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(body["recommendation_only"])
+        self.assertFalse(body["auto_applied"])
+        self.assertEqual(len(body["proposals"]), 1)
+        proposal_id = body["proposals"][0]["proposal_id"]
+
+        status, body = await self.request(
+            "/v1/learning/proposals", token=self.one.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(len(body["proposals"]), 1)
+
+        status, body = await self.request(
+            f"/v1/learning/proposals/{proposal_id}/dismiss",
+            method="POST", payload={"confirm": True}, token=self.one.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(body["proposal"]["status"], "dismissed")
+        self.assertFalse(body["auto_applied"])
+
+    async def test_proposals_are_isolated_between_authenticated_owners(self):
+        await self.request(
+            "/v1/learning/consent", method="PUT",
+            payload={"local_learning": True, "model_training": False, "confirm": True},
+            token=self.one.token,
+        )
+        for index in range(5):
+            self.learning.record_task_outcome(
+                self.one.user, "failure", source_event_id=f"owner-isolation-{index}",
+            )
+        status, body = await self.request(
+            "/v1/learning/proposals/generate", method="POST",
+            payload={}, token=self.one.token,
+        )
+        self.assertEqual(status, 200)
+        proposal_id = body["proposals"][0]["proposal_id"]
+
+        status, body = await self.request(
+            "/v1/learning/proposals", token=self.two.token,
+        )
+        self.assertEqual((status, body), (200, {"proposals": []}))
+
+        status, body = await self.request(
+            f"/v1/learning/proposals/{proposal_id}/dismiss",
+            method="POST", payload={"confirm": True}, token=self.two.token,
+        )
+        self.assertEqual((status, body), (404, {"error": "proposal_not_found"}))
+
+    async def test_proposal_dismissal_requires_explicit_confirmation(self):
+        await self.request(
+            "/v1/learning/consent", method="PUT",
+            payload={"local_learning": True, "model_training": False, "confirm": True},
+            token=self.one.token,
+        )
+        for index in range(5):
+            self.learning.record_task_outcome(
+                self.one.user, "failure", source_event_id=f"dismiss-confirm-{index}",
+            )
+        status, body = await self.request(
+            "/v1/learning/proposals/generate", method="POST",
+            payload={}, token=self.one.token,
+        )
+        proposal_id = body["proposals"][0]["proposal_id"]
+        status, body = await self.request(
+            f"/v1/learning/proposals/{proposal_id}/dismiss",
+            method="POST", payload={}, token=self.one.token,
+        )
+        self.assertEqual((status, body), (
+            400, {"error": "explicit_dismissal_confirmation_required"},
+        ))
+
+
 if __name__ == "__main__":
     unittest.main()
