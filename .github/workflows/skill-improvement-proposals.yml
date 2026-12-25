@@ -49,8 +49,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: yuki-skill-proposals-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Preserve each commit's security-test evidence on the canonical branch.
+  group: yuki-skill-proposals-${{ github.workflow }}-${{ github.sha }}
+  cancel-in-progress: false
 
 jobs:
   proposal-ledger:

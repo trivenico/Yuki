@@ -11,8 +11,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: yuki-${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}
-  cancel-in-progress: true
+  # Keep immutable per-commit build evidence; a newer push must not cancel it.
+  group: yuki-${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.event.pull_request.head.sha || github.sha }}
+  cancel-in-progress: false
 
 jobs:
   package:
