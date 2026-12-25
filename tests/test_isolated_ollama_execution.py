@@ -150,6 +150,40 @@ class IsolatedOllamaExecutorTests(unittest.TestCase):
                         self.provider, "is_available", deadline_seconds=deadline
                     )
 
+    def test_parent_rejects_extra_or_malformed_child_envelope_fields(self):
+        from providers.isolated_ollama import _validate_provider_envelope
+
+        with self.assertRaisesRegex(ProviderProcessError, "invalid_envelope"):
+            _validate_provider_envelope(
+                {"ok": True, "value": True, "extra": "unexpected"},
+                "is_available",
+                1024,
+            )
+        with self.assertRaisesRegex(ProviderProcessError, "invalid_value"):
+            _validate_provider_envelope(
+                {"ok": True, "value": "true"},
+                "is_available",
+                1024,
+            )
+
+    def test_parent_bounds_child_generated_text_before_returning_it(self):
+        from providers.isolated_ollama import _validate_provider_envelope
+
+        with self.assertRaisesRegex(ProviderProcessError, "oversized_value"):
+            _validate_provider_envelope(
+                {"ok": True, "value": {"text": "x" * 9}},
+                "generate_chat",
+                8,
+            )
+        self.assertEqual(
+            _validate_provider_envelope(
+                {"ok": True, "value": {"text": "safe"}},
+                "generate_chat",
+                8,
+            ),
+            {"text": "safe"},
+        )
+
     def test_child_protocol_json_rejects_duplicate_keys_and_non_finite_numbers(self):
         from providers.isolated_ollama import _strict_json_loads
 
