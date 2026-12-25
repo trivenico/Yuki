@@ -540,6 +540,19 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
             "one-credential",
         )
 
+    def test_bearer_rejects_whitespace_and_malformed_credentials(self):
+        invalid_values = (
+            b"Bearer padded-token ",
+            b"Bearer token-with embedded-space",
+            b"Bearer token-with\ttab",
+            b"Basic token-value",
+            b"Bearer",
+        )
+        for value in invalid_values:
+            with self.subTest(value=value):
+                scope = {"headers": [(b"authorization", value)]}
+                self.assertIsNone(AuthenticatedInferenceAPI._bearer(scope))
+
 
 if __name__ == "__main__":
     unittest.main()
