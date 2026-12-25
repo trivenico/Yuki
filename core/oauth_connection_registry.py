@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from core.owner_erasure_fence import OwnerErasureFence
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@+-]{0,255}$")
-_SCOPE = re.compile(r"^[\\x21\\x23-\\x5B\\x5D-\\x7E]{1,128}$")
+_SCOPE = re.compile(r"^[\x21\x23-\x5B\x5D-\x7E]{1,128}$")
 
 
 def _owner_write_fenced(method):
