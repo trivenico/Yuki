@@ -117,3 +117,13 @@ fence database and pass that same instance to the vault and connection
 registry, as well as all future owner-scoped OAuth writers. The current standard
 web launcher does not initialize or mount the OAuth runtime, so no implicit
 OAuth key initialization or credential migration has been introduced.
+
+
+## Shared owner-memory erasure fence composition — 25 December 2026
+
+- Added OwnerErasureFence.owner_read_guard, which serializes owner reads with tombstone creation and rejects reads after a tombstone is committed.
+- OwnerMemoryService now accepts the shared fence. Status, list, insights and retrieval context use the read guard; consent enabling and memory creation use the write guard. Explicit forget/erase and consent withdrawal use the cleanup guard so deletion remains possible after erasure starts.
+- The standard web launcher constructs the fence at workspace/owner-erasure.sqlite3, the same durable database used by create_conversation_store, and injects it into owner memory.
+- Added unit tests for tombstone read rejection, read/tombstone serialization, memory write/read rejection and post-tombstone cleanup. Added a launcher composition test that verifies both services share the same fence database.
+- This closes the memory-vs-conversation write/read gap for the standard SQLite web launcher. It does not prove every CLI, desktop, PostgreSQL, backup/restore, learning, knowledge, OAuth, device, export, log or replica writer participates. Account-wide erasure remains incomplete until all stores and restore paths share one fence and each deletion stage has independently verified evidence.
+- CI status at the recorded commit: 17 Actions runs were pending/queued; no completed result was observed. No local test execution or production-readiness claim is made.
