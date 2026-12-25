@@ -3255,3 +3255,15 @@ Commits:
 - `369f02fd6eddb7c43994cc55df45e4606823b2d9` — update existing ledger tests to use an explicit test-only verifier.
 
 No local tests were run in this session. The exact-head push workflow query is still pending. Do not infer a pass from the commits or the presence of tests. No PRs were created, merged, closed, retargeted or modified; no branch was deleted or force-updated.
+
+
+## Durable cryptographic erasure receipt store — 25 December 2026
+
+**Implementation commit:** pending at documentation authoring time.
+
+- Added `core/account_erasure_receipts.py`, a host-injected HMAC-SHA256 receipt store with issuer/audience binding, canonical signed payloads, bounded TTL and claims, key-ID-based verification rotation, private SQLite persistence, and atomic one-time consumption under `BEGIN IMMEDIATE`.
+- Signing keys are never generated or stored by this module. Trusted host composition must supply a key ring with at least 256-bit keys from an external secret manager or OS key store. New receipts use the active key ID; older keys remain verification-only while present in the configured ring.
+- Added tests for durable consumption, replay rejection, exact claim binding, expiry, wrong audience, unavailable rotation key, invalid configuration, and composition with `AccountErasureLedger.complete_stage`.
+- **Trust limitation:** HMAC proves that a trusted issuer created the receipt and that its claims were not modified. It does not independently prove that a real-world side effect occurred. Only trusted stage adapters may call `issue()`, and each adapter must perform and verify its stage-specific effect before issuing a receipt.
+- **Not yet production-complete:** no host runtime currently provisions or rotates the key ring, and no production stage adapter is wired to issue effect-backed receipts. Remote OAuth revocation, session invalidation, data-store erasure, backup/log/export inventory, key destruction, and final verification still require their own adapters and evidence. Account-erasure API remains unavailable until those integrations and recovery tests exist.
+
