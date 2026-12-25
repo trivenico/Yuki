@@ -19,6 +19,11 @@ selectively recovered from the legacy preference-learning work:
   attempting erasure, and exposes advisory strategy/insight results.
 - `insight_engine`: deterministic aggregate analysis that cannot execute
   actions, alter permissions or modify model weights.
+- `ImprovementProposalStore`: owner-namespaced, bounded and idempotent
+  proposals derived from aggregate-only insights. Proposals can be listed or
+  dismissed by the owner; they are advisory records, not executable plans.
+  Proposal data is erased with the owner's learning records when local-learning
+  consent is revoked or the owner is deleted.
 
 The consent and experience ledgers read through a single verified file
 descriptor, use POSIX no-follow opens where supported, validate the opened
@@ -28,7 +33,9 @@ reparse-point and ACL hardening remains a separate acceptance requirement.
 ## Explicit limitations
 
 This is an internal service primitive, **not yet a production-integrated
-learning feature**. It does not authenticate an owner argument. Callers must
+learning feature**. Proposal persistence does not change that status: generation
+is available only through the trusted owner-scoped service, requires local
+learning consent, and never authorizes automatic code changes or deployment. It does not authenticate an owner argument. Callers must
 derive owner identity from a trusted authenticated principal; never accept an
 owner ID from an untrusted request body.
 
