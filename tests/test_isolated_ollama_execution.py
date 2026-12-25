@@ -197,8 +197,14 @@ class IsolatedOllamaExecutorTests(unittest.TestCase):
                 self.closed = True
 
         class Process:
+            def __init__(self):
+                self.closed = False
+
             def start(self):
                 raise OSError("spawn unavailable")
+
+            def close(self):
+                self.closed = True
 
         class Context:
             def __init__(self):
@@ -227,6 +233,7 @@ class IsolatedOllamaExecutorTests(unittest.TestCase):
         self.assertFalse(context.assert_duplex)
         self.assertTrue(context.parent.closed)
         self.assertTrue(context.child.closed)
+        self.assertTrue(context.process.closed)
 
 
     def test_child_exit_without_result_fails_and_reaps_process(self):
