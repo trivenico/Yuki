@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from threading import Event
 from pathlib import Path
 
 from automation.agent_activation import AgentActivationRegistry, TrustedHandlerBinding
@@ -12,10 +13,20 @@ from automation.workflow_store import WorkflowRunStore
 
 class FakeStopEvent:
     def __init__(self):
-        self.stopped = False
+        self._event = Event()
+
+    @property
+    def stopped(self):
+        return self._event.is_set()
 
     def set(self):
-        self.stopped = True
+        self._event.set()
+
+    def is_set(self):
+        return self._event.is_set()
+
+    def wait(self, timeout=None):
+        return self._event.wait(timeout)
 
 
 class FakeHandle:
