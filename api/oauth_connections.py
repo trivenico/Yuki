@@ -68,7 +68,7 @@ class AuthenticatedOAuthConnectionAPI:
                     service.disconnect, owner_id=user.user_id, account_id=account_id
                 )
             except OAuthDisconnectError as exc:
-                if str(exc) == "credential_changed_during_disconnect":
+                if exc.code == "credential_changed_during_disconnect":
                     return await self._respond(
                         send, 409, {"error": "connection_changed_during_disconnect"},
                     )
