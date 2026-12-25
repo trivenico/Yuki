@@ -221,7 +221,7 @@ class IsolatedOllamaExecutor:
                     raise ProviderDeadlineExceeded("provider_wall_clock_deadline_exceeded")
                 try:
                     envelope = _strict_json_loads(payload.decode("utf-8"))
-                except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+                except (UnicodeDecodeError, json.JSONDecodeError, ValueError, RecursionError) as exc:
                     raise ProviderProcessError("provider_child_returned_invalid_json") from exc
                 if not isinstance(envelope, dict) or envelope.get("ok") is not True:
                     raise ProviderProcessError("provider_operation_failed")
