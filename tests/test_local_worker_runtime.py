@@ -221,6 +221,39 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
                     directory, FakeProvider(), approval_session_id="bad\x00session",
                 )
 
+    def test_local_learning_shares_owner_erasure_fence(self):
+        from core.owner_erasure_fence import OwnerErasureFence, OwnerErasureTombstoned
+
+        with tempfile.TemporaryDirectory() as directory:
+            fence = OwnerErasureFence(Path(directory) / "owner-erasure.sqlite3")
+            built = build_local_worker_runtime(
+                directory, FakeProvider(), owner_actor_id="desktop-account-42",
+                erasure_fence=fence,
+            )
+            built.learning_service.set_consent(
+                "desktop-account-42", local_learning=True,
+                model_training=False, confirm=True,
+            )
+            self.assertTrue(built.learning_service.record_task_outcome(
+                "desktop-account-42", "success",
+            ))
+            fence.create_tombstone(
+                owner_id="desktop-account-42", request_id="local-learning-erasure",
+            )
+            with self.assertRaises(OwnerErasureTombstoned):
+                built.learning_service.get_consent("desktop-account-42")
+            with self.assertRaises(OwnerErasureTombstoned):
+                built.learning_service.record_task_outcome(
+                    "desktop-account-42", "failure",
+                )
+            built.learning_service.delete_owner("desktop-account-42")
+            self.assertEqual(
+                built.learning_service.experience_store_for_owner(
+                    "desktop-account-42",
+                ).summary()["total"],
+                0,
+            )
+
     def test_local_learning_requires_explicit_owner_consent(self):
         with tempfile.TemporaryDirectory() as directory:
             built = build_local_worker_runtime(directory, FakeProvider())
