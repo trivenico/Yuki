@@ -441,11 +441,11 @@ class ApprovedSkillRuntimeTests(unittest.TestCase):
         skill = LowRiskSkill()
         registry = Registry()
         registry.register(skill)
+        registry.trusted_builtin_instances = {"builtin_weather": skill}
         runtime = ApprovedSkillRuntime(
             registry, self.store,
             trusted_builtin_names={"builtin_weather"},
         )
-        runtime.trusted_builtin_instances["builtin_weather"] = skill
         result = runtime.invoke("builtin_weather", "tomorrow")
         self.assertTrue(result.ok)
         self.assertEqual(result.message, "forecast:tomorrow")
@@ -462,11 +462,11 @@ class ApprovedSkillRuntimeTests(unittest.TestCase):
         skill = HighRiskSkill()
         registry = Registry()
         registry.register(skill)
+        registry.trusted_builtin_instances = {"builtin_admin": skill}
         runtime = ApprovedSkillRuntime(
             registry, self.store,
             trusted_builtin_names={"builtin_admin"},
         )
-        runtime.trusted_builtin_instances["builtin_admin"] = skill
         self.assertEqual(runtime.invoke("builtin_admin", "rotate").status, "approval_required")
         runtime.approve_invocation("builtin_admin", "rotate")
         self.assertTrue(runtime.invoke("builtin_admin", "rotate").ok)
@@ -484,10 +484,10 @@ class ApprovedSkillRuntimeTests(unittest.TestCase):
         replacement = LowRiskSkill()
         registry = Registry()
         registry.register(original)
+        registry.trusted_builtin_instances = {"builtin_weather": original}
         runtime = ApprovedSkillRuntime(
             registry, self.store, trusted_builtin_names={"builtin_weather"},
         )
-        runtime.trusted_builtin_instances["builtin_weather"] = original
         registry.items["builtin_weather"] = replacement
         result = runtime.invoke("builtin_weather", "today")
         self.assertFalse(result.ok)
