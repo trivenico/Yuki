@@ -23,6 +23,9 @@ class FakeKeyring:
     def set_password(self, service, account, value):
         self.values[(service, account)] = value
 
+    def delete_password(self, service, account):
+        self.values.pop((service, account), None)
+
 
 class EncryptedMemoryTests(unittest.TestCase):
     def setUp(self):
@@ -177,6 +180,29 @@ class EncryptedMemoryTests(unittest.TestCase):
                 self.store.list()
         self.assertTrue(removed)
         self.assertFalse(self.path.exists())
+
+    def test_destroy_encryption_key_erases_key_and_preserves_ciphertext(self):
+        self.store.add("cryptographically erased")
+        original = self.path.read_bytes()
+        self.assertTrue(self.store.destroy_encryption_key())
+        self.assertIsNone(self.keyring.get_password("yuki-companion-memory", "default"))
+        self.assertEqual(self.path.read_bytes(), original)
+        with self.assertRaisesRegex(RuntimeError, "Could not safely access"):
+            EncryptedMemoryStore(
+                self.path, keyring_module=self.keyring, aesgcm_class=self.aesgcm,
+            )
+        self.assertTrue(self.store.destroy_encryption_key())
+
+    def test_destroy_encryption_key_refuses_to_delete_replaced_key(self):
+        self.store.add("preserve replacement key")
+        replacement = base64.b64encode(os.urandom(32)).decode("ascii")
+        self.keyring.set_password("yuki-companion-memory", "default", replacement)
+        with self.assertRaisesRegex(RuntimeError, "refusing to delete another key"):
+            self.store.destroy_encryption_key()
+        self.assertEqual(
+            self.keyring.get_password("yuki-companion-memory", "default"),
+            replacement,
+        )
 
     def test_invalid_keyring_backend_fails_closed(self):
         keyring = FakeKeyring()

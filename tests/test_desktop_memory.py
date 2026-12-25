@@ -32,6 +32,9 @@ class FakeKeyring:
     def set_password(self, service, account, value):
         self.values[(service, account)] = value
 
+    def delete_password(self, service, account):
+        self.values.pop((service, account), None)
+
 
 @unittest.skipUnless(importlib.util.find_spec("cryptography"), "cryptography optional extra is not installed")
 class DesktopMemoryTests(unittest.TestCase):
@@ -316,6 +319,8 @@ class DesktopMemoryTests(unittest.TestCase):
                 with self.assertRaises(OwnerErasureTombstoned):
                     memory.enable()
                 self.assertEqual(memory.clear(), 1)
+                self.assertTrue(memory.erase_encryption_key())
+                self.assertIsNone(FakeKeyring().get_password("yuki-companion-memory", "default"))
 
     def test_desktop_memory_requires_a_keyring_module(self):
         with self.assertRaises(TypeError):

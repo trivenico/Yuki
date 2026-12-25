@@ -160,6 +160,16 @@ class CompanionMemory:
             with self._owner_guard("cleanup"):
                 return self._store.delete(memory_id)
 
+    def erase_encryption_key(self) -> bool:
+        """Cryptographically erase this encrypted memory's OS-keyring key."""
+        with self._lock:
+            self._require_open()
+            from companion.secure_memory import EncryptedMemoryStore
+            if not isinstance(self._store, EncryptedMemoryStore):
+                raise RuntimeError("Cryptographic key erasure requires the encrypted desktop memory backend.")
+            with self._owner_guard("cleanup"):
+                return self._store.destroy_encryption_key()
+
     def clear(self) -> int:
         """Delete all saved entries; callers must obtain explicit user confirmation."""
         with self._lock:

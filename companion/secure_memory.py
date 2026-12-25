@@ -269,6 +269,35 @@ class EncryptedMemoryStore(MemoryStore):
             validated.append(dict(item))
         return validated
 
+    def destroy_encryption_key(self) -> bool:
+        """Cryptographically erase this store's OS-keyring DEK.
+
+        Ciphertext is intentionally retained: without its DEK it is
+        cryptographically inaccessible, while physical deletion/backup
+        lifecycle remains a separate, platform-specific erasure concern.
+        """
+        lock_path = _keyring_lock_path(self._keyring_account)
+        with file_lock(lock_path):
+            try:
+                encoded = self._keyring.get_password(_SERVICE, self._keyring_account)
+                if encoded is not None:
+                    current = base64.b64decode(encoded, validate=True)
+                    if len(current) != 32 or not hmac.compare_digest(current, self._key):
+                        self._key = b"\\x00" * len(self._key)
+                        raise RuntimeError("The memory keyring entry changed; refusing to delete another key.")
+                    delete_password = getattr(self._keyring, "delete_password", None)
+                    if not callable(delete_password):
+                        raise RuntimeError("The OS keyring backend does not support key deletion.")
+                    delete_password(_SERVICE, self._keyring_account)
+                    if self._keyring.get_password(_SERVICE, self._keyring_account) is not None:
+                        raise RuntimeError("The OS keyring did not confirm memory-key deletion.")
+                self._key = b"\\x00" * len(self._key)
+                return True
+            except Exception as exc:
+                if isinstance(exc, RuntimeError):
+                    raise
+                raise RuntimeError("Could not safely erase the encrypted-memory key.") from exc
+
     def _load(self) -> list[dict]:
         # Only a path absent before opening is an empty store. If it disappears
         # after this snapshot, that is an integrity failure, not an empty store
