@@ -46,6 +46,19 @@ def build_parser() -> argparse.ArgumentParser:
     ask.add_argument("prompt", help="Prompt text")
 
     sub.add_parser("chat", help="Start persistent local conversation chat")
+    memory = sub.add_parser("memory", help="Manage explicit-consent encrypted local memory")
+    memory_commands = memory.add_subparsers(dest="memory_command", required=True)
+    memory_consent = memory_commands.add_parser("consent", help="Control local memory retrieval consent")
+    memory_consent_commands = memory_consent.add_subparsers(dest="memory_consent_command", required=True)
+    for action in ("status", "enable", "disable"):
+        memory_consent_commands.add_parser(action)
+    memory_remember = memory_commands.add_parser("remember", help="Explicitly save a memory note")
+    memory_remember.add_argument("text")
+    memory_remember.add_argument("--category", choices=("note", "preference", "lesson"), default="note")
+    memory_list = memory_commands.add_parser("list", help="List saved local memory notes")
+    memory_list.add_argument("--limit", type=int, default=50)
+    memory_forget = memory_commands.add_parser("forget", help="Delete one saved memory note")
+    memory_forget.add_argument("memory_id")
     awareness = sub.add_parser("awareness", help="Show a bounded, read-only operational awareness snapshot")
     awareness.add_argument("--goal", default="", help="Optional current goal to include in the snapshot")
     awareness.add_argument("--limit", type=int, default=50, help="Maximum task summaries to inspect (1-100)")
@@ -932,6 +945,11 @@ def run_cli(
         return _run_external_skill_command(args, config_loader=config_loader,
             input_fn=input_fn, output_fn=output_fn)
 
+    if args.command == "memory":
+        return _run_local_memory_command(
+            args, config_loader=config_loader, input_fn=input_fn, output_fn=output_fn,
+        )
+
     if args.command == "brain":
         from core.local_brain_application_runtime import build_local_brain_application_runtime
         runtime = None
@@ -1090,3 +1108,51 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+
+def _run_local_memory_command(args, *, config_loader, input_fn, output_fn) -> int:
+    """Run explicit local-memory actions; never save conversation text implicitly."""
+    from types import SimpleNamespace
+    from core.local_owner_identity import load_or_create_local_owner_id
+    from core.local_cli_runtime import build_local_memory_service
+
+    try:
+        config = config_loader()
+        owner_id = load_or_create_local_owner_id(config.get("workspace"))
+        service = build_local_memory_service(config, owner_id)
+        owner = SimpleNamespace(user_id=owner_id)
+        if args.memory_command == "consent":
+            action = args.memory_consent_command
+            if action == "status":
+                _write_json({"memory_context_consent": service.status(owner)["enabled"]}, output_fn)
+                return 0
+            if action == "enable":
+                confirmation = input_fn(
+                    "Enable retrieval of your encrypted local memory in CLI conversations? Type YES: "
+                )
+                if confirmation.strip() != "YES":
+                    output_fn("Yuki: Memory consent was not changed.")
+                    return 1
+                _write_json({"memory_context_consent": service.set_enabled(owner, True)["enabled"]}, output_fn)
+                return 0
+            if action == "disable":
+                _write_json({"memory_context_consent": service.set_enabled(owner, False)["enabled"]}, output_fn)
+                return 0
+        if args.memory_command == "remember":
+            item = service.remember(owner, args.text, category=args.category)
+            _write_json({"saved": True, "memory": item}, output_fn)
+            return 0
+        if args.memory_command == "list":
+            if type(args.limit) is not int or not 1 <= args.limit <= 50:
+                raise ValueError("memory_list_limit_must_be_between_1_and_50")
+            _write_json({"memories": service.list(owner, limit=args.limit)}, output_fn)
+            return 0
+        if args.memory_command == "forget":
+            deleted = service.forget(owner, args.memory_id)
+            _write_json({"deleted": deleted}, output_fn)
+            return 0
+        return 2
+    except Exception as exc:
+        output_fn(f"Yuki memory operation failed ({type(exc).__name__}).")
+        return 4
