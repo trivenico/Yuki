@@ -3099,3 +3099,38 @@ No PR was merged, closed, retargeted or modified; no branch was deleted or pushe
 5. Treat AGI/ASI as research ambitions expressed through measurable memory, reasoning, planning, evaluation and reliability benchmarks—not as achieved capabilities. Add CUDA/C++, Triton, Rust, JAX or Mojo/MAX only when representative profiling demonstrates a material benefit and a tested fallback exists.
 
 No source code changed in this audit. Yuki is not declared production-ready; exact-head CI, local tests, clean-install/upgrade, security review, recovery and supported-platform acceptance remain required.
+
+
+## Parallel PR and branch reconciliation — 2026-12-25 (current main review)
+
+**Reviewed main before this update:** `8b297425f81d2c93d5ed9c5cd5b886c78cea91e0`.
+
+This pass inspected the live mainline account-erasure ledger, owner-erasure fence, owner-memory service, learning service, API runtime and canonical `main.py`, then sampled the active PR cluster and current branch-name search results. It is a bounded review, not a claim that every file, PR or branch has been exhaustively audited.
+
+### PR decisions
+
+| PR | Current observation | Decision |
+|---|---|---|
+| #1593 intelligence assessment and ASI research catalog | Its `intelligence/benchmark_catalog.py`, `intelligence/status.py`, package, tests and research roadmap are already present on main. | No duplicate port. Continue using the existing evidence-only catalog; no AGI/ASI claim or automatic autonomy promotion. |
+| #1598 account erasure | 64-file draft; includes coordinator, API, worker, backup/artifact and OAuth erasure work. Main has the durable ledger and owner fence, but the PR assumes a conversation-store work-fence contract that is not interchangeable with main's separate `OwnerErasureFence`. | Do not merge wholesale. Reconcile a canonical work-fence adapter and stage-specific evidence contracts first; remote OAuth revocation, backup/key lifecycle and complete artifact inventory remain blockers. |
+| #1606 broad conversation/erasure integration | 272-file draft spanning runtime, memory, learning, inference, cloud consent and erasure. | Too broad for a safe merge. Extract only dependency-ordered vertical slices with exact-main tests. |
+| #1610/#1611 cloud consent | Stacked grant/policy work and host composition. #1611's provider factory/runtime changes depend on the trusted grant and gateway contracts in #1610. | Keep cloud dispatch fail-closed; do not port composition ahead of trusted principal, grant lifecycle, policy revision, audit and revocation enforcement at every provider call site. |
+| #1444/#1445 specialist worker lifecycle/deployment | Current main has the host-injected manager and deployment composition, but still passes a nested runtime closure and has no production spawn-safe bootstrap or authenticated parent-owned broker. | Retain as design references. Do not mistake lifecycle fakes or composition tests for OS process isolation. |
+| #1555/#1578 hosted specialist/provider-health runtime | Overlaps the hosted specialist runtime already composed in main; later PR adds provider health and desktop integration across 27 files. | Review provider-health/desktop deltas file-by-file; do not remerge the existing catalog/activation/control plane. |
+| #1595 consent-gated preference learning | Main already contains owner-scoped consent-aware learning and advisory proposal foundations; PR adds broader preference API and reconciliation integration. | Compare exact service/API deltas before selective port; no silent model-weight training and no automatic proposal promotion. |
+
+### Account-erasure invariant review
+
+Main's `AccountErasureLedger` is a durable ordered metadata ledger, not a deletion executor. `complete_stage` currently validates the owner, active worker lease and non-empty evidence reference, then marks the stage complete; it cannot independently prove that an evidence URI corresponds to a real deletion, provider revocation receipt, complete export inventory, backup purge or cryptographic key destruction. Therefore a ledger row marked completed is not sufficient evidence of account erasure. A production coordinator must validate stage-specific immutable receipts from trusted adapters, require complete artifact inventories for exports/logs/backups, require provider-confirmed OAuth revocation, and keep final verification blocked when any store or replica is unaccounted for. No erasure API should be enabled merely because all ledger rows can be marked complete.
+
+The mainline `OwnerErasureFence` and conversation/learning/memory guards remain useful tombstone primitives, but they do not substitute for an orchestrator that covers every writer, active task, credential, index, export, backup and restore path. Keep the API unavailable until the fence and evidence model are composed end-to-end.
+
+### Runtime and technology reconciliation
+
+- `main.py` is already a small lazy dispatcher for CLI, web, desktop and terminal surfaces. Preserve this architecture; domain logic belongs in modular services and runtime factories.
+- The intelligence benchmark catalog and status endpoint are already on main. Their scores remain unassessed; AGI/ASI are research goals, not current capabilities.
+- The branch-name query did not establish any CUDA implementation; Triton results were fuzzy and no Triton implementation was confirmed; the Rust-named branch query returned no candidate. These bounded name searches do not establish absence from all repository history.
+- Keep Python as the control plane. Add CUDA/C++, Triton, Rust, JAX, Mojo/MAX or TypeScript only for a profiled workload with measurable benefit, supported build/release paths, security review and a tested fallback.
+- Everyday adaptation remains consent-controlled memory, retrieval, feedback and reviewed skill/policy changes—not online foundation-model weight updates from private conversations.
+
+No PR state, branch ref or release gate was changed in this review. No code test was run or claimed. Exact-head CI and end-to-end acceptance remain prerequisites for production readiness.
