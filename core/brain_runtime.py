@@ -11,6 +11,7 @@ from secrets import token_hex
 from typing import Any
 
 from automation.agent_coordinator import SubtaskSpec
+from core.planner import PlanTask, Planner
 
 
 class BrainRuntime:
@@ -60,6 +61,23 @@ class BrainRuntime:
             raise ValueError("planner must return an iterable of bounded tasks.") from exc
         if not 1 <= len(tasks) <= 10:
             raise ValueError("planner must return between 1 and 10 tasks.")
+        # Revalidate at the application boundary. The injected planner may be
+        # replaced by a plugin or test double; never assume it enforced the DAG
+        # contract merely because the built-in Planner currently does so.
+        try:
+            normalized = tuple(
+                PlanTask(
+                    task_id=task.task_id,
+                    description=task.description,
+                    required_capabilities=task.required_capabilities,
+                    depends_on=task.depends_on,
+                    requires_approval=task.requires_approval,
+                )
+                for task in tasks
+            )
+        except AttributeError as exc:
+            raise ValueError("planner tasks must provide the complete PlanTask contract.") from exc
+        validated_tasks = Planner.validate_tasks(normalized, max_steps=10)
         subtasks = [
             SubtaskSpec(
                 subtask_id=task.task_id,
@@ -68,7 +86,7 @@ class BrainRuntime:
                 depends_on=task.depends_on,
                 requires_approval=task.requires_approval,
             )
-            for task in tasks
+            for task in validated_tasks
         ]
         plan = self._coordinator.submit(
             actor_id=self._actor_id,

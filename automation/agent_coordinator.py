@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
+from itertools import islice
 import hashlib
 import json
 from pathlib import Path
@@ -203,10 +204,12 @@ class SpecialistAgentCoordinator:
 
     @staticmethod
     def _validate_subtasks(subtasks: Iterable[SubtaskSpec], max_subtasks: int) -> tuple[SubtaskSpec, ...]:
-        if isinstance(subtasks, (str, bytes)):
+        if isinstance(subtasks, (str, bytes, bytearray)):
             raise AgentPlanError("subtasks must be a sequence of subtask specifications.")
         try:
-            items = tuple(subtasks)
+            # Consume one item beyond the limit to detect oversized or
+            # unbounded iterables without materializing the entire input.
+            items = tuple(islice(iter(subtasks), max_subtasks + 1))
         except TypeError as exc:
             raise AgentPlanError("subtasks must be iterable.") from exc
         if not 1 <= len(items) <= max_subtasks:

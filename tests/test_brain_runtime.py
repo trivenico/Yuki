@@ -95,6 +95,39 @@ class BrainRuntimeTests(unittest.TestCase):
             self.brain.create_plan("valid goal")
         self.coordinator.submit.assert_not_called()
 
+    def test_create_plan_rejects_malformed_planner_graph_before_dispatch(self):
+        invalid_graphs = (
+            (
+                SimpleNamespace(task_id="duplicate", description="A", required_capabilities=("research",), depends_on=(), requires_approval=True),
+                SimpleNamespace(task_id="duplicate", description="B", required_capabilities=("research",), depends_on=(), requires_approval=True),
+            ),
+            (
+                SimpleNamespace(task_id="first", description="A", required_capabilities=("research",), depends_on=("second",), requires_approval=True),
+                SimpleNamespace(task_id="second", description="B", required_capabilities=("research",), depends_on=("first",), requires_approval=True),
+            ),
+            (
+                SimpleNamespace(task_id="first", description="A", required_capabilities=("Research",), depends_on=(), requires_approval=True),
+            ),
+            (
+                SimpleNamespace(task_id="first", description="A", required_capabilities=("research",), depends_on=("missing",), requires_approval=True),
+            ),
+            (
+                SimpleNamespace(task_id="first", description="A", required_capabilities=("research",), depends_on=(), requires_approval=1),
+            ),
+        )
+        for graph in invalid_graphs:
+            with self.subTest(graph=graph):
+                self.planner.decompose.return_value = graph
+                with self.assertRaises(ValueError):
+                    self.brain.create_plan("valid goal")
+                self.coordinator.submit.assert_not_called()
+
+    def test_create_plan_rejects_incomplete_task_contract_before_dispatch(self):
+        self.planner.decompose.return_value = (SimpleNamespace(task_id="missing-fields"),)
+        with self.assertRaisesRegex(ValueError, "complete PlanTask contract"):
+            self.brain.create_plan("valid goal")
+        self.coordinator.submit.assert_not_called()
+
     def test_create_plan_rejects_empty_planner_output_before_dispatch(self):
         self.planner.decompose.return_value = ()
         with self.assertRaisesRegex(ValueError, "between 1 and 10 tasks"):

@@ -280,6 +280,31 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
             broken.submit(actor_id="alice", idempotency_key="broken",
                           subtasks=[SubtaskSpec("a", "A", ("research",))])
 
+    def test_subtask_validation_bounds_untrusted_iterable_consumption(self):
+        consumed = []
+
+        def endless_subtasks():
+            index = 0
+            while True:
+                consumed.append(index)
+                yield SubtaskSpec(f"task-{index}", "Bounded description", ("research",))
+                index += 1
+
+        with self.assertRaisesRegex(AgentPlanError, "plan must contain"):
+            self.coordinator.submit(
+                actor_id="alice", idempotency_key="unbounded-input",
+                subtasks=endless_subtasks(),
+            )
+        self.assertEqual(consumed, list(range(self.coordinator.max_subtasks + 1)))
+
+    def test_subtask_validation_rejects_scalar_bytearray(self):
+        for value in ("text", b"text", bytearray(b"text")):
+            with self.subTest(value=value), self.assertRaises(AgentPlanError):
+                self.coordinator.submit(
+                    actor_id="alice", idempotency_key=f"scalar-{type(value).__name__}",
+                    subtasks=value,
+                )
+
     def test_plan_bounds_and_duplicate_agent_ids(self):
         with self.assertRaises(ValueError):
             SpecialistAgentCoordinator(self.runtime, str(Path(self.tmp.name) / "dupe.sqlite3"),
