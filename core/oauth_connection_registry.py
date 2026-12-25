@@ -12,7 +12,8 @@ from dataclasses import dataclass
 from core.owner_erasure_fence import OwnerErasureFence
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@+-]{0,255}$")
-_SCOPE = re.compile(r"^[\x21\x23-\x5B\x5D-\x7E]{1,128}$")
+_SCOPE = re.compile(r"^[\\x21\\x23-\\x5B\\x5D-\\x7E]{1,128}$")
+
 
 def _owner_write_fenced(method):
     """Serialize one owner-scoped OAuth write against the shared erasure tombstone."""
@@ -44,14 +45,13 @@ def _owner_read_fenced(method):
     return wrapped
 
 
-
-
 @dataclass(frozen=True)
 class OAuthConnectionRecord:
     provider_id: str
     account_id: str
     scopes: tuple[str, ...]
     connected_at: int
+    generation: int
 
 
 class SQLiteOAuthConnectionRegistry:
@@ -81,9 +81,15 @@ class SQLiteOAuthConnectionRegistry:
                     account_id TEXT NOT NULL,
                     scopes_json TEXT NOT NULL,
                     connected_at INTEGER NOT NULL,
+                    generation INTEGER NOT NULL DEFAULT 1 CHECK(generation > 0),
                     PRIMARY KEY(owner_id, provider_id, account_id)
                 )
             """)
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(oauth_connections)")}
+            if "generation" not in columns:
+                db.execute(
+                    "ALTER TABLE oauth_connections ADD COLUMN generation INTEGER NOT NULL DEFAULT 1 CHECK(generation > 0)"
+                )
             db.execute("CREATE INDEX IF NOT EXISTS idx_oauth_connections_owner ON oauth_connections(owner_id, connected_at DESC)")
 
     @property
@@ -137,6 +143,14 @@ class SQLiteOAuthConnectionRegistry:
             raise ValueError("duplicate scopes")
         return tuple(sorted(values))
 
+    @staticmethod
+    def _record(row):
+        return OAuthConnectionRecord(
+            row["provider_id"], row["account_id"],
+            SQLiteOAuthConnectionRegistry._scopes(json.loads(row["scopes_json"])),
+            row["connected_at"], row["generation"],
+        )
+
     @_owner_write_fenced
     def register(self, *, owner_id, provider_id, account_id, scopes):
         owner_id = self._identifier(owner_id, "owner_id")
@@ -145,30 +159,38 @@ class SQLiteOAuthConnectionRegistry:
         scopes = self._scopes(scopes)
         connected_at = int(self._clock())
         with self._connection() as db:
-            db.execute("""
-                INSERT INTO oauth_connections(owner_id, provider_id, account_id, scopes_json, connected_at)
-                VALUES(?,?,?,?,?)
-                ON CONFLICT(owner_id, provider_id, account_id) DO UPDATE SET
-                    scopes_json=excluded.scopes_json, connected_at=excluded.connected_at
-            """, (owner_id, provider_id, account_id, json.dumps(scopes), connected_at))
-        return OAuthConnectionRecord(provider_id, account_id, scopes, connected_at)
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                db.execute("""
+                    INSERT INTO oauth_connections
+                        (owner_id, provider_id, account_id, scopes_json, connected_at, generation)
+                    VALUES(?,?,?,?,?,1)
+                    ON CONFLICT(owner_id, provider_id, account_id) DO UPDATE SET
+                        scopes_json=excluded.scopes_json,
+                        connected_at=excluded.connected_at,
+                        generation=oauth_connections.generation + 1
+                """, (owner_id, provider_id, account_id, json.dumps(scopes), connected_at))
+                row = db.execute("""
+                    SELECT provider_id, account_id, scopes_json, connected_at, generation
+                    FROM oauth_connections WHERE owner_id=? AND provider_id=? AND account_id=?
+                """, (owner_id, provider_id, account_id)).fetchone()
+                db.execute("COMMIT")
+            except Exception:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
+        return self._record(row)
 
     @_owner_read_fenced
     def list_for_owner(self, *, owner_id):
         owner_id = self._identifier(owner_id, "owner_id")
         with self._connection() as db:
             rows = db.execute("""
-                SELECT provider_id, account_id, scopes_json, connected_at
+                SELECT provider_id, account_id, scopes_json, connected_at, generation
                 FROM oauth_connections WHERE owner_id=? ORDER BY connected_at DESC, provider_id, account_id
                 LIMIT 100
             """, (owner_id,)).fetchall()
-        records = []
-        for row in rows:
-            scopes = json.loads(row["scopes_json"])
-            records.append(OAuthConnectionRecord(
-                row["provider_id"], row["account_id"], self._scopes(scopes), row["connected_at"]
-            ))
-        return records
+        return [self._record(row) for row in rows]
 
     @_owner_read_fenced
     def get(self, *, owner_id, provider_id, account_id):
@@ -177,25 +199,30 @@ class SQLiteOAuthConnectionRegistry:
         account_id = self._identifier(account_id, "account_id")
         with self._connection() as db:
             row = db.execute("""
-                SELECT provider_id, account_id, scopes_json, connected_at
+                SELECT provider_id, account_id, scopes_json, connected_at, generation
                 FROM oauth_connections WHERE owner_id=? AND provider_id=? AND account_id=?
             """, (owner_id, provider_id, account_id)).fetchone()
-        if row is None:
-            return None
-        return OAuthConnectionRecord(
-            row["provider_id"], row["account_id"],
-            self._scopes(json.loads(row["scopes_json"])), row["connected_at"]
-        )
+        return None if row is None else self._record(row)
 
     @_owner_write_fenced
-    def remove(self, *, owner_id, provider_id, account_id):
+    def remove(self, *, owner_id, provider_id, account_id, expected_generation=None):
         owner_id = self._identifier(owner_id, "owner_id")
         provider_id = self._identifier(provider_id, "provider_id")
         account_id = self._identifier(account_id, "account_id")
+        if expected_generation is not None and (
+            type(expected_generation) is not int or expected_generation < 1
+        ):
+            raise ValueError("expected_generation is invalid")
         with self._connection() as db:
-            cursor = db.execute("""
-                DELETE FROM oauth_connections WHERE owner_id=? AND provider_id=? AND account_id=?
-            """, (owner_id, provider_id, account_id))
+            if expected_generation is None:
+                cursor = db.execute("""
+                    DELETE FROM oauth_connections WHERE owner_id=? AND provider_id=? AND account_id=?
+                """, (owner_id, provider_id, account_id))
+            else:
+                cursor = db.execute("""
+                    DELETE FROM oauth_connections
+                    WHERE owner_id=? AND provider_id=? AND account_id=? AND generation=?
+                """, (owner_id, provider_id, account_id, expected_generation))
             return cursor.rowcount == 1
 
     def delete_owner(self, *, owner_id: str) -> int:

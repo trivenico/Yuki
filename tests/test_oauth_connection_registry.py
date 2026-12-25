@@ -22,6 +22,7 @@ class OAuthConnectionRegistryTests(unittest.TestCase):
             scopes=("read", "profile"),
         )
         self.assertEqual(record.connected_at, 1234)
+        self.assertEqual(record.generation, 1)
         self.assertEqual(record.scopes, ("profile", "read"))
         self.assertEqual(self.registry.get(
             owner_id="owner-a", provider_id="provider-a", account_id="account-a"
@@ -38,10 +39,57 @@ class OAuthConnectionRegistryTests(unittest.TestCase):
         self.registry.register(owner_id="o", provider_id="p", account_id="a", scopes=("read",))
         updated = self.registry.register(owner_id="o", provider_id="p", account_id="a", scopes=("write",))
         self.assertEqual(updated.scopes, ("write",))
+        self.assertEqual(updated.generation, 2)
+        self.assertEqual(self.registry.get(owner_id="o", provider_id="p", account_id="a").generation, 2)
         self.assertEqual(len(self.registry.list_for_owner(owner_id="o")), 1)
 
 
-    def test_delete_owner_removes_only_local_metadata_for_that_owner(self):
+
+    def test_generation_fenced_remove_preserves_reconnected_metadata(self):
+        first = self.registry.register(
+            owner_id="owner-a", provider_id="p", account_id="a", scopes=("read",)
+        )
+        second = self.registry.register(
+            owner_id="owner-a", provider_id="p", account_id="a", scopes=("write",)
+        )
+        self.assertEqual((first.generation, second.generation), (1, 2))
+        self.assertFalse(self.registry.remove(
+            owner_id="owner-a", provider_id="p", account_id="a",
+            expected_generation=first.generation,
+        ))
+        self.assertEqual(self.registry.get(
+            owner_id="owner-a", provider_id="p", account_id="a"
+        ), second)
+        self.assertTrue(self.registry.remove(
+            owner_id="owner-a", provider_id="p", account_id="a",
+            expected_generation=second.generation,
+        ))
+
+    def test_migrates_existing_registry_schema_with_generation_one(self):
+        import sqlite3
+        legacy_path = str(Path(self.temp.name) / "legacy-registry.sqlite3")
+        with sqlite3.connect(legacy_path) as db:
+            db.execute("""
+                CREATE TABLE oauth_connections (
+                    owner_id TEXT NOT NULL, provider_id TEXT NOT NULL,
+                    account_id TEXT NOT NULL, scopes_json TEXT NOT NULL,
+                    connected_at INTEGER NOT NULL,
+                    PRIMARY KEY(owner_id, provider_id, account_id)
+                )
+            """)
+            db.execute(
+                "INSERT INTO oauth_connections VALUES(?,?,?,?,?)",
+                ("owner-a", "p", "a", '["read"]', 100),
+            )
+        migrated = SQLiteOAuthConnectionRegistry(legacy_path, clock=lambda: 1234)
+        self.assertEqual(migrated.get(
+            owner_id="owner-a", provider_id="p", account_id="a"
+        ).generation, 1)
+        self.assertEqual(migrated.register(
+            owner_id="owner-a", provider_id="p", account_id="a", scopes=("write",)
+        ).generation, 2)
+
+    def test_delete_owner_removes_only_local_metadata_for_that_owner(self)
         self.registry.register(owner_id="owner-a", provider_id="p", account_id="a", scopes=())
         self.registry.register(owner_id="owner-a", provider_id="p", account_id="b", scopes=())
         self.registry.register(owner_id="owner-b", provider_id="p", account_id="a", scopes=())

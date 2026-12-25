@@ -69,10 +69,13 @@ class AuthenticatedOAuthConnectionAPI:
                 return await self._respond(send, 502, {"error": "disconnect_failed"})
             if not isinstance(result, dict) or result.get("disconnected") is not True:
                 return await self._respond(send, 502, {"error": "disconnect_failed"})
-            await asyncio.to_thread(
+            removed = await asyncio.to_thread(
                 self.registry.remove, owner_id=user.user_id,
                 provider_id=provider_id, account_id=account_id,
+                expected_generation=record.generation,
             )
+            if not removed:
+                return await self._respond(send, 409, {"error": "connection_changed_during_disconnect"})
             return await self._respond(send, 200, {
                 "disconnected": True,
                 "revocation_attempted": result.get("revocation_attempted") is True,

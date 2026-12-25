@@ -14,14 +14,19 @@ class FakeAuth:
 class FakeRegistry:
     def __init__(self):
         self.records = {("owner", "provider", "account"): SimpleNamespace(
-            provider_id="provider", account_id="account", scopes=("read",), connected_at=100
+            provider_id="provider", account_id="account", scopes=("read",), connected_at=100, generation=1
         )}
     def list_for_owner(self, *, owner_id):
         return list(self.records.values()) if owner_id == "owner" else []
     def get(self, *, owner_id, provider_id, account_id):
         return self.records.get((owner_id, provider_id, account_id))
-    def remove(self, *, owner_id, provider_id, account_id):
-        return self.records.pop((owner_id, provider_id, account_id), None) is not None
+    def remove(self, *, owner_id, provider_id, account_id, expected_generation=None):
+        key = (owner_id, provider_id, account_id)
+        record = self.records.get(key)
+        if record is None or (expected_generation is not None and record.generation != expected_generation):
+            return False
+        del self.records[key]
+        return True
 
 
 class FakeDisconnect:
@@ -83,6 +88,25 @@ class OAuthConnectionAPITests(unittest.TestCase):
         self.assertEqual(status, 404)
         self.assertEqual(self.disconnect.calls, [])
 
+
+    def test_disconnect_does_not_remove_newer_registry_generation(self):
+        original = self.registry.records[("owner", "provider", "account")]
+        class ReconnectingDisconnect(FakeDisconnect):
+            def disconnect(inner_self, *, owner_id, account_id):
+                self.registry.records[("owner", "provider", "account")] = SimpleNamespace(
+                    provider_id="provider", account_id="account",
+                    scopes=("write",), connected_at=101, generation=2,
+                )
+                return {"disconnected": True, "revocation_attempted": True, "remote_revoked": True}
+        self.disconnect = ReconnectingDisconnect()
+        status, body = self.request(
+            "DELETE", "/v1/integrations/oauth/connections/provider/account", "valid-session"
+        )
+        self.assertEqual(status, 409)
+        self.assertEqual(body["error"], "connection_changed_during_disconnect")
+        self.assertEqual(
+            self.registry.records[("owner", "provider", "account")].generation, 2
+        )
     def test_failed_disconnect_keeps_registry_entry(self):
         self.disconnect.result = {"disconnected": False}
         status, _ = self.request(
