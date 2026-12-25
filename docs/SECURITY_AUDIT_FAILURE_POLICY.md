@@ -14,7 +14,7 @@ The legacy `yuki.py` skill runtime enables required-audit mode and uses the meta
 
 ## What the audit contains
 
-The legacy JSON audit writer records only bounded timestamp, action and outcome metadata. It does not store prompts, skill arguments, results or memory content. Its file updates use the shared JSON file lock and atomic replacement helper.
+The legacy JSON audit writer records only bounded timestamp, action and outcome metadata. It does not store prompts, skill arguments, results or memory content. Its file updates use the shared JSON file lock and atomic replacement helper. A missing file is treated as an empty first-use store; unreadable, malformed, or structurally invalid existing audit data raises a storage error. Writes fail with an explicit negative acknowledgement and preserve the original bytes rather than replacing uncertain audit evidence.
 
 The approval/MCP execution audit is a separate SQLite-backed, append-only hash chain. It hashes owner and pending identifiers at rest and supports chain verification. Do not treat these two stores as interchangeable.
 
