@@ -322,3 +322,14 @@ The current API accepts only model ID, device ID and input text; there is not ye
 ### Verification status
 
 This was a source/branch audit and documentation update only. No local tests were run. The exact current-main CI matrix must be checked after implementation; queued/pending workflows are not passing evidence.
+
+
+## Dependency PR reconciliation — 25 December 2026
+
+Reviewed the open Dependabot dependency updates against current main rather than merging stale PR heads.
+
+- PR #1612 (Playwright `>=1.66.1,<2.0`) is already reflected in `requirements-browser.txt` on main. The current main file is `playwright>=1.66.1,<2.0`; no duplicate edit or PR state change is needed.
+- PR #1613 proposes OpenAI Python SDK `>=3.74.1,<4.0` in optional image/vision requirement files. The current repository's provider adapter uses a bounded OpenAI-compatible HTTP implementation, and repository search found no direct `openai` SDK imports or client construction. The SDK major-version bump therefore has no demonstrated runtime integration benefit and was not copied blindly. Keep dependency policy unchanged until a real SDK consumer and v3 compatibility tests are identified.
+- `.github/dependabot.yml` currently does not request the missing `dependencies` label mentioned in a historical PR comment; no label configuration change is necessary from that comment alone.
+
+No dependency PR was merged or closed. This is a mainline audit/documentation update only; no local test run is claimed.
