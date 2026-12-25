@@ -220,10 +220,29 @@ class OAuthCredentialVaultTests(unittest.TestCase):
             vault.store(owner_id="owner-a", provider_id="p", account_id="a",
                         access_token="access.token", refresh_token=None,
                         expires_at=2000, scopes=[])
-        self.assertEqual(vault.list_accounts(owner_id="owner-a"), [])
+        with self.assertRaises(OwnerErasureTombstoned):
+            vault.list_accounts(owner_id="owner-a")
         self.assertEqual(vault.store(owner_id="owner-b", provider_id="p", account_id="a",
                         access_token="access.token", refresh_token=None,
                         expires_at=2000, scopes=[]), 1)
+        self.assertEqual(vault.list_accounts(owner_id="owner-b")[0]["account_id"], "a")
+
+    def test_shared_owner_erasure_tombstone_blocks_credential_reads_and_account_listing(self):
+        from core.owner_erasure_fence import OwnerErasureFence, OwnerErasureTombstoned
+        self.store()
+        fence = OwnerErasureFence(str(Path(self.tmp.name) / "owner-erasure.sqlite3"))
+        fenced_vault = SQLiteOAuthCredentialVault(
+            self.path, cipher=self.cipher, hmac_key=b"h" * 32,
+            clock=lambda: 1000, erasure_fence=fence,
+        )
+        fence.create_tombstone(owner_id="owner-a", request_id="erase-1")
+        with self.assertRaises(OwnerErasureTombstoned):
+            fenced_vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1")
+        with self.assertRaises(OwnerErasureTombstoned):
+            fenced_vault.list_accounts(owner_id="owner-a")
+        self.assertIsNone(fenced_vault.get(
+            owner_id="owner-b", provider_id="upwork", account_id="acct-1",
+        ))
 
     def test_shared_owner_erasure_tombstone_blocks_refresh_rotation(self):
         from core.owner_erasure_fence import OwnerErasureFence, OwnerErasureTombstoned
@@ -242,7 +261,7 @@ class OAuthCredentialVaultTests(unittest.TestCase):
                 expires_at=2000, scopes=[],
             )
         self.assertEqual(
-            fenced_vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1").version,
+            self.vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1").version,
             1,
         )
 
