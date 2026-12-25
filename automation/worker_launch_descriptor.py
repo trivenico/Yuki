@@ -129,7 +129,9 @@ class WorkerLaunchDescriptor:
             )
         except WorkerLaunchDescriptorError:
             raise
-        except (json.JSONDecodeError, UnicodeError, TypeError, ValueError):
+        except (json.JSONDecodeError, UnicodeError, TypeError, ValueError, RecursionError):
+            # The byte limit does not bound JSON nesting depth. Normalize parser
+            # recursion failures so hostile descriptors fail closed consistently.
             raise WorkerLaunchDescriptorError("descriptor_json_invalid") from None
         if not isinstance(value, dict) or frozenset(value) != _TOP_LEVEL_KEYS:
             raise WorkerLaunchDescriptorError("descriptor_fields_invalid")
