@@ -1,4 +1,5 @@
 """Security tests for durable, signed, single-use erasure receipts."""
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import sqlite3
 import tempfile
@@ -92,6 +93,15 @@ class StageEvidenceReceiptStoreTests(unittest.TestCase):
             clock=lambda: self.now[0],
         )
         self.assertTrue(rotated.verify_and_consume(ref, self.claims))
+
+    def test_concurrent_consumers_cannot_replay_one_receipt(self):
+        ref = self.store.issue(self.claims)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            outcomes = list(pool.map(
+                lambda _index: self.store.verify_and_consume(ref, self.claims),
+                range(2),
+            ))
+        self.assertEqual(sorted(outcomes), [False, True])
 
     def test_malformed_persisted_payload_fails_closed(self):
         ref = self.store.issue(self.claims)
