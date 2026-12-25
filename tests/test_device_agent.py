@@ -141,10 +141,16 @@ class DeviceAgentServiceTests(unittest.TestCase):
             self.heartbeat(sequence=True)
 
     def test_cpu_millicores_are_accepted_and_bounded(self):
-        result = self.heartbeat(capabilities={"cpu_millicores": 1500})
+        result = self.heartbeat(capabilities={"cpu_cores": 1, "cpu_millicores": 1500})
         self.assertEqual(result.capabilities["cpu_millicores"], 1500)
         with self.assertRaisesRegex(ValueError, "invalid_capabilities"):
             self.heartbeat(sequence=2, capabilities={"cpu_millicores": 4_096_001})
+
+    def test_integer_cpu_cores_must_not_overstate_fractional_capacity(self):
+        with self.assertRaisesRegex(ValueError, "invalid_capabilities"):
+            self.heartbeat(capabilities={"cpu_cores": 2, "cpu_millicores": 1500})
+        with self.assertRaisesRegex(ValueError, "invalid_capabilities"):
+            self.heartbeat(capabilities={"cpu_cores": 1, "cpu_millicores": 999})
 
     def test_gpu_metadata_is_bounded(self):
         with self.assertRaisesRegex(ValueError, "invalid_capabilities"):
