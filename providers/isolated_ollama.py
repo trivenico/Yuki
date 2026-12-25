@@ -213,7 +213,8 @@ class IsolatedOllamaExecutor:
                     if process_started:
                         self._stop_process(process)
                 finally:
-                    # A failed spawn can still leave Process-side handles or
-                    # partially initialized state. Close the Process object on
-                    # every path, while ensuring a live child is reaped first.
-                    process.close()
+                    # multiprocessing refuses to close a live Process. More
+                    # importantly, preserve the explicit reap-failure exception
+                    # instead of masking it with Process.close()'s ValueError.
+                    if not process_started or not process.is_alive():
+                        process.close()
