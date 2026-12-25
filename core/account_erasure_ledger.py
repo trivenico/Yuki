@@ -13,7 +13,7 @@ import hashlib
 import secrets
 import sqlite3
 import time
-from typing import Callable
+from typing import Callable, Protocol
 
 from core.sqlite_file_security import prepare_private_sqlite_path
 
@@ -59,6 +59,19 @@ class ErasureValidationError(ValueError):
     """Input is malformed or exceeds a documented bound."""
 
 
+class StageEvidenceVerifier(Protocol):
+    """Trusted host service that authenticates and atomically consumes receipts.
+
+    Implementations must validate the receipt signature, issuer, audience,
+    expiry, stage-specific effect, and every supplied claim. Consumption must
+    be replay-resistant and durable. The ledger intentionally provides no
+    permissive default verifier.
+    """
+
+    def verify_and_consume(self, evidence_ref: str, claims: dict) -> bool:
+        """Return True only when a valid, previously unused receipt is consumed."""
+
+
 def _text(value: str, name: str, maximum: int) -> str:
     if not isinstance(value, str) or not value.strip() or len(value.strip()) > maximum:
         raise ErasureValidationError(f"{name}_invalid")
@@ -76,9 +89,16 @@ class AccountErasureLedger:
     The ledger accepts that identity but never authenticates callers itself.
     """
 
-    def __init__(self, database_path: str | Path):
+    def __init__(
+        self, database_path: str | Path, *,
+        stage_evidence_verifier: StageEvidenceVerifier | None = None,
+    ):
         if not isinstance(database_path, (str, Path)) or not str(database_path).strip():
             raise ErasureValidationError("database_path_required")
+        if (stage_evidence_verifier is not None
+                and not callable(getattr(stage_evidence_verifier, "verify_and_consume", None))):
+            raise ErasureValidationError("stage_evidence_verifier_invalid")
+        self.stage_evidence_verifier = stage_evidence_verifier
         self.database_path = prepare_private_sqlite_path(database_path)
         with self._connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
@@ -571,7 +591,14 @@ class AccountErasureLedger:
         self, *, owner_id: str, request_id: str, stage_name: str,
         worker_id: str, lease_token: str, adapter_version: str, evidence_ref: str,
     ) -> dict:
-        """Complete a stage only with its current lease and non-secret evidence."""
+        """Complete a stage only after trusted, stage-bound receipt consumption.
+
+        The verifier is injected once by the trusted host composition root, not
+        supplied by the worker on each call. It must authenticate and atomically
+        consume a one-time receipt. Receipt consumption precedes the ledger CAS:
+        if the CAS subsequently loses a race, the receipt remains consumed and
+        cannot be replayed against a later lease.
+        """
         owner = self._owner(owner_id)
         request_id = _text(request_id, "request_id", 100)
         stage_name = _text(stage_name, "stage_name", 80)
@@ -579,7 +606,41 @@ class AccountErasureLedger:
         token = _text(lease_token, "lease_token", 200)
         version = _text(adapter_version, "adapter_version", MAX_ADAPTER_VERSION)
         evidence = _text(evidence_ref, "evidence_ref", MAX_EVIDENCE_REF)
+        verifier = self.stage_evidence_verifier
+        if verifier is None:
+            raise ErasureConflict("trusted_stage_evidence_verifier_unavailable")
+
+        # Snapshot the lease generation before asking the trusted receipt store
+        # to consume a receipt bound to this exact attempt.
+        with self._connect() as db:
+            stage = db.execute(
+                """SELECT s.attempts, s.lease_expires_at
+                   FROM account_erasure_stages s
+                   JOIN account_erasure_requests r ON r.request_id=s.request_id
+                   WHERE s.request_id=? AND s.stage_name=? AND r.owner_id=?
+                     AND s.status='running' AND s.lease_owner=? AND s.lease_token=?""",
+                (request_id, stage_name, owner, worker, token),
+            ).fetchone()
         now = time.time()
+        if stage is None or stage["lease_expires_at"] is None or stage["lease_expires_at"] <= now:
+            raise ErasureConflict("stage_lease_not_owned_or_expired")
+        attempt = stage["attempts"]
+        claims = {
+            "owner_id": owner,
+            "request_id": request_id,
+            "stage_name": stage_name,
+            "worker_id": worker,
+            "lease_token_sha256": hashlib.sha256(token.encode("utf-8")).hexdigest(),
+            "attempt": attempt,
+            "adapter_version": version,
+        }
+        try:
+            verified = verifier.verify_and_consume(evidence, claims)
+        except Exception as exc:
+            raise ErasureConflict("stage_evidence_receipt_verification_failed") from exc
+        if verified is not True:
+            raise ErasureConflict("stage_evidence_receipt_invalid_or_replayed")
+
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
@@ -588,13 +649,14 @@ class AccountErasureLedger:
                        adapter_version=?, evidence_ref=?, finished_at=?, updated_at=?,
                        lease_owner=NULL, lease_token=NULL, lease_expires_at=NULL
                        WHERE request_id=? AND stage_name=? AND status='running'
-                         AND lease_owner=? AND lease_token=? AND lease_expires_at>?
+                         AND attempts=? AND lease_owner=? AND lease_token=? AND lease_expires_at>?
                          AND EXISTS (
                              SELECT 1 FROM account_erasure_requests r
-                             WHERE r.request_id=account_erasure_stages.request_id AND r.owner_id=?
+                             WHERE r.request_id=account_erasure_stages.request_id
+                               AND r.owner_id=? AND r.status!='completed'
                          )""",
                     (version, evidence, _utcnow(), _utcnow(), request_id, stage_name,
-                     worker, token, now, owner),
+                     attempt, worker, token, time.time(), owner),
                 )
                 if cursor.rowcount != 1:
                     raise ErasureConflict("stage_lease_not_owned_or_expired")
