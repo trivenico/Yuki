@@ -355,9 +355,11 @@ class ProviderRuntimeManagerTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             provider = BlockingProvider()
+            state_path = Path(directory) / "selection.json"
+            state_path.write_text('{"schema_version":1,"provider":"openai"}')
             manager = ProviderRuntimeManager(
-                {"provider": "openai"}, SimpleNamespace(provider=provider),
-                Path(directory) / "selection.json", environ={},
+                {"provider": "ollama"}, SimpleNamespace(provider=object()),
+                state_path, environ={"YUKI_OLLAMA_MODEL": "qwen3"},
                 provider_factory=lambda cfg, environ: provider,
                 catalog_factory=_catalog,
             )
