@@ -32,18 +32,21 @@ class FakeStopEvent:
 
 
 class FakeHandle:
-    def __init__(self, event, *, ignore_stop=False):
+    def __init__(self, event, *, thread=None, ignore_stop=False, alive=True):
         self.event = event
+        self.thread = thread
         self.ignore_stop = ignore_stop
-        self.alive = True
+        self.alive = alive
         self.join_calls = []
 
     def is_alive(self):
-        return self.alive
+        return self.thread.is_alive() if self.thread is not None else self.alive
 
     def join(self, timeout):
         self.join_calls.append(timeout)
-        if self.event.stopped and not self.ignore_stop:
+        if self.thread is not None:
+            self.thread.join(timeout)
+        elif self.event.stopped and not self.ignore_stop:
             self.alive = False
 
 
@@ -64,12 +67,19 @@ class FakeProcessAdapter:
         return event
 
     def start(self, target, *, stop_event, ready_event, worker_id):
-        handle = FakeHandle(stop_event, ignore_stop=not self.stop_responsive)
-        handle.target = target
+        if not self.start_alive:
+            handle = FakeHandle(stop_event, alive=False)
+        elif self.ready:
+            # Readiness must come from the supervisor's real on_health callback.
+            thread = Thread(target=target, daemon=True)
+            handle = FakeHandle(stop_event, thread=thread)
+            thread.start()
+        else:
+            # Simulate a live child that has not entered its bootstrap yet.
+            handle = FakeHandle(
+                stop_event, ignore_stop=not self.stop_responsive, alive=True,
+            )
         handle.worker_id = worker_id
-        handle.alive = self.start_alive
-        if self.ready and self.start_alive:
-            ready_event.set()
         self.handles.append(handle)
         return handle
 
