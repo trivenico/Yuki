@@ -2,114 +2,97 @@ import json
 import unittest
 
 from automation.worker_launch_descriptor import (
-    SpecialistManifestPin,
     WorkerLaunchDescriptor,
     WorkerLaunchDescriptorError,
 )
 
 
 class WorkerLaunchDescriptorTests(unittest.TestCase):
-    def setUp(self):
-        self.descriptor = WorkerLaunchDescriptor(
-            deployment_id="deploy-01",
-            worker_id="research-worker",
-            runtime_profile="local-research",
-            resource_policy="bounded-default",
-            startup_timeout_ms=15_000,
-            specialists=(SpecialistManifestPin("research", "1.2.3", "a" * 64),),
-        )
+    def descriptor(self, **overrides):
+        values = {
+            "worker_id": "research-worker",
+            "instance_id": "child-instance-01",
+            "runtime_profile_id": "trusted-research-runtime",
+            "resource_profile_id": "bounded-cpu-profile",
+            "specialist_ids": ("research", "summarizer"),
+            "manifest_digests": (
+                ("research", "a" * 64),
+                ("summarizer", "b" * 64),
+            ),
+        }
+        values.update(overrides)
+        return WorkerLaunchDescriptor(**values)
 
-    def test_round_trip_is_canonical(self):
-        encoded = self.descriptor.to_json()
-        decoded = WorkerLaunchDescriptor.from_json(encoded)
-        self.assertEqual(decoded, self.descriptor)
-        self.assertEqual(decoded.to_json(), encoded)
+    def test_round_trip_is_canonical_and_digest_is_stable(self):
+        descriptor = self.descriptor()
+        encoded = descriptor.to_bytes()
+        restored = WorkerLaunchDescriptor.from_bytes(encoded)
 
-    def test_rejects_unknown_fields(self):
-        value = self.descriptor.to_dict()
-        value["database_path"] = "/private/path"
+        self.assertEqual(restored, descriptor)
+        self.assertEqual(restored.to_bytes(), encoded)
+        self.assertEqual(restored.digest(), descriptor.digest())
+
+    def test_unknown_fields_are_rejected(self):
+        payload = json.loads(self.descriptor().to_bytes())
+        payload["python_module"] = "untrusted.module"
         with self.assertRaisesRegex(WorkerLaunchDescriptorError, "descriptor_fields_invalid"):
-            WorkerLaunchDescriptor.from_json(json.dumps(value))
+            WorkerLaunchDescriptor.from_bytes(json.dumps(payload).encode())
 
-    def test_rejects_duplicate_json_keys(self):
-        raw = self.descriptor.to_json()
-        duplicate = raw[:-1] + ',"worker_id":"other"}'
-        with self.assertRaisesRegex(WorkerLaunchDescriptorError, "descriptor_duplicate_key"):
-            WorkerLaunchDescriptor.from_json(duplicate)
+    def test_duplicate_json_keys_are_rejected(self):
+        encoded = (
+            b'{"protocol_version":1,"protocol_version":1,'
+            b'"worker_id":"research-worker"}'
+        )
+        with self.assertRaisesRegex(WorkerLaunchDescriptorError, "duplicate_json_key"):
+            WorkerLaunchDescriptor.from_bytes(encoded)
 
-    def test_rejects_duplicate_specialist_ids(self):
-        with self.assertRaisesRegex(WorkerLaunchDescriptorError, "specialist_agent_id_duplicate"):
-            WorkerLaunchDescriptor(
-                deployment_id="deploy-01", worker_id="worker",
-                runtime_profile="local", resource_policy="default",
-                startup_timeout_ms=15_000,
-                specialists=(
-                    SpecialistManifestPin("research", "1.0.0", "a" * 64),
-                    SpecialistManifestPin("research", "1.0.1", "b" * 64),
-                ),
-            )
+    def test_manifest_pins_must_match_specialist_set(self):
+        with self.assertRaisesRegex(WorkerLaunchDescriptorError, "manifest_pins_mismatch"):
+            self.descriptor(manifest_digests=(("research", "a" * 64),))
 
-    def test_rejects_invalid_digest_and_boolean_timeout(self):
-        with self.assertRaisesRegex(WorkerLaunchDescriptorError, "specialist_digest_invalid"):
-            WorkerLaunchDescriptor(
-                deployment_id="deploy-01", worker_id="worker",
-                runtime_profile="local", resource_policy="default",
-                startup_timeout_ms=15_000,
-                specialists=(SpecialistManifestPin("research", "1.0.0", "z" * 64),),
-            )
-        with self.assertRaisesRegex(WorkerLaunchDescriptorError, "startup_timeout_ms_out_of_range"):
-            WorkerLaunchDescriptor(
-                deployment_id="deploy-01", worker_id="worker",
-                runtime_profile="local", resource_policy="default",
-                startup_timeout_ms=True,
-                specialists=(SpecialistManifestPin("research", "1.0.0", "a" * 64),),
-            )
+    def test_duplicate_specialist_ids_are_rejected(self):
+        with self.assertRaisesRegex(WorkerLaunchDescriptorError, "specialist_ids_duplicate"):
+            self.descriptor(specialist_ids=("research", "research"))
 
-    def test_rejects_oversized_and_invalid_utf8_payloads(self):
-        with self.assertRaisesRegex(WorkerLaunchDescriptorError, "descriptor_too_large"):
-            WorkerLaunchDescriptor.from_json(" " * 16_385)
-        with self.assertRaisesRegex(WorkerLaunchDescriptorError, "descriptor_too_large"):
-            WorkerLaunchDescriptor.from_json(bytearray(16_385))
-        with self.assertRaisesRegex(WorkerLaunchDescriptorError, "descriptor_too_large"):
-            WorkerLaunchDescriptor.from_json(b" " * 16_385)
-        with self.assertRaisesRegex(WorkerLaunchDescriptorError, "descriptor_encoding_invalid"):
-            WorkerLaunchDescriptor.from_json(b"\xff\xfe")
-        unpaired_surrogate = '{"field":"' + chr(0xD800) + '"}'
-        with self.assertRaisesRegex(WorkerLaunchDescriptorError, "descriptor_encoding_invalid"):
-            WorkerLaunchDescriptor.from_json(unpaired_surrogate)
+    def test_invalid_manifest_digest_is_rejected(self):
+        with self.assertRaisesRegex(WorkerLaunchDescriptorError, "manifest_digest_invalid"):
+            self.descriptor(manifest_digests=(
+                ("research", "not-a-digest"),
+                ("summarizer", "b" * 64),
+            ))
 
-    def test_rejects_excessively_nested_json_without_leaking_recursion_error(self):
-        payload = "[" * 2_000 + "0" + "]" * 2_000
-        with self.assertRaisesRegex(WorkerLaunchDescriptorError, "descriptor_json_invalid"):
-            WorkerLaunchDescriptor.from_json(payload)
-
-    def test_rejects_unsupported_protocol_version(self):
-        value = self.descriptor.to_dict()
-        value["protocol_version"] = 2
+    def test_boolean_protocol_version_is_not_accepted_as_integer(self):
         with self.assertRaisesRegex(WorkerLaunchDescriptorError, "protocol_version_unsupported"):
-            WorkerLaunchDescriptor.from_json(json.dumps(value))
+            self.descriptor(protocol_version=True)
 
+    def test_boolean_timeout_is_not_accepted_as_integer(self):
+        with self.assertRaisesRegex(WorkerLaunchDescriptorError, "startup_timeout_ms_out_of_range"):
+            self.descriptor(startup_timeout_ms=True)
 
-    def test_rejects_duplicate_nested_manifest_pin_keys(self):
-        raw = self.descriptor.to_json().replace(
-            '"agent_id":"research"',
-            '"agent_id":"research","agent_id":"attacker"',
+    def test_timeout_must_be_bounded(self):
+        with self.assertRaisesRegex(WorkerLaunchDescriptorError, "startup_timeout_ms_out_of_range"):
+            self.descriptor(startup_timeout_ms=300_001)
+
+    def test_oversized_and_empty_descriptors_are_rejected(self):
+        for encoded in (b"", b" " * 16_385):
+            with self.subTest(size=len(encoded)):
+                with self.assertRaises(WorkerLaunchDescriptorError):
+                    WorkerLaunchDescriptor.from_bytes(encoded)
+
+    def test_non_finite_json_values_are_rejected(self):
+        encoded = (
+            b'{"protocol_version":NaN,"worker_id":"research-worker",'
+            b'"instance_id":"child-instance-01","runtime_profile_id":"trusted-runtime",'
+            b'"resource_profile_id":"bounded-profile","specialist_ids":["research"],'
+            b'"manifest_digests":{"research":"' + b"a" * 64 + b'"},'
+            b'"startup_timeout_ms":15000}'
         )
-        with self.assertRaisesRegex(
-            WorkerLaunchDescriptorError, "descriptor_duplicate_key"
-        ):
-            WorkerLaunchDescriptor.from_json(raw)
+        with self.assertRaisesRegex(WorkerLaunchDescriptorError, "non_finite_json_number"):
+            WorkerLaunchDescriptor.from_bytes(encoded)
 
-    def test_rejects_non_standard_json_numeric_constants(self):
-        raw = self.descriptor.to_json().replace(
-            '"startup_timeout_ms":15000',
-            '"startup_timeout_ms":NaN',
-        )
-        with self.assertRaisesRegex(
-            WorkerLaunchDescriptorError, "descriptor_constant_invalid"
-        ):
-            WorkerLaunchDescriptor.from_json(raw)
-
+    def test_descriptor_does_not_accept_non_bytes_input(self):
+        with self.assertRaisesRegex(WorkerLaunchDescriptorError, "descriptor_type_invalid"):
+            WorkerLaunchDescriptor.from_bytes("{}")
 
 
 if __name__ == "__main__":

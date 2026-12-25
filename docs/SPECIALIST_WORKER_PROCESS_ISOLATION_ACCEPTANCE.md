@@ -17,6 +17,16 @@ That implementation is not suitable as a production default for threaded web or 
 
 Other historical worker branches are substantially divergent and combine worker changes with broad unrelated runtime, API, authorization and storage changes. Review individual contracts against current main rather than merging those branches.
 
+## Incremental launch-descriptor foundation — 25 December 2026
+
+Added `automation/worker_launch_descriptor.py` and focused tests in `tests/test_worker_launch_descriptor.py`.
+
+- Defines a frozen, versioned descriptor with validated worker/instance IDs, trusted runtime/resource profile IDs, bounded specialist IDs, exact SHA-256 manifest pins and a bounded startup deadline.
+- Uses canonical bounded JSON; rejects duplicate JSON keys, unknown fields, unsupported versions, malformed identities, duplicate specialists, mismatched manifest pins, invalid digests, non-finite JSON constants and oversized payloads.
+- The descriptor deliberately excludes arbitrary module/import paths, Python callables, shell commands, environment assignments, database handles/paths, credentials, task payloads and worker claim/lease tokens.
+- Exposes a deterministic SHA-256 digest suitable for binding a future authenticated readiness handshake.
+- This is a data-contract primitive only. It is not yet consumed by a spawn target or process manager; it does not reconstruct runtime dependencies, provide IPC transport/authorization, apply OS resource limits or establish process isolation. Production worker startup remains fail-closed.
+
 ## Required spawn-safe architecture
 
 ### 1. Parent-owned launch descriptor
@@ -63,22 +73,3 @@ Parent owns cooperative cancellation and bounded shutdown. Escalate to terminate
 - Exact-commit CI matrix completed successfully before enabling the adapter in production.
 
 Until all of these requirements are implemented and verified, keep specialist process startup host-injected and disabled unless a deployment explicitly supplies a reviewed adapter. Do not describe the current manager or local Ollama subprocess as complete specialist worker sandboxing.
-
-
-## Exact-child IPC identity pin — 25 December 2026
-
-Mainline `automation/worker_ipc_protocol.py` now supports optional exact `expected_worker_id` + `expected_instance_id` pinning on an authenticator. A partially supplied identity is rejected; a message for another worker or child instance is rejected before replay state is advanced. Multi-child receivers remain supported, but their host must authorize each returned identity. Added focused tests in `tests/test_worker_ipc_protocol.py` for mismatched worker IDs, mismatched instance IDs and incomplete pin configuration.
-
-Commit: `0c9b7b39228b0e6927c81e85b1e1494bba207b2d`. This strengthens the IPC primitive only: the process manager does not yet instantiate or wire this authenticator into a transport, and there is still no spawn-safe child bootstrap, per-operation authorization broker, OS resource enforcement or fleet admission. Tests were not executed locally; exact-head Actions must be checked before treating them as verified.
-
-
-## Historical worker branch delta check — 25 December 2026
-
-Compared these worker-related branches to the current main parent `ea31be7c1444ef34ee1033a4c75d47ede6760b74`:
-
-- `fix/specialist-worker-cancellation-handling`: 2 commits ahead / 2,555 behind, limited to `automation/specialist_worker.py` and its tests. Main already contains the cancellation race handling plus stronger heartbeat-loss, shutdown-event, and final compare-and-swap checks; the old branch is superseded and should not be merged.
-- `feat/approval-broker-worker-integration`: 115 ahead / 2,470 behind with a broad multi-domain diff. It contains potentially useful historical broker/evaluation/memory code, but cannot be merged wholesale; reconcile individual contracts against current task approvals, capability gateway and owner authorization.
-- `feat/specialist-worker-readiness-handshake`: 368 ahead / 1,716 behind with a broad API, workflow, scheduler and worker diff. It does not constitute a safe isolated readiness implementation; the current mainline still requires the exact-child authenticated protocol to be wired into a spawn bootstrap.
-- `feat/worker-runtime-firewall-binding`: 913 ahead / 2,396 behind with a very broad runtime, OAuth, tool, network and API diff. It is reference-only until each firewall and tool-policy change is independently reviewed against current request-bound authorization.
-
-No branch was merged, changed or deleted. These comparisons reinforce the file-by-file recovery approach rather than branch merges.
