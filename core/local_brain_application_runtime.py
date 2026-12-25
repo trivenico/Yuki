@@ -69,6 +69,8 @@ def build_local_brain_application_runtime(
     *,
     workspace: str | Path | None = None,
     erasure_fence: OwnerErasureFence | None = None,
+    cloud_authorization_gateway: Any | None = None,
+    cloud_policy_revision: str | None = None,
 ) -> LocalBrainApplicationRuntime:
     """Compose local provider, durable workers and Brain with startup rollback."""
     resolved_config = load_config() if config is None else config
@@ -88,6 +90,8 @@ def build_local_brain_application_runtime(
     provider_runtime = build_provider_application_runtime(
         resolved_config,
         state_path=root / "provider-selection.json",
+        cloud_authorization_gateway=cloud_authorization_gateway,
+        cloud_policy_revision=cloud_policy_revision,
     )
     workers = None
     try:
