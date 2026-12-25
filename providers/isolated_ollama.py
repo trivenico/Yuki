@@ -8,6 +8,7 @@ the process boundary.
 from __future__ import annotations
 
 import json
+import math
 import multiprocessing
 import time
 import threading
@@ -139,7 +140,8 @@ class IsolatedOllamaExecutor:
         if (isinstance(deadline_seconds, bool)
                 or not isinstance(deadline_seconds, (int, float))
                 or deadline_seconds <= 0
-                or deadline_seconds > 180):
+                or deadline_seconds > 180
+                or not math.isfinite(deadline_seconds)):
             raise ValueError("invalid_provider_deadline")
         if operation == "generate_chat":
             if (not isinstance(messages, (list, tuple))
