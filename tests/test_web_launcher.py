@@ -72,6 +72,22 @@ class WebLauncherTests(unittest.TestCase):
             self.assertFalse(memory_api.memory.status(SimpleNamespace(user_id="launcher-test-owner"))["enabled"])
             callback = app.application.conversations.memory_for_owner
             self.assertIs(callback.__self__, memory_api.memory)
+            # Both authenticated memory and conversations must share the same
+            # durable erasure fence in the standard launcher composition.
+            self.assertEqual(
+                Path(memory_api.memory._erasure_fence.database_path),
+                Path(app.application.store.erasure_fence.database_path),
+            )
+            memory_owner = SimpleNamespace(user_id="launcher-erasure-owner")
+            memory_api.memory.set_enabled(memory_owner, True)
+            memory_api.memory.remember(memory_owner, "before erasure")
+            app.application.store.fence_owner_work(
+                owner_id=memory_owner.user_id, request_id="launcher-erasure-request",
+            )
+            from core.owner_erasure_fence import OwnerErasureTombstoned
+            with self.assertRaises(OwnerErasureTombstoned):
+                memory_api.memory.remember(memory_owner, "must be rejected")
+            self.assertEqual(memory_api.memory.erase(memory_owner), {"deleted": 1})
             base_api = memory_api.app
             while not hasattr(base_api, "provider_selector"):
                 base_api = base_api.app
