@@ -133,3 +133,32 @@ The worker-process manager regression adapter now starts the supplied worker tar
 
 This improves unit-test fidelity for the readiness callback but is not a real OS child-process integration test and does not validate spawn semantics, environment sanitization, secret isolation, resource limits, or process crash behavior. A production process adapter remains a separate deployment deliverable.
 
+## Historical capability recovery and account-erasure integration review — 25 December 2026
+
+A fresh review of the open draft stack confirms that several capabilities previously described as outstanding have already been selectively recovered into canonical `main`. Do not duplicate or wholesale-merge their historical branches.
+
+### Capabilities verified on main
+
+- Owner preference learning: `learning/preference_store.py`, `learning/service.py`, `automation/learning_reconciliation.py`, `automation/learning_reconciliation_supervisor.py`, and `automation/maintenance_lease.py` are present. The preference ledger stores bounded strategy identifiers and aggregate signals, not prompts/responses/files/credentials. Local-learning consent is separate from model-training eligibility; no model weights are updated.
+- Intelligence assessment: `intelligence/status.py`, the benchmark catalog, and lazy CLI status/benchmark commands are present. Status is read-only; benchmark dimensions remain unassessed until real evaluation evidence exists. No AGI/ASI claim is made.
+- Production release inventory: `core/production_release_gate.py`, `docs/PRODUCTION_RELEASE_GATE.md`, and `python main.py release gate` are present. All twelve areas remain `not_verified`; the command does not collect or validate evidence.
+- Durable account-erasure foundations: `core/account_erasure_ledger.py`, `core/owner_erasure_fence.py`, and ledger tests are present. These are primitives, not a complete account-erasure workflow.
+
+### PR recovery disposition
+
+- Draft #1595 (owner preference learning): the core preference store, owner learning service, reconciliation worker/supervisor, maintenance lease, and CLI proposal/consent controls are already represented on main. Its remaining branch is not a reason to merge the stale stack. Reconcile any genuinely missing endpoint or regression individually.
+- Draft #1593 (intelligence assessment/ASI catalog): its read-only status, benchmark catalog, and research boundaries are represented on main. Keep benchmark results unassessed until reproducible measurements exist.
+- Draft #1591 (production release gate): its conservative twelve-area inventory is represented on main. It must remain blocked until independently verified release evidence is available.
+- Draft #1598 (durable account-erasure workflow): main contains the ledger primitive, but does not contain its coordinator, supervisor, worker, authenticated erasure API, artifact registry, or complete subsystem adapters. The PR branch is heavily diverged from main (the compare API reports 1,871 commits ahead and 1,496 behind, with a capped 300-file diff). Its coordinator assumes a shared `ConversationStore` work-fence contract, whereas current main uses a distinct `OwnerErasureFence` for owner tombstones and service read/write/cleanup guards. Do not cherry-pick the coordinator or mount the API until this contract is reconciled and all adapter dependencies are independently reviewed.
+- Draft #1606 (citation-aware conversation erasure integration) and #1608 (OAuth erasure composition) are stacked on historical integration bases. They are reference material only until their exact dependency contracts are reconciled against current main. Remote OAuth revocation, backup/replica deletion, exports/logs evidence, and durable crash-recovery remain unverified.
+- Draft #1600 (owner-scoped OAuth adapters) and #1599 (memory erasure/security bootstrap) also require independent file-level comparison. Existing local key deletion and owner fences do not establish complete account-wide deletion.
+
+### Required next acceptance work
+
+1. Define one canonical owner-erasure/work-fence interface or an explicit adapter that safely bridges the existing `OwnerErasureFence`, `ConversationStore`, learning, memory, knowledge, OAuth, device and backup stores. Preserve the current fail-closed tombstone semantics.
+2. Implement a host-owned coordinator with trusted worker identity and exact shared-fence validation. No user request may choose an adapter, worker identity, owner ID, or evidence receipt.
+3. Keep erasure API intake unavailable until authenticated owner derivation, explicit confirmation, immediate session revocation, idempotency, recovery-token handling, and durable stage leases are wired and tested.
+4. Keep each unavailable stage blocked. In particular, no empty artifact inventory may satisfy exports/logs/backups/final-verification gates, and no OAuth credential stage may pass without provider-confirmed remote revocation evidence.
+5. Add fault-injection tests for every stage boundary, cancellation, crash/restart, duplicate delivery, stale lease, owner isolation, tombstone races, and partial adapter failure. Validate the exact main commit on supported CI before enabling any supervisor.
+
+No PR, branch, or issue state was changed in this review. No local tests were run and no CI pass is claimed.
