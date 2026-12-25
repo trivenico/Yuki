@@ -47,6 +47,38 @@ class ProviderApplicationRuntimeTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "provider_application_runtime_closed"):
             runtime.catalog()
 
+    def test_cloud_authority_reaches_initial_and_switched_hybrid_providers(self):
+        gateway, revision = object(), "policy-v1"
+        provider = Mock()
+        manager = Mock()
+        adapter = Mock(provider=provider, stream_model=Mock())
+        with tempfile.TemporaryDirectory() as directory, patch(
+            "core.provider_application_runtime.create_provider", return_value=provider
+        ) as create, patch(
+            "core.provider_application_runtime.ProviderAgentAdapter", return_value=adapter
+        ), patch(
+            "core.provider_application_runtime.ProviderRuntimeManager", return_value=manager
+        ) as manager_type:
+            runtime = build_provider_application_runtime(
+                {"provider": "hybrid"},
+                state_path=Path(directory) / "selection.json",
+                environ={},
+                cloud_authorization_gateway=gateway,
+                cloud_policy_revision=revision,
+            )
+            create.assert_called_once_with(
+                {"provider": "hybrid"}, environ={},
+                cloud_authorization_gateway=gateway,
+                cloud_policy_revision=revision,
+            )
+            manager_type.call_args.kwargs["provider_factory"](
+                {"provider": "hybrid"}, environ={}
+            )
+            self.assertEqual(create.call_count, 2)
+            self.assertEqual(create.call_args.kwargs["cloud_authorization_gateway"], gateway)
+            self.assertEqual(create.call_args.kwargs["cloud_policy_revision"], revision)
+            runtime.close()
+
     def test_non_hybrid_provider_switch_does_not_receive_cloud_authority(self):
         provider = Mock()
         manager = Mock()
