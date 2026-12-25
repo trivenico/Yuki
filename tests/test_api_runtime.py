@@ -253,6 +253,36 @@ class ConversationRuntimeTests(unittest.TestCase):
             self.assertIsNone(runtime.app._service_for_provider("unknown"))
             runtime.close()
 
+    def test_runtime_rejects_oauth_registry_without_shared_erasure_fence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            registry = SQLiteOAuthConnectionRegistry(str(root / "oauth.sqlite"))
+            with self.assertRaisesRegex(ValueError, "shared owner_erasure_fence"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(),
+                    oauth_connections=registry,
+                    oauth_disconnect_service_for_provider=lambda provider: None,
+                )
+
+    def test_runtime_rejects_oauth_registry_with_different_erasure_fence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            registry_fence = OwnerErasureFence(root / "registry-erasure.sqlite3")
+            runtime_fence = OwnerErasureFence(root / "runtime-erasure.sqlite3")
+            registry = SQLiteOAuthConnectionRegistry(
+                str(root / "oauth.sqlite"), erasure_fence=registry_fence,
+            )
+            with self.assertRaisesRegex(ValueError, "runtime owner erasure fence"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(),
+                    oauth_connections=registry, owner_erasure_fence=runtime_fence,
+                    oauth_disconnect_service_for_provider=lambda provider: None,
+                )
+
     def test_runtime_rejects_registry_combined_with_explicit_oauth_resolver(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
