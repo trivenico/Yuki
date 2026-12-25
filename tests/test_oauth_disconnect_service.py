@@ -91,15 +91,17 @@ class OAuthDisconnectServiceTests(unittest.TestCase):
         self.assertEqual(vault.disconnect_kwargs, [])
 
 
-    def test_stale_version_delete_does_not_report_new_grant_disconnected(self):
+    def test_stale_version_delete_fails_with_generation_conflict(self):
         credential = self.credential()
         vault = Vault(credential, disconnect_result=False)
         service = OAuthDisconnectService(
             credential_vault=vault, transport=object(),
             provider_id="provider", client_id="client",
         )
-        result = service.disconnect(owner_id="owner", account_id="account")
-        self.assertFalse(result["disconnected"])
+        with self.assertRaisesRegex(
+            OAuthDisconnectError, "credential_changed_during_disconnect",
+        ):
+            service.disconnect(owner_id="owner", account_id="account")
         self.assertEqual(vault.disconnect_kwargs[0]["expected_version"], 7)
 
     def test_missing_credential_does_not_issue_unfenced_delete(self):
