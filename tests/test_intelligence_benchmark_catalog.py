@@ -40,3 +40,23 @@ class IntelligenceBenchmarkCatalogTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_catalog_returns_independent_nested_data_on_each_call(self):
+        first = build_capability_benchmark_catalog()
+        first["dimensions"][0]["metrics"].append("injected_metric")
+        first["dimensions"][0]["outcomes"].clear()
+        first["promotion_policy"]["automatic_model_promotion"] = True
+
+        second = build_capability_benchmark_catalog()
+        self.assertNotIn("injected_metric", second["dimensions"][0]["metrics"])
+        self.assertTrue(second["dimensions"][0]["outcomes"])
+        self.assertFalse(second["promotion_policy"]["automatic_model_promotion"])
+
+    def test_catalog_never_uses_unverified_scores_to_expand_autonomy(self):
+        report = build_capability_benchmark_catalog()
+        self.assertFalse(report["promotion_policy"]["automatic_model_promotion"])
+        self.assertFalse(report["promotion_policy"]["autonomy_expansion_from_scores"])
+        self.assertTrue(report["promotion_policy"]["requires_exact_versioned_evidence"])
+        self.assertTrue(report["promotion_policy"]["requires_independent_review"])
+        self.assertTrue(report["promotion_policy"]["requires_human_approval_for_high_impact"])
