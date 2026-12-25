@@ -171,9 +171,18 @@ class Planner:
         if not isinstance(goal, str) or not goal.strip() or len(goal) > self.max_goal_chars:
             raise ValueError("Goal must be non-empty and bounded.")
 
-        # Consume at most ten context items. Materializing an arbitrary iterable
-        # first could exhaust memory or hang forever on an unbounded generator.
-        context = tuple(str(item)[:500] for item in islice(iter(memory_context), 10))
+        # A string is iterable too, but treating it as a context collection
+        # silently turns one malformed value into a sequence of characters.
+        # Reject scalar text/bytes and non-iterables before bounded consumption.
+        if isinstance(memory_context, (str, bytes, bytearray)):
+            raise ValueError("memory_context must be an iterable of context items, not scalar text or bytes")
+        try:
+            context_items = iter(memory_context)
+        except TypeError as exc:
+            raise ValueError("memory_context must be iterable") from exc
+        # Consume at most ten items. Materializing an arbitrary iterable first
+        # could exhaust memory or hang forever on an unbounded generator.
+        context = tuple(str(item)[:500] for item in islice(context_items, 10))
         steps = (
             PlanStep("understand", "Clarify acceptance criteria and constraints"),
             PlanStep("plan", "Propose the smallest reviewable sequence"),

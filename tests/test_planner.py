@@ -150,6 +150,16 @@ class PlannerTests(unittest.TestCase):
         self.assertEqual(len(plan.memory_context), 1)
         self.assertEqual(len(plan.memory_context[0]), 500)
 
+    def test_memory_context_rejects_scalar_text_and_bytes(self):
+        for context in ("one context item", b"one context item", bytearray(b"context")):
+            with self.subTest(context=context), self.assertRaisesRegex(ValueError, "iterable of context items"):
+                Planner().propose("check context shape", memory_context=context)
+
+    def test_memory_context_rejects_non_iterable_values(self):
+        for context in (None, 42):
+            with self.subTest(context=context), self.assertRaisesRegex(ValueError, "memory_context must be iterable"):
+                Planner().propose("check context shape", memory_context=context)
+
 
 if __name__ == "__main__":
     unittest.main()
