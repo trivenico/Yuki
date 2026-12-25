@@ -307,11 +307,19 @@ class AuthenticatedAgentRegistryAPI:
         return permission in getattr(user, "permissions", frozenset())
 
     async def _user(self, scope):
-        headers = {k.lower(): v for k, v in scope.get("headers", [])
-                   if isinstance(k, bytes) and isinstance(v, bytes)}
-        raw = headers.get(b"authorization", b"").decode("latin-1")
-        scheme, sep, token = raw.partition(" ")
-        if not sep or scheme.lower() != "bearer" or not token or len(token) > 256:
+        values = [
+            value for key, value in scope.get("headers", [])
+            if isinstance(key, bytes) and key.lower() == b"authorization"
+        ]
+        if len(values) != 1 or not isinstance(values[0], bytes):
+            return None
+        raw = values[0].decode("latin-1")
+        scheme, separator, token = raw.partition(" ")
+        if (
+            not separator or scheme.lower() != "bearer" or not token
+            or len(token) > 256 or token != token.strip()
+            or any(character.isspace() for character in token)
+        ):
             return None
         return await asyncio.to_thread(self.auth.resolve_session, token)
 

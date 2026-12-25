@@ -63,7 +63,7 @@ class AuthenticatedAgentActivationAPITests(unittest.TestCase):
             expected_digest=submitted["digest"], approve=True,
         )
 
-    def request(self, method, path, token, body=None):
+    def request(self, method, path, token, body=None, extra_headers=()):
         payload = b"" if body is None else json.dumps(body).encode("utf-8")
         messages = [{"type": "http.request", "body": payload, "more_body": False}]
         sent = []
@@ -73,12 +73,19 @@ class AuthenticatedAgentActivationAPITests(unittest.TestCase):
             sent.append(message)
         scope = {
             "type": "http", "method": method, "path": path,
-            "headers": [(b"authorization", ("Bearer " + token).encode("ascii"))],
+            "headers": [(b"authorization", ("Bearer " + token).encode("ascii")), *extra_headers],
         }
         asyncio.run(self.api(scope, receive, send))
         start = next(item for item in sent if item["type"] == "http.response.start")
         response = next(item for item in sent if item["type"] == "http.response.body")
         return start["status"], json.loads(response["body"] or b"{}")
+
+    def test_duplicate_authorization_headers_are_rejected(self):
+        status, _ = self.request(
+            "GET", "/v1/agent-activations", "reader",
+            extra_headers=((b"Authorization", b"Bearer admin"),),
+        )
+        self.assertEqual(status, 401)
 
     def test_activation_requires_admin_and_exact_approved_digest(self):
         path = "/v1/agent-activations/research"

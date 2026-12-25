@@ -49,7 +49,7 @@ class AuthenticatedEvaluationAPITests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def _request(self, method, path, payload=None, owner_token="valid-token", query=b""):
+    def _request(self, method, path, payload=None, owner_token="valid-token", query=b"", extra_headers=()):
         messages = [{
             "type": "http.request",
             "body": json.dumps(payload or {}).encode("utf-8"),
@@ -65,12 +65,20 @@ class AuthenticatedEvaluationAPITests(unittest.TestCase):
             "query_string": query,
             "headers": (([(b"authorization", f"Bearer {owner_token}".encode())]
                          if owner_token else [])
-                        + [(b"idempotency-key", b"api-request-1")]),
+                        + [(b"idempotency-key", b"api-request-1")] + list(extra_headers)),
         }
         asyncio.run(self.api(scope, receive, send))
         status = sent[0]["status"]
         body = json.loads(sent[1].get("body", b"{}") or b"{}")
         return status, body
+
+    def test_duplicate_authorization_headers_are_rejected(self):
+        status, body = self._request(
+            "GET", "/v1/evaluations/runs",
+            extra_headers=((b"Authorization", b"Bearer invalid-token"),),
+        )
+        self.assertEqual(status, 401)
+        self.assertEqual(body["error"], "authentication_required")
 
     def test_post_runs_only_server_configured_adapter_and_get_is_owner_scoped(self):
         payload = {
