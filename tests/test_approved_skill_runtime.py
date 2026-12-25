@@ -429,3 +429,68 @@ class ApprovedSkillRuntimeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_trusted_builtin_low_risk_runs_without_one_shot_approval(self):
+        class LowRiskSkill:
+            name = "builtin_weather"
+            risk = "low"
+            requires_approval = False
+
+            def execute(self, argument=""):
+                return "forecast:" + argument
+
+        skill = LowRiskSkill()
+        registry = Registry()
+        registry.register(skill)
+        runtime = ApprovedSkillRuntime(
+            registry, self.store,
+            trusted_builtin_names={"builtin_weather"},
+        )
+        runtime.trusted_builtin_instances["builtin_weather"] = skill
+        result = runtime.invoke("builtin_weather", "tomorrow")
+        self.assertTrue(result.ok)
+        self.assertEqual(result.message, "forecast:tomorrow")
+
+    def test_trusted_builtin_high_risk_requires_fresh_one_shot_approval(self):
+        class HighRiskSkill:
+            name = "builtin_admin"
+            risk = "high"
+            requires_approval = True
+
+            def execute(self, argument=""):
+                return "completed:" + argument
+
+        skill = HighRiskSkill()
+        registry = Registry()
+        registry.register(skill)
+        runtime = ApprovedSkillRuntime(
+            registry, self.store,
+            trusted_builtin_names={"builtin_admin"},
+        )
+        runtime.trusted_builtin_instances["builtin_admin"] = skill
+        self.assertEqual(runtime.invoke("builtin_admin", "rotate").status, "approval_required")
+        runtime.approve_invocation("builtin_admin", "rotate")
+        self.assertTrue(runtime.invoke("builtin_admin", "rotate").ok)
+        self.assertEqual(runtime.invoke("builtin_admin", "rotate").status, "approval_required")
+
+    def test_trusted_builtin_replacement_does_not_inherit_builtin_trust(self):
+        class LowRiskSkill:
+            name = "builtin_weather"
+            risk = "low"
+            requires_approval = False
+            def execute(self, argument=""):
+                return "ok"
+
+        original = LowRiskSkill()
+        replacement = LowRiskSkill()
+        registry = Registry()
+        registry.register(original)
+        runtime = ApprovedSkillRuntime(
+            registry, self.store, trusted_builtin_names={"builtin_weather"},
+        )
+        runtime.trusted_builtin_instances["builtin_weather"] = original
+        registry.items["builtin_weather"] = replacement
+        result = runtime.invoke("builtin_weather", "today")
+        self.assertFalse(result.ok)
+        self.assertEqual(result.status, "persistent_approval_required")
