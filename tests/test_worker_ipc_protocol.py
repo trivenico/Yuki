@@ -10,8 +10,8 @@ from automation.worker_ipc_protocol import (
 class WorkerIPCProtocolTests(unittest.TestCase):
     def setUp(self):
         self.key = b"k" * 32
-        self.sender = WorkerIPCAuthenticator(self.key)
-        self.receiver = WorkerIPCAuthenticator(self.key)
+        self.sender = WorkerIPCAuthenticator(self.key, direction="child_to_parent")
+        self.receiver = WorkerIPCAuthenticator(self.key, direction="child_to_parent")
 
     def encode(self, sequence=1, **overrides):
         values = {
@@ -71,8 +71,19 @@ class WorkerIPCProtocolTests(unittest.TestCase):
         with self.assertRaisesRegex(WorkerIPCError, "message_payload_complexity_exceeded"):
             self.encode(payload=payload)
 
+    def test_rejects_reflected_messages_from_the_other_direction(self):
+        parent_channel = WorkerIPCAuthenticator(
+            self.key, direction="parent_to_child",
+        )
+        reflected = parent_channel.encode(
+            worker_id="worker-01", instance_id="instance-01", sequence=1,
+            operation="tool_request", payload={"tool": "read"},
+        )
+        with self.assertRaisesRegex(WorkerIPCError, "message_direction_invalid"):
+            self.receiver.decode_and_accept(reflected)
+
     def test_rejects_wrong_key(self):
-        wrong_receiver = WorkerIPCAuthenticator(b"x" * 32)
+        wrong_receiver = WorkerIPCAuthenticator(b"x" * 32, direction="child_to_parent")
         with self.assertRaisesRegex(WorkerIPCError, "message_authentication_failed"):
             wrong_receiver.decode_and_accept(self.encode())
 
@@ -111,8 +122,8 @@ class WorkerIPCProtocolTests(unittest.TestCase):
 
     def test_requires_strong_key_and_bounds_instance_tracking(self):
         with self.assertRaisesRegex(ValueError, "worker_ipc_key_too_short"):
-            WorkerIPCAuthenticator(b"short")
-        receiver = WorkerIPCAuthenticator(self.key, max_instances=1)
+            WorkerIPCAuthenticator(b"short", direction="child_to_parent")
+        receiver = WorkerIPCAuthenticator(self.key, direction="child_to_parent", max_instances=1)
         receiver.decode_and_accept(self.encode())
         other = self.encode(sequence=1, instance_id="instance-02")
         with self.assertRaisesRegex(WorkerIPCError, "message_instance_capacity_exceeded"):

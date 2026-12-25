@@ -1,9 +1,11 @@
 """Authenticated, bounded JSON envelopes for specialist-worker IPC.
 
-This module provides message integrity, peer identity binding, and per-instance
-sequence replay rejection. It does not provide confidentiality, key exchange,
-OS sandboxing, authorization for requested operations, or a transport. Hosts
-must provision a fresh secret out-of-band and authorize every decoded request.
+This module provides message integrity, direction binding, peer identity, and
+per-instance sequence replay rejection. Use separate random keys and separate
+authenticator instances for child-to-parent and parent-to-child traffic. It does
+not provide confidentiality, key exchange, OS sandboxing, authorization for
+requested operations, or a transport. Hosts must provision keys out-of-band
+and authorize every decoded request.
 """
 from __future__ import annotations
 
@@ -25,8 +27,9 @@ _ALLOWED_OPERATIONS = frozenset({
 })
 _ENVELOPE_KEYS = frozenset({
     "protocol_version", "worker_id", "instance_id", "sequence",
-    "operation", "payload", "mac",
+    "direction", "operation", "payload", "mac",
 })
+_DIRECTIONS = frozenset({"child_to_parent", "parent_to_child"})
 
 
 class WorkerIPCError(ValueError):
@@ -40,6 +43,7 @@ class WorkerIPCMessage:
     sequence: int
     operation: str
     payload: dict[str, Any]
+    direction: str
     protocol_version: int = _PROTOCOL_VERSION
 
 
@@ -51,12 +55,17 @@ class WorkerIPCAuthenticator:
     child launch. This object is intended to be owned by the receiving parent.
     """
 
-    def __init__(self, key: bytes, *, max_instances: int = 1024) -> None:
+    def __init__(
+        self, key: bytes, *, direction: str, max_instances: int = 1024,
+    ) -> None:
         if not isinstance(key, bytes) or len(key) < _MIN_KEY_BYTES:
             raise ValueError("worker_ipc_key_too_short")
+        if direction not in _DIRECTIONS:
+            raise ValueError("worker_ipc_direction_invalid")
         if type(max_instances) is not int or not 1 <= max_instances <= 65_536:
             raise ValueError("worker_ipc_max_instances_out_of_range")
         self._key = key
+        self._direction = direction
         self._max_instances = max_instances
         self._last_sequence: dict[tuple[str, str], int] = {}
         self._lock = RLock()
@@ -74,6 +83,7 @@ class WorkerIPCAuthenticator:
             "worker_id": worker_id,
             "instance_id": instance_id,
             "sequence": sequence,
+            "direction": self._direction,
             "operation": operation,
             "payload": payload,
         }
@@ -108,11 +118,14 @@ class WorkerIPCAuthenticator:
         worker_id = value["worker_id"]
         instance_id = value["instance_id"]
         sequence = value["sequence"]
+        direction = value["direction"]
         operation = value["operation"]
         payload = value["payload"]
         mac = value["mac"]
         _validate_identity(worker_id, instance_id)
         _validate_sequence(sequence)
+        if direction not in _DIRECTIONS or direction != self._direction:
+            raise WorkerIPCError("message_direction_invalid")
         _validate_operation(operation)
         _validate_payload(payload)
         if type(value["protocol_version"]) is not int or value["protocol_version"] != _PROTOCOL_VERSION:
@@ -122,7 +135,7 @@ class WorkerIPCAuthenticator:
 
         unsigned = {key: value[key] for key in (
             "protocol_version", "worker_id", "instance_id", "sequence",
-            "operation", "payload",
+            "direction", "operation", "payload",
         )}
         expected = hmac.new(self._key, _canonical_json(unsigned), hashlib.sha256).hexdigest()
         if not hmac.compare_digest(mac, expected):
@@ -143,6 +156,7 @@ class WorkerIPCAuthenticator:
             sequence=sequence,
             operation=operation,
             payload=payload,
+            direction=direction,
         )
 
     def forget_instance(self, *, worker_id: str, instance_id: str) -> bool:
