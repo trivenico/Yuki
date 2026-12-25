@@ -1,0 +1,182 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from automation.agent_activation import AgentActivationRegistry, TrustedHandlerBinding
+from automation.agent_catalog import AgentManifestStore
+from automation.agent_health import AgentHealthStore
+from automation.specialist_worker import SpecialistTaskWorker
+from automation.task_runtime import TaskRuntime
+from automation.worker_process_manager import WorkerProcessManager
+from automation.worker_supervisor import WorkerSupervisor
+from automation.workflow_store import WorkflowRunStore
+
+
+class FakeStopEvent:
+    def __init__(self):
+        self.stopped = False
+
+    def set(self):
+        self.stopped = True
+
+
+class FakeHandle:
+    def __init__(self, event):
+        self.event = event
+        self.alive = True
+        self.join_calls = []
+
+    def is_alive(self):
+        return self.alive
+
+    def join(self, timeout):
+        self.join_calls.append(timeout)
+        if self.event.stopped:
+            self.alive = False
+
+
+class FakeProcessAdapter:
+    def __init__(self, *, start_alive=True):
+        self.start_alive = start_alive
+        self.handles = []
+
+    def create_stop_event(self):
+        return FakeStopEvent()
+
+    def start(self, target, *, stop_event, worker_id):
+        handle = FakeHandle(stop_event)
+        handle.target = target
+        handle.worker_id = worker_id
+        handle.alive = self.start_alive
+        self.handles.append(handle)
+        return handle
+
+
+class WorkerProcessManagerTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name)
+        self.catalog = AgentManifestStore(str(root / "catalog.sqlite"))
+        self.registry = AgentActivationRegistry(
+            str(root / "activation.sqlite"),
+            self.catalog,
+            {
+                "research": TrustedHandlerBinding(
+                    lambda value: value,
+                    frozenset({"research"}),
+                    frozenset(),
+                )
+            },
+        )
+        submitted = self.catalog.submit(
+            owner_id="owner",
+            manifest={
+                "agent_id": "research",
+                "name": "Research",
+                "version": "1.0.0",
+                "capabilities": ["research"],
+                "action": "emit",
+                "permissions": [],
+            },
+        )
+        approved = self.catalog.review(
+            reviewer_id="admin",
+            agent_id="research",
+            version="1.0.0",
+            expected_digest=submitted["digest"],
+            approve=True,
+        )
+        self.digest = approved["digest"]
+        self.registry.activate(
+            actor_id="admin",
+            agent_id="research",
+            version="1.0.0",
+            expected_digest=self.digest,
+        )
+        self.runtime = TaskRuntime(
+            WorkflowRunStore(str(root / "tasks.sqlite")),
+            authorize=lambda *_args: True,
+        )
+        self.worker = SpecialistTaskWorker(
+            self.runtime,
+            worker_id="research-worker",
+            service_actor_id="worker",
+            handlers={"research": lambda value: value},
+            activation_registry=self.registry,
+        )
+        self.supervisor = WorkerSupervisor(
+            self.runtime,
+            self.worker,
+            agent_health_store=AgentHealthStore(str(root / "health.sqlite")),
+        )
+        self.adapter = FakeProcessAdapter()
+        self.manager = WorkerProcessManager(self.registry, self.adapter)
+
+    def test_start_requires_exact_registry_and_active_trusted_handler(self):
+        state = self.manager.start(
+            worker_id="research-worker", supervisor=self.supervisor
+        )
+        self.assertEqual(state["status"], "running")
+        self.assertEqual(len(self.adapter.handles), 1)
+        self.assertIs(self.worker.activation_registry, self.registry)
+
+    def test_rejects_worker_without_activation_registry_before_process_creation(self):
+        legacy = SpecialistTaskWorker(
+            self.runtime,
+            worker_id="legacy-worker",
+            service_actor_id="worker",
+            handlers={"research": lambda value: value},
+        )
+        supervisor = WorkerSupervisor(self.runtime, legacy)
+        with self.assertRaisesRegex(ValueError, "worker_activation_registry_mismatch"):
+            self.manager.start(worker_id="legacy-worker", supervisor=supervisor)
+        self.assertEqual(self.adapter.handles, [])
+
+    def test_rejects_inactive_agent_before_process_creation(self):
+        self.registry.deactivate(
+            actor_id="admin",
+            agent_id="research",
+            expected_version="1.0.0",
+            expected_digest=self.digest,
+        )
+        with self.assertRaisesRegex(ValueError, "worker_agent_not_activatable"):
+            self.manager.start(
+                worker_id="research-worker", supervisor=self.supervisor
+            )
+        self.assertEqual(self.adapter.handles, [])
+
+    def test_duplicate_start_and_cooperative_stop(self):
+        self.manager.start(worker_id="research-worker", supervisor=self.supervisor)
+        with self.assertRaisesRegex(ValueError, "worker_already_managed"):
+            self.manager.start(
+                worker_id="research-worker", supervisor=self.supervisor
+            )
+        stopped = self.manager.request_stop(worker_id="research-worker")
+        self.assertEqual(stopped["status"], "stopped")
+        self.assertTrue(self.adapter.handles[0].event.stopped)
+        self.assertEqual(
+            self.manager.snapshot(worker_id="research-worker")["status"],
+            "not_managed",
+        )
+
+    def test_immediate_process_exit_fails_startup(self):
+        manager = WorkerProcessManager(
+            self.registry, FakeProcessAdapter(start_alive=False)
+        )
+        with self.assertRaisesRegex(RuntimeError, "worker_process_failed_to_start"):
+            manager.start(
+                worker_id="research-worker", supervisor=self.supervisor
+            )
+        self.assertEqual(manager.snapshot(), ())
+
+    def test_exited_handles_are_pruned_without_restart(self):
+        self.manager.start(worker_id="research-worker", supervisor=self.supervisor)
+        self.adapter.handles[0].alive = False
+        self.assertEqual(self.manager.prune_exited(), ("research-worker",))
+        self.assertEqual(len(self.adapter.handles), 1)
+        self.assertEqual(self.manager.snapshot(), ())
+
+
+if __name__ == "__main__":
+    unittest.main()
