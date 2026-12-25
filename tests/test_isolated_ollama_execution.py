@@ -182,6 +182,37 @@ class IsolatedOllamaExecutorTests(unittest.TestCase):
                 1024,
             )
 
+    def test_parent_rejects_malformed_chat_result_schema(self):
+        from providers.isolated_ollama import _validate_provider_envelope
+
+        valid = {
+            "text": "hello",
+            "tool_calls": {"tool_calls": []},
+            "finish_reason": "stop",
+        }
+        self.assertEqual(
+            _validate_provider_envelope(
+                {"ok": True, "value": valid}, "generate_chat", 1024
+            ),
+            valid,
+        )
+        malformed = (
+            {**valid, "unexpected": "field"},
+            {**valid, "tool_calls": []},
+            {**valid, "finish_reason": "unknown"},
+            {**valid, "tool_calls": {"tool_calls": [], "extra": True}},
+        )
+        for value in malformed:
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(
+                    ProviderProcessError, "invalid_value"
+                ):
+                    _validate_provider_envelope(
+                        {"ok": True, "value": value},
+                        "generate_chat",
+                        1024,
+                    )
+
     def test_parent_bounds_child_generated_text_before_returning_it(self):
         from providers.isolated_ollama import _validate_provider_envelope
 
