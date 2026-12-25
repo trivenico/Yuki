@@ -9,6 +9,7 @@ use the dispatcher's risk policy without imported-manifest review.
 from __future__ import annotations
 
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, Callable
 
 from core.approved_skill_wiring import ApprovedSkillWiringService, SkillApprovalStore
@@ -45,7 +46,7 @@ class ApprovedSkillRuntime:
             raise TypeError("trusted_builtin_names must contain non-empty skill names.")
         self.trusted_builtin_names = frozenset(trusted_builtin_names)
         trusted_instances = getattr(registry, "trusted_builtin_instances", {})
-        self.trusted_builtin_instances = (
+        self.trusted_builtin_instances = MappingProxyType(
             dict(trusted_instances) if isinstance(trusted_instances, dict) else {}
         )
         self.wiring = ApprovedSkillWiringService(registry, approval_store)
