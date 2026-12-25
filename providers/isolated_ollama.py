@@ -102,10 +102,16 @@ def _strict_json_loads(payload: str):
 
 def _validate_provider_envelope(envelope: Any, operation: str, max_result_bytes: int):
     """Validate the exact child response contract before exposing its value."""
-    if not isinstance(envelope, dict) or set(envelope) != {"ok", "value"}:
+    if not isinstance(envelope, dict) or type(envelope.get("ok")) is not bool:
         raise ProviderProcessError("provider_child_returned_invalid_envelope")
-    if envelope["ok"] is not True:
+    if envelope["ok"] is False:
+        if set(envelope) != {"ok", "error"} or envelope["error"] not in {
+            "provider_operation_failed", "provider_result_too_large"
+        }:
+            raise ProviderProcessError("provider_child_returned_invalid_envelope")
         raise ProviderProcessError("provider_operation_failed")
+    if set(envelope) != {"ok", "value"}:
+        raise ProviderProcessError("provider_child_returned_invalid_envelope")
     value = envelope["value"]
     if operation == "is_available":
         if type(value) is not bool:
