@@ -54,3 +54,18 @@ def test_rate_limit_subject_hash_uses_unambiguous_nul_separator(tmp_path):
         service.create_pairing_challenge("owner-1")
 
     assert digest.call_args_list[0].args[0] == b"challenge\x00owner-1"
+
+
+def test_rate_limit_subject_capacity_fails_closed_without_eviction(tmp_path, monkeypatch):
+    import core.device_pairing as pairing
+
+    monkeypatch.setattr(pairing, "_MAX_RATE_LIMIT_SUBJECTS_PER_ACTION", 1)
+    service = DevicePairingService(tmp_path / "pairing.sqlite3")
+    service.create_pairing_challenge("owner-1")
+
+    with pytest.raises(PairingRateLimited):
+        service.create_pairing_challenge("owner-2")
+
+    # Capacity pressure must not evict an existing subject or reset its quota.
+    with pytest.raises(PairingRateLimited):
+        service.create_pairing_challenge("owner-1")
