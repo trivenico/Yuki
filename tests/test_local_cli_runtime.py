@@ -63,7 +63,7 @@ class LocalCliRuntimeTests(unittest.TestCase):
     def test_runtime_injects_owner_scoped_memory_context_service(self):
         from core.owner_memory_service import OwnerMemoryService
 
-        class MemoryService:
+        class MemoryService(OwnerMemoryService):
             def __init__(self):
                 self.owners = []
 
