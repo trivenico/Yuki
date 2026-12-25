@@ -123,8 +123,9 @@ class OAuthDisconnectServiceTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(
             OAuthDisconnectError, "credential_changed_during_disconnect",
-        ):
+        ) as caught:
             service.disconnect(owner_id="owner", account_id="account")
+        self.assertEqual(caught.exception.code, "credential_changed_during_disconnect")
         self.assertEqual(vault.disconnect_kwargs[0]["expected_version"], 7)
 
     def test_missing_credential_does_not_issue_unfenced_delete(self):
