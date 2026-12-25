@@ -127,3 +127,10 @@ OAuth key initialization or credential migration has been introduced.
 - Added unit tests for tombstone read rejection, read/tombstone serialization, memory write/read rejection and post-tombstone cleanup. Added a launcher composition test that verifies both services share the same fence database.
 - This closes the memory-vs-conversation write/read gap for the standard SQLite web launcher. It does not prove every CLI, desktop, PostgreSQL, backup/restore, learning, knowledge, OAuth, device, export, log or replica writer participates. Account-wide erasure remains incomplete until all stores and restore paths share one fence and each deletion stage has independently verified evidence.
 - CI status at the recorded commit: 17 Actions runs were pending/queued; no completed result was observed. No local test execution or production-readiness claim is made.
+
+
+## Authenticated memory API tombstone behavior — 25 December 2026
+
+- The authenticated memory API now maps OwnerErasureTombstoned to HTTP 410 with the stable response code account_erasure_in_progress rather than exposing an unhandled runtime exception or reporting a generic storage outage.
+- Added an API regression test covering read/write rejection after tombstoning and continued explicit cleanup via DELETE /v1/memory.
+- This response mapping is part of the standard web API path only; all other owner-data APIs still require their own reviewed erasure behavior.
