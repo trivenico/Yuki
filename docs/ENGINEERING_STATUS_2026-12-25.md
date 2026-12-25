@@ -187,3 +187,24 @@ That behavior is already present in current `automation/specialist_worker.py`:
 - Current main additionally has activation-registry enforcement, lease-renewal fencing, shutdown/drain coordination, and bounded provider health telemetry that the old branch snapshot lacks.
 
 Decision: no cherry-pick is needed; importing the old branch file would regress current worker lifecycle and health protections. The existing mainline cancellation behavior is the canonical implementation. This is a confirmed example of a useful old-branch capability already recovered into main, not an outstanding feature gap. No runtime code changed and no local tests were run in this pass.
+
+
+## Spawn-boundary integration gap revalidated — 25 December 2026
+
+Revalidated the current worker boundary across `automation/worker_process_manager.py`, `automation/worker_launch_descriptor.py`, `automation/worker_ipc_protocol.py`, `automation/worker_supervisor.py`, `automation/hosted_specialist_runtime.py` and their focused tests.
+
+The codebase now has three useful but still disconnected layers:
+- `WorkerLaunchDescriptor` validates a bounded, versioned JSON descriptor and pinned specialist manifest digests. It deliberately carries no secrets or execution authority.
+- `WorkerIPCAuthenticator` authenticates bounded JSON envelopes, direction, worker/instance identity and strictly increasing sequence numbers. Its module documentation explicitly leaves key provisioning, confidentiality, transport and per-operation authorization to the host.
+- `WorkerProcessManager` still accepts a live `WorkerSupervisor`, constructs a nested `run_worker` closure over that supervisor and its runtime objects, and passes the closure to an injected adapter. Its current tests use fake adapters and threads. The descriptor and IPC authenticator are not consumed by this manager.
+
+Therefore it would be unsafe to advertise the existing manager as spawn-compatible or simply swap in a `multiprocessing.get_context("spawn")` adapter: the nested closure and captured live SQLite/runtime state are not a portable child bootstrap contract. Likewise, HMAC-valid IPC is not authorization; the parent must independently revalidate each requested operation against current task ownership, activation generation, manifest digest, owner/erasure state and cancellation.
+
+Implementation gate before a production adapter:
+1. Add a module-level child entrypoint that accepts only bounded serialized descriptor data, a per-launch instance ID and host-provisioned channel material.
+2. Resolve runtime construction only through a fixed, host-owned profile registry; never import paths, callables or provider secrets from the descriptor.
+3. Keep task claims, lease renewal, workflow DB handles, owner identity and erasure fences in the parent; broker all child operations through parent-side authorization.
+4. Add a real spawn-context integration harness with authenticated readiness tied to the descriptor digest and exact child instance, bounded framed transport, cancellation and terminate/kill escalation.
+5. Prove resource limits and fleet admission on each supported deployment OS; add crash/ambiguous-outcome tests that prohibit automatic replay.
+
+The existing provider-specific spawn executor remains a useful pattern but is not the specialist runtime. No production adapter was added in this pass because the missing parent broker and child runtime reconstruction are security boundaries, not safe to approximate with a partial implementation. No local tests were run. No PR or branch was modified.
