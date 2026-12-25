@@ -166,3 +166,12 @@ The specialist worker design must therefore adapt the *pattern*, not copy the pr
 6. Add real `spawn` integration tests and exact-head Windows/macOS/Linux CI, including crash, startup failure, cancellation, replay, unauthorized broker operations and no uncertain-task replay.
 
 No runtime code or tests were changed in this audit. No local tests were run. No PR or branch was modified. This note does not certify process isolation or production readiness.
+
+
+## Catalog worker factory branch review — 25 December 2026
+
+Reviewed `feat/catalog-specialist-worker-factory` as a potentially small recovery candidate. Although the branch is only 5 commits ahead, it is **2,454 commits behind** current main. Its five files add a legacy 12-profile catalog, explicit role-to-provider wiring, a convenience factory around `SpecialistTaskWorker`, documentation and mock-provider tests. The files are absent from main, but the branch's profile IDs and role model are not the current canonical 100-profile specialist catalog/runtime. Its test only uses a mocked `TaskRuntime` and fake provider; it does not demonstrate coordinator registration, activation/manifest enforcement, task authorization, process isolation or production lifecycle.
+
+Decision: do not merge or cherry-pick this branch. Reuse only the narrow idea—explicit, reviewed mapping from canonical specialist IDs to existing provider roles—if a current-main implementation gap is demonstrated by integration tests. Do not introduce a second specialist catalog or a parallel worker factory.
+
+A fresh scan of open PR titles shows a large backlog spanning Brain composition, 100 specialist profiles, owner memory/erasure, cloud consent, inference reservations, OAuth, skills, quality gates, and worker deployment. PR title presence is not evidence of missing code: several capabilities are already on main, while others are stale, stacked, or target non-main integration branches. Each PR needs a current-main capability diff and focused test/security review; do not bulk-merge or create replacement PRs. The exact-head Actions runs for `cc982985d438139bd1731681faeab7f878678eb6` were still queued at the latest check (17 runs, no completed conclusions). No tests or runtime code were changed in this review.
