@@ -349,3 +349,5 @@ Implemented persistent device-enrollment rate limits on canonical main:
 Commits: `4a3b6a7`, `5558b8f`, `a388b83`, `0fa43d7`, `8fe0647`, `7808fd4` (all on main).
 
 Validation limitation: no local test execution was available in this connector-only session. Exact-head GitHub Actions must complete before treating these tests as passing. This closes the previously missing basic rate-limit requirement, but production deployment still requires correct trusted-proxy configuration, TLS enforcement at the ingress, monitoring/abuse alerting and the remaining enrollment/security acceptance checks.
+
+- API regression coverage now supplies a direct ASGI peer address and verifies that a second peer remains independently eligible after the first peer reaches its attempt limit.
