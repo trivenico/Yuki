@@ -86,6 +86,38 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
         self.assertEqual(status, 201)
         return paired
 
+    def test_pairing_challenge_creation_is_rate_limited_by_api(self):
+        for _ in range(10):
+            status, _ = self.request(
+                "POST", "/v1/devices/pairing-challenges", {},
+                self.owner_one.token,
+            )
+            self.assertEqual(status, 201)
+
+        status, body = self.request(
+            "POST", "/v1/devices/pairing-challenges", {},
+            self.owner_one.token,
+        )
+        self.assertEqual((status, body), (
+            429, {"error": "pairing_rate_limited"},
+        ))
+
+    def test_invalid_pairing_attempts_are_rate_limited_by_api(self):
+        for _ in range(20):
+            status, body = self.request("POST", "/v1/devices/pair", {
+                "code": "invalid-pairing-code", "name": "untrusted",
+            })
+            self.assertEqual((status, body), (
+                401, {"error": "invalid_pairing_challenge"},
+            ))
+
+        status, body = self.request("POST", "/v1/devices/pair", {
+            "code": "invalid-pairing-code", "name": "untrusted",
+        })
+        self.assertEqual((status, body), (
+            429, {"error": "pairing_rate_limited"},
+        ))
+
     def test_owner_authentication_and_one_time_device_pairing(self):
         status, body = self.request("POST", "/v1/devices/pairing-challenges", {})
         self.assertEqual((status, body["error"]), (401, "authentication_required"))
