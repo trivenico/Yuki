@@ -30,3 +30,8 @@ The UI asks for explicit global-impact confirmation before every switch. It addi
 Tests cover admin authorization, non-admin rejection, missing confirmation, cloud consent, non-loopback Ollama consent, persisted selection restoration, invalid provider rejection, corrupt persisted state, and runtime dependency injection.
 
 Before merging, CI must pass on the exact PR head. Before public production use, add centralized multi-process provider coordination, durable actor-attributed audit events, provider connectivity probes with strict timeouts, and a documented credential rotation process.
+
+
+## Concurrency and provider lifetime hardening — 25 December 2026
+
+The selected adapter now pins the provider reference and increments an in-flight operation count under the manager condition lock, then releases the global selection lock before calling provider code. This prevents one slow generation from serializing every other generation or blocking an administrator's provider switch. A request that already acquired a provider continues on that exact provider revision; new requests use the newly committed selection. Provider instances retired by a switch remain owned until runtime shutdown. Shutdown marks the manager closing, rejects new calls, waits for pinned provider operations to drain, and only then closes manager-owned providers. The test suite adds coverage for concurrent generations, switching during an in-flight generation, and shutdown waiting for active work. This improves single-process concurrency; it does not implement Phase 162 multi-process shared control-plane coordination.
