@@ -77,10 +77,6 @@ class BrainRuntimeTests(unittest.TestCase):
                 operator_actor_id="local-operator"))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
     def test_create_plan_rejects_unbounded_planner_output_before_dispatch(self):
         def endless_tasks():
             index = 0
@@ -110,3 +106,7 @@ if __name__ == "__main__":
         with self.assertRaisesRegex(ValueError, "planner must return an iterable"):
             self.brain.create_plan("valid goal")
         self.coordinator.submit.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
