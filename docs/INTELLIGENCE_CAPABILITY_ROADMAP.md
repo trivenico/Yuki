@@ -140,3 +140,19 @@ The current skill launch lease store is still not connected to a production OS-i
 - No open critical security or privacy blockers.
 
 A milestone is complete only when its acceptance evidence is recorded. A merged PR or a passing unit test alone is not production readiness.
+
+
+### Additional historical branch review — 25 December 2026 (main 9457ce0fae54)
+
+A fresh paginated branch review compared selected capability branches against the current canonical mainline. These comparisons are triage evidence, not merge approval:
+
+- `feat/atomic-device-resource-reservations-v2`: 20 commits ahead / 2,336 behind, with a broad diff across device pairing, reservations, scheduling, providers and API. Main already has later reservation fencing and encrypted operation journaling. Do not merge the branch; use it only to identify isolated invariants demonstrably missing from the current coordinator.
+- `feat/central-authorization-gateway`: 111 ahead / 1,598 behind, with broad changes to workload identity, delegation, authorization, task runtime and approval. Current main has newer security and runtime contracts; reconcile specific policy gaps rather than transplanting this branch.
+- `feat/collective-memory-vault`: 5 ahead / 2,387 behind. It is a separate memory subsystem and is not integrated with the current owner-erasure fence. Do not introduce a second memory authority or collective store without a reviewed ownership, consent, provenance and erasure design.
+- `feat/anthropic-native-provider`: 15 ahead / 2,376 behind. The branch adds a bounded Messages/SSE adapter and factory registration, but current main deliberately restricts cloud authorization to the hybrid gateway path. Directly registering another cloud provider would bypass the request-bound consent gap. Keep the adapter unported until cloud authorization is enforced at every provider dispatch boundary.
+- `feat/cloudflare-codemode-adapter`: 287 ahead / 1,623 behind and changes a broad execution-grant/API/runtime/TypeScript surface. It is not a safe wholesale merge. Revisit only after the canonical execution-grant and parent-owned broker contracts are finalized.
+- `feat/bounded-parallel-specialist-workers`: 3 ahead / 2,422 behind. Its narrow worker/test diff must be compared against current lease, cancellation, activation and bounded-result invariants before selective recovery.
+
+The current `main.py` remains a lazy dispatcher for terminal, desktop, web and CLI; no domain logic should be moved into it. The provider isolation implementation explicitly does not enforce per-child OS memory limits or fleet-wide process quotas. Issue #562 therefore remains open. Issue #576 remains fail-closed: the authenticated inference create route returns 503 while the owner-authorized, crash-recoverable pre-claim reservation coordinator is missing.
+
+At this review, the exact main-head push had 18 workflow runs, all queued or pending; no exact-head green matrix was observed. This entry records an audit snapshot only and does not certify production readiness.
