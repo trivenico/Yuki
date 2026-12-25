@@ -297,6 +297,54 @@ class WorkerProcessManagerTests(unittest.TestCase):
                 adapter.ready_events[0].set()
                 thread.join(1.0)
 
+    def test_ready_startup_health_probe_does_not_hold_manager_lock(self):
+        manager = WorkerProcessManager(
+            self.registry, FakeProcessAdapter(ready=True),
+            readiness_timeout_seconds=2.0,
+        )
+        probe_count = {"value": 0}
+        snapshot_completed = Event()
+        probe_result = {}
+
+        class ObservingHandle:
+            def __init__(self, thread):
+                self.thread = thread
+
+            def is_alive(self):
+                probe_count["value"] += 1
+                if probe_count["value"] == 3:
+                    observer = Thread(
+                        target=lambda: (
+                            manager.snapshot(worker_id="unmanaged-worker"),
+                            snapshot_completed.set(),
+                        )
+                    )
+                    observer.start()
+                    probe_result["responsive"] = snapshot_completed.wait(0.5)
+                    observer.join(1.0)
+                return self.thread.is_alive()
+
+            def join(self, timeout):
+                self.thread.join(timeout)
+
+        class ObservingAdapter(FakeProcessAdapter):
+            def start(self, target, *, stop_event, ready_event, worker_id):
+                thread = Thread(target=target, daemon=True)
+                handle = ObservingHandle(thread)
+                thread.start()
+                return handle
+
+        manager.process_adapter = ObservingAdapter(ready=True)
+        result = manager.start(
+            worker_id="research-worker", supervisor=self.supervisor,
+        )
+        self.assertEqual(result["status"], "running")
+        self.assertTrue(
+            probe_result.get("responsive"),
+            "ready-startup health probe held the manager lock",
+        )
+        manager.request_stop(worker_id="research-worker")
+
     def test_blocking_stop_event_does_not_hold_manager_lock(self):
         self.manager.start(worker_id="research-worker", supervisor=self.supervisor)
         handle, _stop_event = self.manager._handles["research-worker"]
