@@ -13,6 +13,7 @@ from learning.consent import LearningConsentStore
 from learning.experience_store import ExperienceStore
 from learning.preference_store import PreferenceStore
 from learning.insight_engine import analyze_experience_summary
+from learning.improvement_proposals import ImprovementProposal, ImprovementProposalStore
 
 
 class OwnerLearningService:
@@ -109,6 +110,48 @@ class OwnerLearningService:
 
     def preference_store_for_owner(self, owner_id: str) -> PreferenceStore:
         return PreferenceStore(self._owner_namespace(owner_id) / "preferences.json")
+
+    def improvement_proposal_store_for_owner(self, owner_id: str) -> ImprovementProposalStore:
+        return ImprovementProposalStore(
+            self._owner_namespace(owner_id) / "improvement-proposals.json"
+        )
+
+    def generate_improvement_proposals(
+        self, owner: Any, *, min_samples: int = 5,
+        failure_threshold: float = 0.4,
+    ) -> list[ImprovementProposal]:
+        """Persist advisory proposals from this owner's consented aggregate signals."""
+        owner_id = self._owner_id(owner)
+        with file_lock(self._owner_namespace(owner_id) / ".lifecycle"):
+            if not self.consent_for_owner(owner_id)[0]:
+                return []
+            summary = self.experience_store_for_owner(owner_id).summary()
+            return self.improvement_proposal_store_for_owner(owner_id).generate(
+                summary, min_samples=min_samples,
+                failure_threshold=failure_threshold,
+            )
+
+    def list_improvement_proposals(
+        self, owner: Any, *, status: str = "proposed", limit: int = 100,
+    ) -> list[ImprovementProposal]:
+        owner_id = self._owner_id(owner)
+        with file_lock(self._owner_namespace(owner_id) / ".lifecycle"):
+            if not self.consent_for_owner(owner_id)[0]:
+                return []
+            return self.improvement_proposal_store_for_owner(owner_id).list_proposals(
+                status=status, limit=limit,
+            )
+
+    def dismiss_improvement_proposal(
+        self, owner: Any, proposal_id: str,
+    ) -> ImprovementProposal:
+        owner_id = self._owner_id(owner)
+        with file_lock(self._owner_namespace(owner_id) / ".lifecycle"):
+            if not self.consent_for_owner(owner_id)[0]:
+                raise PermissionError("local_learning_consent_required")
+            return self.improvement_proposal_store_for_owner(owner_id).dismiss(
+                proposal_id, actor_id=owner_id,
+            )
 
     def record_task_outcome(
         self, owner_id: str, outcome: str, *, source_event_id: str | None = None,
@@ -287,6 +330,7 @@ class OwnerLearningService:
     def _delete_all_unlocked(self, owner_id: str) -> None:
         self.experience_store_for_owner(owner_id).delete_all()
         self.preference_store_for_owner(owner_id).delete_all()
+        self.improvement_proposal_store_for_owner(owner_id).delete_all()
 
     def delete_all(self, owner: Any) -> None:
         owner_id = self._owner_id(owner)
