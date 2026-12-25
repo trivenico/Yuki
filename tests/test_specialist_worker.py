@@ -128,6 +128,46 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(active.state, "succeeded")
         self.assertEqual(active.result["output"], "host-approved-handler")
 
+    def test_deactivated_specialist_cannot_execute_with_stale_worker_instance(self):
+        task_id = self.create_task()
+        catalog = AgentManifestStore(str(Path(self.tmp.name) / "revocation-catalog.sqlite"))
+        submitted = catalog.submit(owner_id="owner", manifest={
+            "agent_id": "code-review", "name": "Code review", "version": "1.0.0",
+            "capabilities": ["coding"], "action": "emit", "permissions": [],
+        })
+        approved = catalog.review(
+            reviewer_id="admin", agent_id="code-review", version="1.0.0",
+            expected_digest=submitted["digest"], approve=True,
+        )
+        executions = []
+        activations = AgentActivationRegistry(
+            str(Path(self.tmp.name) / "revocation-activations.sqlite"), catalog,
+            {"code-review": TrustedHandlerBinding(
+                lambda request: executions.append(request) or "trusted output",
+                frozenset({"coding"}), frozenset(),
+            )},
+        )
+        activations.activate(
+            actor_id="admin", agent_id="code-review", version="1.0.0",
+            expected_digest=approved["digest"], expected_active_version=None,
+        )
+        worker = self.worker(
+            {"code-review": lambda _: "untrusted fallback"},
+            activation_registry=activations,
+        )
+        activations.deactivate(
+            actor_id="admin", agent_id="code-review",
+            expected_version="1.0.0", expected_digest=approved["digest"],
+        )
+
+        result = worker.run_once()
+
+        self.assertEqual(result.task_id, task_id)
+        self.assertEqual(result.state, "failed")
+        self.assertEqual(result.error_code, "agent_activation_required")
+        self.assertEqual(executions, [])
+        self.assertIsNone(result.result)
+
     def test_provider_manager_closes_partial_adapters_when_handler_build_fails(self):
         class ClosableProvider(FakeProvider):
             def __init__(self):
