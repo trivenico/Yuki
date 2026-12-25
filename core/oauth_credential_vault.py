@@ -64,6 +64,21 @@ def _owner_write_fenced(method):
     return wrapped
 
 
+def _owner_read_fenced(method):
+    """Reject credential reads after a shared owner-erasure tombstone commits."""
+    from functools import wraps
+
+    @wraps(method)
+    def wrapped(self, *args, **kwargs):
+        owner_id = kwargs.get("owner_id")
+        if owner_id is None:
+            raise ValueError("owner_id_required")
+        with self._owner_read_guard(owner_id):
+            return method(self, *args, **kwargs)
+
+    return wrapped
+
+
 class SQLiteOAuthCredentialVault:
     """SQLite metadata plus host-AEAD encrypted token values.
 
@@ -93,8 +108,11 @@ class SQLiteOAuthCredentialVault:
         self._cipher = cipher
         self._hmac_key = bytes(hmac_key)
         self._clock = clock
-        if erasure_fence is not None and not callable(getattr(erasure_fence, "owner_write_guard", None)):
-            raise ValueError("erasure_fence must provide owner_write_guard")
+        if erasure_fence is not None and (
+            not callable(getattr(erasure_fence, "owner_write_guard", None))
+            or not callable(getattr(erasure_fence, "owner_read_guard", None))
+        ):
+            raise ValueError("erasure_fence must provide owner_read_guard and owner_write_guard")
         self._erasure_fence = erasure_fence
         with self._connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
@@ -120,6 +138,11 @@ class SQLiteOAuthCredentialVault:
         if self._erasure_fence is None:
             return nullcontext()
         return self._erasure_fence.owner_write_guard(owner_id=owner_id)
+
+    def _owner_read_guard(self, owner_id: str):
+        if self._erasure_fence is None:
+            return nullcontext()
+        return self._erasure_fence.owner_read_guard(owner_id=owner_id)
 
     @contextmanager
     def _connect(self):
@@ -232,6 +255,7 @@ class SQLiteOAuthCredentialVault:
                     db.execute("ROLLBACK")
                 raise
 
+    @_owner_read_fenced
     def get(self, *, owner_id: str, provider_id: str, account_id: str) -> StoredOAuthCredential | None:
         owner = self._identifier(owner_id, "owner_id")
         provider = self._identifier(provider_id, "provider_id")
@@ -346,6 +370,7 @@ class SQLiteOAuthCredentialVault:
                     db.execute("ROLLBACK")
                 raise
 
+    @_owner_read_fenced
     def list_accounts(self, *, owner_id: str, provider_id: str | None = None) -> list[dict]:
         owner = self._identifier(owner_id, "owner_id")
         if provider_id is not None:
