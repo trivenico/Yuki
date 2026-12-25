@@ -81,6 +81,25 @@ class OwnerMemoryServiceTests(unittest.TestCase):
         self.assertEqual(adapter.context_entries(query="tea morning", limit=10)[0]["text"],
                          "tea is my preferred morning drink")
 
+    def test_lexical_retrieval_uses_bm25_term_frequency(self):
+        self.service.set_enabled(self.owner, True)
+        repeated = self.service.remember(
+            self.owner, "deployment deployment deployment deployment reliability"
+        )
+        self.service.remember(self.owner, "deployment reliability")
+        results = self.service.context_for_owner(
+            self.owner.user_id
+        ).context_entries(query="deployment reliability", limit=2)
+        self.assertEqual(results[0]["id"], repeated["id"])
+
+    def test_lexical_retrieval_supports_unicode_memory(self):
+        self.service.set_enabled(self.owner, True)
+        saved = self.service.remember(self.owner, "Yuki can use 日本語 memory retrieval")
+        results = self.service.context_for_owner(
+            self.owner.user_id
+        ).context_entries(query="日本語", limit=2)
+        self.assertEqual(results[0]["id"], saved["id"])
+
     def test_hybrid_retrieval_ranks_semantically_related_owner_memory(self):
         vectors = {
             "ship the app": (1.0, 0.0),
