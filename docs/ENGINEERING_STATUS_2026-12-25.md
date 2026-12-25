@@ -6,7 +6,7 @@ This checkpoint records repository facts and release blockers re-verified agains
 
 - Repository: `trivenico/Yuki`
 - Canonical branch: `main`
-- Verified head: `4c15da2cc7348a8587f167c0da20151b33055420`
+- Verified head: `9391871d936317e37f7f8767037e0a17ade2126f`
 - Entry point: `main.py`, intentionally a lightweight dispatcher. Runtime composition stays in domain/application modules; this preserves import safety and keeps business logic out of the entrypoint.
 - This audit did not create, merge, close, retarget or modify any PR, and did not modify any side branch.
 
@@ -19,7 +19,7 @@ This checkpoint records repository facts and release blockers re-verified agains
 
 ## CI evidence
 
-For the exact head above, GitHub Actions reports 17 push workflow runs: 16 queued and 1 pending, with no completed result available at this check. The quality-gate, engineering-workflow, specialist-worker and specialist-read-tool jobs inspected were queued. No local test run was performed in this audit. Therefore no test pass or release gate is claimed.
+For the exact head above, GitHub Actions reports 17 push workflow runs; all 17 were queued at the latest check, with no completed result available. The quality-gate, engineering-workflow, specialist-worker and specialist-read-tool jobs inspected were queued. No local test run was performed in this audit. Therefore no test pass or release gate is claimed.
 
 ## Legacy PR and branch reconciliation
 
@@ -30,6 +30,33 @@ For the exact head above, GitHub Actions reports 17 push workflow runs: 16 queue
 - PR #1613 changes the OpenAI Python dependency from the 1.x line to 3.x. Optional image/vision integration dynamically imports the SDK and uses the Images API; retain the compatibility gate until supported-version tests cover the actual API calls.
 - PR #1612 changes the Playwright dependency. Validate browser automation and packaging on supported Python/OS combinations before adopting it.
 - No branch was fast-forwarded or merged during this audit.
+
+## Brain completion assessment
+
+**Status: partially implemented; not complete and not production-certified.**
+
+The current `main` branch contains a real but bounded Brain foundation:
+
+- `core/brain_runtime.py` validates and delegates plan creation to a deterministic planner and durable specialist coordinator. It persists plans and advances dependency-ready work; it does not itself execute specialist code.
+- `core/local_brain_application_runtime.py` composes provider selection, hosted specialist activation/health state, local workers and the Brain service with reverse-order resource cleanup.
+- `automation/specialist_catalog.py` routes bounded intent categories to the existing 100 specialist profiles. Profiles are task-routing metadata and do not represent 100 independent model instances.
+- `automation/agent_coordinator.py`, `automation/workflow_store.py` and the worker runtime provide durable task coordination, state transitions and supervised execution boundaries.
+- `core/agent_execution_loop.py` implements bounded model/tool turns with cancellation and guarded tool dispatch.
+- Memory foundations include `companion/memory.py`, `companion/secure_memory.py`, `companion/memory_intelligence.py`, `core/memory_context.py`, `core/vector_memory.py` and owner-scoped API/services.
+- Learning foundations include consent state, owner-isolated task outcomes, preference feedback and advisory improvement proposals.
+- Brain is exposed through the CLI and integrated terminal; `main.py` lazily dispatches to these surfaces.
+
+The current Brain is therefore a **bounded planning, memory and supervised-agent foundation**, not a unified autonomous cognitive system. Specific incomplete integration/capability areas include:
+
+1. **One shared conversation-to-Brain memory path:** the local Brain application runtime composes provider/workers/planner but does not itself compose a single owner-authenticated conversation memory context across terminal, desktop, web and CLI. Verify each surface's owner identity, consent epoch, retrieval and erasure behavior.
+2. **Context-aware planning:** current specialist intent decomposition is bounded/deterministic. Richer planning needs explicit task context, source/provenance-aware retrieval, constraint extraction, dependency validation, uncertainty estimates and user confirmation for ambiguous/high-impact plans.
+3. **Closed-loop execution quality:** connect durable task outcomes and user corrections to evaluation datasets and measurable planner/agent improvements. Current learning proposals are advisory and do not automatically change models or permissions.
+4. **Replanning and recovery:** add evidence-based replanning for failed/blocked tasks, idempotent resume semantics and explicit user-visible recovery decisions. Never replay uncertain side effects automatically.
+5. **Cognitive capability evaluation:** establish versioned benchmarks for memory recall/forgetting, retrieval precision, planning success, tool-use reliability, calibration, long-horizon task completion, latency and safety regressions.
+6. **Production worker execution:** the current closure-based host-injected worker adapter remains a blocker; Brain planning and durable task state do not prove isolated OS process execution.
+7. **Cross-surface acceptance:** prove clean installation and end-to-end conversation, memory consent/revocation, planning, approval, execution, cancellation, recovery and account erasure on supported desktop/web/CLI platforms.
+
+Do not describe Yuki Brain as complete until these integration, evaluation, security and release gates have passing evidence. AGI/ASI remains a research aspiration; no current component establishes general or superhuman intelligence.
 
 ## Production blockers that remain release-gated
 
