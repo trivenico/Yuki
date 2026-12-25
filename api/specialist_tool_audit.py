@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from core.http_auth import bearer_token_from_scope
 import json
 import re
 from urllib.parse import parse_qs
@@ -89,26 +90,8 @@ class AuthenticatedSpecialistToolAuditAPI:
             return await self._respond(send, 500, {"error": "internal_error"})
 
     async def _user(self, scope):
-        # Reject duplicate credentials rather than choosing one according to
-        # header ordering. Proxies and application servers can disagree about
-        # duplicate Authorization headers, creating an authentication ambiguity.
-        authorization_values = [
-            value for key, value in scope.get("headers", [])
-            if isinstance(key, bytes)
-            and isinstance(value, bytes)
-            and key.lower() == b"authorization"
-        ]
-        if len(authorization_values) != 1:
-            return None
-        raw = authorization_values[0].decode("latin-1")
-        scheme, separator, token = raw.partition(" ")
-        if (
-            not separator
-            or scheme.lower() != "bearer"
-            or not token
-            or len(token) > 256
-            or token.strip() != token
-        ):
+        token = bearer_token_from_scope(scope)
+        if token is None:
             return None
         return await asyncio.to_thread(self.auth.resolve_session, token)
 

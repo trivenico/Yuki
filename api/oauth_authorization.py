@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from core.http_auth import bearer_token_from_scope
 import json
 import re
 
@@ -156,18 +157,7 @@ class AuthenticatedOAuthAuthorizationAPI:
 
     @staticmethod
     def _session_token(scope):
-        values = [
-            value for key, value in scope.get("headers", [])
-            if isinstance(key, bytes) and key.lower() == b"authorization"
-            and isinstance(value, bytes)
-        ]
-        if len(values) != 1:
-            return None
-        raw = values[0].decode("latin-1")
-        scheme, separator, token = raw.partition(" ")
-        if not separator or scheme.lower() != "bearer" or not 20 <= len(token) <= 256:
-            return None
-        return token
+        return bearer_token_from_scope(scope, min_length=20)
 
     @staticmethod
     async def _body(receive):
