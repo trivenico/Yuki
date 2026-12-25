@@ -41,17 +41,30 @@ class SecurityPolicy:
 
 def _load_audit_events_unlocked():
     try:
-        data = json.loads(AUDIT_FILE.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        raw = AUDIT_FILE.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        # First use is the only case where an absent audit file means empty.
         return []
-    if not isinstance(data, list):
-        return []
+    except OSError as exc:
+        raise RuntimeError(
+            "Audit log is unreadable; no data was overwritten."
+        ) from exc
+
+    try:
+        data = json.loads(raw)
+    except (json.JSONDecodeError, RecursionError) as exc:
+        raise RuntimeError(
+            "Audit log is malformed; no data was overwritten."
+        ) from exc
+    if not isinstance(data, list) or any(not isinstance(item, dict) for item in data):
+        raise RuntimeError(
+            "Audit log has an invalid structure; no data was overwritten."
+        )
     return [
         {"timestamp": str(item.get("timestamp", ""))[:64],
          "action": str(item.get("action", ""))[:80],
          "outcome": str(item.get("outcome", ""))[:32]}
         for item in data[-MAX_AUDIT_RECORDS:]
-        if isinstance(item, dict)
     ]
 
 
