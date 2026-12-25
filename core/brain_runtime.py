@@ -6,6 +6,7 @@ owned by the supervised worker runtime.
 """
 from __future__ import annotations
 
+from itertools import islice
 from secrets import token_hex
 from typing import Any
 
@@ -50,7 +51,15 @@ class BrainRuntime:
             request_key = "brain:" + idempotency_key.strip()
         else:
             request_key = "brain:" + token_hex(16)
-        tasks = self._planner.decompose(goal.strip())
+        raw_tasks = self._planner.decompose(goal.strip())
+        # Bound consumption before conversion: injected planners are a trust
+        # boundary too, and an unbounded iterable must not exhaust memory.
+        try:
+            tasks = tuple(islice(iter(raw_tasks), 11))
+        except TypeError as exc:
+            raise ValueError("planner must return an iterable of bounded tasks.") from exc
+        if not 1 <= len(tasks) <= 10:
+            raise ValueError("planner must return between 1 and 10 tasks.")
         subtasks = [
             SubtaskSpec(
                 subtask_id=task.task_id,
