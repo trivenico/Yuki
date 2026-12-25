@@ -445,3 +445,15 @@ No PR or branch state was changed. This was a targeted branch comparison, not a 
 - Push workflows for code commit `3b20920a4a83e2796a54e0cd4b143f3f5bef7b4c`: 2 queued, 4 in progress, and 11 cancelled at inspection time; no completed successful run was observed. Combined commit status contained no entries. The subsequent documentation commit `a62a52818823e97e7b2b097f412083e281c3a696` had no workflow runs returned.
 - No local tests were run. Do not treat queued/in-progress/cancelled workflows as passing evidence.
 - No PR or branch state was changed.
+
+
+## Brain task-graph boundary hardening — 25 December 2026
+
+- Main code commit: `e29ca36675873a1756ee441b8cb621f8f7f5b625`.
+- `core/brain_runtime.py` now independently normalizes and validates injected planner output through `Planner.validate_tasks()` before converting it to durable `SubtaskSpec` values. Duplicate IDs, malformed task contracts, invalid capability identifiers, invalid approval flags, missing dependencies and cyclic graphs are rejected before coordinator submission.
+- `automation/agent_coordinator.py` now bounds untrusted iterable consumption at `max_subtasks + 1` instead of fully materializing arbitrary iterables. Scalar `str`, `bytes` and `bytearray` are rejected. This prevents an unbounded generator from exhausting memory at the coordinator's own trust boundary.
+- Added regressions in `tests/test_brain_runtime.py` and `tests/test_agent_coordinator.py` for malformed graphs, incomplete task contracts, endless iterables and scalar byte inputs.
+- Exact-head source re-read confirmed both changes and both test additions are present on main. No local test execution was performed.
+- Exact-head push Actions snapshot: 17 runs, 15 queued and 2 pending; no completed conclusions. Combined status has no entries. No passing CI result is claimed.
+- Rechecked open draft PRs #1492 (100 specialist profiles), #1595 (consent-gated learning), #1579 (bounded results/allowlisted registry), #1583 (approved activation), and #1610 (request-bound cloud consent). All remain open, draft and unmerged. Existing mainline work overlaps portions of #1492, #1595, #1579 and #1583; their remaining contracts require targeted integration and review. #1610 remains a separate cloud-authorization integration gap; cloud dispatch must stay blocked until request-bound authorization is enforced at every provider boundary.
+- No PR was created, merged, closed or retargeted. No branch was modified or deleted.
