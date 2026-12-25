@@ -32,6 +32,13 @@ class KnowledgeIndexerTests(unittest.TestCase):
         self.assertEqual([len(item[0].split("\n", 1)[1]) for item in self.memory.entries], [3000, 3000, 500])
         self.assertTrue(all(category == "lesson" for _, category in self.memory.entries))
 
+    def test_caps_indexing_at_ten_chunks_even_for_larger_valid_source(self):
+        source = self.root / "long-notes.md"
+        source.write_text("y" * (self.indexer.MAX_CHUNKS * self.indexer.CHUNK_CHARS + 5000), encoding="utf-8")
+        result = self.indexer.index_file(source, workspace=self.root)
+        self.assertEqual(result["chunks_indexed"], self.indexer.MAX_CHUNKS)
+        self.assertEqual(len(self.memory.entries), self.indexer.MAX_CHUNKS)
+        self.assertTrue(all(len(text.split("\\n", 1)[1]) == self.indexer.CHUNK_CHARS for text, _ in self.memory.entries))
     def test_rejects_caller_supplied_symlink(self):
         target = self.root / "target.txt"
         target.write_text("private content", encoding="utf-8")
