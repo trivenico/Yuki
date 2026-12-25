@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from typing import Any, Callable
+from pathlib import Path
 
 from api.conversations import YukiConversationAPI
 from api.agents import AuthenticatedAgentRegistryAPI
@@ -34,6 +35,7 @@ from core.device_resource_reservations import DeviceResourceReservationService
 from core.income_opportunities import SQLiteIncomeOpportunityStore
 from core.inference_jobs import InferenceJobService
 from core.oauth_connection_registry import SQLiteOAuthConnectionRegistry
+from core.owner_erasure_fence import OwnerErasureFence
 from core.oauth_provider_registry import PreparedOAuthProviderRegistry
 from core.mcp_runtime import MCPRuntimeService
 from evaluation.service import EvaluationService
@@ -106,6 +108,7 @@ def build_conversation_runtime(
     reservation_service: DeviceResourceReservationService | None = None,
     income_opportunities: SQLiteIncomeOpportunityStore | None = None,
     oauth_connections: SQLiteOAuthConnectionRegistry | None = None,
+    owner_erasure_fence: OwnerErasureFence | None = None,
     oauth_disconnect_service_for_provider: Callable[[str], Any] | None = None,
     oauth_authorization_service_for_provider: Callable[[str], Any] | None = None,
     oauth_provider_catalog: Callable[[], list[dict[str, Any]]] | None = None,
@@ -184,6 +187,14 @@ def build_conversation_runtime(
             oauth_connections, SQLiteOAuthConnectionRegistry
         ):
             raise TypeError("oauth_connections must be a SQLiteOAuthConnectionRegistry")
+        if oauth_connections is not None:
+            if not isinstance(owner_erasure_fence, OwnerErasureFence):
+                raise ValueError("OAuth runtime requires the shared owner_erasure_fence")
+            registry_fence = oauth_connections.erasure_fence
+            if registry_fence is None:
+                raise ValueError("OAuth connection registry must use the shared owner erasure fence")
+            if Path(registry_fence.database_path) != Path(owner_erasure_fence.database_path):
+                raise ValueError("OAuth connection registry must use the runtime owner erasure fence")
         if prepared_oauth_provider_registry is not None:
             if not isinstance(prepared_oauth_provider_registry, PreparedOAuthProviderRegistry):
                 raise TypeError("prepared_oauth_provider_registry must be a PreparedOAuthProviderRegistry")
