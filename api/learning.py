@@ -209,6 +209,9 @@ class AuthenticatedLearningAPI:
                         ))):
                     return await self._respond(send, 400, {"error": "invalid_proposal_generation_options"})
                 try:
+                    consent = await asyncio.to_thread(self.learning.get_consent, user)
+                    if consent.get("local_learning") is not True:
+                        return await self._respond(send, 403, {"error": "local_learning_consent_required"})
                     proposals = await asyncio.to_thread(
                         self.learning.generate_improvement_proposals, user,
                         min_samples=payload.get("min_samples", 5),
@@ -238,8 +241,12 @@ class AuthenticatedLearningAPI:
                         self.learning.dismiss_improvement_proposal,
                         user, dismiss_match.group(1),
                     )
-                except ImprovementProposalError:
-                    return await self._respond(send, 404, {"error": "proposal_not_found"})
+                except ImprovementProposalError as exc:
+                    if str(exc) == "proposal_not_found":
+                        return await self._respond(send, 404, {"error": "proposal_not_found"})
+                    if str(exc) == "proposal_not_pending":
+                        return await self._respond(send, 409, {"error": "proposal_not_pending"})
+                    return await self._respond(send, 503, {"error": "learning_proposals_unavailable"})
                 except PermissionError:
                     return await self._respond(send, 403, {"error": "local_learning_consent_required"})
                 except Exception:
