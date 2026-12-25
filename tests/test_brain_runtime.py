@@ -1,0 +1,81 @@
+import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+from core.brain_runtime import BrainRuntime
+
+
+class BrainRuntimeTests(unittest.TestCase):
+    def setUp(self):
+        self.tasks = (
+            SimpleNamespace(task_id="research", description="Gather evidence",
+                            required_capabilities=("research",), depends_on=(),
+                            requires_approval=True),
+            SimpleNamespace(task_id="summary", description="Summarize verified findings",
+                            required_capabilities=("reporting",), depends_on=("research",),
+                            requires_approval=False),
+        )
+        self.planner = Mock()
+        self.planner.decompose.return_value = self.tasks
+        self.coordinator = Mock()
+        self.coordinator.submit.return_value = SimpleNamespace(plan_id="plan-123")
+        self.coordinator.advance.return_value = SimpleNamespace(plan_id="plan-123", subtasks=())
+        self.coordinator.get_plan.return_value = SimpleNamespace(plan_id="plan-123")
+        self.worker_runtime = SimpleNamespace(
+            coordinator=self.coordinator, operator_actor_id="local-operator",
+        )
+        self.brain = BrainRuntime(self.planner, self.worker_runtime)
+
+    def test_create_plan_persists_planner_dag_then_advances(self):
+        result = self.brain.create_plan("Research and summarize the topic")
+        self.planner.decompose.assert_called_once_with("Research and summarize the topic")
+        args = self.coordinator.submit.call_args.kwargs
+        self.assertEqual(args["actor_id"], "local-operator")
+        self.assertTrue(args["idempotency_key"].startswith("brain:"))
+        self.assertEqual([item.subtask_id for item in args["subtasks"]],
+                         ["research", "summary"])
+        self.assertEqual(args["subtasks"][1].depends_on, ("research",))
+        self.assertFalse(args["subtasks"][1].requires_approval)
+        self.coordinator.advance.assert_called_once_with(
+            actor_id="local-operator", plan_id="plan-123")
+        self.assertIs(result, self.coordinator.advance.return_value)
+
+    def test_create_plan_validates_goal_and_idempotency_key(self):
+        for goal in ("", " ", None, "x" * 4001):
+            with self.subTest(goal=goal):
+                with self.assertRaises(ValueError):
+                    self.brain.create_plan(goal)
+        for key in ("", " ", "x" * 181, "bad\x00key"):
+            with self.subTest(key=key):
+                with self.assertRaises(ValueError):
+                    self.brain.create_plan("valid goal", idempotency_key=key)
+        self.coordinator.submit.assert_not_called()
+
+    def test_retries_can_reuse_idempotency_key(self):
+        self.brain.create_plan("goal", idempotency_key="request-1")
+        self.assertEqual(self.coordinator.submit.call_args.kwargs["idempotency_key"],
+                         "brain:request-1")
+
+    def test_get_plan_is_operator_scoped_and_validated(self):
+        self.brain.get_plan(" plan-123 ")
+        self.coordinator.get_plan.assert_called_once_with(
+            actor_id="local-operator", plan_id="plan-123")
+        for value in ("", " ", None, "x" * 201):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    self.brain.get_plan(value)
+
+    def test_constructor_rejects_incomplete_dependencies(self):
+        with self.assertRaises(TypeError):
+            BrainRuntime(object(), self.worker_runtime)
+        with self.assertRaises(TypeError):
+            BrainRuntime(self.planner, SimpleNamespace(
+                coordinator=self.coordinator, operator_actor_id=""))
+        with self.assertRaises(TypeError):
+            BrainRuntime(self.planner, SimpleNamespace(
+                coordinator=SimpleNamespace(submit=Mock()),
+                operator_actor_id="local-operator"))
+
+
+if __name__ == "__main__":
+    unittest.main()

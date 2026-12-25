@@ -1,0 +1,105 @@
+"""Local reminder queue: emits due reminders, never runs arbitrary actions."""
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+from threading import RLock
+from uuid import uuid4
+
+from core.json_file_store import atomic_write_json, file_lock
+
+
+class ReminderQueue:
+    MAX_REMINDERS = 1000
+    MAX_TEXT = 1000
+
+    def __init__(self, path: str | Path = "yuki_reminders.json"):
+        self.path = Path(path).expanduser().resolve()
+        self._lock = RLock()
+
+    def _load(self):
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return []
+        except (OSError, json.JSONDecodeError) as exc:
+            raise RuntimeError("Reminder store is unreadable; no data was overwritten.") from exc
+        if not isinstance(data, list) or len(data) > self.MAX_REMINDERS:
+            raise RuntimeError("Reminder store has an invalid structure or exceeds limits.")
+        return data
+
+    def _save(self, items):
+        atomic_write_json(self.path, items[-self.MAX_REMINDERS:])
+
+    def add(self, text: str, due_at: datetime) -> dict:
+        if not isinstance(text, str) or not text.strip() or len(text) > self.MAX_TEXT:
+            raise ValueError(f"Reminder text must be 1-{self.MAX_TEXT} characters.")
+        if not isinstance(due_at, datetime) or due_at.tzinfo is None or due_at.utcoffset() is None:
+            raise ValueError("due_at must be timezone-aware.")
+        with self._lock, file_lock(self.path):
+            items = self._load()
+            if len(items) >= self.MAX_REMINDERS:
+                raise ValueError("Reminder queue is full.")
+            item = {"id": uuid4().hex, "text": text.strip(),
+                    "due_at": due_at.astimezone(timezone.utc).isoformat(), "delivered": False}
+            items.append(item)
+            self._save(items)
+            return dict(item)
+
+    def due(self, now: datetime | None = None) -> list[dict]:
+        now = now or datetime.now(timezone.utc)
+        if now.tzinfo is None or now.utcoffset() is None:
+            raise ValueError("now must be timezone-aware.")
+        with self._lock, file_lock(self.path):
+            items = self._load()
+            ready = []
+            for item in items:
+                if not item.get("delivered") and datetime.fromisoformat(item["due_at"]) <= now:
+                    ready.append(dict(item))
+                    item["delivered"] = True
+            if ready:
+                self._save(items)
+            return ready
+
+    def list(self) -> list[dict]:
+        with self._lock, file_lock(self.path):
+            return [dict(item) for item in self._load()]
+
+
+
+def summarize_habit_streaks(entries, *, today=None):
+    """Summarize explicitly logged habit entries; never infer unrecorded behavior."""
+    from datetime import date, timedelta
+    if not isinstance(entries, (list, tuple)):
+        raise ValueError("entries must be a list of health log records.")
+    current = today or datetime.now(timezone.utc).date()
+    if isinstance(current, datetime):
+        current = current.date()
+    if not isinstance(current, date):
+        raise ValueError("today must be a date.")
+    dates_by_habit = {}
+    for item in entries:
+        if not isinstance(item, dict) or item.get("type") not in {"habit", "exercise"}:
+            continue
+        detail = item.get("detail")
+        stamp = item.get("occurred_at")
+        if not isinstance(detail, str) or not detail.strip() or not isinstance(stamp, str):
+            continue
+        try:
+            day = datetime.fromisoformat(stamp).date()
+        except ValueError:
+            continue
+        dates_by_habit.setdefault(detail.strip().casefold(), {"label": detail.strip(), "dates": set()})["dates"].add(day)
+    summaries = []
+    for item in dates_by_habit.values():
+        dates = item["dates"]
+        streak = 0
+        cursor = current
+        while cursor in dates:
+            streak += 1
+            cursor -= timedelta(days=1)
+        summaries.append({"habit": item["label"], "logged_days": len(dates), "current_streak_days": streak,
+                          "last_logged_date": max(dates).isoformat() if dates else None,
+                          "source": "explicit_user_logs"})
+    return sorted(summaries, key=lambda x: (-x["current_streak_days"], -x["logged_days"], x["habit"].casefold()))

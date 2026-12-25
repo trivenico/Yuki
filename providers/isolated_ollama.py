@@ -1,0 +1,178 @@
+"""Hard-deadline process boundary for local Ollama provider operations.
+
+The parent owns the inference lease and supervises a fresh spawned child for
+one provider operation. A child that blocks or trickles bytes is terminated;
+it cannot publish job state or renew leases. Only a small JSON contract crosses
+the process boundary.
+"""
+from __future__ import annotations
+
+import json
+import multiprocessing
+import time
+import threading
+from typing import Any
+
+from providers.ollama import OllamaProvider
+
+_MAX_RESULT_BYTES = 2_100_000
+_POLL_INTERVAL_SECONDS = 0.025
+_TERMINATE_GRACE_SECONDS = 0.5
+_KILL_GRACE_SECONDS = 0.5
+
+
+class ProviderDeadlineExceeded(TimeoutError):
+    """The provider child exceeded its monotonic wall-clock deadline."""
+
+
+class ProviderCancelled(RuntimeError):
+    """Lease loss or owner cancellation stopped the provider child."""
+
+
+class ProviderProcessError(RuntimeError):
+    """The provider child failed or returned an invalid bounded response."""
+
+
+def _provider_child(send_connection, config: dict[str, Any], operation: str,
+                    messages: list[dict[str, str]] | None,
+                    tools: list[dict[str, Any]] | None) -> None:
+    """Spawn target: construct only the allowlisted Ollama adapter in-child."""
+    try:
+        provider = OllamaProvider(
+            base_url=config["base_url"],
+            model=config["model"],
+            timeout=config["timeout"],
+        )
+        if operation == "is_available":
+            value = provider.is_available()
+            if type(value) is not bool:
+                raise TypeError("invalid_availability_result")
+        elif operation == "generate_chat":
+            value = provider.generate_chat(
+                messages=messages or [], tools=tools or [], tool_choice="none"
+            )
+            if (not isinstance(value, dict)
+                    or not isinstance(value.get("text"), str)
+                    or len(value["text"].encode("utf-8")) > _MAX_RESULT_BYTES):
+                raise ValueError("invalid_provider_result")
+        else:
+            raise ValueError("unsupported_provider_operation")
+        envelope = {"ok": True, "value": value}
+    except BaseException:
+        # Never send provider exception strings, URLs or request content back.
+        envelope = {"ok": False, "error": "provider_operation_failed"}
+    try:
+        payload = json.dumps(
+            envelope, ensure_ascii=False, separators=(",", ":")
+        ).encode("utf-8")
+        if len(payload) > _MAX_RESULT_BYTES:
+            payload = b'{"ok":false,"error":"provider_result_too_large"}'
+        send_connection.send_bytes(payload)
+    except (BrokenPipeError, EOFError, OSError):
+        pass
+    finally:
+        send_connection.close()
+
+
+class IsolatedOllamaExecutor:
+    """Execute readiness/generation in a killable spawned process.
+
+    A single executor serializes its own operations. Fleet-wide admission must
+    still be enforced by the host supervisor. Response and IPC sizes are capped;
+    this class does not claim an OS-enforced child memory limit.
+    """
+
+    def __init__(self, *, max_result_bytes: int = _MAX_RESULT_BYTES):
+        if type(max_result_bytes) is not int or not 1 <= max_result_bytes <= _MAX_RESULT_BYTES:
+            raise ValueError("invalid_provider_result_limit")
+        self.max_result_bytes = max_result_bytes
+        self._lock = threading.Lock()
+        self._context = multiprocessing.get_context("spawn")
+
+    @staticmethod
+    def _stop_process(process) -> None:
+        if not process.is_alive():
+            process.join(0)
+            return
+        process.join(0.25)
+        if process.is_alive():
+            process.terminate()
+            process.join(_TERMINATE_GRACE_SECONDS)
+        if process.is_alive():
+            killer = getattr(process, "kill", None)
+            if callable(killer):
+                killer()
+            else:
+                process.terminate()
+            process.join(_KILL_GRACE_SECONDS)
+        if process.is_alive():
+            raise ProviderProcessError("provider_child_would_not_terminate")
+
+    def execute(self, provider: OllamaProvider, operation: str, *,
+                deadline_seconds: float,
+                messages: list[dict[str, str]] | None = None,
+                tools: list[dict[str, Any]] | None = None,
+                cancel_event=None):
+        if type(provider) is not OllamaProvider:
+            raise TypeError("isolated_executor_requires_exact_OllamaProvider")
+        if operation not in {"is_available", "generate_chat"}:
+            raise ValueError("unsupported_provider_operation")
+        if (isinstance(deadline_seconds, bool)
+                or not isinstance(deadline_seconds, (int, float))
+                or deadline_seconds <= 0
+                or deadline_seconds > 180):
+            raise ValueError("invalid_provider_deadline")
+        config = {
+            "base_url": provider.base_url,
+            "model": provider.model,
+            "timeout": provider.timeout,
+        }
+        with self._lock:
+            parent_connection, child_connection = self._context.Pipe(duplex=False)
+            process = self._context.Process(
+                target=_provider_child,
+                args=(child_connection, config, operation, messages, tools),
+                name="yuki-ollama-provider",
+                daemon=True,
+            )
+            started = time.monotonic()
+            process_started = False
+            try:
+                process.start()
+                process_started = True
+                child_connection.close()
+                deadline = started + float(deadline_seconds)
+                payload = None
+                while time.monotonic() < deadline:
+                    if cancel_event is not None and cancel_event.is_set():
+                        raise ProviderCancelled("provider_operation_cancelled")
+                    remaining = deadline - time.monotonic()
+                    if parent_connection.poll(min(_POLL_INTERVAL_SECONDS, max(0.0, remaining))):
+                        try:
+                            payload = parent_connection.recv_bytes(self.max_result_bytes)
+                        except (EOFError, OSError) as exc:
+                            raise ProviderProcessError("provider_child_ipc_failed") from exc
+                        break
+                    if not process.is_alive():
+                        if parent_connection.poll():
+                            continue
+                        raise ProviderProcessError("provider_child_exited_without_result")
+                if cancel_event is not None and cancel_event.is_set():
+                    raise ProviderCancelled("provider_operation_cancelled")
+                if payload is None or time.monotonic() >= deadline:
+                    raise ProviderDeadlineExceeded("provider_wall_clock_deadline_exceeded")
+                try:
+                    envelope = json.loads(payload.decode("utf-8"))
+                except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                    raise ProviderProcessError("provider_child_returned_invalid_json") from exc
+                if not isinstance(envelope, dict) or envelope.get("ok") is not True:
+                    raise ProviderProcessError("provider_operation_failed")
+                return envelope.get("value")
+            except ProviderDeadlineExceeded:
+                raise
+            finally:
+                parent_connection.close()
+                child_connection.close()
+                if process_started:
+                    self._stop_process(process)
+                    process.close()
