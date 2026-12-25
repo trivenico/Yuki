@@ -254,10 +254,16 @@ class LocalInferenceWorker:
             raise PermissionError("missing_current_job_lease")
         if operation_name not in {"is_available", "generate_chat"}:
             raise ValueError("unsupported_provider_operation")
-        if (isinstance(deadline_seconds, bool)
-                or not isinstance(deadline_seconds, (int, float))
-                or not math.isfinite(deadline_seconds)
-                or not 0 < deadline_seconds <= 180.0):
+        try:
+            valid_deadline = (
+                not isinstance(deadline_seconds, bool)
+                and isinstance(deadline_seconds, (int, float))
+                and math.isfinite(deadline_seconds)
+                and 0 < deadline_seconds <= 180.0
+            )
+        except (OverflowError, TypeError, ValueError):
+            valid_deadline = False
+        if not valid_deadline:
             raise ValueError("invalid_provider_operation_deadline")
 
         stop = threading.Event()
