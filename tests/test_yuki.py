@@ -1,9 +1,11 @@
 import json
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
+import yuki
 import yuki_learning
 import yuki_tasks
 import yuki_security
@@ -196,6 +198,53 @@ class SecurityTests(unittest.TestCase):
                 self.assertEqual(yuki_security.load_audit_events(), [])
                 self.assertTrue(write_audit_event("tool:calculate", "completed"))
                 self.assertEqual(len(yuki_security.load_audit_events()), 1)
+
+
+class MemoryStoreTests(unittest.TestCase):
+    def test_missing_memory_store_is_valid_first_use_state(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "memory.json"
+            with patch.object(yuki, "MEMORY_FILE", path):
+                self.assertEqual(yuki.load_memory(), [])
+                self.assertEqual(yuki.add_memory_note("first note"), (True, ["first note"]))
+                self.assertEqual(yuki.load_memory(), ["first note"])
+
+    def test_corrupt_memory_store_blocks_updates_without_overwriting_evidence(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "memory.json"
+            corrupt = '{"prior":"memory evidence"'
+            path.write_text(corrupt, encoding="utf-8")
+            with patch.object(yuki, "MEMORY_FILE", path):
+                with self.assertRaisesRegex(RuntimeError, "existing data was not changed"):
+                    yuki.load_memory()
+                self.assertEqual(yuki.add_memory_note("new note"), (False, []))
+                self.assertFalse(yuki.clear_memory_store())
+                self.assertFalse(yuki.save_memory(["replacement"]))
+            self.assertEqual(path.read_text(encoding="utf-8"), corrupt)
+
+    def test_invalid_memory_structure_blocks_updates(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "memory.json"
+            invalid = '{"not":"a list"}'
+            path.write_text(invalid, encoding="utf-8")
+            with patch.object(yuki, "MEMORY_FILE", path):
+                self.assertEqual(yuki.add_memory_note("new note"), (False, []))
+                self.assertFalse(yuki.clear_memory_store())
+            self.assertEqual(path.read_text(encoding="utf-8"), invalid)
+
+    def test_concurrent_memory_additions_are_not_lost(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "memory.json"
+            with patch.object(yuki, "MEMORY_FILE", path):
+                with ThreadPoolExecutor(max_workers=8) as pool:
+                    results = list(pool.map(
+                        yuki.add_memory_note,
+                        [f"note-{index}" for index in range(40)],
+                    ))
+                self.assertTrue(all(saved for saved, _ in results))
+                memory = yuki.load_memory()
+                self.assertEqual(len(memory), 40)
+                self.assertEqual(set(memory), {f"note-{index}" for index in range(40)})
 
 
 class TaskTests(unittest.TestCase):
