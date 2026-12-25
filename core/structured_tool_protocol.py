@@ -25,6 +25,19 @@ class ToolProtocolError(ValueError):
     """Raised when a provider response is not a valid structured tool envelope."""
 
 
+def _reject_duplicate_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ToolProtocolError("tool response contains duplicate JSON keys.")
+        result[key] = value
+    return result
+
+
+def _reject_non_finite(value):
+    raise ToolProtocolError("tool response contains a non-finite JSON number.")
+
+
 @dataclass(frozen=True)
 class StructuredToolCall:
     call_id: str
@@ -46,8 +59,14 @@ def parse_tool_calls(response: str) -> tuple[StructuredToolCall, ...]:
     if len(response) > _MAX_RESPONSE_CHARS or "\x00" in response:
         raise ToolProtocolError("tool response exceeds the protocol size limit.")
     try:
-        payload = json.loads(response)
-    except json.JSONDecodeError as exc:
+        payload = json.loads(
+            response,
+            object_pairs_hook=_reject_duplicate_keys,
+            parse_constant=_reject_non_finite,
+        )
+    except ToolProtocolError:
+        raise
+    except (json.JSONDecodeError, RecursionError, TypeError, ValueError) as exc:
         raise ToolProtocolError("tool response must be valid JSON.") from exc
     if not isinstance(payload, dict) or set(payload) != {"tool_calls"}:
         raise ToolProtocolError("response must contain only the tool_calls field.")
