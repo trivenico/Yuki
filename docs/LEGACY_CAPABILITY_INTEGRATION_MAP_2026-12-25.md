@@ -81,3 +81,16 @@ Recovered a narrow retrieval improvement from `feature/multilingual-local-memory
 - The exact-head quality/security/worker workflow snapshot for the code commit showed 16 runs queued or pending and no completed conclusions. The focused tests were not run locally in this session. This change is not represented as tested or production-ready until exact-head CI completes.
 
 Commits: `bb4dd4cad73c92cc7bbaeb9c6b4f844cab38b4c2` (retrieval implementation), `8a7f81e9cce67710fa1615db2375191d050eacb4` (focused tests), `67739f4f716000eca05a1ec34b43f2b0f30e5a20` (Unicode token pattern correction), and `92bceebe5e2d400d9c2ff1ccf0fda92761818f77` (scope clarification).
+
+
+## Conversation-memory retrieval integration — 25 December 2026
+
+The earlier standalone BM25 improvement is now applied to the actual consent-gated conversation retrieval path:
+
+- `companion/memory.py` — `MemoryContextAdapter.context_entries()` builds a bounded in-memory BM25 lexical index over at most 200 records in the already owner-scoped store. Tokenization remains Unicode-aware. No memory text, lexical index or embedding is persisted by this retrieval operation.
+- When an explicitly approved embedding provider is configured, semantic cosine similarity remains active and is combined with a bounded normalized BM25 score. The embedding provider is still invoked only after the owner memory service has verified consent and acquired its existing lifecycle/erasure guards.
+- `tests/test_owner_memory_service.py` adds regression coverage for BM25 term-frequency ranking and Japanese Unicode retrieval through `OwnerMemoryService.context_for_owner()`, not just the standalone `VectorMemory` helper.
+- The existing context builder continues to treat saved memories as untrusted reference data, enforce strict context size limits, and fail closed on retrieval/provenance errors. Consent revocation and owner erasure guards were not weakened.
+- Exact-head Actions query for code commit `30b2f589fa1454a06bcf09d23490a5068f4b8f34` and test commit `d4b3b01b04f3b8c1d3d71af2829d43affc133d95` showed quality gates queued and several specialist/security workflows pending or queued; earlier associated runs were cancelled. Combined status is empty. No local test execution or passing CI result is claimed.
+
+Commits: `30b2f589fa1454a06bcf09d23490a5068f4b8f34` (runtime retrieval), `2129b2fa26d9ab93c4d49e363e486e764bb66346` (owner-scoped tests), `d4b3b01b04f3b8c1d3d71af2829d43affc133d95` (test query refinement).
