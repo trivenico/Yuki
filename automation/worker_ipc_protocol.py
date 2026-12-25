@@ -153,6 +153,7 @@ class WorkerIPCAuthenticator:
 
 
 def _canonical_json(value: Any) -> bytes:
+    _validate_json_tree(value)
     try:
         encoded = json.dumps(
             value, sort_keys=True, separators=(",", ":"),
@@ -163,6 +164,33 @@ def _canonical_json(value: Any) -> bytes:
     if len(encoded) > _MAX_MESSAGE_BYTES:
         raise WorkerIPCError("message_too_large")
     return encoded
+
+
+def _validate_json_tree(value: Any) -> None:
+    """Reject Python-only values and pathological trees before serialization."""
+    pending = [(value, 0)]
+    visited = 0
+    while pending:
+        current, depth = pending.pop()
+        visited += 1
+        if visited > 10_000 or depth > 32:
+            raise WorkerIPCError("message_payload_complexity_exceeded")
+        if current is None or type(current) in (bool, str, int):
+            continue
+        if type(current) is float:
+            if current != current or current in (float("inf"), float("-inf")):
+                raise WorkerIPCError("message_payload_not_json")
+            continue
+        if type(current) is list:
+            pending.extend((item, depth + 1) for item in current)
+            continue
+        if type(current) is dict:
+            for key, item in current.items():
+                if not isinstance(key, str):
+                    raise WorkerIPCError("message_payload_key_invalid")
+                pending.append((item, depth + 1))
+            continue
+        raise WorkerIPCError("message_payload_not_json")
 
 
 def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:

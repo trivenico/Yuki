@@ -51,6 +51,26 @@ class WorkerIPCProtocolTests(unittest.TestCase):
         other = self.encode(sequence=1, instance_id="instance-02")
         self.assertEqual(self.receiver.decode_and_accept(other).sequence, 1)
 
+    def test_rejects_non_json_python_values_and_non_string_keys(self):
+        for payload in (
+            {"bad": {1: "non-string key"}},
+            {"bad": ("tuple", "is not a JSON array")},
+            {"bad": object()},
+        ):
+            with self.subTest(payload=payload):
+                with self.assertRaises(WorkerIPCError):
+                    self.encode(payload=payload)
+
+    def test_rejects_excessively_deep_payloads(self):
+        payload = {}
+        current = payload
+        for _ in range(34):
+            child = {}
+            current["nested"] = child
+            current = child
+        with self.assertRaisesRegex(WorkerIPCError, "message_payload_complexity_exceeded"):
+            self.encode(payload=payload)
+
     def test_rejects_wrong_key(self):
         wrong_receiver = WorkerIPCAuthenticator(b"x" * 32)
         with self.assertRaisesRegex(WorkerIPCError, "message_authentication_failed"):
