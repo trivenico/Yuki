@@ -150,6 +150,14 @@ class IsolatedOllamaExecutorTests(unittest.TestCase):
                         self.provider, "is_available", deadline_seconds=deadline
                     )
 
+    def test_child_protocol_json_rejects_duplicate_keys_and_non_finite_numbers(self):
+        from providers.isolated_ollama import _strict_json_loads
+
+        with self.assertRaisesRegex(ValueError, "duplicate_json_key"):
+            _strict_json_loads('{"ok":true,"ok":false}')
+        with self.assertRaisesRegex(ValueError, "non_finite_json_constant"):
+            _strict_json_loads('{"value":NaN}')
+
     def test_generation_request_is_rejected_before_spawn_when_not_json_safe(self):
         with self.assertRaisesRegex(ValueError, "finite_json"):
             self.executor.execute(
