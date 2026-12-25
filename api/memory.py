@@ -8,6 +8,7 @@ from api.request_body import RequestBodyTooLarge, read_json_object
 from companion.memory import MemoryStore
 from core.auth import BuiltInAuthService
 from core.owner_memory_service import OwnerMemoryService
+from core.owner_erasure_fence import OwnerErasureTombstoned
 
 _MAX_BODY_BYTES = 8_000
 _CATEGORIES = frozenset({"note", "preference", "lesson"})
@@ -71,6 +72,8 @@ class AuthenticatedMemoryAPI:
                 return await self._respond(send, 200 if deleted else 404, {"deleted": deleted})
             known = path in {"/v1/memory", "/v1/memory/consent"} or path.startswith("/v1/memory/")
             return await self._respond(send, 405 if known else 404, {"error": "method_not_allowed" if known else "not_found"})
+        except OwnerErasureTombstoned:
+            return await self._respond(send, 410, {"error": "account_erasure_in_progress"})
         except RequestBodyTooLarge:
             return await self._respond(send, 413, {"error": "request_too_large"})
         except (UnicodeDecodeError, json.JSONDecodeError, ValueError):

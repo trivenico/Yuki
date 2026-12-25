@@ -11,6 +11,7 @@ from api.memory import AuthenticatedMemoryAPI
 from companion.memory import MemoryConsentStore
 from core.auth import BuiltInAuthService
 from core.owner_memory_service import OwnerMemoryService
+from core.owner_erasure_fence import OwnerErasureFence
 
 
 class _App:
@@ -36,7 +37,11 @@ class AuthenticatedMemoryAPITests(unittest.TestCase):
             "memory-other", "long-enough-test-password",
         ).token
         self.consent = MemoryConsentStore(self.root / "consent.json")
-        self.memory = OwnerMemoryService(self.root / "owner-memory", self.consent)
+        self.erasure_fence = OwnerErasureFence(self.root / "owner-erasure.sqlite3")
+        self.memory = OwnerMemoryService(
+            self.root / "owner-memory", self.consent,
+            erasure_fence=self.erasure_fence,
+        )
         self.api = AuthenticatedMemoryAPI(_App(), self.auth, self.memory)
 
     def request(self, method, path, token, payload=None):
@@ -67,6 +72,29 @@ class AuthenticatedMemoryAPITests(unittest.TestCase):
         ), (200, {"enabled": True}))
         self.assertEqual(self.request("GET", "/v1/memory/consent", self.other_token),
                          (200, {"enabled": False}))
+
+    def test_erasure_tombstone_returns_gone_and_cleanup_stays_available(self):
+        self.assertEqual(self.request(
+            "PUT", "/v1/memory/consent", self.owner_token,
+            {"enabled": True, "confirm": True},
+        ), (200, {"enabled": True}))
+        self.assertEqual(self.request(
+            "POST", "/v1/memory", self.owner_token,
+            {"text": "private memory", "category": "note"},
+        )[0], 201)
+        self.erasure_fence.create_tombstone(
+            owner_id=self.owner.user_id, request_id="api-erasure-request",
+        )
+        self.assertEqual(self.request(
+            "GET", "/v1/memory", self.owner_token,
+        ), (410, {"error": "account_erasure_in_progress"}))
+        self.assertEqual(self.request(
+            "POST", "/v1/memory", self.owner_token,
+            {"text": "must not persist", "category": "note"},
+        ), (410, {"error": "account_erasure_in_progress"}))
+        self.assertEqual(self.request(
+            "DELETE", "/v1/memory", self.owner_token, {"confirm": True},
+        ), (200, {"deleted": 1}))
 
     def test_consent_update_requires_explicit_confirmation_and_boolean(self):
         invalid = (
