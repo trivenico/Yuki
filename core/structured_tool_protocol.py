@@ -8,6 +8,7 @@ implement an autonomous model/tool loop or provider-specific API transport.
 from __future__ import annotations
 
 import json
+import math
 import re
 from dataclasses import dataclass
 from typing import Any, Mapping
@@ -38,6 +39,13 @@ def _reject_non_finite(value):
     raise ToolProtocolError("tool response contains a non-finite JSON number.")
 
 
+def _parse_finite_float(value: str) -> float:
+    parsed = float(value)
+    if not math.isfinite(parsed):
+        raise ToolProtocolError("tool response contains a non-finite JSON number.")
+    return parsed
+
+
 @dataclass(frozen=True)
 class StructuredToolCall:
     call_id: str
@@ -63,6 +71,7 @@ def parse_tool_calls(response: str) -> tuple[StructuredToolCall, ...]:
             response,
             object_pairs_hook=_reject_duplicate_keys,
             parse_constant=_reject_non_finite,
+            parse_float=_parse_finite_float,
         )
     except ToolProtocolError:
         raise
