@@ -7,6 +7,7 @@ import json
 import re
 
 from core.oauth_connection_registry import SQLiteOAuthConnectionRegistry
+from core.oauth_disconnect_service import OAuthDisconnectError
 
 _PROVIDER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@+-]{0,127}$")
 _ACCOUNT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@+-]{0,127}$")
@@ -66,6 +67,12 @@ class AuthenticatedOAuthConnectionAPI:
                 result = await asyncio.to_thread(
                     service.disconnect, owner_id=user.user_id, account_id=account_id
                 )
+            except OAuthDisconnectError as exc:
+                if str(exc) == "credential_changed_during_disconnect":
+                    return await self._respond(
+                        send, 409, {"error": "connection_changed_during_disconnect"},
+                    )
+                return await self._respond(send, 502, {"error": "disconnect_failed"})
             except Exception:
                 return await self._respond(send, 502, {"error": "disconnect_failed"})
             if not isinstance(result, dict) or result.get("disconnected") is not True:
