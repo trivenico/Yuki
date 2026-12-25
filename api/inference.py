@@ -8,7 +8,7 @@ from typing import Any
 
 from api.request_body import RequestBodyTooLarge, read_json_object
 from core.device_agent import DeviceAgentService, heartbeat_to_dict
-from core.device_pairing import DevicePairingError, DevicePairingService
+from core.device_pairing import DevicePairingError, DevicePairingService, PairingRateLimited
 from core.inference_jobs import InferenceJobService
 from core.device_resource_reservations import CapacityUnavailable, DeviceResourceReservationService, StaleReservation
 
@@ -75,9 +75,14 @@ class AuthenticatedInferenceAPI:
                 ):
                     return await self._respond(send, 400, {"error": "invalid_request"})
                 try:
+                    peer = scope.get("client")
+                    peer_host = peer[0] if isinstance(peer, (tuple, list)) and peer else "unknown"
                     credential = await asyncio.to_thread(
-                        self.pairing.pair_device, payload["code"], payload["name"]
+                        self.pairing.pair_device, payload["code"], payload["name"],
+                        rate_limit_key=str(peer_host),
                     )
+                except PairingRateLimited:
+                    return await self._respond(send, 429, {"error": "pairing_rate_limited"})
                 except (DevicePairingError, ValueError):
                     return await self._respond(send, 401, {"error": "invalid_pairing_challenge"})
                 return await self._respond(send, 201, {
@@ -210,9 +215,12 @@ class AuthenticatedInferenceAPI:
                 payload = await self._body(receive)
                 if payload:
                     return await self._respond(send, 400, {"error": "invalid_request"})
-                challenge = await asyncio.to_thread(
-                    self.pairing.create_pairing_challenge, user.user_id
-                )
+                try:
+                    challenge = await asyncio.to_thread(
+                        self.pairing.create_pairing_challenge, user.user_id
+                    )
+                except PairingRateLimited:
+                    return await self._respond(send, 429, {"error": "pairing_rate_limited"})
                 return await self._respond(send, 201, {
                     "code": challenge.code, "expires_at": challenge.expires_at,
                 })
