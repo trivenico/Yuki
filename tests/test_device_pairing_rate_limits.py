@@ -35,3 +35,11 @@ def test_invalid_pairing_attempts_are_rate_limited_per_source(tmp_path):
         challenge.code, "worker", rate_limit_key="192.0.2.11"
     )
     assert credential.device.owner_id == "owner-1"
+
+
+@pytest.mark.parametrize("code", ["x" * 19, "x" * 129, "x" * 31 + "/", "é" * 32])
+def test_invalid_pairing_codes_fail_closed_before_ascii_hashing(tmp_path, code):
+    service = DevicePairingService(tmp_path / "pairing.sqlite3")
+
+    with pytest.raises(DevicePairingError):
+        service.pair_device(code, "worker", rate_limit_key="192.0.2.20")
