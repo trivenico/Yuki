@@ -223,6 +223,9 @@ class WorkerProcessManager:
             "graceful": not alive,
         }
     def snapshot(self, *, worker_id: str | None = None) -> dict | tuple[dict, ...]:
+        # Copy manager-owned state under the lock, then query process handles
+        # outside it. Process adapters are host supplied and is_alive() may
+        # block or perform IPC; health reads must not serialize all workers.
         with self._lock:
             if worker_id is not None:
                 if not isinstance(worker_id, str) or not _WORKER_ID.fullmatch(worker_id):
@@ -232,34 +235,57 @@ class WorkerProcessManager:
                 managed = self._handles.get(worker_id)
                 if managed is None:
                     return {"worker_id": worker_id, "status": "not_managed"}
-                handle, _stop_event = managed
-                return {
-                    "worker_id": worker_id,
-                    "status": ("starting_failed_stopping" if worker_id in self._startup_failed else "running" if handle.is_alive() else "exited"),
-                }
-            snapshots = [
-                {"worker_id": key, "status": "starting"}
-                for key in sorted(self._starting)
-            ]
-            snapshots.extend(
-                {
-                    "worker_id": key,
-                    "status": ("starting_failed_stopping" if key in self._startup_failed else "running" if handle.is_alive() else "exited"),
-                }
-                for key, (handle, _stop_event) in sorted(self._handles.items())
-                if key not in self._starting
-            )
-            return tuple(snapshots)
+                failed = worker_id in self._startup_failed
+            else:
+                starting = tuple(sorted(self._starting))
+                managed_items = tuple(
+                    (key, value, key in self._startup_failed)
+                    for key, value in sorted(self._handles.items())
+                    if key not in self._starting
+                )
+
+        if worker_id is not None:
+            handle, _stop_event = managed
+            alive = bool(handle.is_alive())
+            return {
+                "worker_id": worker_id,
+                "status": "starting_failed_stopping" if failed else "running" if alive else "exited",
+            }
+
+        snapshots = [
+            {"worker_id": key, "status": "starting"}
+            for key in starting
+        ]
+        for key, (handle, _stop_event), failed in managed_items:
+            alive = bool(handle.is_alive())
+            snapshots.append({
+                "worker_id": key,
+                "status": "starting_failed_stopping" if failed else "running" if alive else "exited",
+            })
+        return tuple(snapshots)
 
     def prune_exited(self) -> tuple[str, ...]:
         """Forget exited handles only; never restart or replay their work."""
         with self._lock:
-            exited = tuple(
-                worker_id
-                for worker_id, (handle, _event) in self._handles.items()
-                if worker_id not in self._starting and not handle.is_alive()
+            candidates = tuple(
+                (worker_id, managed)
+                for worker_id, managed in self._handles.items()
+                if worker_id not in self._starting
             )
-            for worker_id in exited:
-                del self._handles[worker_id]
-                self._startup_failed.discard(worker_id)
-            return exited
+
+        # Do not execute host adapter code while holding the manager lock.
+        exited = tuple(
+            (worker_id, managed)
+            for worker_id, managed in candidates
+            if not managed[0].is_alive()
+        )
+        removed = []
+        with self._lock:
+            for worker_id, managed in exited:
+                # A concurrent stop/start may have replaced this handle.
+                if (worker_id not in self._starting
+                        and self._handles.get(worker_id) is managed):
+                    del self._handles[worker_id]
+                    self._startup_failed.discard(worker_id)
+                    removed.append(worker_id)
+        return tuple(removed)
