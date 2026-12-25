@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from core.http_auth import bearer_token_from_scope
 import json
 import re
 from typing import Any
@@ -323,20 +324,7 @@ class AuthenticatedInferenceAPI:
 
     @staticmethod
     def _bearer(scope):
-        authorization = [
-            value for key, value in scope.get("headers", [])
-            if isinstance(key, bytes) and key.lower() == b"authorization"
-            and isinstance(value, bytes)
-        ]
-        # Reject duplicate credentials rather than relying on proxy/server
-        # header coalescing or silently selecting one of several identities.
-        if len(authorization) != 1:
-            return None
-        raw = authorization[0].decode("latin-1")
-        scheme, sep, token = raw.partition(" ")
-        if not sep or scheme.lower() != "bearer" or not token or len(token) > 256:
-            return None
-        return token
+        return bearer_token_from_scope(scope)
 
     @staticmethod
     def _job_summary(job):
