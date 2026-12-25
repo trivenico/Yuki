@@ -421,4 +421,22 @@ class LocalWorkerTests(unittest.TestCase):
   self.assertEqual(persisted.status,"running")
   self.assertIsNone(persisted.result_text)
 
+ def test_provider_operation_deadline_has_hard_upper_bound(self):
+  from types import SimpleNamespace
+  calls=[]
+  class RecordingExecutor:
+   def execute(self,*args,**kwargs):
+    calls.append((args,kwargs))
+    return True
+  worker=LocalInferenceWorker(
+   self.jobs,self.device.token,{"local/model":self.provider},
+   provider_executor=RecordingExecutor(),
+  )
+  job=SimpleNamespace(job_id="job",lease_token="a"*40)
+  with self.assertRaisesRegex(ValueError,"invalid_provider_operation_deadline"):
+   worker._call_with_heartbeat(
+    job,self.provider,"is_available",deadline_seconds=180.001,
+   )
+  self.assertEqual(calls,[])
+
 if __name__=="__main__": unittest.main()
