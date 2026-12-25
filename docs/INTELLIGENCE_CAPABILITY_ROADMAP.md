@@ -172,3 +172,14 @@ Historical worker branch comparisons:
 - `feat/wi-6u13d-production-postgres-worker-runtime`: 595 ahead / 1,599 behind; broad PostgreSQL/runtime/security diff. Evaluate only if the current single-host SQLite deployment requirements change; no automatic backend migration.
 
 The current worker isolation issue remains open pending OS-specific resource enforcement, fleet admission, spawn-safe startup, authenticated readiness/IPC, cancellation and crash acceptance across Linux/Windows/macOS, and exact-head CI. The latest observed workflow set for main commit `b896544a7aedf0d6b2b216c73703426c6374097a` was queued; previous-head runs included cancellations. Neither state constitutes passing evidence.
+
+
+### Exact-head CI and open-work reconciliation — 25 December 2026
+
+Canonical `main` was rechecked at `cf782c19ef19304ff9d5376d757333cd13a7738f`. The GitHub Actions push query returned 18 workflow runs: all 18 were queued or pending and none had a completed conclusion at the time of inspection. This is not a passing CI result. Recheck the exact head before any release decision.
+
+The open-PR inventory was refreshed (first 100 open PRs, most recently updated first). It includes overlapping historical runtime, worker, authorization, memory-erasure, reservation and learning proposals, plus dependency updates. These remain review candidates, not merge instructions. Continue comparing each PR's exact base/head, file scope, security contracts and current-main coverage before selective recovery; do not bulk-merge stacked branches or change PR state without explicit authorization.
+
+Branch-name searches were also refreshed for CUDA, Triton and Rust-related candidates. No CUDA-named branch was returned; Triton search results were fuzzy and did not establish a Triton implementation; no Rust-named branch was returned by the Rust query. This is a limited branch-name search, not proof that those technologies are absent from repository history. No new language/runtime dependency should be added without a concrete measured workload, platform support, maintenance owner and acceptance benchmark.
+
+The immediate blockers remain unchanged: owner-authorized pre-claim reservation admission (#576), spawn-safe specialist process startup and OS-enforced resource controls (#562), complete account-wide erasure, and request-bound cloud authorization. Keep affected routes fail-closed until end-to-end acceptance evidence exists. Everyday adaptation remains consent-controlled memory, feedback, retrieval and reviewed skill updates—not automatic foundation-model weight training.
