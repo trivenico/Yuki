@@ -252,7 +252,7 @@ class ProviderRuntimeManagerTests(unittest.TestCase):
             self.assertEqual([item.close_count for item in providers], [1, 2])
 
 
-    def test_provider_switch_waits_for_inflight_generation(self):
+    def test_provider_switch_does_not_block_inflight_generation(self):
         from threading import Event, Thread
 
         entered = Event()
@@ -291,15 +291,91 @@ class ProviderRuntimeManagerTests(unittest.TestCase):
 
             switching = Thread(target=switch)
             switching.start()
-            self.assertFalse(switched.wait(timeout=0.1))
+            self.assertTrue(switched.wait(timeout=2))
+            self.assertEqual(selected.generate("new"), "next:new")
             release.set()
             generation.join(timeout=2)
             switching.join(timeout=2)
             self.assertFalse(generation.is_alive())
             self.assertFalse(switching.is_alive())
             self.assertEqual(results, ["completed:hello"])
-            self.assertTrue(switched.is_set())
-            self.assertEqual(selected.generate("again"), "next:again")
+
+    def test_provider_generations_run_concurrently(self):
+        from threading import Barrier, Thread
+
+        barrier = Barrier(2, timeout=3)
+
+        class ConcurrentProvider:
+            def generate(self, prompt):
+                barrier.wait()
+                return "done:" + prompt
+
+        with tempfile.TemporaryDirectory() as directory:
+            manager = ProviderRuntimeManager(
+                {"provider": "openai"},
+                SimpleNamespace(provider=ConcurrentProvider()),
+                Path(directory) / "selection.json",
+                environ={},
+                provider_factory=lambda cfg, environ: ConcurrentProvider(),
+                catalog_factory=_catalog,
+            )
+            selected = manager.create_selected_adapter()
+            results = []
+            threads = [
+                Thread(target=lambda value=value: results.append(selected.generate(value)))
+                for value in ("one", "two")
+            ]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(timeout=4)
+            self.assertTrue(all(not thread.is_alive() for thread in threads))
+            self.assertCountEqual(results, ["done:one", "done:two"])
+
+    def test_shutdown_waits_for_pinned_generation_before_closing_provider(self):
+        from threading import Event, Thread
+
+        entered = Event()
+        release = Event()
+
+        class BlockingProvider:
+            def __init__(self):
+                self.closed = False
+
+            def generate(self, prompt):
+                entered.set()
+                if not release.wait(timeout=5):
+                    raise TimeoutError("test generation timed out")
+                if self.closed:
+                    raise AssertionError("provider closed during active generation")
+                return "done:" + prompt
+
+            def close(self):
+                self.closed = True
+
+        with tempfile.TemporaryDirectory() as directory:
+            provider = BlockingProvider()
+            manager = ProviderRuntimeManager(
+                {"provider": "openai"}, SimpleNamespace(provider=provider),
+                Path(directory) / "selection.json", environ={},
+                provider_factory=lambda cfg, environ: provider,
+                catalog_factory=_catalog,
+            )
+            selected = manager.create_selected_adapter()
+            results = []
+            generation = Thread(target=lambda: results.append(selected.generate("hello")))
+            generation.start()
+            self.assertTrue(entered.wait(timeout=2))
+            closing = Thread(target=manager.close)
+            closing.start()
+            self.assertTrue(closing.is_alive())
+            release.set()
+            generation.join(timeout=2)
+            closing.join(timeout=2)
+            self.assertFalse(generation.is_alive())
+            self.assertFalse(closing.is_alive())
+            self.assertEqual(results, ["done:hello"])
+            self.assertTrue(provider.closed)
 
 
 if __name__ == "__main__":
