@@ -401,3 +401,13 @@ Compared the historical branch `feat/evaluation-stack-mainline-integration` (hea
 - Existing evaluation tests are present on main, including model evaluation coverage. This source comparison does not establish that the latest CI is passing or that the evaluation service is mounted in every production deployment.
 
 No PR or branch state was changed. This was a targeted branch comparison, not a complete review of all 2,000+ repository branches.
+
+
+## Intelligence roadmap and reservation admission recheck — 25 December 2026
+
+- Added `docs/INTELLIGENCE_RESEARCH_ROADMAP.md` on main. It documents a measurable nine-dimension intelligence assessment, consent-controlled application learning (not silent foundation-model retraining), memory/retrieval and decision-quality milestones, performance gates, language/tool adoption criteria, and AGI/ASI research boundaries.
+- Verified the corresponding read-only intelligence status and nine-dimension unscored benchmark catalog are already present in `intelligence/status.py`, `intelligence/benchmark_catalog.py`, and the lazy CLI dispatch in `yuki_cli.py`. The catalog correctly leaves all dimensions unassessed and does not claim AGI/ASI.
+- Rechecked inference admission issue #576. `POST /v1/inference/jobs` remains fail-closed with `503 reservation_bound_admission_unavailable`; `claim_next()` requires an exact active reservation generation. The owner-authorized pre-claim reserve/bind saga is still missing. Do not relax worker-claim fencing or enable admission until cross-database recovery and fault-injection acceptance are complete.
+- Re-reviewed historical PRs #1087 and #1088. They are stacked on older reservation contracts; #1088 has previously observed Windows Python 3.11 quality-gate failures. Their design ideas are useful, but neither branch is safe to merge wholesale into current encrypted-journal/revocation mainline.
+- Exact main commit after roadmap documentation: `aecdedf0a318e6b4171b0fbfc15b45968bcdd861`. Push-triggered workflow query returned no runs and combined commit status returned no entries at inspection time. No test pass is claimed; no local tests were run.
+- No PR or branch state was changed, and no new PR was created.
