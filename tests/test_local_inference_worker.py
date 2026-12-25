@@ -433,10 +433,12 @@ class LocalWorkerTests(unittest.TestCase):
    provider_executor=RecordingExecutor(),
   )
   job=SimpleNamespace(job_id="job",lease_token="a"*40)
-  with self.assertRaisesRegex(ValueError,"invalid_provider_operation_deadline"):
-   worker._call_with_heartbeat(
-    job,self.provider,"is_available",deadline_seconds=180.001,
-   )
+  for deadline in (180.001, 10 ** 1000, float("inf"), float("nan")):
+   with self.subTest(deadline_type=type(deadline).__name__):
+    with self.assertRaisesRegex(ValueError,"invalid_provider_operation_deadline"):
+     worker._call_with_heartbeat(
+      job,self.provider,"is_available",deadline_seconds=deadline,
+     )
   self.assertEqual(calls,[])
 
 if __name__=="__main__": unittest.main()
