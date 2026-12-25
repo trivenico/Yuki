@@ -10,6 +10,7 @@
 - `api/runtime.py` validates shared service identity before mounting the authenticated inference API.
 - `InferenceJobService.claim_next()` only selects reservation-bound queued jobs when a reservation service is configured, then validates the exact active reservation generation through the reservation ledger before committing the worker claim.
 - `InferenceJobService.bind_reservation()` can bind an already-created queued job to an active reservation, but it is not yet a complete owner-authorized admission coordinator: it does not itself establish a durable reserve intent, invoke an idempotent provider reservation, and recover every uncertain cross-store outcome.
+- Cancellation persists an encrypted, idempotent release intent. `reconcile_pending_reservation_releases()` is wired into launcher startup, runtime startup, and the authenticated cancellation route; startup fails closed if bounded release recovery remains incomplete. Device revocation also has a durable reconciliation gate before worker/API traffic is accepted.
 - `begin_reservation_operation()` currently requires a live worker claim for `reserve`, `bind`, and `renew`. That requirement conflicts with the safe queued-job sequence in which capacity must be reserved and bound before a worker can claim the job.
 - `POST /v1/inference/jobs` therefore returns `503 reservation_bound_admission_unavailable` when the production reservation service is configured, before creating a job. This is the current fail-closed guard.
 
