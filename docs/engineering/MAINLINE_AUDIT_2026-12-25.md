@@ -4,7 +4,7 @@
 
 This is a targeted mainline audit, not a claim that every historical PR, issue, or branch has been reviewed. The canonical branch was read at:
 
-- `main`: `1736607d463401edef852e1ddef63413a08a9ab1`
+- `main`: `742547a018840eb0895836ca988f09b17e5d228b`
 
 The audit checked the canonical launcher, hosted specialist runtime, provider factory/hybrid routing, specialist audit API composition, relevant open PR metadata and patches, and specialist-related branches. No PR was created, merged, closed, retargeted, or otherwise modified. No branch was changed or deleted.
 
@@ -104,3 +104,17 @@ Selected the supervisor/lease portion of draft PR #1595 for the local single-own
 
 
 Exact-head validation snapshot after the local learning supervisor recovery: GitHub reports 17 push-triggered workflow runs for `1736607d463401edef852e1ddef63413a08a9ab1` (15 queued, 2 pending, no completed conclusions) and no combined status entries. No local test run is claimed; this is not a green CI result.
+
+
+## Follow-up: bounded specialist worker readiness — 25 December 2026
+
+Recovered the useful startup-readiness portion of the old #1446/#1536 worker-manager lineage into the canonical mainline manager:
+
+- The adapter now supplies a process-shared readiness event as well as a cooperative stop event.
+- The manager signals readiness only when `WorkerSupervisor.run_forever` publishes its initialized `running` health state.
+- Startup has bounded monotonic readiness and polling timeouts. Early exit is rejected; a process that ignores cooperative stop remains tracked as `starting_failed_stopping` so an operator can retry stop rather than losing its handle.
+- The deployment factory exposes the readiness timeout settings. Tests were extended for the new adapter contract and startup timeout handling.
+
+The old POSIX adapter is still not merged: it uses `fork`, requires a single-threaded main-thread bootstrap, and lacks OS resource quotas, sanitized environment construction, secret isolation, and a production deployment contract. The readiness enhancement is not a substitute for those controls. No standard launcher starts this worker.
+
+Exact-head CI snapshot for `742547a018840eb0895836ca988f09b17e5d228b`: 16 push-triggered workflow runs (15 queued, 1 pending) and no completed conclusions; combined status has no entries. No local test run is claimed.
