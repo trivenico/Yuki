@@ -59,6 +59,10 @@ class DevicePairingError(PermissionError):
     """Generic invalid/expired/reused pairing or device credential."""
 
 
+class PairingRateLimited(DevicePairingError):
+    """Raised when a persistent owner or source pairing limit is exhausted."""
+
+
 class DevicePairingService:
     """Issue short-lived, single-use pairing codes and revocable device tokens."""
 
@@ -103,6 +107,15 @@ class DevicePairingService:
                 )
             """)
             db.execute("""
+                CREATE TABLE IF NOT EXISTS device_pairing_rate_limits (
+                    action TEXT NOT NULL CHECK(action IN ('challenge','pair')),
+                    subject_hash TEXT NOT NULL,
+                    window_started_at TEXT NOT NULL,
+                    attempts INTEGER NOT NULL CHECK(attempts > 0),
+                    PRIMARY KEY(action, subject_hash)
+                )
+            """)
+            db.execute("""
                 CREATE INDEX IF NOT EXISTS idx_device_revocation_pending
                 ON device_revocation_operations(state, created_at)
             """)
@@ -129,6 +142,44 @@ class DevicePairingService:
             created_at=row["created_at"], last_seen_at=row["last_seen_at"],
         )
 
+    @staticmethod
+    def _consume_rate_limit(db, action: str, subject: str, *, limit: int,
+                            window_seconds: int, now: datetime) -> None:
+        """Consume one persistent fixed-window attempt inside the caller's transaction."""
+        if not isinstance(subject, str) or not subject or len(subject) > 512:
+            raise ValueError("invalid_pairing_rate_limit_subject")
+        subject_hash = hashlib.sha256(
+            (action + "\\x00" + subject).encode("utf-8")
+        ).hexdigest()
+        stamp = _stamp(now)
+        row = db.execute(
+            "SELECT window_started_at, attempts FROM device_pairing_rate_limits "
+            "WHERE action=? AND subject_hash=?",
+            (action, subject_hash),
+        ).fetchone()
+        if row is None:
+            db.execute(
+                "INSERT INTO device_pairing_rate_limits"
+                "(action,subject_hash,window_started_at,attempts) VALUES(?,?,?,1)",
+                (action, subject_hash, stamp),
+            )
+            return
+        started = datetime.fromisoformat(row["window_started_at"])
+        if started + timedelta(seconds=window_seconds) <= now:
+            db.execute(
+                "UPDATE device_pairing_rate_limits SET window_started_at=?,attempts=1 "
+                "WHERE action=? AND subject_hash=?",
+                (stamp, action, subject_hash),
+            )
+            return
+        if int(row["attempts"]) >= limit:
+            raise PairingRateLimited("Pairing rate limit exceeded.")
+        db.execute(
+            "UPDATE device_pairing_rate_limits SET attempts=attempts+1 "
+            "WHERE action=? AND subject_hash=?",
+            (action, subject_hash),
+        )
+
     def create_pairing_challenge(self, owner_id: str) -> PairingChallenge:
         """Create a one-time code; caller must show it only to the authenticated owner."""
         owner_id = self._owner(owner_id)
@@ -136,6 +187,11 @@ class DevicePairingService:
         now = _now()
         expires = now + timedelta(seconds=self.pairing_ttl_seconds)
         with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._consume_rate_limit(
+                db, "challenge", owner_id, limit=10,
+                window_seconds=900, now=now,
+            )
             db.execute(
                 "INSERT INTO device_pairing_challenges(code_hash,owner_id,created_at,expires_at) VALUES(?,?,?,?)",
                 (_digest(code), owner_id, _stamp(now), _stamp(expires)),
@@ -150,12 +206,23 @@ class DevicePairingService:
             """, (owner_id, _stamp(now), owner_id))
         return PairingChallenge(code=code, expires_at=_stamp(expires))
 
-    def pair_device(self, code: str, name: str) -> DeviceCredential:
-        """Consume a challenge exactly once and return a bearer token only once."""
+    def pair_device(self, code: str, name: str, *, rate_limit_key: str = "unknown") -> DeviceCredential:
+        """Consume a challenge exactly once and return a bearer token only once.
+
+        The source key is supplied by the embedding HTTP server from its direct
+        ASGI peer address. Forwarded headers are deliberately not trusted here.
+        """
+        now = _now()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._consume_rate_limit(
+                db, "pair", rate_limit_key, limit=20,
+                window_seconds=900, now=now,
+            )
+        # Persist the attempt counter before validating attacker-controlled input.
         if not isinstance(code, str) or not 20 <= len(code) <= 128:
             raise DevicePairingError("Invalid or expired pairing challenge.")
         name = self._name(name)
-        now = _now()
         code_hash = _digest(code)
         token = secrets.token_urlsafe(32)
         device_id = "dev_" + uuid.uuid4().hex
