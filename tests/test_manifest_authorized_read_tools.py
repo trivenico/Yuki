@@ -92,7 +92,13 @@ class ManifestAuthorizedReadTests(unittest.TestCase):
                 "name": "workspace.read", "arguments": {"path": "README.md"},
             }]))
         self.assertEqual(self.provider.prompts, [])
-        self.assertEqual(self.audit[-1]["outcome"], "denied")
+        events = self.audit_store.list_events(limit=20)
+        self.assertTrue(any(
+            event["event_type"] == "tool_authorization"
+            and event["outcome"] == "denied"
+            and event["payload"].get("reason") == "manifest_grant_missing"
+            for event in events
+        ))
 
     def test_deactivation_is_rechecked_and_fails_closed(self):
         approved = self.approve()
