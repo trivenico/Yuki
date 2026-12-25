@@ -422,3 +422,15 @@ No PR or branch state was changed. This was a targeted branch comparison, not a 
 - Reviewed historical branch `brain/idempotent-plan-submission`: 107 commits ahead / 1,615 behind current main. Its diff spans launcher, API/runtime, memory, terminal and main.py rewrites; current main already contains the relevant Brain runtime and idempotency boundary. No wholesale merge or cherry-pick is justified.
 - Exact code commit: `8f1b53b79af9026d3a44398d0ffcf4392abd2d34`. Its push-triggered workflows were queued at inspection time and combined status had no entries. No tests were executed locally; no passing CI result is claimed.
 - No PR or branch state was changed; no new PR was created.
+
+
+## Specialist approval-boundary recovery from PR #1579 — 25 December 2026
+
+- Re-reviewed PR #1579 at file/contract level. Main already contains bounded JSON result validation, detached dependency results, and task-fingerprint-bound approval request construction. The PR's provider-health connection lifecycle fix is also represented in current main through a context-managed SQLite connection that closes the handle.
+- Found one security-relevant PR change that had not reached main: `AgentOrchestrator.execute()` still gated the permission decision on planner-controlled `PlanTask.requires_approval`. This allowed a plan to mark a task as not requiring approval and invoke a trusted handler without a fresh execution-time decision.
+- Ported the narrow invariant only: every specialist handler invocation now requires a fresh `PermissionGate` decision bound to the exact task fingerprint, regardless of `requires_approval`. A denied decision stops execution before handler invocation.
+- Replaced the contradictory test that expected an unapproved summary task to bypass approval with regression tests proving the plan flag cannot waive approval and denial prevents handler execution.
+- Did not port PR #1579's optional `AgentRegistry.from_config(agent_allowlist)` API: current configuration parsing and production registry composition do not expose an end-to-end authoritative agent allowlist. Adding an isolated setting without wiring it into every execution path would create a false security guarantee. Revisit after trusted registry composition is mapped.
+- The current specialist worker manager still passes a nested closure over a live supervisor/runtime to its injected process adapter. That is not a spawn-safe production bootstrap contract by itself; the current tests use thread/fake adapters and do not prove OS-process isolation. No real spawn adapter or production resource-isolation claim is made.
+- Exact code commit: `3b20920a4a83e2796a54e0cd4b143f3f5bef7b4c`. CI and exact-head workflow status must be checked separately; no local tests were run in this connector-only session.
+- No PR or branch state was changed, no PR was created, and no branch was merged or deleted.
