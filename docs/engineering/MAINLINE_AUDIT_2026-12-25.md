@@ -4,7 +4,7 @@
 
 This is a targeted mainline audit, not a claim that every historical PR, issue, or branch has been reviewed. The canonical branch was read at:
 
-- `main`: `28edd09e4284541d9795fa68651ccf05ec5acfd5`
+- `main`: `83550aad8054bdcd2695acfbb5d916272b741fdd`
 
 The audit checked the canonical launcher, hosted specialist runtime, provider factory/hybrid routing, specialist audit API composition, relevant open PR metadata and patches, and specialist-related branches. No PR was created, merged, closed, retargeted, or otherwise modified. No branch was changed or deleted.
 
@@ -26,7 +26,7 @@ Reviewed PRs #1534, #1535, #1536, and #1537, plus related PRs #1550–#1555, #15
 
 - Activation governance, specialist manifests, provider health, authenticated specialist audit, manifest-authorized read tools, and hosted control-plane composition are already represented on `main`.
 - The local Brain activation/provider-health integration from #1583 has already been selectively adapted into mainline composition. Its source PR remains open/draft; no PR state was changed.
-- The worker process-manager layer from #1536/#1537 is not present on `main`. Its process adapter is host-injected and the PR explicitly does not provide a production OS process implementation, isolation policy, or automatic recovery. Adding only the adapter interface would not make specialist deployment production-ready.
+- The host-injected worker process-manager and deployment-composition layer has since been selectively recovered onto `main` (`automation/worker_process_manager.py`, `automation/specialist_worker_deployment.py`, and focused tests). It validates activation and manages an injected adapter, but no production OS process adapter, readiness protocol, resource isolation, secret boundary, or automatic recovery is supplied. The interface alone does not make specialist deployment production-ready.
 - The old #1536 provider-health patch is not compatible as-is: it wraps `_connect()` in `closing()`, while mainline `ProviderHealthStore._connect()` is already a contextmanager that yields a connection and closes it in its `finally` block. Applying that patch would break the current connection contract. Keep the current mainline implementation.
 - The specialist deployment branch is heavily stacked and diverged from main. Do not merge the full branch or import its 100+ commit stack wholesale.
 
@@ -40,7 +40,7 @@ PR #1606 and related branches contain a large accumulated integration stack with
 
 ## Exact-head CI snapshot
 
-For main SHA `28edd09e4284541d9795fa68651ccf05ec5acfd5`, GitHub reported 17 push-triggered workflow runs, all queued at the time of inspection. The combined commit status returned no status entries. No local tests were run in this session. This is not a green CI result.
+For main SHA `83550aad8054bdcd2695acfbb5d916272b741fdd`, GitHub reports 17 push-triggered workflow runs: 12 queued and 5 pending, with no completed conclusions. The combined commit status has no status entries. No local tests were run in this session. This is not a green CI result.
 
 ## Next safe engineering order
 
@@ -70,3 +70,22 @@ The manager validates the exact activation registry, checks active trusted bindi
 The old POSIX adapter branches were inspected but not merged. Their fork-only implementation requires a single-threaded main-thread bootstrap, does not provide OS resource limits or a hardened secret/environment boundary, and its adapter signature/readiness contract does not match the recovered manager interface. It is not safe to wire into a running web/desktop host as-is. A production adapter still requires a separately reviewed process bootstrap, readiness handshake, resource isolation, secret policy, and lifecycle tests.
 
 For the updated main SHA `c74de9eab948a6ffb2b21ba53125a31844809572`, GitHub reported 17 push-triggered workflow runs: 12 queued and 5 pending at the time of inspection, with no completed conclusions and no combined status entries. No local test run is claimed.
+
+
+## Follow-up: legacy intelligence and release-gate recovery audit — 25 December 2026
+
+The current `main` already contains substantial portions of several still-open draft PRs; open PR status is not proof that a capability is absent:
+
+- **#1591 — production release evidence gate:** `core/production_release_gate.py`, `docs/PRODUCTION_RELEASE_GATE.md`, `tests/test_production_release_gate.py`, and the `release gate` CLI surface are present on `main`. The gate correctly reports all twelve areas as unverified and returns a blocked result. It is a checklist, not an evidence collector or cryptographic release attestation.
+- **#1593 — intelligence status and ASI research catalog:** `intelligence/status.py`, `intelligence/benchmark_catalog.py`, and the intelligence CLI surface are present on `main`. The catalog is evidence-oriented and unscored; this does not establish AGI/ASI capability.
+- **#1595 — consent-gated preference learning:** `learning/preference_store.py` and preference-service operations are present on `main`. The authenticated `/v1/learning/preferences` API and its tests are not present in the inspected `api/runtime.py` / `api/launcher.py` composition. Treat this PR as a partially recovered integration, not a complete end-to-end feature. The store must remain owner-scoped and consent-gated; preference data is not model training.
+- **#1602 — quality-gate fixture and skill metadata fixes:** the bounded upstream skill metadata parser is present in `core/skill_packs.py`; the PR's full set of test-fixture corrections has not been established as present. Review each remaining test change against current CI failures rather than copying the patch wholesale.
+- **#1606 — broad conversation erasure integration:** still a large, multi-subsystem stack (272 changed paths in the inspected PR file listing). It is not a safe wholesale merge candidate. Its individual account-erasure, OAuth, device-revocation, reservation, and learning changes require file-level dependency and exact-head CI review.
+
+## Current repository inventory and limits
+
+- The repository default branch is `main`; the inspected open-PR search returned many still-open draft stacks, including duplicate/superseded work. No PR or issue state was changed.
+- The branch search is paginated; the first two pages exposed a large set of historical feature, audit, integration, and dependency branches. This is not a complete audit of every branch.
+- The open-issue count reported by GitHub is 1,156. This turn did not inspect every issue; no issue was closed or edited.
+- No PRs were created, merged, closed, retargeted, or modified, and no branch was changed or deleted in this follow-up.
+- `main.py` remains a lightweight lazy dispatcher. Runtime composition and feature logic belong in their domain modules; the single entry point should route to supported surfaces without collapsing the application into one file.
