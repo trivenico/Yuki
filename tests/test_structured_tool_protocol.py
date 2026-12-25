@@ -70,6 +70,19 @@ class StructuredToolProtocolTests(unittest.TestCase):
         with self.assertRaises(ToolProtocolError):
             parse_tool_calls(json.dumps({"tool_calls": [], "extra": True}))
 
+    def test_duplicate_json_keys_and_non_finite_numbers_are_rejected(self):
+        invalid = (
+            '{"tool_calls":[],"tool_calls":[{"id":"x","name":"echo","arguments":{}}]}',
+            '{"tool_calls":[{"id":"x","name":"echo","arguments":{"role":"user","role":"admin"}}]}',
+            '{"tool_calls":[{"id":"x","name":"echo","arguments":{"score":NaN}}]}',
+            '{"tool_calls":[{"id":"x","name":"echo","arguments":{"score":Infinity}}]}',
+        )
+        for value in invalid:
+            with self.subTest(value=value), self.assertRaises(ToolProtocolError):
+                self.protocol.dispatch(value)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.policy.requests, [])
+
     def test_invalid_shapes_and_limits_are_rejected(self):
         invalid = (
             "",
