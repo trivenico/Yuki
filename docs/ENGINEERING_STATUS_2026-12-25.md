@@ -175,3 +175,15 @@ Reviewed `feat/catalog-specialist-worker-factory` as a potentially small recover
 Decision: do not merge or cherry-pick this branch. Reuse only the narrow idea—explicit, reviewed mapping from canonical specialist IDs to existing provider roles—if a current-main implementation gap is demonstrated by integration tests. Do not introduce a second specialist catalog or a parallel worker factory.
 
 A fresh scan of open PR titles shows a large backlog spanning Brain composition, 100 specialist profiles, owner memory/erasure, cloud consent, inference reservations, OAuth, skills, quality gates, and worker deployment. PR title presence is not evidence of missing code: several capabilities are already on main, while others are stale, stacked, or target non-main integration branches. Each PR needs a current-main capability diff and focused test/security review; do not bulk-merge or create replacement PRs. The exact-head Actions runs for `cc982985d438139bd1731681faeab7f878678eb6` were still queued at the latest check (17 runs, no completed conclusions). No tests or runtime code were changed in this review.
+
+
+## Worker cancellation branch reconciliation — 25 December 2026
+
+Compared `fix/specialist-worker-cancellation-handling` (2 commits ahead / 2,489 behind) with current main. Its only focused change is the expected-cancellation path after a synchronous specialist handler returns: if an operator cancelled the task while the provider call was in flight, return the already-terminal cancelled record rather than attempting completion and surfacing a worker-pool error.
+
+That behavior is already present in current `automation/specialist_worker.py`:
+- The normal completion path stops lease renewal before reading current state and returns the cancelled record before attempting completion.
+- The exception path re-reads task state and returns the cancelled record if cancellation won the race.
+- Current main additionally has activation-registry enforcement, lease-renewal fencing, shutdown/drain coordination, and bounded provider health telemetry that the old branch snapshot lacks.
+
+Decision: no cherry-pick is needed; importing the old branch file would regress current worker lifecycle and health protections. The existing mainline cancellation behavior is the canonical implementation. This is a confirmed example of a useful old-branch capability already recovered into main, not an outstanding feature gap. No runtime code changed and no local tests were run in this pass.
