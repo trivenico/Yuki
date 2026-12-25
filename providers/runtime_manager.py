@@ -28,26 +28,38 @@ class _SelectedProviderAdapter:
         return self._manager.current_provider()
 
     def is_available(self) -> bool:
-        """Expose the selected provider's availability contract to handlers."""
-        provider = self.resolve_provider()
-        check = getattr(provider, "is_available", None)
-        if not callable(check):
-            raise RuntimeError("selected_provider_availability_unsupported")
-        available = check()
-        if type(available) is not bool:
-            raise RuntimeError("selected_provider_availability_result_invalid")
-        return available
+        """Check availability without racing provider replacement or shutdown."""
+        manager = self._manager
+        with manager._lock:
+            if manager._closing or manager._closed:
+                raise RuntimeError("provider_runtime_closed")
+            provider = getattr(manager.adapter, "provider", None)
+            if provider is None:
+                raise RuntimeError("selected_provider_unavailable")
+            check = getattr(provider, "is_available", None)
+            if not callable(check):
+                raise RuntimeError("selected_provider_availability_unsupported")
+            available = check()
+            if type(available) is not bool:
+                raise RuntimeError("selected_provider_availability_result_invalid")
+            return available
 
     def generate(self, prompt: str) -> str:
-        """Generate with the provider selected for this invocation."""
-        provider = self.resolve_provider()
-        generate = getattr(provider, "generate", None)
-        if not callable(generate):
-            raise RuntimeError("selected_provider_text_generation_unsupported")
-        result = generate(prompt)
-        if not isinstance(result, str):
-            raise RuntimeError("selected_provider_generation_result_invalid")
-        return result
+        """Hold provider ownership stable until the in-flight request completes."""
+        manager = self._manager
+        with manager._lock:
+            if manager._closing or manager._closed:
+                raise RuntimeError("provider_runtime_closed")
+            provider = getattr(manager.adapter, "provider", None)
+            if provider is None:
+                raise RuntimeError("selected_provider_unavailable")
+            generate = getattr(provider, "generate", None)
+            if not callable(generate):
+                raise RuntimeError("selected_provider_text_generation_unsupported")
+            result = generate(prompt)
+            if not isinstance(result, str):
+                raise RuntimeError("selected_provider_generation_result_invalid")
+            return result
 
 
 class ProviderRuntimeManager:
@@ -224,6 +236,7 @@ class ProviderRuntimeManager:
         with self._lock:
             if self._closed:
                 return
+            self._closing = True
             self._closing = True
             errors: list[Exception] = []
             seen: set[int] = set()
