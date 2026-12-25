@@ -155,7 +155,9 @@ class WorkerProcessManager:
                     with self._lock:
                         self._starting.discard(worker_id)
                         self._startup_failed.discard(worker_id)
-                        return self.snapshot(worker_id=worker_id)
+                    # snapshot() calls the host-supplied is_alive() method.
+                    # Do not invoke it while the outer manager lock is held.
+                    return self.snapshot(worker_id=worker_id)
                 if not handle.is_alive():
                     handle.join(0)
                     raise RuntimeError("worker_process_exited_before_ready")
