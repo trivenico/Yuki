@@ -259,7 +259,9 @@ class AuthenticatedLearningAPITests(unittest.IsolatedAsyncioTestCase):
             "/v1/learning/proposals/generate", method="POST",
             payload={}, token=self.one.token,
         )
-        self.assertEqual((status, body["proposals"]), (200, []))
+        self.assertEqual((status, body), (
+            403, {"error": "local_learning_consent_required"},
+        ))
 
         await self.request(
             "/v1/learning/consent", method="PUT",
