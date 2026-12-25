@@ -54,3 +54,19 @@ For main SHA `28edd09e4284541d9795fa68651ccf05ec5acfd5`, GitHub reported 17 push
 ## Implementation policy
 
 Python remains the orchestration and integration layer; TypeScript remains the UI layer. Rust, CUDA/C++, Triton, JAX, or Mojo/MAX should be introduced only for measured bottlenecks with reproducible benchmarks, tested fallbacks, and parity coverage. Everyday conversation can improve Yuki through consent-controlled memory, retrieval, feedback, and advisory learning signals; it must not silently retrain foundation-model weights. AGI/ASI are research ambitions, not current capabilities or release claims.
+
+
+## Follow-up: specialist process lifecycle recovery — 25 December 2026
+
+After this audit, the host-injected lifecycle abstraction and deployment composition were selectively recovered onto main:
+
+- `automation/worker_process_manager.py`
+- `automation/specialist_worker_deployment.py`
+- `tests/test_worker_process_manager.py`
+- `tests/test_specialist_worker_deployment.py`
+
+The manager validates the exact activation registry, checks active trusted bindings before launch, rejects duplicate starts and immediate process exits, supports cooperative stop/join, and prunes exited handles without restart or task replay. The deployment factory shares the runtime, activation registry, and agent health store. Construction is side-effect free; no worker starts automatically.
+
+The old POSIX adapter branches were inspected but not merged. Their fork-only implementation requires a single-threaded main-thread bootstrap, does not provide OS resource limits or a hardened secret/environment boundary, and its adapter signature/readiness contract does not match the recovered manager interface. It is not safe to wire into a running web/desktop host as-is. A production adapter still requires a separately reviewed process bootstrap, readiness handshake, resource isolation, secret policy, and lifecycle tests.
+
+For the updated main SHA `c74de9eab948a6ffb2b21ba53125a31844809572`, GitHub reported 17 push-triggered workflow runs: 12 queued and 5 pending at the time of inspection, with no completed conclusions and no combined status entries. No local test run is claimed.
