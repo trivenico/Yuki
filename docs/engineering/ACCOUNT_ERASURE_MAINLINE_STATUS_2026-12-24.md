@@ -134,3 +134,21 @@ OAuth key initialization or credential migration has been introduced.
 - The authenticated memory API now maps OwnerErasureTombstoned to HTTP 410 with the stable response code account_erasure_in_progress rather than exposing an unhandled runtime exception or reporting a generic storage outage.
 - Added an API regression test covering read/write rejection after tombstoning and continued explicit cleanup via DELETE /v1/memory.
 - This response mapping is part of the standard web API path only; all other owner-data APIs still require their own reviewed erasure behavior.
+
+
+## Historical PR reconciliation — focused erasure and memory review — 25 December 2026
+
+Reviewed PRs #1608, #1600, #1598, #1599, #1597 and #1073 against current main. This is a targeted review, not an exhaustive review of every open PR or branch.
+
+| PR | Finding on current main | Disposition |
+| --- | --- | --- |
+| #1600 OAuth owner erasure adapters | OAuth credential-vault and connection-registry delete_owner primitives already exist on main. These are local-row deletion only; remote provider revocation and complete erasure orchestration are not implied. | Do not duplicate methods. |
+| #1608 OAuth erasure runtime composition | Its runtime wiring depends on core/oauth_erasure_service.py, which is absent from main. | Not ported. The missing service depends on broader store tombstones, journal and remote revocation contracts from #1598. |
+| #1598 account erasure lifecycle | The durable ledger exists on main, but the PR introduces a large multi-store coordinator, worker, supervisor, OAuth revocation journal, Knowledge Core erasure and many cross-cutting migrations. | Do not cherry-pick the broad stack. Review each adapter and its current interfaces independently. |
+| #1599 owner memory hardening and production bootstrap | Broadly changes storage, worker, memory and production bootstrap boundaries. | Not ported wholesale; current main must be reviewed against the exact security contracts first. |
+| #1597 permanent conversation deletion | Owner-scoped ConversationStore.delete_conversation, authenticated DELETE route and tests are already present on main. | Capability already represented; avoid duplication. |
+| #1073 desktop memory isolation | Current desktop memory uses the encrypted memory store with profile/account-scoped file naming. | Existing foundation; desktop erasure-fence participation remains separate acceptance work. |
+
+Additional regression coverage now verifies that a tombstoned owner cannot read memory consent or re-enable consent through the authenticated API; explicit memory cleanup remains available.
+
+This review reinforces that the standard web memory fence is not a universal account erasure implementation. Desktop memory, learning, Knowledge Core, OAuth remote grants, device credentials, exports, logs, backups and replicas require individually composed and verified stages.
