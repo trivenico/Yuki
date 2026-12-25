@@ -158,6 +158,13 @@ class IsolatedOllamaExecutorTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "non_finite_json_constant"):
             _strict_json_loads('{"value":NaN}')
 
+    def test_child_protocol_json_rejects_excessive_nesting(self):
+        from providers.isolated_ollama import _strict_json_loads
+
+        payload = "[" * 3000 + "]" * 3000
+        with self.assertRaises(RecursionError):
+            _strict_json_loads(payload)
+
     def test_generation_request_is_rejected_before_spawn_when_not_json_safe(self):
         with self.assertRaisesRegex(ValueError, "finite_json"):
             self.executor.execute(
