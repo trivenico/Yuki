@@ -297,6 +297,46 @@ class WorkerProcessManagerTests(unittest.TestCase):
                 adapter.ready_events[0].set()
                 thread.join(1.0)
 
+    def test_blocking_stop_event_does_not_hold_manager_lock(self):
+        self.manager.start(worker_id="research-worker", supervisor=self.supervisor)
+        handle, _stop_event = self.manager._handles["research-worker"]
+        entered = Event()
+        release = Event()
+
+        class BlockingStopEvent(FakeStopEvent):
+            def set(self):
+                entered.set()
+                release.wait(1.0)
+                super().set()
+
+        stop_event = BlockingStopEvent()
+        self.manager._handles["research-worker"] = (handle, stop_event)
+        stop_done = Event()
+        stop_thread = Thread(
+            target=lambda: (self.manager.request_stop(worker_id="research-worker"), stop_done.set())
+        )
+        stop_thread.start()
+        try:
+            self.assertTrue(entered.wait(1.0))
+            snapshot_done = Event()
+            snapshot_thread = Thread(
+                target=lambda: (
+                    self.manager.snapshot(worker_id="unmanaged-worker"),
+                    snapshot_done.set(),
+                )
+            )
+            snapshot_thread.start()
+            self.assertTrue(
+                snapshot_done.wait(0.5),
+                "blocking stop-event IPC held the manager-wide lock",
+            )
+            snapshot_thread.join(1.0)
+        finally:
+            release.set()
+            stop_thread.join(1.0)
+        self.assertTrue(stop_done.is_set())
+        self.assertFalse(stop_thread.is_alive())
+
     def test_slow_process_health_probe_does_not_block_other_snapshots(self):
         self.manager.start(worker_id="research-worker", supervisor=self.supervisor)
         original_handle, stop_event = self.manager._handles["research-worker"]
