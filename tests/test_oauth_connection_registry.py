@@ -83,6 +83,20 @@ class OAuthConnectionRegistryTests(unittest.TestCase):
             self.registry.register(owner_id="o", provider_id="p", account_id="a", scopes=("bad scope",))
 
 
+    def test_owner_erasure_cleanup_can_delete_connections_after_tombstone(self):
+        from core.owner_erasure_fence import OwnerErasureFence
+        self.registry.register(owner_id="owner-a", provider_id="p", account_id="a", scopes=())
+        fence = OwnerErasureFence(str(Path(self.temp.name) / "cleanup-erasure.sqlite3"))
+        fenced = SQLiteOAuthConnectionRegistry(
+            self.path, clock=lambda: 1234, erasure_fence=fence,
+        )
+        fence.create_tombstone(owner_id="owner-a", request_id="erase-1")
+        self.assertEqual(fenced.delete_owner(owner_id="owner-a"), 1)
+        with fenced._connection() as db:
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM oauth_connections WHERE owner_id='owner-a'"
+            ).fetchone()[0], 0)
+
     def test_shared_owner_erasure_tombstone_blocks_connection_metadata_reads(self):
         from core.owner_erasure_fence import OwnerErasureFence, OwnerErasureTombstoned
         fence = OwnerErasureFence(str(Path(self.temp.name) / "owner-erasure.sqlite3"))
