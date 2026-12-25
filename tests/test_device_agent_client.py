@@ -1,5 +1,6 @@
 import json
 import os
+import stat
 import tempfile
 import unittest
 from pathlib import Path
@@ -92,6 +93,13 @@ class DeviceAgentClientTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(RuntimeError, "unavailable"):
             client._next_sequence()
+
+    @unittest.skipIf(os.name == "nt", "POSIX mode bits are not portable to Windows")
+    def test_sequence_file_permissions_are_restricted_on_every_update(self):
+        self.sequence.write_text("0")
+        self.sequence.chmod(0o666)
+        self.assertEqual(self.client._next_sequence(), 1)
+        self.assertEqual(stat.S_IMODE(self.sequence.stat().st_mode), 0o600)
 
     def test_payload_and_status_are_bounded(self):
         with self.assertRaisesRegex(ValueError, "invalid status"):
