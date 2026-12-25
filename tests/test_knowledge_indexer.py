@@ -29,7 +29,7 @@ class KnowledgeIndexerTests(unittest.TestCase):
         source.write_text("x" * 6500, encoding="utf-8")
         result = self.indexer.index_file(source, workspace=self.root)
         self.assertEqual(result["chunks_indexed"], 3)
-        self.assertEqual([len(item[0].split("\\n", 1)[1]) for item in self.memory.entries], [3000, 3000, 500])
+        self.assertEqual([len(item[0].split("\n", 1)[1]) for item in self.memory.entries], [3000, 3000, 500])
         self.assertTrue(all(category == "lesson" for _, category in self.memory.entries))
 
     def test_rejects_caller_supplied_symlink(self):

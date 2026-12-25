@@ -66,7 +66,7 @@ class KnowledgeIndexer:
             for i in range(0, len(bounded_content), self.CHUNK_CHARS)
         ]
         ids = [
-            self.memory.remember(f"Source: {resolved.name}\\n{chunk}", category="lesson")["id"]
+            self.memory.remember(f"Source: {resolved.name}\n{chunk}", category="lesson")["id"]
             for chunk in chunks
         ]
         return {"source": resolved.name, "chunks_indexed": len(ids), "memory_ids": ids}
