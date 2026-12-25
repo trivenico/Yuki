@@ -427,8 +427,6 @@ class ApprovedSkillRuntimeTests(unittest.TestCase):
 
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
     def test_trusted_builtin_low_risk_runs_without_one_shot_approval(self):
@@ -494,3 +492,7 @@ if __name__ == "__main__":
         result = runtime.invoke("builtin_weather", "today")
         self.assertFalse(result.ok)
         self.assertEqual(result.status, "persistent_approval_required")
+
+
+if __name__ == "__main__":
+    unittest.main()
