@@ -4,7 +4,7 @@
 
 This is a targeted mainline audit, not a claim that every historical PR, issue, or branch has been reviewed. The canonical branch was read at:
 
-- `main`: `83550aad8054bdcd2695acfbb5d916272b741fdd`
+- `main`: `1736607d463401edef852e1ddef63413a08a9ab1`
 
 The audit checked the canonical launcher, hosted specialist runtime, provider factory/hybrid routing, specialist audit API composition, relevant open PR metadata and patches, and specialist-related branches. No PR was created, merged, closed, retargeted, or otherwise modified. No branch was changed or deleted.
 
@@ -101,3 +101,6 @@ Selected the supervisor/lease portion of draft PR #1595 for the local single-own
 - Hosted multi-owner deployments are intentionally not wired to this local supervisor. They need a trusted multi-tenant maintenance principal/owner enumeration contract and lifecycle ownership appropriate to the hosting platform.
 - This is an opt-in local maintenance loop, not proof of production readiness. It has no distributed lease guarantee, no automatic hosted startup, and no foundation-model training behavior.
 
+
+
+Exact-head validation snapshot after the local learning supervisor recovery: GitHub reports 17 push-triggered workflow runs for `1736607d463401edef852e1ddef63413a08a9ab1` (15 queued, 2 pending, no completed conclusions) and no combined status entries. No local test run is claimed; this is not a green CI result.
