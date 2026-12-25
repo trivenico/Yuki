@@ -167,6 +167,36 @@ class SecurityTests(unittest.TestCase):
                 self.assertNotIn("argument", data[0])
                 self.assertNotIn("secret", data[0])
 
+    def test_corrupt_audit_log_blocks_writes_without_overwriting_evidence(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "audit.json"
+            corrupt = '{"previous":"audit evidence"'
+            path.write_text(corrupt, encoding="utf-8")
+            with patch.object(yuki_security, "AUDIT_FILE", path):
+                self.assertFalse(write_audit_event("tool:calculate", "completed"))
+                with self.assertRaisesRegex(RuntimeError, "no data was overwritten"):
+                    yuki_security.load_audit_events()
+            self.assertEqual(path.read_text(encoding="utf-8"), corrupt)
+
+    def test_invalid_audit_root_blocks_writes_without_overwriting_evidence(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "audit.json"
+            invalid = '{"not":"an audit list"}'
+            path.write_text(invalid, encoding="utf-8")
+            with patch.object(yuki_security, "AUDIT_FILE", path):
+                self.assertFalse(write_audit_event("tool:calculate", "completed"))
+                with self.assertRaisesRegex(RuntimeError, "no data was overwritten"):
+                    yuki_security.load_audit_events()
+            self.assertEqual(path.read_text(encoding="utf-8"), invalid)
+
+    def test_missing_audit_log_is_valid_first_use_state(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "audit.json"
+            with patch.object(yuki_security, "AUDIT_FILE", path):
+                self.assertEqual(yuki_security.load_audit_events(), [])
+                self.assertTrue(write_audit_event("tool:calculate", "completed"))
+                self.assertEqual(len(yuki_security.load_audit_events()), 1)
+
 
 class TaskTests(unittest.TestCase):
     def test_tasks_persist_and_complete(self):
