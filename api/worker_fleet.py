@@ -6,6 +6,7 @@ read-only health/audit inspection and one explicit, audited cooperative stop.
 from __future__ import annotations
 
 import asyncio
+from core.http_auth import bearer_token_from_scope
 import json
 from urllib.parse import parse_qs
 
@@ -116,20 +117,8 @@ class AuthenticatedWorkerFleetAPI:
         return isinstance(permissions, (set, frozenset)) and permission in permissions
 
     async def _user(self, scope):
-        values = [
-            value for key, value in scope.get("headers", [])
-            if isinstance(key, bytes) and key.lower() == b"authorization"
-            and isinstance(value, bytes)
-        ]
-        if len(values) != 1:
-            return None
-        raw = values[0].decode("latin-1")
-        scheme, separator, token = raw.partition(" ")
-        if (
-            not separator or scheme.lower() != "bearer" or not token
-            or len(token) > 256 or token != token.strip()
-            or any(character.isspace() for character in token)
-        ):
+        token = bearer_token_from_scope(scope)
+        if token is None:
             return None
         return await asyncio.to_thread(self.auth.resolve_session, token)
 

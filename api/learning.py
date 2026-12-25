@@ -6,6 +6,7 @@ text, task prompts, responses, artifacts, or credentials in learning ledgers.
 from __future__ import annotations
 
 import asyncio
+from core.http_auth import bearer_token_from_scope
 from dataclasses import asdict
 import json
 import re
@@ -287,29 +288,8 @@ class AuthenticatedLearningAPI:
             return await self._respond(send, 400, {"error": "invalid_request"})
 
     async def _principal(self, scope):
-        # ASGI preserves duplicate header fields. Never collapse Authorization
-        # into a dict: different servers/proxies may select different copies.
-        authorization_values = [
-            value for key, value in scope.get("headers", [])
-            if isinstance(key, bytes) and key.lower() == b"authorization"
-        ]
-        if len(authorization_values) != 1:
-            return None
-        raw_authorization = authorization_values[0]
-        if not isinstance(raw_authorization, bytes):
-            return None
-        authorization = raw_authorization.decode("latin-1")
-        scheme, separator, token = authorization.partition(" ")
-        # Require one unambiguous bearer credential; reject tabs, repeated
-        # spaces and whitespace-padded tokens instead of normalizing them.
-        if (
-            not separator
-            or scheme.lower() != "bearer"
-            or not token
-            or len(token) > 256
-            or token != token.strip()
-            or any(char.isspace() for char in token)
-        ):
+        token = bearer_token_from_scope(scope)
+        if token is None:
             return None
         return await asyncio.to_thread(self.auth.resolve_session, token)
 
