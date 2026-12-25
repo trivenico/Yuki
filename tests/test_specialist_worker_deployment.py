@@ -6,7 +6,9 @@ from pathlib import Path
 from automation.agent_activation import AgentActivationRegistry, TrustedHandlerBinding
 from automation.agent_catalog import AgentManifestStore
 from automation.agent_health import AgentHealthStore
-from automation.specialist_worker_deployment import build_specialist_worker_deployment
+from automation.specialist_worker_deployment import (
+    SpecialistWorkerFleet, WorkerFleetStartupError, build_specialist_worker_deployment,
+)
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
 
@@ -43,6 +45,7 @@ class FakeHandle:
 class FakeProcessAdapter:
     def __init__(self):
         self.started = []
+        self.fail_worker_id = None
 
     def create_stop_event(self):
         return FakeStopEvent()
@@ -52,6 +55,8 @@ class FakeProcessAdapter:
         return Event()
 
     def start(self, target, *, stop_event, ready_event, worker_id):
+        if worker_id == self.fail_worker_id:
+            raise RuntimeError("simulated_start_failure")
         ready_event.set()
         self.started.append((target, worker_id))
         return FakeHandle(stop_event)
@@ -141,6 +146,56 @@ class SpecialistWorkerDeploymentTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "agent_not_activatable"):
             self._build()
+        self.assertEqual(self.adapter.started, [])
+
+
+    def _build_deployment(self, worker_id):
+        return build_specialist_worker_deployment(
+            runtime=self.runtime, worker_id=worker_id, service_actor_id="worker",
+            handlers={"research": lambda value: value},
+            activation_registry=self.registry, agent_health_store=self.health,
+            process_adapter=self.adapter,
+        )
+
+    def test_fleet_starts_and_stops_in_declared_and_reverse_order(self):
+        first = self._build_deployment("research-a")
+        second = self._build_deployment("research-b")
+        fleet = SpecialistWorkerFleet((first, second))
+        started = fleet.start_all()
+        self.assertEqual([item["status"] for item in started], ["running", "running"])
+        self.assertEqual([item[1] for item in self.adapter.started], ["research-a", "research-b"])
+        stopped = fleet.stop_all()
+        self.assertEqual([item["worker_id"] for item in stopped], ["research-b", "research-a"])
+        self.assertTrue(all(item["status"] == "stopped" for item in stopped))
+
+    def test_fleet_start_failure_cooperatively_rolls_back_prior_workers(self):
+        first = self._build_deployment("research-a")
+        second = self._build_deployment("research-b")
+        self.adapter.fail_worker_id = "research-b"
+        with self.assertRaises(WorkerFleetStartupError) as raised:
+            SpecialistWorkerFleet((first, second)).start_all()
+        error = raised.exception
+        self.assertEqual(error.failed_worker_id, "research-b")
+        self.assertEqual(error.started_worker_ids, ("research-a",))
+        self.assertEqual(error.stopped_worker_ids, ("research-a",))
+        self.assertEqual(error.unresolved_worker_ids, ())
+        self.assertEqual(first.health()["status"], "not_managed")
+
+    def test_fleet_rejects_duplicate_worker_ids(self):
+        first = self._build_deployment("research-a")
+        second = self._build_deployment("research-a")
+        with self.assertRaisesRegex(ValueError, "worker_fleet_duplicate_id"):
+            SpecialistWorkerFleet((first, second))
+
+    def test_fleet_preflight_prevents_partial_start_for_inactive_member(self):
+        first = self._build_deployment("research-a")
+        second = self._build_deployment("research-b")
+        self.registry.deactivate(
+            actor_id="admin", agent_id="research", expected_version="1.0.0",
+            expected_digest=self.catalog.get(agent_id="research", version="1.0.0")["digest"],
+        )
+        with self.assertRaisesRegex(ValueError, "agent_not_activatable"):
+            SpecialistWorkerFleet((first, second)).start_all()
         self.assertEqual(self.adapter.started, [])
 
 
