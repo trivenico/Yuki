@@ -47,6 +47,22 @@ class ProviderApplicationRuntimeTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "provider_application_runtime_closed"):
             runtime.catalog()
 
+    def test_cloud_authorization_dependencies_cannot_be_silently_ignored(self):
+        with tempfile.TemporaryDirectory() as directory, patch(
+            "core.provider_application_runtime.create_provider"
+        ) as create:
+            with self.assertRaisesRegex(
+                ValueError, "only valid for the hybrid provider"
+            ):
+                build_provider_application_runtime(
+                    {"provider": "openai"},
+                    state_path=Path(directory) / "selection.json",
+                    environ={},
+                    cloud_authorization_gateway=object(),
+                    cloud_policy_revision="policy-v1",
+                )
+            create.assert_not_called()
+
     def test_manager_construction_failure_closes_initial_provider(self):
         provider = Mock()
         adapter = SimpleNamespace(provider=provider, stream_model=Mock())
