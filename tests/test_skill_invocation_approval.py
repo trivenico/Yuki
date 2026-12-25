@@ -264,6 +264,30 @@ class SkillInvocationApprovalTests(unittest.TestCase):
             binding.invocation_id, "worker-one", token + 1, lease_seconds=120
         ))
 
+    def test_lease_renewal_rejects_invalid_identifiers_without_sql_errors(self):
+        binding = self.binding()
+        approval = self.issue(binding)
+        self.store.authorize_launch(
+            approval, binding, auth_service=self.auth,
+            actor_session_token=self.actor_session,
+            current_approval_revision="revision-1",
+        )
+        token = self.claim(binding)
+        invalid_values = (None, "", "../invalid", object())
+        for invocation_id in invalid_values:
+            with self.subTest(invocation_id=invocation_id):
+                self.assertFalse(self.store.renew_launch_lease(
+                    invocation_id, "worker-one", token, lease_seconds=120
+                ))
+        for worker_id in invalid_values:
+            with self.subTest(worker_id=worker_id):
+                self.assertFalse(self.store.renew_launch_lease(
+                    binding.invocation_id, worker_id, token, lease_seconds=120
+                ))
+        self.assertTrue(self.store.renew_launch_lease(
+            binding.invocation_id, "worker-one", token, lease_seconds=120
+        ))
+
     def test_recovery_marks_interrupted_launches_uncertain_without_replay(self):
         first_binding = self.binding()
         first_approval = self.issue(first_binding)
