@@ -82,7 +82,6 @@ class ImprovementProposalStore:
         if (not isinstance(proposal.proposal_id, str)
                 or len(proposal.proposal_id) != 28
                 or not proposal.proposal_id.startswith("insight-")
-                or proposal.proposal_id != "insight-" + proposal.evidence_digest[:20]
                 or not isinstance(proposal.task_type, str)
                 or proposal.task_type not in {
                     "coding", "research", "writing", "planning",
@@ -105,6 +104,7 @@ class ImprovementProposalStore:
                 or not isinstance(proposal.evidence_digest, str)
                 or len(proposal.evidence_digest) != 64
                 or any(ch not in "0123456789abcdef" for ch in proposal.evidence_digest)
+                or proposal.proposal_id != "insight-" + proposal.evidence_digest[:20]
                 or not isinstance(proposal.status, str)
                 or proposal.status not in _STATUSES):
             raise ImprovementProposalError("proposal_record_invalid")
