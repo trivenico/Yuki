@@ -43,3 +43,14 @@ def test_invalid_pairing_codes_fail_closed_before_ascii_hashing(tmp_path, code):
 
     with pytest.raises(DevicePairingError):
         service.pair_device(code, "worker", rate_limit_key="192.0.2.20")
+
+
+def test_rate_limit_subject_hash_uses_unambiguous_nul_separator(tmp_path):
+    import hashlib
+    from unittest.mock import patch
+
+    service = DevicePairingService(tmp_path / "pairing.sqlite3")
+    with patch("core.device_pairing.hashlib.sha256", wraps=hashlib.sha256) as digest:
+        service.create_pairing_challenge("owner-1")
+
+    assert digest.call_args_list[0].args[0] == b"challenge\x00owner-1"
