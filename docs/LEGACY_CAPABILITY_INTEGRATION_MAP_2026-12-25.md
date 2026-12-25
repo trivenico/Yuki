@@ -149,3 +149,26 @@ This complements the prior credential-vault compare-and-delete fence. It narrows
 Branch review: `fix/068-version-fence-oauth-disconnect` contains the earlier two-commit version-fence service/test change, now independently implemented on current main and extended with registry generation fencing. Its branch is highly divergent and was not merged or changed. `feat/oauth-revocation-disconnect` is four commits ahead but 2,452 behind main; its older service still performs unfenced deletion, so it is not a safe cherry-pick candidate. No other branch was changed.
 
 Verification: source and test files were fetched from main after push. Exact-head Actions were queued/pending at inspection; combined status returned no status entries. Tests were not run locally. No test pass is claimed.
+
+
+## PR #1349 durable OAuth branch re-audit — 25 December 2026 (main `eb01afe47ebf0d4dc2e7ab977e6f631e402fe557`)
+
+Re-fetched the current PR head `096ecf3c0a002e5fabb82b0b9ab2463e159ecc4a` and compared it against current main. The branch is **220 commits ahead and 1,748 behind** (diverged from merge base `e3c93bb19027bcb4e893cfab23daed54afaa81c9`). It remains open and was not modified.
+
+Useful, narrowly recoverable design:
+- The branch adds a durable `oauth_disconnect_operations` journal with a partial unique index for one unresolved operation per owner/provider/account.
+- `begin_disconnect()` uses `BEGIN IMMEDIATE` to bind the operation to credential version and random credential generation while fencing refresh.
+- It persists `outcome_unknown` before the provider POST; restart recovery does not replay an ambiguous revocation.
+- A known remote result is persisted before `finish_disconnect()` deletes the exact credential generation. Unknown outcomes remain blocked pending trusted resolution; ordinary credential reads are withheld while unresolved.
+- It adds result-classification tests for non-2xx/malformed status values, no-replay after restart, and pending-operation recovery.
+
+Blocking integration regressions/contract mismatches found in the PR head:
+- Its vault source removes the current mainline `OwnerErasureFence` integration: the branch file no longer imports or accepts the fence, and the owner read/write/cleanup decorators are absent. The branch's `store()`, `get()`, `rotate()`, and cleanup paths therefore cannot be transplanted as-is without reopening the owner-erasure race that main explicitly fences.
+- Its registry implementation adds credential-generation metadata and a persistent disconnect claim, but its branch contract must be reconciled with main's existing registry generation migration and owner-erasure guards. Replacing the main registry wholesale would regress those guarantees.
+- The PR API coordinates a registry claim in one SQLite database and a credential operation journal in another. Those commits are not one atomic transaction; crash recovery must explicitly reconcile stale registry claims against the vault's durable operation state. Do not assume the two stores are transactionally consistent.
+- Its durable schema adds credential-generation and refresh-state columns, migrates existing rows, and changes credential storage/refresh semantics. This is a coordinated vault/refresh/authorization/registry migration, not a service-only patch. Preserve the existing encrypted-token AAD, HMAC refresh-token digest, and erasure-fence invariants while adapting it.
+- The PR branch contains broad changes across inference, auth, rate limits, device pairing, API runtime and OAuth. Its focused OAuth tests and historical workflow comments do not establish current-main compatibility or exact-head CI for this branch.
+
+Integration decision: do not merge, cherry-pick, or copy the branch wholesale. Recover the durable operation state machine only as a new, narrow mainline implementation that retains owner-erasure fencing, uses the current credential version and registry generation contracts, coordinates refresh/authorization writes, and includes crash/restart plus cross-store reconciliation tests. Keep provider revocation no-replay: after the durable unknown boundary, no automatic second POST. Until that complete contract is integrated and exact-head CI is green, current OAuth disconnect remains partially hardened rather than production-complete.
+
+Verification: fetched current main's vault, disconnect service, registry, API and relevant tests, plus the PR-head versions of the vault/service/registry/API/tests. No code was copied from the PR and no test pass is claimed. PR #1349, its branch, and all other branches/PR states were left unchanged.
