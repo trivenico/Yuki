@@ -95,3 +95,12 @@ def test_revocation_callback_failure_rolls_back_pairing_revocation(tmp_path):
     authenticated = service.authenticate_device(credential.token)
     assert isinstance(authenticated, PairedDevice)
     assert authenticated.device_id == credential.device.device_id
+
+
+@pytest.mark.parametrize("token", ["x" * 19, "x" * 257, "x" * 31 + "/", "x" * 31 + "\\n", "é" * 32])
+def test_invalid_device_tokens_are_rejected_without_hashing(tmp_path, token):
+    service, credential = _paired_service(tmp_path)
+
+    assert service.authenticate_device(token) is None
+    assert service.with_authenticated_device(token, lambda device: device) is None
+    assert service.authenticate_device(credential.token) is not None
