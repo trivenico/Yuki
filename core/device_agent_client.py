@@ -10,6 +10,7 @@ import argparse
 import json
 import os
 import platform
+import re
 import shutil
 import stat
 import socket
@@ -24,6 +25,7 @@ from urllib.parse import urlparse
 
 
 MAX_RESPONSE_BYTES = 16_384
+_DEVICE_TOKEN = re.compile(r"^[A-Za-z0-9_-]{20,256}$")
 
 
 def _positive_int(value: Any) -> int | None:
@@ -376,7 +378,7 @@ class DeviceAgentClient:
             raise ValueError("invalid device endpoint")
         if parsed.scheme != "https" and hostname not in {"localhost", "127.0.0.1", "::1"}:
             raise ValueError("device endpoint must use HTTPS")
-        if not isinstance(token, str) or not 20 <= len(token) <= 256:
+        if not isinstance(token, str) or not _DEVICE_TOKEN.fullmatch(token):
             raise ValueError("invalid device credential")
         if not 1 <= timeout_seconds <= 60:
             raise ValueError("timeout must be between 1 and 60 seconds")
