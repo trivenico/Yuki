@@ -27,6 +27,7 @@ from automation.specialist_catalog import build_specialist_agents, build_special
 from automation.worker_supervisor import WorkerSupervisor
 from automation.workflow_store import WorkflowRunStore
 from learning.service import OwnerLearningService
+from core.owner_erasure_fence import OwnerErasureFence
 
 LOCAL_OPERATOR_ACTOR = "local-operator"
 WORKER_SERVICE_ACTOR = "yuki-worker-service"
@@ -74,6 +75,7 @@ def build_local_worker_runtime(
     provider_health_store: ProviderHealthStore | None = None,
     activation_registry: AgentActivationRegistry | None = None,
     agent_manifest_store: AgentManifestStore | None = None,
+    erasure_fence: OwnerErasureFence | None = None,
 ) -> LocalWorkerRuntime:
     """Build shared SQLite task state and provider-backed specialists.
 
@@ -119,6 +121,8 @@ def build_local_worker_runtime(
     )
     root = Path(workspace).expanduser()
     root.mkdir(parents=True, exist_ok=True)
+    if erasure_fence is None:
+        erasure_fence = OwnerErasureFence(root / "owner-erasure.sqlite3")
     if type(max_tasks_per_cycle) is not int or not 1 <= max_tasks_per_cycle <= 10:
         raise ValueError("max_tasks_per_cycle must be between 1 and 10.")
     if type(max_workers) is not int or not 1 <= max_workers <= 4:
@@ -136,7 +140,9 @@ def build_local_worker_runtime(
         agent_health_store = AgentHealthStore(str(root / "agent-health.sqlite3"))
     if provider_health_store is None:
         provider_health_store = ProviderHealthStore(str(root / "provider-health.sqlite3"))
-    learning_service = OwnerLearningService(root / "learning")
+    learning_service = OwnerLearningService(
+        root / "learning", erasure_fence=erasure_fence,
+    )
     runtime = TaskRuntime(
         WorkflowRunStore(database_path),
         authorize=authorize,
