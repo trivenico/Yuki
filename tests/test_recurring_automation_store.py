@@ -25,6 +25,17 @@ class RecurringAutomationStoreTests(unittest.TestCase):
             local_time=time(9), timezone_name="UTC",
         )
 
+    def test_committed_schedule_survives_store_reopen(self):
+        schedule = self.store.create(
+            owner_id="alice", name="Durable review", rule=self.rule,
+            now=datetime(2026, 1, 1, 8, tzinfo=timezone.utc),
+        )
+        reopened = RecurringAutomationStore(
+            Path(self.tmp.name) / "recurring.sqlite3", erasure_fence=self.fence,
+        )
+        restored = reopened.get(owner_id="alice", schedule_id=schedule.schedule_id)
+        self.assertEqual(restored, schedule)
+
     def test_create_and_owner_isolation(self):
         schedule = self.store.create(
             owner_id="alice", name="Daily review", rule=self.rule,

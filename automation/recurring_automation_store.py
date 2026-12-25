@@ -163,6 +163,16 @@ class RecurringAutomationStore:
             db.execute("PRAGMA foreign_keys=ON")
             db.execute("PRAGMA synchronous=FULL")
             yield db
+        except BaseException:
+            if db.in_transaction:
+                db.rollback()
+            raise
+        else:
+            # The store uses isolation_level=None and explicit BEGIN IMMEDIATE
+            # for write operations. Commit those transactions before closing;
+            # otherwise SQLite rolls them back when the connection is closed.
+            if db.in_transaction:
+                db.commit()
         finally:
             db.close()
 
