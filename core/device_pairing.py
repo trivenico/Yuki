@@ -150,7 +150,7 @@ class DevicePairingService:
         if not isinstance(subject, str) or not subject or len(subject) > 512:
             raise ValueError("invalid_pairing_rate_limit_subject")
         subject_hash = hashlib.sha256(
-            (action + "\\x00" + subject).encode("utf-8")
+            (action + "\x00" + subject).encode("utf-8")
         ).hexdigest()
         stamp = _stamp(now)
         # Keep this abuse-control table bounded even when attackers rotate source
