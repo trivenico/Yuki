@@ -176,6 +176,28 @@ class WorkerProcessManagerTests(unittest.TestCase):
             self.manager.start(worker_id="research-worker", supervisor=self.supervisor)
         self.assertEqual(self.adapter.handles, [])
 
+    def test_rechecks_activation_after_host_event_creation(self):
+        manager = self.manager
+        original_create_stop_event = self.adapter.create_stop_event
+
+        class RevokingAdapter(FakeProcessAdapter):
+            def create_stop_event(inner_self):
+                event = original_create_stop_event()
+                self.registry.deactivate(
+                    actor_id="admin",
+                    agent_id="research",
+                    expected_version="1.0.0",
+                    expected_digest=self.digest,
+                )
+                return event
+
+        adapter = RevokingAdapter()
+        manager.process_adapter = adapter
+        with self.assertRaisesRegex(ValueError, "worker_agent_not_activatable"):
+            manager.start(worker_id="research-worker", supervisor=self.supervisor)
+        self.assertEqual(adapter.handles, [])
+        self.assertEqual(manager.snapshot(worker_id="research-worker")["status"], "not_managed")
+
     def test_duplicate_start_and_cooperative_stop(self):
         self.manager.start(worker_id="research-worker", supervisor=self.supervisor)
         with self.assertRaisesRegex(ValueError, "worker_already_managed"):
