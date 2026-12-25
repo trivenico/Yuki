@@ -32,7 +32,7 @@ def _safe_profile(profile: Any) -> dict[str, Any]:
         raise TypeError("resource profile must expose a mapping or to_dict()")
 
     name = raw.get("name")
-    if name not in _PROFILE_NAMES:
+    if not isinstance(name, str) or name not in _PROFILE_NAMES:
         name = "unknown"
     safe: dict[str, Any] = {"name": name}
     for key, (minimum, maximum) in _PROFILE_INTEGER_BOUNDS.items():
