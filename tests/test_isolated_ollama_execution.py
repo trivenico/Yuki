@@ -142,6 +142,14 @@ class IsolatedOllamaExecutorTests(unittest.TestCase):
             for child in multiprocessing.active_children()
         ))
 
+    def test_non_finite_provider_deadlines_are_rejected_before_spawn(self):
+        for deadline in (float("nan"), float("inf"), float("-inf")):
+            with self.subTest(deadline=deadline):
+                with self.assertRaisesRegex(ValueError, "invalid_provider_deadline"):
+                    self.executor.execute(
+                        self.provider, "is_available", deadline_seconds=deadline
+                    )
+
     def test_generation_request_is_rejected_before_spawn_when_not_json_safe(self):
         with self.assertRaisesRegex(ValueError, "finite_json"):
             self.executor.execute(
