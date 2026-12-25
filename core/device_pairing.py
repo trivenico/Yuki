@@ -20,6 +20,7 @@ from core.sqlite_file_security import prepare_private_sqlite_path
 
 
 _NAME_RE = re.compile(r"^[^\x00-\x1f\x7f]{1,80}$")
+_DEVICE_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{20,256}$")
 
 
 def _now():
@@ -227,7 +228,7 @@ class DevicePairingService:
                 window_seconds=900, now=now,
             )
         # Persist the attempt counter before validating attacker-controlled input.
-        if not isinstance(code, str) or not 20 <= len(code) <= 128:
+        if not isinstance(code, str) or not re.fullmatch(r"[A-Za-z0-9_-]{20,128}", code):
             raise DevicePairingError("Invalid or expired pairing challenge.")
         name = self._name(name)
         code_hash = _digest(code)
@@ -262,7 +263,7 @@ class DevicePairingService:
         Inference job claims/completions use this against the same database as
         revocation so credential validation and the state transition serialize.
         """
-        if not isinstance(token, str) or not 20 <= len(token) <= 256:
+        if not isinstance(token, str) or not _DEVICE_TOKEN_RE.fullmatch(token):
             return None
         row = db.execute("""
             SELECT * FROM paired_devices
@@ -285,7 +286,7 @@ class DevicePairingService:
         The pairing write lock remains held until the callback and its transaction
         finish. Callbacks must use a consistent lock order (pairing DB first).
         """
-        if not isinstance(token, str) or not 20 <= len(token) <= 256:
+        if not isinstance(token, str) or not _DEVICE_TOKEN_RE.fullmatch(token):
             return None
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
