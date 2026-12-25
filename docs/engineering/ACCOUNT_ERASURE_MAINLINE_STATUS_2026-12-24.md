@@ -182,3 +182,13 @@ Branch inventory is still incomplete: targeted branch searches were performed fo
 - Added test_desktop_memory_uses_shared_owner_erasure_fence: verifies memory can be read before tombstoning, that listing/context/new writes/consent enabling are rejected after tombstoning, and that explicit cleanup remains possible.
 - This closes the desktop encrypted-memory read/write admission gap for the standard SQLite desktop runtime. It does not delete the encrypted memory file or revoke its OS-keyring encryption key, and it does not cover PostgreSQL conversation storage unless a shared fence is explicitly configured. Key destruction, backup/export, restore, cross-device replicas and the rest of the account-erasure coordinator remain acceptance work.
 - Main commit: 3a12a519a3bd75aea3281f51b76416b40f060d3b. Exact-head Actions has 18 runs (17 queued, 1 pending) and no completed result. No local test execution or passing CI is claimed.
+
+
+## Desktop encrypted-memory key erasure primitive — 25 December 2026
+
+- Added an explicit owner-cleanup operation from CompanionMemory to EncryptedMemoryStore.destroy_encryption_key().
+- The encrypted store takes the per-keyring-account cross-process lock, compares the current OS-keyring value against its own DEK, refuses to delete a replaced key, calls the keyring deletion API, verifies the entry is absent, and drops/overwrites its own cached key reference. Repeated calls after successful deletion are idempotent.
+- The ciphertext file is deliberately retained. This is cryptographic key erasure for the keyring-held DEK, not physical media sanitization, not deletion from exported backups, and not proof that every process/platform has no cached key copy. Python cannot promise secure zeroization of immutable byte copies. Existing owner-erasure guards must continue to fence all live access paths.
+- Added regression tests for successful key deletion, missing-key fail-closed behavior, idempotency, refusal to delete a replacement key, and the desktop facade's cleanup path after an owner tombstone.
+- Main implementation commit: 28b64c6922e9cafa60e6ac5a8d6aeba83459bcd2; follow-up cached-reference overwrite fix: 113c21936f2da517bca22bc0db38cac423bc3c07. Exact-head CI is still queued; no test pass is claimed.
+- Remaining acceptance: encrypted backup key revocation/expiry, all-platform keyring behavior, process-wide cached-key fencing, physical ciphertext removal where safe, and coordinated multi-store erasure recovery.
