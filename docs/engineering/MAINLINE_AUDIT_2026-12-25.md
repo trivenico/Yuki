@@ -118,3 +118,12 @@ Recovered the useful startup-readiness portion of the old #1446/#1536 worker-man
 The old POSIX adapter is still not merged: it uses `fork`, requires a single-threaded main-thread bootstrap, and lacks OS resource quotas, sanitized environment construction, secret isolation, and a production deployment contract. The readiness enhancement is not a substitute for those controls. No standard launcher starts this worker.
 
 Exact-head CI snapshot for `742547a018840eb0895836ca988f09b17e5d228b`: 16 push-triggered workflow runs (15 queued, 1 pending) and no completed conclusions; combined status has no entries. No local test run is claimed.
+
+## Follow-up: non-blocking worker startup coordination — 25 December 2026
+
+The worker process manager now reserves a worker identity under its lock, then releases the manager-wide lock while the adapter creates the process and while readiness is awaited. This prevents a slow or stuck worker bootstrap from blocking health snapshots and unrelated worker starts. Snapshots report an explicit `starting` state; duplicate starts remain rejected; stop requests during startup return a bounded, explicit `worker_start_in_progress` error. Handles are retained only when a child may still be alive and require operator stop/retry; exited handles are removed without restart or task replay.
+
+A focused threaded regression verifies that a health snapshot remains responsive while startup waits for readiness. The tests use a fake adapter and therefore validate manager coordination only; they do not validate OS process isolation or a real child bootstrap.
+
+The exact-head CI must be checked on the resulting main commit. No local test execution or green CI result is claimed. The production adapter, OS resource enforcement, sanitized child environment, secret boundary, real-process integration tests, and crash recovery remain outstanding.
+
