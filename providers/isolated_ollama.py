@@ -118,7 +118,15 @@ def _validate_provider_envelope(envelope: Any, operation: str, max_result_bytes:
             raise ProviderProcessError("provider_child_returned_invalid_value")
         return value
     if operation == "generate_chat":
-        if not isinstance(value, dict) or not isinstance(value.get("text"), str):
+        if (
+            not isinstance(value, dict)
+            or set(value) != {"text", "tool_calls", "finish_reason"}
+            or not isinstance(value.get("text"), str)
+            or not isinstance(value.get("tool_calls"), dict)
+            or set(value["tool_calls"]) != {"tool_calls"}
+            or not isinstance(value["tool_calls"]["tool_calls"], list)
+            or value.get("finish_reason") not in {"stop", "tool_calls"}
+        ):
             raise ProviderProcessError("provider_child_returned_invalid_value")
         try:
             text_size = len(value["text"].encode("utf-8"))
