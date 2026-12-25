@@ -57,6 +57,8 @@ class WorkerIPCAuthenticator:
 
     def __init__(
         self, key: bytes, *, direction: str, max_instances: int = 1024,
+        expected_worker_id: str | None = None,
+        expected_instance_id: str | None = None,
     ) -> None:
         if not isinstance(key, bytes) or len(key) < _MIN_KEY_BYTES:
             raise ValueError("worker_ipc_key_too_short")
@@ -64,9 +66,17 @@ class WorkerIPCAuthenticator:
             raise ValueError("worker_ipc_direction_invalid")
         if type(max_instances) is not int or not 1 <= max_instances <= 65_536:
             raise ValueError("worker_ipc_max_instances_out_of_range")
+        if (expected_worker_id is None) != (expected_instance_id is None):
+            raise ValueError("worker_ipc_expected_identity_incomplete")
+        if expected_worker_id is not None:
+            _validate_identity(expected_worker_id, expected_instance_id)
         self._key = key
         self._direction = direction
         self._max_instances = max_instances
+        # Optional exact-child pinning is recommended for one-child channels.
+        # Multi-child receivers must still authorize the returned identity.
+        self._expected_worker_id = expected_worker_id
+        self._expected_instance_id = expected_instance_id
         self._last_sequence: dict[tuple[str, str], int] = {}
         self._lock = RLock()
 
@@ -75,6 +85,7 @@ class WorkerIPCAuthenticator:
         operation: str, payload: dict[str, Any],
     ) -> bytes:
         _validate_identity(worker_id, instance_id)
+        self._validate_expected_identity(worker_id, instance_id)
         _validate_sequence(sequence)
         _validate_operation(operation)
         _validate_payload(payload)
@@ -125,6 +136,7 @@ class WorkerIPCAuthenticator:
         payload = value["payload"]
         mac = value["mac"]
         _validate_identity(worker_id, instance_id)
+        self._validate_expected_identity(worker_id, instance_id)
         _validate_sequence(sequence)
         if (not isinstance(direction, str) or direction not in _DIRECTIONS
                 or direction != self._direction):
@@ -161,6 +173,12 @@ class WorkerIPCAuthenticator:
             payload=payload,
             direction=direction,
         )
+
+    def _validate_expected_identity(self, worker_id: str, instance_id: str) -> None:
+        if (self._expected_worker_id is not None
+                and (worker_id != self._expected_worker_id
+                     or instance_id != self._expected_instance_id)):
+            raise WorkerIPCError("message_peer_identity_mismatch")
 
     def forget_instance(self, *, worker_id: str, instance_id: str) -> bool:
         """Release replay state after the host has conclusively reaped a child."""
