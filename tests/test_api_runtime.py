@@ -24,6 +24,7 @@ from core.auth import BuiltInAuthService
 from core.conversation_store import ConversationStore
 from core.guarded_tool_runtime import GuardedToolRuntime
 from core.oauth_connection_registry import SQLiteOAuthConnectionRegistry
+from core.owner_erasure_fence import OwnerErasureFence
 from core.oauth_provider_registry import OAuthProviderPresentation, PreparedOAuthProviderRegistry
 from core.mcp_oauth_provider_bootstrap import PreparedOAuthProvider
 from types import SimpleNamespace
@@ -197,14 +198,17 @@ class ConversationRuntimeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
-            registry = SQLiteOAuthConnectionRegistry(str(root / "oauth.sqlite"))
+            fence = OwnerErasureFence(root / "owner-erasure.sqlite3")
+            registry = SQLiteOAuthConnectionRegistry(
+                str(root / "oauth.sqlite"), erasure_fence=fence,
+            )
             authorization_resolver = lambda provider: None
             disconnect_resolver = lambda provider: None
             catalog = lambda: [{"provider_id": "example", "available": False}]
             runtime = build_conversation_runtime(
                 {"storage_backend": "sqlite", "workspace": directory},
                 auth_service=auth, agent_loop=_loop(),
-                oauth_connections=registry,
+                oauth_connections=registry, owner_erasure_fence=fence,
                 oauth_disconnect_service_for_provider=disconnect_resolver,
                 oauth_authorization_service_for_provider=authorization_resolver,
                 oauth_provider_catalog=catalog,
@@ -218,7 +222,10 @@ class ConversationRuntimeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
-            registry = SQLiteOAuthConnectionRegistry(str(root / "oauth.sqlite"))
+            fence = OwnerErasureFence(root / "owner-erasure.sqlite3")
+            registry = SQLiteOAuthConnectionRegistry(
+                str(root / "oauth.sqlite"), erasure_fence=fence,
+            )
             service = SimpleNamespace(begin=lambda **kwargs: {}, complete=lambda **kwargs: {})
             prepared = PreparedOAuthProvider(
                 provider_id="example", issuer="https://issuer.example",
@@ -234,7 +241,7 @@ class ConversationRuntimeTests(unittest.TestCase):
             runtime = build_conversation_runtime(
                 {"storage_backend": "sqlite", "workspace": directory},
                 auth_service=auth, agent_loop=_loop(),
-                oauth_connections=registry,
+                oauth_connections=registry, owner_erasure_fence=fence,
                 oauth_disconnect_service_for_provider=lambda provider: None,
                 prepared_oauth_provider_registry=providers,
             )
@@ -250,7 +257,10 @@ class ConversationRuntimeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
-            connection_registry = SQLiteOAuthConnectionRegistry(str(root / "oauth.sqlite"))
+            fence = OwnerErasureFence(root / "owner-erasure.sqlite3")
+            connection_registry = SQLiteOAuthConnectionRegistry(
+                str(root / "oauth.sqlite"), erasure_fence=fence,
+            )
             service = SimpleNamespace(begin=lambda **kwargs: {}, complete=lambda **kwargs: {})
             prepared = PreparedOAuthProvider(
                 provider_id="example", issuer="https://issuer.example",
@@ -266,7 +276,7 @@ class ConversationRuntimeTests(unittest.TestCase):
                 build_conversation_runtime(
                     {"storage_backend": "sqlite", "workspace": directory},
                     auth_service=auth, agent_loop=_loop(),
-                    oauth_connections=connection_registry,
+                    oauth_connections=connection_registry, owner_erasure_fence=fence,
                     oauth_disconnect_service_for_provider=lambda provider: None,
                     oauth_authorization_service_for_provider=lambda provider: service,
                     prepared_oauth_provider_registry=providers,
