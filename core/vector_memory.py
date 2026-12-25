@@ -12,7 +12,7 @@ from pathlib import Path
 from companion.memory import MemoryStore
 
 
-_TOKEN = re.compile(r"[^\\W_]{2,}", re.UNICODE)
+_TOKEN = re.compile(r"[^\W_]{2,}", re.UNICODE)
 _CATEGORIES = frozenset({"note", "preference", "lesson"})
 
 
