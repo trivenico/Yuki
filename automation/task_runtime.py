@@ -438,30 +438,39 @@ class TaskRuntime:
         last_event_id = cursor
         for event in events:
             last_event_id = event.event_id
-            run = self.store.get(event.task_id)
-            if run is None:
-                skipped += 1
-                continue
-            # The task submitter/worker actor is not necessarily the owner of
-            # the learning record. Only the host-injected resolver may map a
-            # persisted task to its owner; never infer ownership from actor_id.
-            try:
-                resolved_owner = self._actor(self.learning_owner_resolver(run))
-            except Exception:
-                raise RuntimeError("learning_owner_resolution_failed") from None
-            if resolved_owner != actor:
-                continue
+            # Only committed terminal outcomes are eligible learning signals.
+            # Filter ordinary task/progress/artifact events before database or
+            # identity-provider work; this keeps unrelated events cheap and
+            # prevents an unrelated owner's resolver outage from blocking us.
             if event.kind not in {"task.completed", "task.failed"}:
                 skipped += 1
                 continue
             state_version = event.payload.get("state_version")
             consent_epoch = event.payload.get("learning_consent_epoch")
+            owner_digest = event.payload.get("learning_owner_digest")
             if (
                 type(state_version) is not int or state_version < 1
                 or event.payload.get("learning_eligible") is not True
                 or type(consent_epoch) is not int or consent_epoch < 0
-                or event.payload.get("learning_owner_digest") != self.store._learning_owner_digest(actor)
+                or not isinstance(owner_digest, str)
+                or owner_digest != self.store._learning_owner_digest(actor)
             ):
+                # The event carries a deterministic owner pseudonym. A mismatch
+                # is enough to skip it; the trusted resolver is still required
+                # for matching candidates before any learning write occurs.
+                skipped += 1
+                continue
+            run = self.store.get(event.task_id)
+            if run is None:
+                skipped += 1
+                continue
+            # Never infer ownership from the submitting or worker actor. Verify
+            # a digest-matching candidate against the host-injected resolver.
+            try:
+                resolved_owner = self._actor(self.learning_owner_resolver(run))
+            except Exception:
+                raise RuntimeError("learning_owner_resolution_failed") from None
+            if resolved_owner != actor:
                 skipped += 1
                 continue
             try:
