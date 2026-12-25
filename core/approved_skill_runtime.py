@@ -188,9 +188,23 @@ class ApprovedSkillRuntime:
             self.invocation_approvals.approve(skill_name, argument)
             return
 
-        # Trusted first-party skills are exempt from imported-manifest review
-        # only when the exact constructor-time object is still registered.
-        # The shared dispatcher remains the authority for risk and execution.
+        if self._current_approved_instance(skill_name) is None:
+            raise ValueError("Cannot approve invocation without a current persistent skill review.")
+        self.invocation_approvals.approve(skill_name, argument)
+
+    def invoke(self, skill_name: str, argument: str = "") -> SkillInvocationResult:
+        if not isinstance(skill_name, str) or not skill_name or len(skill_name) > 128:
+            return SkillInvocationResult(False, "Invalid skill name.", str(skill_name)[:128], "invalid_name")
+        if not isinstance(argument, str) or len(argument) > 20000:
+            return SkillInvocationResult(False, "Argument must be text no longer than 20000 characters.", skill_name, "invalid_argument")
+        try:
+            argument.encode("utf-8")
+        except UnicodeEncodeError:
+            return SkillInvocationResult(False, "Argument must be valid UTF-8 text.", skill_name, "invalid_argument")
+
+        # Trusted built-ins bypass imported-manifest review only while the
+        # exact constructor-time object remains registered. The shared
+        # dispatcher still enforces risk, argument-bound approval and audit.
         try:
             registered_builtin = self.registry.get(skill_name)
         except Exception:
@@ -228,20 +242,6 @@ class ApprovedSkillRuntime:
                 expected_skill=registered_builtin,
                 require_audit=self.require_audit,
             )
-
-        if self._current_approved_instance(skill_name) is None:
-            raise ValueError("Cannot approve invocation without a current persistent skill review.")
-        self.invocation_approvals.approve(skill_name, argument)
-
-    def invoke(self, skill_name: str, argument: str = "") -> SkillInvocationResult:
-        if not isinstance(skill_name, str) or not skill_name or len(skill_name) > 128:
-            return SkillInvocationResult(False, "Invalid skill name.", str(skill_name)[:128], "invalid_name")
-        if not isinstance(argument, str) or len(argument) > 20000:
-            return SkillInvocationResult(False, "Argument must be text no longer than 20000 characters.", skill_name, "invalid_argument")
-        try:
-            argument.encode("utf-8")
-        except UnicodeEncodeError:
-            return SkillInvocationResult(False, "Argument must be valid UTF-8 text.", skill_name, "invalid_argument")
 
         if self._current_approved_instance(skill_name) is None:
             # Burn any pending one-shot token when persistent review is missing,
