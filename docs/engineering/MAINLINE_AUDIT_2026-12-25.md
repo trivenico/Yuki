@@ -162,3 +162,34 @@ A fresh review of the open draft stack confirms that several capabilities previo
 5. Add fault-injection tests for every stage boundary, cancellation, crash/restart, duplicate delivery, stale lease, owner isolation, tombstone races, and partial adapter failure. Validate the exact main commit on supported CI before enabling any supervisor.
 
 No PR, branch, or issue state was changed in this review. No local tests were run and no CI pass is claimed.
+## Open PR, branch, and issue reconciliation — 25 December 2026 (latest review)
+
+Canonical head at review: `740ebf8c3e44e9194b46949b20f8181db3e426bc`.
+
+### Exact-head validation snapshot
+
+The push-triggered workflow query for this commit returned 17 runs: 15 queued and 2 pending, with no completed conclusions. Combined commit status returned no entries. This is not a green CI result. Do not add a documentation-only commit on top of a code commit before checking that the code commit's exact-head workflows have completed; this repository's current workflow keys are SHA-scoped so subsequent commits do not supersede that evidence.
+
+### PR dispositions after comparison with current main
+
+- **#1087 / #1088 — inference reservations:** still open drafts. Their branch heads compare as 60 and 289 commits ahead respectively, but 1,604 commits behind current main; the diffs are stale. The current main already contains reservation-bound claim validation, encrypted reservation operation journaling, cancellation release intent/reconciliation, and device-revocation fencing. Keep issue #576 open: queued-job reserve/bind admission still returns `503 reservation_bound_admission_unavailable` when production reservation enforcement is enabled. Do not weaken claim-token or generation fencing to make submissions succeed.
+- **#1610 / #1611 — classified cloud consent:** both remain open drafts. Main has a single-use cloud consent store, deterministic privacy-aware routing, and a HybridProvider authorization gateway seam. Main's normal provider and local Brain composition does not yet provide the trusted authenticated principal, grant service, and policy revision end-to-end. Keep cloud dispatch fail-closed; do not use a boolean `confirm_cloud` or manufacture a principal from prompts/configuration. Port only after API/launcher authenticated-principal and task-bound grant lifecycle are integrated and tested.
+- **#1606 — conversation/owner erasure integration:** remains an open draft and its branch is 2,756 commits ahead / 1,497 behind current main (compare output capped at 300 changed files). It combines many unrelated historical capabilities; do not merge it. Its account-erasure coordinator/API/supervisor contracts still need reconciliation with main's separate `OwnerErasureFence` and service read/write/cleanup guards.
+- **#1578 / #1555 — shared provider/desktop and hosted specialist runtime:** remain open drafts and compare as 543 / 514 commits ahead, each 1,497 behind. Their principal runtime/catalog/activation components have been selectively recovered on main. The remaining provider health, authenticated desktop composition, and host startup wiring must be compared file-by-file, not imported as historical integration commits.
+- **#1444 / #1445 — worker process lifecycle:** remain open drafts. Main has the host-injected manager and deployment composition, but no production process adapter. The documented spawn-safe child bootstrap and parent-owned broker boundary remain required. Do not pass live runtime closures, DB handles, claim tokens, or secrets into a child.
+- **#1429 — recurring automation:** this capability is not present on main. The PR is 71 commits ahead / 1,563 behind. Its bounded timezone/DST recurrence, idempotent due-occurrence store, and queue-only dispatch are a useful candidate for selective recovery. Its scheduler/API/service and workflow-store integration need independent review, especially host singleton and multi-owner authorization boundaries; do not merge the stack.
+- **#1423 — CI event deduplication:** remains open. Its 19 workflow changes use branch-scoped concurrency, whereas current main's primary quality workflow uses exact commit SHA grouping with `cancel-in-progress: false` to preserve immutable validation evidence. Do not merge the older concurrency policy over current main.
+- **#1595 / #1591 / #1593:** owner preference learning, conservative release gate, and intelligence assessment foundations are already on main as recorded above. Their open draft branches are not evidence that the features are missing.
+
+### Open issue priority
+
+1. **#576:** finish owner-authorized pre-claim reservation and bind coordinator with durable intent, idempotent provider operations, exact generation binding, and crash recovery. Keep admission fail-closed until acceptance tests pass.
+2. **#562:** retain spawn-isolated local provider execution; add OS-enforced child resource limits and complete supported-platform exact-head acceptance.
+3. **#565:** verify the device revocation/heartbeat check-use race is closed with concurrency tests and revoked presence is immediately false.
+4. **#573 / #570:** verify fractional CPU and cgroup mount handling end-to-end through scheduler placement, not just discovery metadata.
+5. **#1072 / #339 / #338:** complete desktop account isolation and local persistence failure semantics.
+6. **#367 / #368:** finish desktop packaging and safe external skill lifecycle only after their security acceptance gates.
+
+### Review scope and operational boundaries
+
+This review sampled the first 100 branch-search results and the currently returned open PR/issue inventories; it is not a claim that every historical branch, all PR pages, or every issue has been exhaustively reviewed. No PR was created, merged, closed, retargeted, or otherwise modified. No branch was deleted or force-updated. No local tests were run. The current exact-head CI state above is the only validation evidence reported here.
