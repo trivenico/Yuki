@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 
 from automation.agent_catalog import AgentManifestStore
+from automation.provider_health import ProviderHealthStore
 from automation.hosted_agent_activation import build_hosted_agent_activation_registry
 
 
@@ -33,6 +34,20 @@ class HostedAgentActivationTests(unittest.TestCase):
             self.assertIsNone(registry.resolve(agent_id="research"))
             self.assertIsNone(registry.resolve(agent_id="yuki_market_research"))
             self.assertEqual(registry.audit(agent_id="research"), ())
+
+    def test_health_wrapped_activation_handlers_record_provider_outcomes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            catalog = AgentManifestStore(str(Path(directory) / "manifests.sqlite3"))
+            provider = StubProvider("ready")
+            manager = type("Manager", (), {"current_provider": lambda self: provider})()
+            health = ProviderHealthStore(str(Path(directory) / "provider-health.sqlite3"))
+            registry = build_hosted_agent_activation_registry(
+                directory, provider_manager=manager, manifest_store=catalog,
+                provider_health_store=health,
+            )
+            handler = registry.handler_bindings["research"].handler
+            self.assertEqual(handler("health check"), "ready")
+            self.assertTrue(health.snapshot())
 
     def test_handlers_resolve_the_current_selected_provider_per_invocation(self):
         with tempfile.TemporaryDirectory() as directory:
