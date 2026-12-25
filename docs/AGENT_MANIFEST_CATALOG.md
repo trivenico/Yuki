@@ -128,3 +128,37 @@ performed.
 The host process manager now distinguishes process liveness from application readiness. Its adapter contract includes a process-shared readiness event. The child signals readiness only when `WorkerSupervisor.run_forever` publishes its initialized `running` health state. Startup is bounded by a configurable monotonic timeout; early child exit is rejected, and an unresponsive child remains tracked as `starting_failed_stopping` if cooperative shutdown does not finish within the join timeout.
 
 This is a readiness/lifecycle improvement only. It does not establish an OS sandbox, memory/CPU quotas, sanitized environment, secret isolation, or production adapter availability. The legacy POSIX fork adapter branch has a compatible event shape but still requires single-threaded main-thread bootstrap and must not be treated as a production web-server adapter.
+
+
+## Structured fleet lifecycle reports and durable audit
+
+`automation.worker_fleet_observability` provides report-producing wrappers for
+explicit fleet start/stop operations and point-in-time health summaries.
+Lifecycle reports include a UTC timestamp, operation, outcome,
+started/stopped worker IDs, unresolved worker IDs and per-worker results.
+Health reports count running, stopped/not-managed and unresolved process
+states. These are process-liveness signals only, not provider availability,
+task success or business readiness.
+
+For durable lifecycle history, construct
+`WorkerFleetAuditStore(database_path)` and pass it as `audit_store` to
+`start_worker_fleet_with_report` and `stop_worker_fleet_with_report`.
+The store uses private single-host SQLite, bounded JSON payloads, fixed
+capacity, deterministic connection cleanup and a SHA-256 hash chain.
+History is paginated; `verify_integrity()` checks sequence continuity,
+canonical payloads, links and entry hashes.
+
+The hash chain is tamper-evident, not immutable: an attacker able to rewrite
+the complete database can recompute it. Stronger forensic retention requires
+signed checkpoints or export to independently controlled immutable storage.
+At capacity, new events fail closed; the store never silently deletes history.
+
+Lifecycle operations happen before report persistence. If audit persistence
+fails, the returned report contains `audit_recorded=false` and the sanitized
+`audit_write_failed` code. The operation is never repeated because its audit
+write failed; operators must treat that gap as an operational incident. Do not
+place secrets, task payloads, provider responses or credentials in lifecycle
+reports.
+
+These APIs do not start workers automatically. Host startup remains explicit,
+and the lightweight `main.py` dispatcher stays free of process side effects.
