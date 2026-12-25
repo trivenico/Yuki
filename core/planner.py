@@ -5,6 +5,18 @@ import re
 from typing import Iterable
 
 
+def _contains_any_phrase(text: str, phrases: Iterable[str]) -> bool:
+    """Match complete words/phrases, not incidental substrings."""
+    normalized = text.casefold()
+    for phrase in phrases:
+        words = phrase.casefold().split()
+        if words:
+            pattern = r"(?<!\w)" + r"\s+".join(re.escape(word) for word in words) + r"(?!\w)"
+            if re.search(pattern, normalized):
+                return True
+    return False
+
+
 @dataclass(frozen=True)
 class PlanStep:
     action: str
@@ -106,18 +118,18 @@ class Planner:
         if not isinstance(goal, str) or not goal.strip() or len(goal) > self.max_goal_chars:
             raise ValueError("Goal must be non-empty and bounded.")
         text = goal.casefold()
-        wants_research = any(word in text for word in (
+        wants_research = _contains_any_phrase(text, (
             "research", "investigate", "analyze", "analyse", "compare",
             "evaluate", "find out", "review",
         ))
-        wants_code = any(word in text for word in (
+        wants_code = _contains_any_phrase(text, (
             "build", "implement", "code", "develop", "fix", "refactor",
             "create an app", "write software", "feature",
         ))
-        wants_test = wants_code or any(word in text for word in (
+        wants_test = wants_code or _contains_any_phrase(text, (
             "test", "validate", "verify", "qa", "quality",
         ))
-        wants_report = any(word in text for word in (
+        wants_report = _contains_any_phrase(text, (
             "report", "summarize", "summarise", "document", "deliver",
             "plan", "compare", "analyze", "analyse", "research",
         ))

@@ -75,6 +75,32 @@ class PlannerTests(unittest.TestCase):
         )
         self.assertEqual(Planner.validate_tasks(tasks), tasks)
 
+    def test_decomposition_matches_complete_words_not_substrings(self):
+        planner = Planner()
+        for goal in (
+            "What is the latest status?",
+            "Decode this sentence for me",
+            "Summarize the latest contest results",
+        ):
+            with self.subTest(goal=goal):
+                tasks = planner.decompose(goal)
+                self.assertEqual([task.task_id for task in tasks], ["research"])
+
+    def test_decomposition_still_matches_explicit_intent_phrases(self):
+        planner = Planner()
+        self.assertEqual(
+            [task.task_id for task in planner.decompose("Please test the latest release")],
+            ["verification"],
+        )
+        self.assertEqual(
+            [task.task_id for task in planner.decompose("Build a secure app")],
+            ["implementation", "verification"],
+        )
+        self.assertEqual(
+            [task.task_id for task in planner.decompose("Find out why the service failed")],
+            ["research"],
+        )
+
     def test_rejects_empty_and_oversized_goals(self):
         planner = Planner(max_goal_chars=8)
         for goal in ("", "   ", "x" * 9, None, 123):
