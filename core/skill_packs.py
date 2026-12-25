@@ -23,9 +23,9 @@ MAX_PACK_BYTES = 64 * 1024
 NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{1,47}$")
 ALLOWED_RISKS = {"low", "medium", "high"}
 REQUIRED_KEYS = {"schema_version", "name", "description", "instructions", "risk"}
-OPTIONAL_KEYS = {"source_format", "license", "author", "version", "compatibility", "platforms", "upstream_metadata"}
+OPTIONAL_KEYS = {"source_format", "license", "author", "version", "compatibility", "platforms", "runtime_requirements", "upstream_metadata"}
 _ALLOWED_SKILL_MD_FIELDS = {
-    "name", "description", "license", "compatibility", "metadata",
+    "name", "description", "license", "compatibility", "metadata", "runtime_requirements",
     "allowed-tools", "version", "author", "platforms", "homepage",
     "user-invocable", "disable-model-invocation", "command-dispatch",
     "command-tool", "command-arg-mode",
@@ -155,6 +155,11 @@ def validate_skill_pack(value: Any) -> dict[str, Any]:
         ):
             raise ValueError("Skill pack platforms must be a unique bounded list of identifiers.")
         result["platforms"] = list(platforms)
+    if "runtime_requirements" in value:
+        requirements = value["runtime_requirements"]
+        if not isinstance(requirements, dict) or len(requirements) > 32:
+            raise ValueError("Skill pack runtime requirements must be a bounded mapping.")
+        result["runtime_requirements"] = _clean_upstream_metadata_value(requirements)
     if "upstream_metadata" in value:
         metadata = value["upstream_metadata"]
         if not isinstance(metadata, dict) or len(metadata) > 32:
@@ -224,6 +229,8 @@ def _read_agent_skill_markdown(source: Path | bytes) -> dict[str, Any]:
             value[source_key] = item
     if "platforms" in metadata:
         value["platforms"] = metadata["platforms"]
+    if "runtime_requirements" in metadata:
+        value["runtime_requirements"] = metadata["runtime_requirements"]
     return validate_skill_pack(value)
 
 

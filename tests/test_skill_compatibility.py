@@ -190,6 +190,41 @@ class SkillCompatibilityReportTests(unittest.TestCase):
         self.assertEqual(report["checks"][0]["kind"], "compatibility_note")
         self.assertEqual(report["checks"][0]["status"], "unknown")
 
+    def test_direct_skill_markdown_runtime_requirements_are_preserved_and_assessed(self):
+        raw = (
+            b"---\\nname: runtime-helper\\ndescription: Runtime helper\\n"
+            b"runtime_requirements:\\n  python: \">=3.10,<3.13\"\\n"
+            b"  platforms:\\n    - linux\\n    - windows\\n"
+            b"  packages:\\n    requests: \">=2.20,<3\"\\n"
+            b"  commands:\\n    - git\\n---\\n"
+            b"Use the declared runtime requirements.\\n"
+        )
+        pack = read_skill_pack_bytes(raw, "SKILL.md")
+        self.assertEqual(pack["runtime_requirements"]["python"], ">=3.10,<3.13")
+        report = build_skill_compatibility_report(
+            pack,
+            python_version=(3, 12, 1),
+            system="Linux",
+            package_version=lambda _name: "2.31.0",
+            command_exists=lambda _name: True,
+        )
+        self.assertEqual(report["overall"], "compatible")
+        self.assertEqual(
+            {item["kind"] for item in report["checks"]},
+            {"python", "platform", "package", "command"},
+        )
+        self.assertFalse(report["execution_performed"])
+        self.assertFalse(report["dependency_installation_performed"])
+
+    def test_malformed_direct_runtime_requirements_are_rejected_at_import(self):
+        raw = (
+            b"---\\nname: runtime-helper\\ndescription: Runtime helper\\n"
+            b"runtime_requirements: [\"not-a-mapping\"]\\n---\\n"
+            b"Use the declared runtime requirements.\\n"
+        )
+        with self.assertRaisesRegex(ValueError, "runtime requirements"):
+            read_skill_pack_bytes(raw, "SKILL.md")
+
     def test_runtime_requirements_in_upstream_metadata_are_assessed(self):
         report = build_skill_compatibility_report(
             {"upstream_metadata": {
