@@ -411,3 +411,14 @@ No PR or branch state was changed. This was a targeted branch comparison, not a 
 - Re-reviewed historical PRs #1087 and #1088. They are stacked on older reservation contracts; #1088 has previously observed Windows Python 3.11 quality-gate failures. Their design ideas are useful, but neither branch is safe to merge wholesale into current encrypted-journal/revocation mainline.
 - Exact main commit after roadmap documentation: `aecdedf0a318e6b4171b0fbfc15b45968bcdd861`. Push-triggered workflow query returned no runs and combined commit status returned no entries at inspection time. No test pass is claimed; no local tests were run.
 - No PR or branch state was changed, and no new PR was created.
+
+
+## Brain memory-context boundary hardening — 25 December 2026
+
+- Updated `core/planner.py` so `Planner.propose()` rejects scalar `str`, `bytes`, and `bytearray` values for `memory_context`, instead of silently treating the scalar as an iterable of characters/byte integers.
+- Non-iterable context values now raise a consistent `ValueError` rather than leaking a raw `TypeError`.
+- Preserved the existing ten-item consumption limit and 500-character per-item truncation.
+- Added regression cases in `tests/test_planner.py` for scalar text/bytes/bytearray and non-iterable values; existing bounded-generator tests remain unchanged.
+- Reviewed historical branch `brain/idempotent-plan-submission`: 107 commits ahead / 1,615 behind current main. Its diff spans launcher, API/runtime, memory, terminal and main.py rewrites; current main already contains the relevant Brain runtime and idempotency boundary. No wholesale merge or cherry-pick is justified.
+- Exact code commit: `8f1b53b79af9026d3a44398d0ffcf4392abd2d34`. Its push-triggered workflows were queued at inspection time and combined status had no entries. No tests were executed locally; no passing CI result is claimed.
+- No PR or branch state was changed; no new PR was created.
