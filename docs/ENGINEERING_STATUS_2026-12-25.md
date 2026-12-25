@@ -106,3 +106,25 @@ Reviewed and updated canonical `main` through commit `5273eb5080fceb12e2bd76de73
 - The authenticated API and local CLI already inject the same owner-scoped memory adapter through `ConversationApplicationRuntime`; this change hardens that shared boundary rather than introducing another memory backend.
 - CI for the code commit was queued/pending at the time of this checkpoint; no completed passing workflow result or local test execution is claimed.
 - Brain memory branches were re-compared against current `main`: `brain/memory-context-provenance-integrity` (64 ahead / 1,579 behind), `brain/consent-gated-memory-conversation-integration` (5 ahead / 1,579 behind), and `brain/owner-memory-context-backend` (68 ahead / 1,579 behind). Their divergent snapshots were not merged; only independently validated changes should be recovered.
+
+
+## Spawn-process acceptance gap — 25 December 2026
+
+A fresh review of `automation/worker_process_manager.py` and `tests/test_worker_process_manager.py` confirms the specialist process boundary is still not spawn-safe:
+
+- `WorkerProcessManager.start()` defines `run_worker` inside the method. That closure captures the live `WorkerSupervisor`, readiness event and stop event.
+- The checked-in `FakeProcessAdapter` starts the supplied target with `threading.Thread`; it does not exercise `multiprocessing.get_context("spawn")`, child-side imports, serialization, or independent process memory.
+- `WorkerLaunchDescriptor` validates bounded non-secret metadata, but is not consumed by a child bootstrap.
+- `WorkerIPCAuthenticator` authenticates bounded envelopes and replay sequence numbers, but there is no transport, out-of-band directional key provisioning, parent authorization broker, or runtime operation dispatch connected to it.
+- The parent therefore has no child-authenticated readiness proof and no per-operation authorization boundary. OS-enforced per-child resource limits and fleet admission are also absent.
+
+Required implementation sequence before enabling a production process adapter:
+
+1. Define a module-level child entrypoint and a fixed, host-owned runtime-profile factory registry. Accept only a validated descriptor and explicitly provisioned IPC channel material; never serialize live runtime/database/lock objects or arbitrary callables.
+2. Reconstruct the child runtime from packaged code and least-privilege configuration. Keep task claims, durable state, owner identity, erasure fences and lease authority in the parent.
+3. Bind readiness to the exact child instance, descriptor digest and protocol version; authenticate it over a bounded transport with monotonic deadlines.
+4. Route every child operation through a parent broker that rechecks worker activation, manifest digest/generation, owner/task scope and cancellation state.
+5. Add platform-specific resource enforcement, sanitized environment, bounded framed IPC, cancellation and terminate/kill escalation, plus admission quotas.
+6. Add real spawn-context integration tests on supported operating systems, including serialization failures, child crash during readiness, replay, unauthorized operation, resource exhaustion, cancellation and uncertain-task no-replay behavior.
+
+Do not merge the legacy POSIX `fork` adapter as a shortcut. Keep the production worker adapter unavailable until these controls and exact-head cross-platform CI are demonstrated. No local test run or completed CI pass is claimed by this review.
