@@ -172,3 +172,28 @@ Blocking integration regressions/contract mismatches found in the PR head:
 Integration decision: do not merge, cherry-pick, or copy the branch wholesale. Recover the durable operation state machine only as a new, narrow mainline implementation that retains owner-erasure fencing, uses the current credential version and registry generation contracts, coordinates refresh/authorization writes, and includes crash/restart plus cross-store reconciliation tests. Keep provider revocation no-replay: after the durable unknown boundary, no automatic second POST. Until that complete contract is integrated and exact-head CI is green, current OAuth disconnect remains partially hardened rather than production-complete.
 
 Verification: fetched current main's vault, disconnect service, registry, API and relevant tests, plus the PR-head versions of the vault/service/registry/API/tests. No code was copied from the PR and no test pass is claimed. PR #1349, its branch, and all other branches/PR states were left unchanged.
+
+
+## Focused legacy PR review — 25 December 2026 (main `d42a62ed91dd800fabe75a16e92b65a42e812583`)
+
+Reviewed PRs #1513, #1514, #1526, #1529 and #1519 against the current mainline. These reviews are selective and do not represent a complete audit of every open PR or branch.
+
+### PR #1526 — Ollama readiness redirect protection
+
+The core security behavior is already present on main in `core/readiness.py`: the default probe uses a redirect-rejecting `HTTPRedirectHandler`, remains loopback-only, applies a bounded timeout, and caps the response body. Main's implementation also validates the timeout and URL more strictly than the focused PR patch. The PR is based on an intermediate integration branch rather than main and is not a safe merge candidate. Keep the current mainline implementation; do not duplicate it or merge the divergent branch.
+
+### PR #1514 — private SQLite parent directories
+
+Main's `core/sqlite_file_security.py` deliberately rejects permissive or foreign-owned parent directories without changing their permissions. The PR instead proposes chmod'ing an existing parent directory to 0700. That can unexpectedly change permissions on a caller-owned shared directory and is less conservative than main's existing fail-closed behavior. Its sidecar-containment objective is already represented in main's contract and tests. Do not transplant the chmod behavior.
+
+### PR #1513 — bounded agent execution specs and operational awareness
+
+The PR introduces a declarative execution-spec data model and an operational-awareness snapshot/service. The concepts are potentially useful, but the proposed awareness service expects `list_task_summaries()` and `list_workers()` interfaces that were not found in the current mainline search. Copying the service without first defining and testing those authorization-aware reader contracts would create a disconnected integration and could accidentally imply worker-health visibility without a complete permission boundary. Keep this PR as a design reference. A future recovery should first define owner-scoped task summaries, explicitly authorized worker-health reads, bounded serialization, and prompt-context integration, then add contract tests.
+
+### PRs #1529 and #1519
+
+Both branches are based on the intermediate `security/compose-persistent-skill-runtime` / `security/require-persistent-skill-approval` lineage rather than current main. Their patches touch provider identity attribution and persistent skill approval at agent execution. These are security-sensitive runtime boundaries; do not cherry-pick isolated hunks based only on patch shape. Reconcile the exact current provider-selection lifecycle and all agent entry points first, then recover with adversarial tests for provider switches, invocation bypasses, unavailable approval storage, and untrusted skill registration.
+
+### Review boundary and verification
+
+The open-PR inventory was fetched from GitHub, and the named PR file lists and patches were inspected. No PR was merged, closed, retargeted, or edited; no side branch was changed or deleted. No local tests were run for this source review. This review does not establish production readiness or a complete audit of all repository folders, PRs, issues, or branches.
