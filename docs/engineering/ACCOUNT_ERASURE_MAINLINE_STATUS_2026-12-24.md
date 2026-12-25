@@ -219,3 +219,19 @@ Important limitation: these adapters still have optional fence injection for bac
 Targeted historical OAuth branches remain deeply divergent: `privacy/oauth-local-erasure-adapters-clean` is 1,376 ahead / 1,442 behind; `fix/host-owned-oauth-erasure-composition-dec19` is 1,876 ahead / 1,442 behind; `security/oauth-lifecycle-hardening` is 220 ahead / 1,516 behind. No wholesale merge was attempted.
 
 Exact-head Actions lookup for `119cf9a79b0c6fa3bc4713fa3033af21fcea238c` returned zero runs. No local tests were executed; no pass is claimed. This is a focused read-boundary hardening, not a complete OAuth or account-erasure lifecycle.
+
+
+
+## OAuth runtime erasure-fence composition — 25 December 2026
+
+Main commits:
+- `ec897adbaca65be27449192e2736b0d77090a4e5` — expose the connection registry's configured erasure fence as a read-only property.
+- `082ffdc61fd8bd4c49b03dbe252082dfc9045c39` — require an owner erasure fence when mounting OAuth APIs and verify the registry fence resolves to the same database path.
+- `7a100c3e15a3f8eba755099127d2be8e6533f863` — compare canonical resolved paths.
+- `5e567ad2f467afc791e58041b852bd4880aea266` — reject missing and mismatched runtime fences in regression tests.
+
+This closes one composition hole: an authenticated runtime can no longer mount OAuth connection APIs with an unfenced registry or a registry pointed at a different erasure ledger. Standalone registry construction remains backward compatible, but mounting it in the authenticated OAuth runtime now requires an explicit shared `OwnerErasureFence`.
+
+Scope limitation: the standard `api/launcher.py` currently does not instantiate/mount OAuth connection APIs or an OAuth credential vault. The generic runtime accepts host-provided OAuth dependencies. This check validates the registry's fence database, but does not introspect provider-specific authorization/disconnect services to prove every underlying credential vault uses the same fence. Production OAuth provider composition and vault lifecycle therefore remain separate acceptance items. Remote revocation, durable journal/recovery, post-tombstone cleanup and all-store erasure are still outstanding.
+
+No local test execution was available. Exact-head GitHub Actions status must be checked after the final documentation commit; no test pass is claimed.
