@@ -423,10 +423,6 @@ class ConversationStoreTests(unittest.TestCase):
         )["version"], 1)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
     def test_delete_conversation_blocks_expired_lease_until_recovery_removes_it(self):
         from unittest.mock import patch
 
@@ -457,3 +453,7 @@ if __name__ == "__main__":
             self.assertTrue(self.store.delete_conversation(
                 owner_id=self.owner, conversation_id=conversation_id,
             ))
+
+
+if __name__ == "__main__":
+    unittest.main()
