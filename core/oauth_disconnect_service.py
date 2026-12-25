@@ -1,8 +1,8 @@
 """Owner-initiated OAuth revocation and local credential disconnect.
 
-Remote revocation is single-attempt. Local credential deletion is performed even
-when the provider is unreachable, so a failed remote call never keeps a usable
-local bearer token available to Yuki.
+Remote revocation is single-attempt. Local deletion is compare-and-delete fenced
+by the credential version observed before provider I/O, so a concurrent
+re-authorization cannot be deleted by a stale disconnect request.
 """
 from __future__ import annotations
 
@@ -46,12 +46,27 @@ class OAuthDisconnectService:
         except Exception:
             raise OAuthDisconnectError("credential_lookup_failed") from None
 
+        # A missing credential is not permission to delete by identity alone:
+        # a new grant may be stored between lookup and a blind DELETE.
+        if credential is None:
+            return {
+                "provider_id": self._provider_id,
+                "account_id": account_id,
+                "disconnected": False,
+                "revocation_attempted": False,
+                "remote_revoked": False,
+            }
+
+        expected_version = getattr(credential, "version", None)
+        if type(expected_version) is not int or expected_version < 1:
+            raise OAuthDisconnectError("credential_version_unavailable")
+
         remote_revoked = False
         revocation_attempted = False
-        if credential is not None and self._revocation_endpoint is not None:
+        if self._revocation_endpoint is not None:
             revocation_attempted = True
             try:
-                self._transport.request_form_status(
+                status = self._transport.request_form_status(
                     self._revocation_endpoint,
                     fields={
                         "token": credential.refresh_token or credential.access_token,
@@ -59,15 +74,20 @@ class OAuthDisconnectService:
                         "client_id": self._client_id,
                     },
                 )
-                remote_revoked = True
+                # A transport must explicitly return an HTTP 2xx status. A
+                # malformed result is not evidence of successful revocation.
+                remote_revoked = type(status) is int and 200 <= status < 300
             except Exception:
                 # Do not retry an ambiguous revocation request. Local deletion
-                # below is still mandatory and does not depend on remote success.
+                # remains mandatory, but is fenced to the observed generation.
                 remote_revoked = False
 
         try:
             disconnected = self._vault.disconnect(
-                owner_id=owner_id, provider_id=self._provider_id, account_id=account_id,
+                owner_id=owner_id,
+                provider_id=self._provider_id,
+                account_id=account_id,
+                expected_version=expected_version,
             )
         except Exception:
             raise OAuthDisconnectError("local_credential_disconnect_failed") from None
