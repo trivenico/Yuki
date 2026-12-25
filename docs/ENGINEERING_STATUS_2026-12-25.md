@@ -81,3 +81,17 @@ Do not describe Yuki Brain as complete until these integration, evaluation, secu
 3. Resolve owner-authorized inference reservation admission with cross-store fault-injection tests.
 4. Finish request-bound cloud consent and end-to-end erasure/OAuth recovery before enabling those routes.
 5. Reconcile old PRs by capability, not by branch age or commit count; do not create replacement PRs for this work.
+
+
+## Conversation memory and local CLI integration — 25 December 2026
+
+Reviewed and updated canonical `main` through commit `5273eb5080fceb12e2bd76de7334c086cd7c32d3`.
+
+- Fixed the shared `OwnerMemoryService.context_for_owner()` adapter: it now exposes a live, owner-erasure-fenced `context_enabled` property. The shared conversation context builder requires this property before retrieval; without it, opted-in owner memory was silently treated as disabled.
+- Added a regression test proving the lazy adapter reflects consent enablement and revocation on the same adapter instance.
+- Connected the local CLI conversation runtime to the same owner-scoped memory service, encrypted memory store, consent file and owner-erasure fence used by the authenticated API composition. CLI local identity remains separate from authenticated account identities.
+- Added explicit CLI controls: `yuki memory consent status|enable|disable`, `yuki memory remember`, `yuki memory list`, and `yuki memory forget`. Enabling context requires an explicit typed confirmation. Conversation text is not automatically saved; model-weight training is not performed.
+- Added focused CLI composition and parser regression coverage.
+- Existing API and desktop conversation memory paths remain separately composed; this change does not claim universal cross-device identity synchronization.
+- No old branch was merged. The inspected Brain/memory branches are heavily divergent from current main (roughly 1,570 commits behind); their useful concepts are already represented by mainline modules or require individual patch adaptation. No PR or branch state was changed, and no PR was created.
+- CI for the exact latest code commit was still 15 queued and 2 pending runs at inspection time, with no completed combined status. Local tests were not run in this session. This change is not represented as CI-verified or production-ready.
