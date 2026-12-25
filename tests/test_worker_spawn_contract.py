@@ -47,12 +47,17 @@ class WorkerSpawnContractTests(unittest.TestCase):
             args=(encoded, key, output),
             name="yuki-spawn-contract-test",
         )
+        started = False
         try:
             process.start()
+            started = True
             process.join(10.0)
             if process.is_alive():
                 process.terminate()
                 process.join(2.0)
+                if process.is_alive() and callable(getattr(process, "kill", None)):
+                    process.kill()
+                    process.join(2.0)
                 self.fail("spawn child exceeded the bounded test deadline")
             self.assertEqual(process.exitcode, 0)
             try:
@@ -72,9 +77,12 @@ class WorkerSpawnContractTests(unittest.TestCase):
                 {"descriptor_digest": descriptor.digest()},
             )
         finally:
-            if process.is_alive():
+            if started and process.is_alive():
                 process.terminate()
                 process.join(2.0)
+                if process.is_alive() and callable(getattr(process, "kill", None)):
+                    process.kill()
+                    process.join(2.0)
             output.close()
             output.join_thread()
 
