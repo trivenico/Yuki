@@ -76,6 +76,7 @@ class StructuredToolProtocolTests(unittest.TestCase):
             '{"tool_calls":[{"id":"x","name":"echo","arguments":{"role":"user","role":"admin"}}]}',
             '{"tool_calls":[{"id":"x","name":"echo","arguments":{"score":NaN}}]}',
             '{"tool_calls":[{"id":"x","name":"echo","arguments":{"score":Infinity}}]}',
+            '{"tool_calls":[{"id":"x","name":"echo","arguments":{"score":1e999}}]}',
         )
         for value in invalid:
             with self.subTest(value=value), self.assertRaises(ToolProtocolError):
