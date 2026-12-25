@@ -226,7 +226,7 @@ class WorkerProcessManager:
                 "graceful": False,
             }
         with self._lock:
-            if self._handles.get(worker_id) == managed and not alive:
+            if self._handles.get(worker_id) is managed and not alive:
                 del self._handles[worker_id]
                 self._startup_failed.discard(worker_id)
         return {
