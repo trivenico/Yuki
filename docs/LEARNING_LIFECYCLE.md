@@ -37,3 +37,8 @@ Hosted multi-owner deployments must not reuse this local supervisor. They requir
 ## Research direction
 
 Long-term improvements to reasoning, memory, planning, creativity, and efficiency should be evaluated with reproducible task benchmarks, privacy controls, human review, and rollback. AGI/ASI remain research ambitions; the current learning subsystem does not establish those capabilities.
+
+
+### Reconciliation filtering
+
+The reconciler now rejects non-terminal task events before loading task records or resolving owner identity. For terminal events it validates the persisted consent generation, eligibility marker, state version, and owner digest before calling the trusted owner resolver. A digest mismatch is skipped without invoking the resolver; a matching candidate is still verified against the resolver before the learning ledger is written. This reduces unnecessary identity-provider work and prevents unrelated task events or other owners' terminal events from making a given owner's reconciliation depend on an unrelated resolver call. Consent is rechecked at write time using the captured epoch, and the cursor remains unchanged if a required owner resolution or learning write fails.
