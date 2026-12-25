@@ -266,7 +266,7 @@ Reviewed the intelligence, learning, cloud-consent and conversation-erasure inte
 
 ### Cloud consent and conversation erasure — PRs #1606, #1610 and #1611
 
-- PR #1610's classified-cloud-consent branch is 1,892 commits ahead / 1,594 behind; PR #1611's runtime-composition branch is likewise a broad stacked integration, not a clean patch against main.
+- PR #1610's classified-cloud-consent branch is 1,880 commits ahead / 1,595 behind; PR #1611's runtime-composition branch is 1,892 ahead / 1,594 behind. Both are broad stacked integrations, not clean patches against main.
 - PR #1606's conversation-erasure branch is 2,756 commits ahead / 1,594 behind. Its scope combines conversation fencing, account erasure, learning, reservations, device revocation and multiple runtime integrations.
 - These branches are not safe to merge as complete units. Mainline still blocks cloud dispatch without trusted request-bound authorization and keeps account-erasure/OAuth operations unavailable until their host-owned identity, stage evidence, recovery and all-store cleanup boundaries are complete.
 - Decision: retain fail-closed mainline behavior. Extract and independently validate individual adapters only after checking their exact contracts against current owner identity, task binding, consent epoch, revocation, erasure and recovery fences.
