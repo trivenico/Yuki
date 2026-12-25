@@ -34,6 +34,21 @@ class DeviceAgentClientTests(unittest.TestCase):
         local = DeviceAgentClient("http://127.0.0.1:8000", "x" * 32, sequence_path=self.sequence)
         self.assertTrue(local.endpoint.startswith("http://"))
 
+    def test_endpoint_rejects_embedded_credentials_and_malformed_authority(self):
+        invalid_endpoints = (
+            "https://user:password@yuki.example.test",
+            "https://user@yuki.example.test",
+            "https:///missing-host",
+            "https://yuki.example.test:99999",
+            "https://yuki.example.test/path with spaces",
+        )
+        for endpoint in invalid_endpoints:
+            with self.subTest(endpoint=endpoint):
+                with self.assertRaisesRegex(ValueError, "invalid device endpoint"):
+                    DeviceAgentClient(
+                        endpoint, "x" * 32, sequence_path=self.sequence,
+                    )
+
     def test_heartbeat_posts_bearer_and_increments_persistent_sequence(self):
         self.opener.open.side_effect = [
             _Response({"heartbeat": {"sequence": 1}}), _Response({"heartbeat": {"sequence": 2}})
