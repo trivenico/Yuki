@@ -11,6 +11,7 @@ import json
 import os
 import platform
 import shutil
+import stat
 import socket
 import ssl
 import sys
@@ -390,16 +391,32 @@ class DeviceAgentClient:
     def _next_sequence(self) -> int:
         """Advance the durable sequence under an OS-level inter-process lock."""
         self.sequence_path.parent.mkdir(parents=True, exist_ok=True)
-        descriptor = os.open(
-            self.sequence_path,
-            os.O_CREAT | os.O_RDWR,
-            0o600,
-        )
+        # Reject symlink redirection before opening, then use O_NOFOLLOW
+        # where the platform provides it to close the check/open race.
         try:
+            if self.sequence_path.is_symlink():
+                raise RuntimeError("device sequence state is unavailable")
+        except OSError as exc:
+            raise RuntimeError("device sequence state is unavailable") from exc
+        flags = os.O_CREAT | os.O_RDWR
+        flags |= getattr(os, "O_NOFOLLOW", 0)
+        if os.name == "nt":
+            flags |= getattr(os, "O_BINARY", 0)
+        try:
+            descriptor = os.open(self.sequence_path, flags, 0o600)
+        except OSError as exc:
+            raise RuntimeError("device sequence state is unavailable") from exc
+        try:
+            if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+                raise RuntimeError("device sequence state is unavailable")
             try:
-                os.chmod(self.sequence_path, 0o600)
+                if hasattr(os, "fchmod"):
+                    os.fchmod(descriptor, 0o600)
+                else:
+                    os.chmod(self.sequence_path, 0o600)
             except OSError:
-                pass
+                # Do not continue if private permissions cannot be enforced.
+                raise RuntimeError("device sequence state is unavailable")
             if os.name == "nt":
                 import msvcrt
 
