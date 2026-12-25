@@ -6,6 +6,7 @@ import os
 import stat
 from pathlib import Path
 from typing import Any
+from functools import wraps
 
 from core.portable_paths import ensure_private_directory
 from core.json_file_store import file_lock
@@ -16,10 +17,30 @@ from learning.insight_engine import analyze_experience_summary
 from learning.improvement_proposals import ImprovementProposal, ImprovementProposalStore
 
 
+def _erasure_fenced(mode: str):
+    if mode not in {"read", "write", "cleanup"}:
+        raise ValueError("learning_erasure_guard_mode_invalid")
+    def decorate(method):
+        @wraps(method)
+        def guarded(self, owner, *args, **kwargs):
+            owner_id = self._owner_id(owner)
+            fence = self._erasure_fence
+            if fence is None:
+                return method(self, owner_id, *args, **kwargs)
+            guard_name = {"read": "owner_read_guard", "write": "owner_write_guard", "cleanup": "owner_cleanup_guard"}[mode]
+            with getattr(fence, guard_name)(owner_id=owner_id):
+                return method(self, owner_id, *args, **kwargs)
+        return guarded
+    return decorate
+
+
 class OwnerLearningService:
     """Keep consent and structured task signals isolated by authenticated owner."""
 
-    def __init__(self, root: str | Path, consent_store: LearningConsentStore | None = None):
+    def __init__(
+        self, root: str | Path, consent_store: LearningConsentStore | None = None,
+        *, erasure_fence=None,
+    ):
         requested = Path(root).expanduser()
         if requested.is_symlink():
             raise ValueError("learning_root_must_not_be_symlink")
@@ -31,6 +52,12 @@ class OwnerLearningService:
             info = self.root.stat()
             if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077:
                 raise ValueError("learning_root_permissions_unsafe")
+        if erasure_fence is not None and any(
+            not callable(getattr(erasure_fence, name, None))
+            for name in ("owner_read_guard", "owner_write_guard", "owner_cleanup_guard")
+        ):
+            raise ValueError("erasure_fence_invalid")
+        self._erasure_fence = erasure_fence
         self.consent_store = consent_store or LearningConsentStore(self.root / "consent.json")
 
     @staticmethod
@@ -44,6 +71,7 @@ class OwnerLearningService:
     def consent_for_owner(self, owner_id: str) -> tuple[bool, bool]:
         return self.consent_store.get(self._owner_id(owner_id))
 
+    @_erasure_fenced("read")
     def consent_state_for_owner(self, owner_id: str) -> dict[str, Any]:
         """Return the current flags and generation for race-safe task attribution."""
         local, training, epoch = self.consent_store.get_state(self._owner_id(owner_id))
@@ -53,10 +81,12 @@ class OwnerLearningService:
             "consent_epoch": epoch,
         }
 
+    @_erasure_fenced("read")
     def get_consent(self, owner: Any) -> dict[str, bool]:
         local, training = self.consent_for_owner(self._owner_id(owner))
         return {"local_learning": local, "model_training": training}
 
+    @_erasure_fenced("write")
     def set_consent(
         self, owner: Any, *, local_learning: bool,
         model_training: bool, confirm: bool,
@@ -116,6 +146,7 @@ class OwnerLearningService:
             self._owner_namespace(owner_id) / "improvement-proposals.json"
         )
 
+    @_erasure_fenced("write")
     def generate_improvement_proposals(
         self, owner: Any, *, min_samples: int = 5,
         failure_threshold: float = 0.4,
@@ -131,6 +162,7 @@ class OwnerLearningService:
                 failure_threshold=failure_threshold,
             )
 
+    @_erasure_fenced("read")
     def list_improvement_proposals(
         self, owner: Any, *, status: str = "proposed", limit: int = 100,
     ) -> list[ImprovementProposal]:
@@ -142,6 +174,7 @@ class OwnerLearningService:
                 status=status, limit=limit,
             )
 
+    @_erasure_fenced("write")
     def dismiss_improvement_proposal(
         self, owner: Any, proposal_id: str,
     ) -> ImprovementProposal:
@@ -153,6 +186,7 @@ class OwnerLearningService:
                 proposal_id, actor_id=owner_id,
             )
 
+    @_erasure_fenced("write")
     def record_task_outcome(
         self, owner_id: str, outcome: str, *, source_event_id: str | None = None,
         expected_consent_epoch: int | None = None,
@@ -176,6 +210,7 @@ class OwnerLearningService:
                 allow_model_training=training, source_event_id=source_event_id,
             )
 
+    @_erasure_fenced("write")
     def record_user_feedback(
         self, owner: Any, *, task_type: str, outcome: str, rating: int,
         source_event_id: str | None = None,
@@ -194,6 +229,7 @@ class OwnerLearningService:
                 user_rating=rating, source_event_id=source_event_id,
             )
 
+    @_erasure_fenced("read")
     def summary(self, owner: Any) -> dict[str, Any]:
         owner_id = self._owner_id(owner)
         # Make aggregate reads linearizable with consent revocation and erasure.
@@ -208,6 +244,7 @@ class OwnerLearningService:
                 }
             return self.experience_store_for_owner(owner_id).summary()
 
+    @_erasure_fenced("write")
     def record_preference(
         self, owner_id: str, *, task_type: str, preferred_strategy: str,
         rejected_strategy: str, criterion: str = "other",
@@ -225,6 +262,7 @@ class OwnerLearningService:
             )
 
 
+    @_erasure_fenced("write")
     def record_strategy_outcome(
         self, owner: Any, *, task_type: str, strategy_id: str, outcome: str,
         source_event_id: str | None = None,
@@ -241,6 +279,7 @@ class OwnerLearningService:
                 source_event_id=source_event_id,
             )
 
+    @_erasure_fenced("read")
     def strategy_recommendation(
         self, owner: Any, *, task_type: str, min_samples: int = 5,
     ) -> dict[str, Any] | None:
@@ -267,6 +306,7 @@ class OwnerLearningService:
         return {"task_type": task_type, **best, "recommendation_only": True,
                 "auto_applied": False, "model_weights_changed": False}
 
+    @_erasure_fenced("read")
     def preference_recommendation(
         self, owner: Any, *, task_type: str, min_samples: int = 5,
     ) -> dict[str, Any] | None:
@@ -293,6 +333,7 @@ class OwnerLearningService:
             "model_weights_changed": False,
         }
 
+    @_erasure_fenced("read")
     def preference_summary(self, owner: Any) -> dict[str, Any]:
         owner_id = self._owner_id(owner)
         # Do not expose stale aggregate counts after a concurrent revocation.
@@ -332,11 +373,13 @@ class OwnerLearningService:
         self.preference_store_for_owner(owner_id).delete_all()
         self.improvement_proposal_store_for_owner(owner_id).delete_all()
 
+    @_erasure_fenced("cleanup")
     def delete_all(self, owner: Any) -> None:
         owner_id = self._owner_id(owner)
         with file_lock(self._owner_namespace(owner_id) / ".lifecycle"):
             self._delete_all_unlocked(owner_id)
 
+    @_erasure_fenced("cleanup")
     def delete_owner(self, owner: Any) -> None:
         """Erase one owner's learning signals and revoke consent with a minimal epoch tombstone."""
         owner_id = self._owner_id(owner)
