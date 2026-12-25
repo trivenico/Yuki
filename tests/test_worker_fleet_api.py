@@ -74,6 +74,53 @@ class WorkerFleetAPITests(unittest.TestCase):
         asyncio.run(self.app(scope, receive, send))
         return sent[0]["status"], json.loads(sent[1].get("body", b"{}") or b"{}")
 
+    def test_non_fleet_http_and_lifespan_scopes_delegate_unchanged(self):
+        delegated = []
+
+        async def downstream(scope, receive, send):
+            delegated.append(scope["type"])
+            if scope["type"] == "lifespan":
+                message = await receive()
+                self.assertEqual(message["type"], "lifespan.startup")
+                await send({"type": "lifespan.startup.complete"})
+            else:
+                await send({
+                    "type": "http.response.start",
+                    "status": 204,
+                    "headers": [],
+                })
+                await send({"type": "http.response.body", "body": b""})
+
+        wrapped = AuthenticatedWorkerFleetAPI(
+            downstream, FakeAuth(), self.fleet, self.audit,
+        )
+        for scope, message, expected_status in (
+            (
+                {"type": "lifespan"},
+                {"type": "lifespan.startup"},
+                None,
+            ),
+            (
+                {
+                    "type": "http", "method": "GET", "path": "/health",
+                    "query_string": b"", "headers": [],
+                },
+                {"type": "http.request", "body": b"", "more_body": False},
+                204,
+            ),
+        ):
+            sent = []
+            async def receive():
+                return message
+            async def send(item):
+                sent.append(item)
+            asyncio.run(wrapped(scope, receive, send))
+            if expected_status is None:
+                self.assertEqual(sent, [{"type": "lifespan.startup.complete"}])
+            else:
+                self.assertEqual(sent[0]["status"], expected_status)
+        self.assertEqual(delegated, ["lifespan", "http"])
+
     def test_health_and_audit_are_permission_gated_read_only(self):
         status, result = self.request("GET", "/v1/worker-fleet", token="operator")
         self.assertEqual(status, 200)

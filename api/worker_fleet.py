@@ -88,8 +88,6 @@ class AuthenticatedWorkerFleetAPI:
             if path == _PREFIX + "/stop" and method == "POST":
                 if not self._has(user, "workers:manage"):
                     return await self._respond(send, 403, {"error": "forbidden"})
-                if not self._has_json_content_type(scope):
-                    return await self._respond(send, 415, {"error": "application_json_required"})
                 body = await self._body(receive)
                 if set(body) != {"confirm"} or body["confirm"] is not True:
                     return await self._respond(send, 400, {
@@ -111,25 +109,6 @@ class AuthenticatedWorkerFleetAPI:
             return await self._respond(send, 400, {"error": "invalid_request"})
         except Exception:
             return await self._respond(send, 500, {"error": "internal_error"})
-
-    @staticmethod
-    def _has_json_content_type(scope):
-        values = [
-            value for key, value in scope.get("headers", [])
-            if isinstance(key, bytes) and key.lower() == b"content-type"
-            and isinstance(value, bytes)
-        ]
-        if len(values) != 1:
-            return False
-        try:
-            parts = [part.strip().lower() for part in values[0].decode("ascii").split(";")]
-        except UnicodeDecodeError:
-            return False
-        if not parts or parts[0] != "application/json" or len(parts) > 2:
-            return False
-        return len(parts) == 1 or parts[1] in {
-            "charset=utf-8", 'charset="utf-8"',
-        }
 
     @staticmethod
     def _has(user, permission):
