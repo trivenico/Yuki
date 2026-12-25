@@ -6,6 +6,7 @@ text, task prompts, responses, artifacts, or credentials in learning ledgers.
 from __future__ import annotations
 
 import asyncio
+from dataclasses import asdict
 import json
 import re
 from typing import Any
@@ -15,6 +16,7 @@ from core.auth import BuiltInAuthService
 from learning.service import OwnerLearningService
 from learning.experience_store import ExperienceStoreError
 from learning.preference_store import PreferenceStoreError
+from learning.improvement_proposals import ImprovementProposalError
 
 _MAX_BODY_BYTES = 8_000
 _TASK_TYPES = frozenset({
@@ -180,6 +182,74 @@ class AuthenticatedLearningAPI:
                     return await self._respond(send, 503, {"error": "learning_unavailable"})
                 return await self._respond(send, 200, {"insights": insights})
 
+            if path == "/v1/learning/proposals" and method == "GET":
+                try:
+                    proposals = await asyncio.to_thread(
+                        self.learning.list_improvement_proposals, user,
+                    )
+                except ImprovementProposalError:
+                    return await self._respond(send, 503, {"error": "learning_proposals_unavailable"})
+                except Exception:
+                    return await self._respond(send, 503, {"error": "learning_unavailable"})
+                return await self._respond(send, 200, {
+                    "proposals": [asdict(item) for item in proposals],
+                })
+
+            if path == "/v1/learning/proposals/generate" and method == "POST":
+                payload = await self._body(receive)
+                if (set(payload) - {"min_samples", "failure_threshold"}
+                        or ("min_samples" in payload and (
+                            type(payload["min_samples"]) is not int
+                            or not 1 <= payload["min_samples"] <= 10_000
+                        ))
+                        or ("failure_threshold" in payload and (
+                            isinstance(payload["failure_threshold"], bool)
+                            or not isinstance(payload["failure_threshold"], (int, float))
+                            or not 0 <= payload["failure_threshold"] <= 1
+                        ))):
+                    return await self._respond(send, 400, {"error": "invalid_proposal_generation_options"})
+                try:
+                    proposals = await asyncio.to_thread(
+                        self.learning.generate_improvement_proposals, user,
+                        min_samples=payload.get("min_samples", 5),
+                        failure_threshold=payload.get("failure_threshold", 0.4),
+                    )
+                except ImprovementProposalError:
+                    return await self._respond(send, 503, {"error": "learning_proposals_unavailable"})
+                except ValueError:
+                    return await self._respond(send, 400, {"error": "invalid_proposal_generation_options"})
+                except Exception:
+                    return await self._respond(send, 503, {"error": "learning_unavailable"})
+                return await self._respond(send, 200, {
+                    "proposals": [asdict(item) for item in proposals],
+                    "recommendation_only": True,
+                    "auto_applied": False,
+                })
+
+            dismiss_match = re.fullmatch(
+                r"/v1/learning/proposals/(insight-[0-9a-f]{20})/dismiss", path,
+            )
+            if dismiss_match is not None and method == "POST":
+                payload = await self._body(receive)
+                if payload != {"confirm": True}:
+                    return await self._respond(send, 400, {"error": "explicit_dismissal_confirmation_required"})
+                try:
+                    proposal = await asyncio.to_thread(
+                        self.learning.dismiss_improvement_proposal,
+                        user, dismiss_match.group(1),
+                    )
+                except ImprovementProposalError:
+                    return await self._respond(send, 404, {"error": "proposal_not_found"})
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "local_learning_consent_required"})
+                except Exception:
+                    return await self._respond(send, 503, {"error": "learning_unavailable"})
+                return await self._respond(send, 200, {
+                    "proposal": asdict(proposal),
+                    "recommendation_only": True,
+                    "auto_applied": False,
+                })
+
             if path.startswith("/v1/learning/recommendations/") and method == "GET":
                 match = re.fullmatch(r"/v1/learning/recommendations/([a-z][a-z0-9_]{0,39})", path)
                 if match is None or match.group(1) not in _TASK_TYPES:
@@ -196,10 +266,14 @@ class AuthenticatedLearningAPI:
             return await self._respond(send, 405 if path in {
                 "/v1/learning/consent", "/v1/learning/feedback",
                 "/v1/learning/preferences", "/v1/learning/insights",
-            } else 404, {"error": "method_not_allowed" if path in {
-                "/v1/learning/consent", "/v1/learning/feedback",
-                "/v1/learning/preferences", "/v1/learning/insights",
-            } else "not_found"})
+                "/v1/learning/proposals", "/v1/learning/proposals/generate",
+            } or re.fullmatch(r"/v1/learning/proposals/insight-[0-9a-f]{20}/dismiss", path) else 404,
+                {"error": "method_not_allowed" if path in {
+                    "/v1/learning/consent", "/v1/learning/feedback",
+                    "/v1/learning/preferences", "/v1/learning/insights",
+                    "/v1/learning/proposals", "/v1/learning/proposals/generate",
+                } or re.fullmatch(r"/v1/learning/proposals/insight-[0-9a-f]{20}/dismiss", path)
+                 else "not_found"})
         except RequestBodyTooLarge:
             return await self._respond(send, 413, {"error": "request_too_large"})
         except (json.JSONDecodeError, UnicodeDecodeError, ValueError):
