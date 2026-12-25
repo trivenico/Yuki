@@ -107,6 +107,17 @@ class IntelligenceStatusTests(unittest.TestCase):
             "resource profiling is not configured",
         )
 
+    def test_malformed_resource_profile_name_falls_back_to_unknown(self):
+        result = build_intelligence_status(
+            {"provider": "ollama"},
+            resource_profile_builder=lambda: {
+                "name": ["unexpected", "unhashable"],
+                "detection": "test fixture",
+            },
+            provider_catalog_builder=lambda **kwargs: [],
+        )
+        self.assertEqual(result["resource_profile"]["name"], "unknown")
+
     def test_invalid_config_is_rejected(self):
         with self.assertRaisesRegex(TypeError, "config must be a dictionary"):
             build_intelligence_status(None)
