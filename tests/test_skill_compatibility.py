@@ -275,9 +275,6 @@ class SkillCompatibilityReportTests(unittest.TestCase):
         self.assertEqual(command_checks[0]["status"], "unknown")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
     def test_explicit_null_metadata_falls_back_to_upstream_declarations(self):
         report = build_skill_compatibility_report(
@@ -311,3 +308,7 @@ if __name__ == "__main__":
         )
         self.assertEqual(report["overall"], "unknown")
         self.assertEqual(report["checks"][0]["status"], "unknown")
+
+
+if __name__ == "__main__":
+    unittest.main()
