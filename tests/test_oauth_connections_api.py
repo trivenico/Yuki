@@ -149,6 +149,19 @@ class OAuthConnectionAPITests(unittest.TestCase):
         self.assertEqual(body["error"], "connection_changed_during_disconnect")
         self.assertIn(("owner", "provider", "account"), self.registry.records)
 
+    def test_non_conflict_disconnect_error_is_not_misreported_as_generation_conflict(self):
+        class FailedDisconnect:
+            def disconnect(inner_self, *, owner_id, account_id):
+                raise OAuthDisconnectError("local_credential_disconnect_failed")
+        self.disconnect = FailedDisconnect()
+        status, body = self.request(
+            "DELETE", "/v1/integrations/oauth/connections/provider/account",
+            "valid-session-token-1234567890",
+        )
+        self.assertEqual(status, 502)
+        self.assertEqual(body["error"], "disconnect_failed")
+        self.assertIn(("owner", "provider", "account"), self.registry.records)
+
 
 if __name__ == "__main__":
     unittest.main()
