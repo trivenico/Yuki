@@ -173,3 +173,12 @@ Targeted branch comparisons against current main:
 PR #1423's old workflow concurrency patch was not ported. Current main already uses workflow-specific concurrency groups keyed by immutable commit SHA for the full quality-gate workflow, which preserves exact-commit evidence and is stronger than the stale branch's branch-name grouping. The main workflow directory currently contains 30 workflow files.
 
 Branch inventory is still incomplete: targeted branch searches were performed for memory, erasure, OAuth, launcher, learning, specialist and AGI-related names, plus paginated branch samples. No branch was deleted, rewritten or merged.
+
+
+## Desktop encrypted memory joins the shared erasure fence — 25 December 2026
+
+- CompanionMemory now accepts an optional trusted owner ID and erasure-fence dependency. With a fence configured, memory reads and context retrieval use the owner read guard; consent enabling and memory writes use the write guard; explicit forget/clear use the cleanup guard.
+- create_desktop_memory passes the authenticated desktop actor ID into that guarded facade. Desktop session composition constructs OwnerErasureFence at workspace/owner-erasure.sqlite3, the same database path used by create_conversation_store for SQLite conversation persistence.
+- Added test_desktop_memory_uses_shared_owner_erasure_fence: verifies memory can be read before tombstoning, that listing/context/new writes/consent enabling are rejected after tombstoning, and that explicit cleanup remains possible.
+- This closes the desktop encrypted-memory read/write admission gap for the standard SQLite desktop runtime. It does not delete the encrypted memory file or revoke its OS-keyring encryption key, and it does not cover PostgreSQL conversation storage unless a shared fence is explicitly configured. Key destruction, backup/export, restore, cross-device replicas and the rest of the account-erasure coordinator remain acceptance work.
+- Main commit: 3a12a519a3bd75aea3281f51b76416b40f060d3b. Exact-head Actions has 18 runs (17 queued, 1 pending) and no completed result. No local test execution or passing CI is claimed.
