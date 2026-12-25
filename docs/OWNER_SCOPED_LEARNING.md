@@ -32,12 +32,25 @@ reparse-point and ACL hardening remains a separate acceptance requirement.
 
 ## Explicit limitations
 
-This is an internal service primitive, **not yet a production-integrated
-learning feature**. Proposal persistence does not change that status: generation
-is available only through the trusted owner-scoped service, requires local
-learning consent, and never authorizes automatic code changes or deployment. It does not authenticate an owner argument. Callers must
-derive owner identity from a trusted authenticated principal; never accept an
-owner ID from an untrusted request body.
+The service is composed into the loopback authenticated API through
+`api.launcher`, `api.runtime` and `AuthenticatedLearningAPI`. The learning
+API derives the owner from the authenticated session; it never accepts an
+owner ID in the request body. The following proposal endpoints are available:
+
+- `GET /v1/learning/proposals`: list the authenticated owner's pending proposals.
+- `POST /v1/learning/proposals/generate`: generate proposals from aggregate
+  signals. Requires local-learning consent; accepts only bounded
+  `min_samples` and `failure_threshold` options.
+- `POST /v1/learning/proposals/{proposal_id}/dismiss`: dismiss an owner's
+  proposal with an explicit `{"confirm": true}` body.
+
+Proposal generation and review are now reachable through the authenticated
+web/API composition. This is still **not a production-complete learning
+lifecycle**: the optional TaskRuntime outcome hook is not yet composed with a
+trusted persisted-task owner resolver or a supervised reconciliation worker.
+The desktop and CLI surfaces do not expose these proposal endpoints. The
+service itself does not authenticate arbitrary owner arguments; callers outside
+the authenticated API must derive owner identity from a trusted principal.
 
 `TaskRuntime` now has an optional post-commit hook for success/failure signals.
 It requires both an `OwnerLearningService`-compatible object and a trusted
@@ -48,11 +61,12 @@ provided, is best-effort after the durable task transition, and uses a stable
 source-event key for idempotency. Regression tests cover distinct worker/owner
 identities and learning-store failure isolation.
 
-This optional hook is not yet composed into the canonical conversation API,
-hosted launcher, desktop runtime or CLI; the production host resolver has not
-been implemented here. No background reconciliation worker is enabled. No
-prompt, response, conversation transcript, artifact or credential is collected
-by these ledgers.
+This optional hook is not yet composed into the canonical conversation API
+or hosted launcher; the production host resolver and supervised reconciliation
+worker have not been implemented. The authenticated API does expose explicit
+feedback, consent, insights, recommendations and proposal review. No prompt,
+response, conversation transcript, artifact or credential is collected by
+these ledgers.
 
 The `model_training` flag records eligibility only. No dataset export,
 fine-tuning, reward-model training, online weight updates or model promotion is
