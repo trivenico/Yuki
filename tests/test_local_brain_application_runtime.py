@@ -29,10 +29,17 @@ class LocalBrainApplicationRuntimeTests(unittest.TestCase):
         provider_runtime.closed = False
         workers = self._workers()
         planner = Mock()
+        hosted = SimpleNamespace(
+            activation_registry=object(), health_store=object(),
+            provider_health_store=object(),
+        )
         with tempfile.TemporaryDirectory() as directory, patch(
             "core.local_brain_application_runtime.build_provider_application_runtime",
             return_value=provider_runtime,
         ) as build_provider, patch(
+            "core.local_brain_application_runtime.build_hosted_specialist_runtime",
+            return_value=hosted,
+        ) as build_hosted, patch(
             "core.local_brain_application_runtime.build_local_worker_runtime",
             return_value=workers,
         ) as build_workers, patch(
@@ -48,10 +55,10 @@ class LocalBrainApplicationRuntimeTests(unittest.TestCase):
         self.assertEqual(build_provider.call_args.kwargs["state_path"].name,
                          "provider-selection.json")
         build_workers.assert_called_once()
-        self.assertEqual(
-            build_workers.call_args.kwargs["agent_manifest_store"].database_path,
-            str(__import__("pathlib").Path(directory) / "agent-manifests.sqlite3"),
-        )
+        build_hosted.assert_called_once_with(Path(directory), provider_manager=manager)
+        self.assertIs(build_workers.call_args.kwargs["activation_registry"], hosted.activation_registry)
+        self.assertIs(build_workers.call_args.kwargs["agent_health_store"], hosted.health_store)
+        self.assertIs(build_workers.call_args.kwargs["provider_health_store"], hosted.provider_health_store)
         self.assertEqual(
             build_workers.call_args.kwargs["erasure_fence"].database_path,
             str(__import__("pathlib").Path(directory) / "owner-erasure.sqlite3"),
