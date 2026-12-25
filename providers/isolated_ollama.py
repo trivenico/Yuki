@@ -207,6 +207,11 @@ class IsolatedOllamaExecutor:
             finally:
                 parent_connection.close()
                 child_connection.close()
-                if process_started:
-                    self._stop_process(process)
+                try:
+                    if process_started:
+                        self._stop_process(process)
+                finally:
+                    # A failed spawn can still leave Process-side handles or
+                    # partially initialized state. Close the Process object on
+                    # every path, while ensuring a live child is reaped first.
                     process.close()
