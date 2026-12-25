@@ -14,6 +14,7 @@ from automation.agent_activation import AgentActivationRegistry
 from automation.agent_catalog import AgentManifestStore
 from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator
 from automation.agent_health import AgentHealthStore
+from automation.provider_health import ProviderHealthStore
 from automation.hosted_agent_activation import build_hosted_agent_activation_registry
 from automation.specialist_catalog import build_specialist_agents
 from automation.task_runtime import TaskRuntime
@@ -29,6 +30,7 @@ class HostedSpecialistRuntime:
     activation_registry: AgentActivationRegistry
     health_store: AgentHealthStore
     task_runtime: TaskRuntime
+    provider_health_store: ProviderHealthStore
 
 
 def build_hosted_specialist_runtime(
@@ -46,10 +48,12 @@ def build_hosted_specialist_runtime(
     root = Path(workspace).expanduser()
     root.mkdir(parents=True, exist_ok=True)
     manifest_store = AgentManifestStore(str(root / "agent-manifests.sqlite3"))
+    provider_health_store = ProviderHealthStore(str(root / "provider-health.sqlite3"))
     activation_registry = build_hosted_agent_activation_registry(
         root,
         provider_manager=provider_manager,
         manifest_store=manifest_store,
+        provider_health_store=provider_health_store,
     )
 
     roles = ("research", "coding", "testing", "reporting")
@@ -87,4 +91,5 @@ def build_hosted_specialist_runtime(
         activation_registry=activation_registry,
         health_store=health_store,
         task_runtime=task_runtime,
+        provider_health_store=provider_health_store,
     )
