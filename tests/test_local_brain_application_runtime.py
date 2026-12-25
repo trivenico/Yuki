@@ -52,6 +52,10 @@ class LocalBrainApplicationRuntimeTests(unittest.TestCase):
             build_workers.call_args.kwargs["agent_manifest_store"].database_path,
             str(__import__("pathlib").Path(directory) / "agent-manifests.sqlite3"),
         )
+        self.assertEqual(
+            build_workers.call_args.kwargs["erasure_fence"].database_path,
+            str(__import__("pathlib").Path(directory) / "owner-erasure.sqlite3"),
+        )
 
 
     def test_factory_composes_specialist_intent_planner(self):
