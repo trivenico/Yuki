@@ -44,7 +44,7 @@ class VectorMemory:
         limit: int = 5,
         category: str | None = None,
     ) -> list[dict]:
-        """Rank recent owner-scoped memories lexically; no embedding/network calls."""
+        """Rank recent local memories lexically; no embedding/network calls."""
         if not isinstance(query, str) or not query.strip() or len(query) > 1000:
             raise ValueError("Search query must be non-empty and bounded.")
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 20:
