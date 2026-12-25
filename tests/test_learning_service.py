@@ -14,6 +14,27 @@ class OwnerLearningServiceTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def test_shared_erasure_fence_blocks_learning_reads_and_writes_but_allows_cleanup(self):
+        from core.owner_erasure_fence import OwnerErasureFence, OwnerErasureTombstoned
+        fence = OwnerErasureFence(str(Path(self.temp.name) / "owner-erasure.sqlite3"))
+        fenced = OwnerLearningService(Path(self.temp.name) / "fenced-learning", erasure_fence=fence)
+        fenced.set_consent("alice", local_learning=True, model_training=False, confirm=True)
+        self.assertTrue(fenced.record_task_outcome("alice", "success"))
+        fence.create_tombstone(owner_id="alice", request_id="erase-learning-1")
+        with self.assertRaises(OwnerErasureTombstoned):
+            fenced.summary("alice")
+        with self.assertRaises(OwnerErasureTombstoned):
+            fenced.record_task_outcome("alice", "failure")
+        fenced.delete_owner("alice")
+        self.assertEqual(fenced.experience_store_for_owner("alice").summary()["total"], 0)
+
+    def test_learning_fence_constructor_requires_full_guard_contract(self):
+        class IncompleteFence:
+            def owner_read_guard(self, **kwargs): pass
+            def owner_write_guard(self, **kwargs): pass
+        with self.assertRaisesRegex(ValueError, "erasure_fence_invalid"):
+            OwnerLearningService(Path(self.temp.name) / "invalid-learning", erasure_fence=IncompleteFence())
+
     def test_consent_defaults_off_and_training_requires_local_learning(self):
         self.assertEqual(
             self.service.get_consent("alice"),
