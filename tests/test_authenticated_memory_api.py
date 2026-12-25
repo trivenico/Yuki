@@ -93,6 +93,13 @@ class AuthenticatedMemoryAPITests(unittest.TestCase):
             {"text": "must not persist", "category": "note"},
         ), (410, {"error": "account_erasure_in_progress"}))
         self.assertEqual(self.request(
+            "GET", "/v1/memory/consent", self.owner_token,
+        ), (410, {"error": "account_erasure_in_progress"}))
+        self.assertEqual(self.request(
+            "PUT", "/v1/memory/consent", self.owner_token,
+            {"enabled": True, "confirm": True},
+        ), (410, {"error": "account_erasure_in_progress"}))
+        self.assertEqual(self.request(
             "DELETE", "/v1/memory", self.owner_token, {"confirm": True},
         ), (200, {"deleted": 1}))
 
