@@ -124,3 +124,15 @@ No PR was created or modified, and no historical branch was changed or deleted.
 ### Recovery decision
 
 Recover the OAuth disconnect state machine as a coordinated, narrow change only after adapting the vault and registry contracts. Keep specialist worker process isolation separate from the Docker sandbox queue runner. No PR was created, merged, closed, retargeted, or modified; no side branch was changed or deleted. This is a source-level review, not a test run.
+## OAuth disconnect compare-and-delete hardening — 25 December 2026
+
+Commit `aa2f31575a362c331ee55236e8ba7441b2c3eeb5` applies a narrow mainline fix using the existing vault API:
+
+- `core/oauth_disconnect_service.py` now captures the credential version returned by the encrypted vault and passes it as `expected_version` to the vault's transactional delete. A stale disconnect can no longer delete a newer credential generation.
+- If no credential exists at lookup time, the service returns without issuing a blind delete. This prevents a credential created by a concurrent reauthorization from being removed by the earlier disconnect request.
+- Invalid or absent credential versions fail closed before provider I/O or deletion. Remote revocation success is accepted only for a real integer HTTP 2xx status (booleans and malformed return values do not count).
+- `tests/test_oauth_disconnect_service.py` adds coverage for stale-version compare-and-delete, missing-credential no-delete, and invalid-version fail-closed behavior.
+
+Scope limitation: this is a compare-and-delete race fix, not the complete durable OAuth disconnect saga proposed in PR #1349. The current service still does not persist an outcome-unknown state before provider I/O, so it does not provide crash-recoverable no-replay semantics for ambiguous remote revocation. Do not claim that the broader PR is integrated.
+
+Verification: the commit and both changed files were fetched from main after push. No exact-head Actions runs or combined status entries were returned at verification time. Tests were not executed locally. PR #1349 remains open and unchanged.
