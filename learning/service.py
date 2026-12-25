@@ -110,7 +110,7 @@ class OwnerLearningService:
         # Without this lifecycle lock, a writer could pass its consent check,
         # race with revocation + erasure, and recreate a signal after deletion.
         with file_lock(self._owner_namespace(owner_id) / ".lifecycle"):
-            previous = self.consent_for_owner(owner_id)
+            previous = self._consent_for_owner_unfenced(owner_id)
             local, training = self.consent_store.set(
                 owner_id, local_learning=local_learning,
                 model_training=model_training, confirm=confirm,
@@ -168,7 +168,7 @@ class OwnerLearningService:
         """Persist advisory proposals from this owner's consented aggregate signals."""
         owner_id = self._owner_id(owner)
         with file_lock(self._owner_namespace(owner_id) / ".lifecycle"):
-            if not self.consent_for_owner(owner_id)[0]:
+            if not self._consent_for_owner_unfenced(owner_id)[0]:
                 return []
             summary = self.experience_store_for_owner(owner_id).summary()
             return self.improvement_proposal_store_for_owner(owner_id).generate(
@@ -182,7 +182,7 @@ class OwnerLearningService:
     ) -> list[ImprovementProposal]:
         owner_id = self._owner_id(owner)
         with file_lock(self._owner_namespace(owner_id) / ".lifecycle"):
-            if not self.consent_for_owner(owner_id)[0]:
+            if not self._consent_for_owner_unfenced(owner_id)[0]:
                 return []
             return self.improvement_proposal_store_for_owner(owner_id).list_proposals(
                 status=status, limit=limit,
@@ -194,7 +194,7 @@ class OwnerLearningService:
     ) -> ImprovementProposal:
         owner_id = self._owner_id(owner)
         with file_lock(self._owner_namespace(owner_id) / ".lifecycle"):
-            if not self.consent_for_owner(owner_id)[0]:
+            if not self._consent_for_owner_unfenced(owner_id)[0]:
                 raise PermissionError("local_learning_consent_required")
             return self.improvement_proposal_store_for_owner(owner_id).dismiss(
                 proposal_id, actor_id=owner_id,
@@ -232,7 +232,7 @@ class OwnerLearningService:
         """Record an explicit, content-free human rating under owner consent."""
         owner_id = self._owner_id(owner)
         with file_lock(self._owner_namespace(owner_id) / ".lifecycle"):
-            local, training = self.consent_for_owner(owner_id)
+            local, training = self._consent_for_owner_unfenced(owner_id)
             if not local:
                 return False
             return self.experience_store_for_owner(owner_id).record(
@@ -248,7 +248,7 @@ class OwnerLearningService:
         owner_id = self._owner_id(owner)
         # Make aggregate reads linearizable with consent revocation and erasure.
         with file_lock(self._owner_namespace(owner_id) / ".lifecycle"):
-            if not self.consent_for_owner(owner_id)[0]:
+            if not self._consent_for_owner_unfenced(owner_id)[0]:
                 return {
                     "total": 0,
                     "by_outcome": {"failure": 0, "partial": 0, "success": 0, "user_corrected": 0},
@@ -265,7 +265,7 @@ class OwnerLearningService:
         source_event_id: str | None = None,
     ) -> bool:
         with file_lock(self._owner_namespace(owner_id) / ".lifecycle"):
-            local, training = self.consent_for_owner(owner_id)
+            local, training = self._consent_for_owner_unfenced(owner_id)
             if not local:
                 return False
             return self.preference_store_for_owner(owner_id).record(
@@ -284,7 +284,7 @@ class OwnerLearningService:
         """Record a bounded strategy result after its task has committed."""
         owner_id = self._owner_id(owner)
         with file_lock(self._owner_namespace(owner_id) / ".lifecycle"):
-            local, training = self.consent_for_owner(owner_id)
+            local, training = self._consent_for_owner_unfenced(owner_id)
             if not local:
                 return False
             return self.experience_store_for_owner(owner_id).record(
@@ -302,7 +302,7 @@ class OwnerLearningService:
             raise ValueError("min_samples_must_be_between_2_and_1000")
         owner_id = self._owner_id(owner)
         with file_lock(self._owner_namespace(owner_id) / ".lifecycle"):
-            if not self.consent_for_owner(owner_id)[0]:
+            if not self._consent_for_owner_unfenced(owner_id)[0]:
                 return None
             results = self.experience_store_for_owner(owner_id).strategy_performance(task_type)
         eligible = [item for item in results if item["sample_count"] >= min_samples]
@@ -329,7 +329,7 @@ class OwnerLearningService:
             raise ValueError("min_samples_must_be_between_2_and_1000")
         owner_id = self._owner_id(owner)
         with file_lock(self._owner_namespace(owner_id) / ".lifecycle"):
-            if not self.consent_for_owner(owner_id)[0]:
+            if not self._consent_for_owner_unfenced(owner_id)[0]:
                 return None
             results = self.preference_store_for_owner(owner_id).strategy_performance(task_type)
         eligible = [item for item in results if item["sample_count"] >= min_samples]
@@ -352,7 +352,7 @@ class OwnerLearningService:
         owner_id = self._owner_id(owner)
         # Do not expose stale aggregate counts after a concurrent revocation.
         with file_lock(self._owner_namespace(owner_id) / ".lifecycle"):
-            if not self.consent_for_owner(owner_id)[0]:
+            if not self._consent_for_owner_unfenced(owner_id)[0]:
                 return {
                     "total_comparisons": 0,
                     "by_task_type": {},
