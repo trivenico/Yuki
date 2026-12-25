@@ -94,3 +94,12 @@ The earlier standalone BM25 improvement is now applied to the actual consent-gat
 - Exact-head Actions query for code commit `30b2f589fa1454a06bcf09d23490a5068f4b8f34` and test commit `d4b3b01b04f3b8c1d3d71af2829d43affc133d95` showed quality gates queued and several specialist/security workflows pending or queued; earlier associated runs were cancelled. Combined status is empty. No local test execution or passing CI result is claimed.
 
 Commits: `30b2f589fa1454a06bcf09d23490a5068f4b8f34` (runtime retrieval), `2129b2fa26d9ab93c4d49e363e486e764bb66346` (owner-scoped tests), `d4b3b01b04f3b8c1d3d71af2829d43affc133d95` (test query refinement).
+
+
+## Task-outcome learning branch reconciliation — 25 December 2026
+
+Compared `learning/task-outcome-integration-v1` against main at `f7f191581ff39b6d8796e7af824e191aa1b2c991`: the branch is 9 commits ahead and 1,714 commits behind, with a divergent history. Its original experience ledger and direct task-completion hook are superseded by main's hardened `learning/experience_store.py`, owner-scoped `OwnerLearningService`, and consent-generation-fenced task event reconciliation in `automation/task_runtime.py` and `automation/workflow_store.py`. Do not merge the branch wholesale.
+
+Added `tests/test_task_runtime_learning_reconciliation.py` on main to cover idempotent replay, retry after a learning-ledger outage without cursor advancement, consent-generation changes, dedicated maintenance authorization, and paired learning-service/owner-resolver configuration. Commit: `dc079c0c8a813de7de02a93a43d373a9dfce3ffd`. The focused test suite was not run locally. Exact-head push workflow lookup returned no runs and combined status returned no status checks; CI is therefore unverified, not passing.
+
+No PR was created or modified, and no historical branch was changed or deleted.
