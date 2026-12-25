@@ -3228,3 +3228,30 @@ The mainline already includes the specialist catalog, declarative execution spec
 This review directly inspected PR #1514's patch against current SQLite path-security code/tests, PR #1513's changed-file inventory against current awareness/spec modules and tests, and PR #1492's catalog/runtime patch against current specialist catalog. It does not constitute a full audit of all 100+ open PRs or all repository branches.
 
 No PR was created, merged, closed, retargeted or modified. No branch was deleted or force-updated. No code or runtime behavior changed in this audit commit. No local tests or CI results are claimed.
+
+
+## Account-erasure receipt gate implementation — 2026-12-25
+
+**Main HEAD before this implementation:** `2f20990b0d7e76e6c7db144fe0318afa76decbae`.
+
+### Code changes on main
+
+- `core/account_erasure_ledger.py` now accepts a host-injected `StageEvidenceVerifier` protocol. There is no permissive default verifier.
+- `complete_stage` now fails closed if no trusted verifier is configured. Before changing stage state it snapshots the current owner/request/stage/worker/attempt and lease generation, hashes the lease token, and asks the host verifier to authenticate and atomically consume a one-time receipt bound to those claims and the adapter version.
+- The ledger then performs a compare-and-swap that rechecks the exact attempt, worker, lease token, expiry and owner before marking the stage complete. Receipt consumption happens before the ledger transaction; if the compare-and-swap loses a race, the consumed receipt cannot be replayed.
+- Added test-only receipt verifiers and regression coverage for missing verifier configuration and claim binding. Test verifiers are not production implementations.
+
+### Important remaining integration gap
+
+No production cryptographic receipt issuer/store/verifier or account-erasure coordinator is composed into the application runtime yet. The new protocol is a fail-closed boundary, not proof that any deletion, remote OAuth revocation, backup purge or key destruction is implemented. A production verifier still needs authenticated issuer/audience, signature/key rotation, expiry, stage-specific effect validation, durable replay-resistant consumption, and operational recovery. The host must construct the ledger with that trusted verifier; untrusted workers must never supply or configure it.
+
+The account-erasure API remains unavailable. Main's `OwnerErasureFence` still needs a canonical adapter into the same owner-work fence used by every data writer and erasure stage. Complete inventories for exports/logs/backups, provider-confirmed credential revocation, key lifecycle and restore-path coverage remain blockers.
+
+### Verification and change scope
+
+Commits:
+- `b4ba353f064ed5f64551a57bd859a28f0f45555d` — ledger receipt-verifier boundary.
+- `989c1d9a4d796376f25b31f195358cfcddd0118e` — additional receipt-boundary tests.
+- `369f02fd6eddb7c43994cc55df45e4606823b2d9` — update existing ledger tests to use an explicit test-only verifier.
+
+No local tests were run in this session. The exact-head push workflow query is still pending. Do not infer a pass from the commits or the presence of tests. No PRs were created, merged, closed, retargeted or modified; no branch was deleted or force-updated.
