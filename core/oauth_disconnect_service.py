@@ -8,7 +8,13 @@ from __future__ import annotations
 
 
 class OAuthDisconnectError(RuntimeError):
-    """Stable, non-sensitive disconnect failure."""
+    """Stable, non-sensitive disconnect failure with a machine-readable code."""
+
+    def __init__(self, code: str):
+        if not isinstance(code, str) or not code or len(code) > 96:
+            raise ValueError("disconnect error code is invalid")
+        self.code = code
+        super().__init__(code)
 
 
 class OAuthDisconnectService:
