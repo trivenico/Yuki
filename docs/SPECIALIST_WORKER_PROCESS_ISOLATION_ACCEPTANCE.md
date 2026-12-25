@@ -85,3 +85,30 @@ Until all of these requirements are implemented and verified, keep specialist pr
 - The exact-head push query returned 17 Actions runs (16 queued and 1 pending at this check); no completed result was available. The combined commit status had no status entries. No test pass is claimed.
 - No source-level spawn bootstrap was added in this pass: the repository does not yet expose a trusted, reconstructable child runtime profile and parent-owned task-operation broker. Adding a module-level target without those pieces would create a misleading no-op or leak live authority into the child.
 - Keep the worker deployment fail-closed. Next implementation must introduce the allowlisted child runtime reconstruction and narrow parent broker together, then wire the existing descriptor and IPC authenticator into a real `multiprocessing.get_context("spawn")` integration test matrix. Preserve no-uncertain-replay, owner erasure, activation and lease-fencing invariants.
+
+
+## Current-main re-audit — 25 December 2026 (main `95332cba8c1ddf0a1d48505922999c843ef87329`)
+
+### Source-level findings
+
+- `automation/worker_launch_descriptor.py` now provides a strict immutable, bounded descriptor and deterministic digest. It is not consumed by the current process manager.
+- `automation/worker_process_manager.py` still creates a nested `run_worker` closure over a live `WorkerSupervisor` and passes it to the injected adapter. Its fake/thread-backed tests establish lifecycle behavior, not spawn compatibility.
+- `automation/worker_ipc_protocol.py` provides authenticated bounded envelopes, direction separation, replay sequencing and optional worker/instance identity pins. No production transport, readiness handshake, key provisioning or per-operation authorization broker consumes it yet.
+- `automation/specialist_worker_deployment.py` still composes live host-side runtime objects; no trusted child-side reconstruction registry or resource-profile enforcement backend was found in the reviewed path.
+- The existing `providers/isolated_ollama.py` child is a bounded provider-operation subprocess, not the specialist runtime. Do not conflate these two process boundaries.
+
+### Historical branches and PR status
+
+Compared the following branches against this exact main: `feat/posix-multiprocessing-worker-adapter` (385 ahead / 1,741 behind; 102 changed files), `feat/posix-worker-host-bootstrap` (387 / 1,741; 102 files), `feat/host-worker-process-manager` (356 / 1,741; 97 files), `feat/worker-process-startup-verification` (364 / 1,741; 99 files), `feat/specialist-worker-readiness-handshake` (368 / 1,741; 99 files), and `test/wi-6u13g-multiprocess-worker-reliability` (613 / 1,757; 179 files). All are heavily divergent; none is a safe wholesale merge or cherry-pick base. The POSIX adapter's fork/live-callable approach remains unsuitable for threaded web/desktop hosts. Recover only isolated contracts after independent validation.
+
+PRs #1546 (fleet reports/audit), #1547 (authenticated fleet operations API), #1444 (host-injected manager), #1445 (deployment composition), and #1536 (manager integration) were re-read and remain open drafts. Their corresponding bounded capabilities have already been selectively represented on main as described in earlier sections of this document. No PR state or branch was changed.
+
+### Tracking issue hygiene
+
+Issue #562's current GitHub title is `fix(inference): enforce wall-clock deadlines and renew local worker leases`, while its body contains extensive specialist-worker process-isolation acceptance history. Do not infer scope from its number/title alone. The worker-isolation acceptance in this document remains the source-of-truth technical checklist; reconcile the issue title/body separately rather than silently treating unrelated inference and specialist-worker work as one acceptance gate.
+
+### Decision and remaining blockers
+
+No spawn bootstrap was added in this pass. A module-level target alone would not be secure or useful without an allowlisted child runtime reconstruction contract, parent-owned task broker, authenticated channel/key lifecycle and enforceable resource backend. The next implementation must compose those pieces together and prove them with real `multiprocessing.get_context("spawn")` tests on Linux, Windows and macOS. Add per-child CPU/memory/process limits and fleet admission, and prove that claim loss, cancellation, owner erasure and revocation prevent late result commits. Keep production specialist worker startup disabled/fail-closed until exact-head CI passes the complete matrix.
+
+Verification: source and PR/branch metadata were fetched from canonical main/current GitHub state. No local test run occurred in this review. No test pass or production isolation claim is made.
