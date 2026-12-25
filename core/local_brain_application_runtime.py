@@ -21,6 +21,7 @@ from core.provider_application_runtime import (
     build_provider_application_runtime,
 )
 from core.resource_lifecycle import ResourceLifecycle
+from core.owner_erasure_fence import OwnerErasureFence
 
 
 class LocalBrainApplicationRuntime:
@@ -67,6 +68,7 @@ def build_local_brain_application_runtime(
     config: dict[str, Any] | None = None,
     *,
     workspace: str | Path | None = None,
+    erasure_fence: OwnerErasureFence | None = None,
 ) -> LocalBrainApplicationRuntime:
     """Compose local provider, durable workers and Brain with startup rollback."""
     resolved_config = load_config() if config is None else config
@@ -80,6 +82,8 @@ def build_local_brain_application_runtime(
         raise ValueError("max_agent_steps must be an integer from 1 to 10")
     root = Path(configured_workspace).expanduser()
     root.mkdir(parents=True, exist_ok=True)
+    if erasure_fence is None:
+        erasure_fence = OwnerErasureFence(root / "owner-erasure.sqlite3")
 
     provider_runtime = build_provider_application_runtime(
         resolved_config,
@@ -95,6 +99,7 @@ def build_local_brain_application_runtime(
             provider_manager=provider_runtime.manager,
             allow_cloud=False,
             agent_manifest_store=manifest_store,
+            erasure_fence=erasure_fence,
         )
         planner = SpecialistIntentPlanner(Planner(max_steps=max_steps))
         brain = BrainRuntime(planner, workers)
