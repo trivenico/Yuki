@@ -429,6 +429,19 @@ class ApprovedSkillRuntimeTests(unittest.TestCase):
 
 
 
+    def test_trusted_builtin_identity_snapshot_is_immutable(self):
+        skill = DemoSkill()
+        registry = Registry()
+        registry.register(skill)
+        registry.trusted_builtin_instances = {"weather": skill}
+        runtime = ApprovedSkillRuntime(
+            registry, self.store, trusted_builtin_names={"weather"},
+        )
+        with self.assertRaises(TypeError):
+            runtime.trusted_builtin_instances["weather"] = DemoSkill()
+        registry.trusted_builtin_instances["weather"] = DemoSkill()
+        self.assertIs(runtime.trusted_builtin_instances["weather"], skill)
+
     def test_trusted_builtin_low_risk_runs_without_one_shot_approval(self):
         class LowRiskSkill:
             name = "builtin_weather"
