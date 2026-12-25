@@ -110,8 +110,12 @@ def build_skill_compatibility_report(
             "A compatible report does not establish that a skill is safe or authorized to execute.",
         ],
     }
-    declared_platforms = source.get("platforms", upstream.get("platforms"))
-    compatibility_note = source.get("compatibility", upstream.get("compatibility"))
+    declared_platforms = source.get("platforms")
+    if declared_platforms is None:
+        declared_platforms = upstream.get("platforms")
+    compatibility_note = source.get("compatibility")
+    if compatibility_note is None:
+        compatibility_note = upstream.get("compatibility")
     if requirements is None and declared_platforms is None and compatibility_note is None:
         report["summary"] = "No structured runtime requirements were declared."
         return report
@@ -155,7 +159,9 @@ def build_skill_compatibility_report(
             "detail": detail,
         })
 
-    platforms = requirements.get("platforms", declared_platforms)
+    platforms = requirements.get("platforms")
+    if platforms is None:
+        platforms = declared_platforms
     if platforms is not None:
         if (not isinstance(platforms, list) or not platforms or len(platforms) > 8
                 or any(not isinstance(item, str) or item not in _PLATFORMS for item in platforms)):
