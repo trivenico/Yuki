@@ -6,6 +6,7 @@ tool outputs are deliberately excluded from checkpoint event payloads.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import math
 from typing import Any
 
 from automation.task_runtime import TaskRuntime
@@ -77,7 +78,20 @@ class AgentTaskJournal:
         safe_details = {}
         for key in ("model_turns", "tool_calls", "count", "total", "reason", "limit", "error_type"):
             value = details.get(key)
-            if isinstance(value, (str, int, float, bool)) and len(str(value)) <= 100:
+            # Persist only primitive, bounded metadata. Normalize control
+            # characters in text so one lifecycle event cannot forge multiple
+            # progress-log lines; reject non-finite and unbounded numbers.
+            if type(value) is str:
+                normalized = " ".join(
+                    "".join(character if character.isprintable() else " " for character in value).split()
+                )[:100]
+                if normalized:
+                    safe_details[key] = normalized
+            elif type(value) is bool:
+                safe_details[key] = value
+            elif type(value) is int and -(2**63) <= value <= 2**63 - 1:
+                safe_details[key] = value
+            elif type(value) is float and math.isfinite(value):
                 safe_details[key] = value
         if safe_details:
             message += ": " + ", ".join(f"{key}={value}" for key, value in sorted(safe_details.items()))
