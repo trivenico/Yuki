@@ -69,3 +69,15 @@ This is a review of recorded CI evidence and current source, not a new test run.
 - Safe sequence: module-level child bootstrap; bounded non-secret descriptor; fixed host-owned runtime profile registry; parent-owned DB/claims/identity; authenticated instance-bound readiness and directional IPC; per-operation parent authorization; OS resource limits and fleet admission; real spawn-context and cross-platform failure tests. Keep startup disabled until all acceptance gates pass.
 
 Detailed acceptance and lineage notes are appended to issue #562. No runtime code, PR or branch state was changed in this review; no local tests were run.
+
+
+## Selective multilingual memory retrieval recovery — 25 December 2026
+
+Recovered a narrow retrieval improvement from `feature/multilingual-local-memory-retrieval` directly onto main without importing its owner-storage facade or broad historical branch:
+
+- `core/vector_memory.py` now uses deterministic BM25-style lexical ranking with Unicode-aware tokenization, optional category filtering, and stable tie-breaking. It remains offline and embedding-free; the historical class name `VectorMemory` is retained for compatibility.
+- Added `tests/test_vector_memory.py` covering BM25 ranking, Unicode text (including Japanese), category filtering, punctuation-only queries, explicit deletion/list behavior, and invalid query/limit/category input.
+- Branch comparison showed the source branch was 10 commits ahead but 2,450 behind main. Its separate `core/scoped_memory.py` facade uses plaintext JSON stores and is not imported: owner isolation must continue through the canonical consent-aware owner memory services, not a second unintegrated storage path.
+- The exact-head quality/security/worker workflow snapshot for the code commit showed 16 runs queued or pending and no completed conclusions. The focused tests were not run locally in this session. This change is not represented as tested or production-ready until exact-head CI completes.
+
+Commits: `bb4dd4cad73c92cc7bbaeb9c6b4f844cab38b4c2` (retrieval implementation), `8a7f81e9cce67710fa1615db2375191d050eacb4` (focused tests), `67739f4f716000eca05a1ec34b43f2b0f30e5a20` (Unicode token pattern correction), and `92bceebe5e2d400d9c2ff1ccf0fda92761818f77` (scope clarification).
