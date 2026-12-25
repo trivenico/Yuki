@@ -21,6 +21,7 @@ from core.sqlite_file_security import prepare_private_sqlite_path
 
 _NAME_RE = re.compile(r"^[^\x00-\x1f\x7f]{1,80}$")
 _DEVICE_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{20,256}$")
+_MAX_RATE_LIMIT_SUBJECTS_PER_ACTION = 10000
 
 
 def _now():
@@ -166,6 +167,15 @@ class DevicePairingService:
             (action, subject_hash),
         ).fetchone()
         if row is None:
+            # Never evict active subjects: doing so would reset their quotas.
+            # At capacity, fail closed for new subjects until retention cleanup
+            # frees space. Existing subjects can still consume their own quota.
+            count = db.execute(
+                "SELECT COUNT(*) FROM device_pairing_rate_limits WHERE action=?",
+                (action,),
+            ).fetchone()[0]
+            if count >= _MAX_RATE_LIMIT_SUBJECTS_PER_ACTION:
+                raise PairingRateLimited("Pairing rate-limit capacity is exhausted.")
             db.execute(
                 "INSERT INTO device_pairing_rate_limits"
                 "(action,subject_hash,window_started_at,attempts) VALUES(?,?,?,1)",
