@@ -152,3 +152,24 @@ Reviewed PRs #1608, #1600, #1598, #1599, #1597 and #1073 against current main. T
 Additional regression coverage now verifies that a tombstoned owner cannot read memory consent or re-enable consent through the authenticated API; explicit memory cleanup remains available.
 
 This review reinforces that the standard web memory fence is not a universal account erasure implementation. Desktop memory, learning, Knowledge Core, OAuth remote grants, device credentials, exports, logs, backups and replicas require individually composed and verified stages.
+
+
+## Additional branch and CI workflow reconciliation — 25 December 2026
+
+Targeted branch comparisons against current main:
+
+| Branch | Ahead | Behind | Disposition |
+| --- | ---: | ---: | --- |
+| privacy/owner-memory-erasure-clean | 1692 | 1430 | Deeply diverged; do not merge. |
+| privacy/oauth-local-erasure-adapters-clean | 1376 | 1430 | Deeply diverged; do not merge. |
+| fix/host-owned-oauth-erasure-composition-dec19 | 1876 | 1430 | Deeply diverged; do not merge. |
+| brain/owner-memory-context-backend | 68 | 1430 | Historical launcher/runtime stack; review individual contracts only. |
+| feat/yuki-memory-intelligence | 88 | 2301 | Historical conversation/memory implementation; not a safe merge base. |
+| feature/local-semantic-memory-retrieval-v2 | 75 | 2250 | Historical inference/device stack; not a safe merge base. |
+| learning/experience-insight-engine-v1 | 15 | 1499 | Compare isolated learning interfaces; no branch merge. |
+| agents/100-specialist-catalog | 112 | 1430 | Main already has bounded specialist catalog/runtime; no wholesale merge. |
+| architecture/lightweight-canonical-launcher | 7 | 1430 | Current main's lightweight main.py is the canonical launcher; historical branch is not a merge candidate. |
+
+PR #1423's old workflow concurrency patch was not ported. Current main already uses workflow-specific concurrency groups keyed by immutable commit SHA for the full quality-gate workflow, which preserves exact-commit evidence and is stronger than the stale branch's branch-name grouping. The main workflow directory currently contains 30 workflow files.
+
+Branch inventory is still incomplete: targeted branch searches were performed for memory, erasure, OAuth, launcher, learning, specialist and AGI-related names, plus paginated branch samples. No branch was deleted, rewritten or merged.
