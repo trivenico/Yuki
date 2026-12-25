@@ -333,3 +333,19 @@ Reviewed the open Dependabot dependency updates against current main rather than
 - `.github/dependabot.yml` currently does not request the missing `dependencies` label mentioned in a historical PR comment; no label configuration change is necessary from that comment alone.
 
 No dependency PR was merged or closed. This is a mainline audit/documentation update only; no local test run is claimed.
+
+
+## Pairing abuse-control implementation — 25 December 2026
+
+Implemented persistent device-enrollment rate limits on canonical main:
+
+- Owner-authenticated pairing-challenge creation is limited to 10 attempts per owner per 15-minute fixed window.
+- Pair-code submissions are limited to 20 attempts per direct ASGI peer address per 15-minute fixed window. The API deliberately does not trust `X-Forwarded-For`; deployments behind a reverse proxy must configure the ASGI server to expose the trusted proxy peer correctly.
+- Rate-limit subjects are SHA-256 hashed before persistence. The table is pruned to a one-day retention window to bound storage growth.
+- Invalid code submissions consume an attempt before code validation. Pairing code hashes and device bearer-token hashes remain the only credential material persisted; successful tokens are still returned once.
+- API returns a generic 429 `pairing_rate_limited` response. Existing generic invalid/expired/reused challenge response remains unchanged.
+- Added unit coverage for per-owner/per-source isolation and persistence across service restart, plus API route coverage for both 429 paths.
+
+Commits: `4a3b6a7`, `5558b8f`, `a388b83`, `0fa43d7`, `8fe0647`, `7808fd4` (all on main).
+
+Validation limitation: no local test execution was available in this connector-only session. Exact-head GitHub Actions must complete before treating these tests as passing. This closes the previously missing basic rate-limit requirement, but production deployment still requires correct trusted-proxy configuration, TLS enforcement at the ingress, monitoring/abuse alerting and the remaining enrollment/security acceptance checks.
