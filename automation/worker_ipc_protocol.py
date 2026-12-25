@@ -190,7 +190,10 @@ def _validate_json_tree(value: Any) -> None:
         visited += 1
         if visited > 10_000 or depth > 32:
             raise WorkerIPCError("message_payload_complexity_exceeded")
-        if current is None or type(current) in (bool, str, int):
+        if current is None or type(current) in (bool, int):
+            continue
+        if isinstance(current, str):
+            _validate_unicode_scalar_string(current)
             continue
         if type(current) is float:
             if current != current or current in (float("inf"), float("-inf")):
@@ -203,9 +206,16 @@ def _validate_json_tree(value: Any) -> None:
             for key, item in current.items():
                 if not isinstance(key, str):
                     raise WorkerIPCError("message_payload_key_invalid")
+                _validate_unicode_scalar_string(key)
                 pending.append((item, depth + 1))
             continue
         raise WorkerIPCError("message_payload_not_json")
+
+
+def _validate_unicode_scalar_string(value: str) -> None:
+    """Reject lone UTF-16 surrogates that are not Unicode scalar values."""
+    if any(0xD800 <= ord(character) <= 0xDFFF for character in value):
+        raise WorkerIPCError("message_payload_unicode_invalid")
 
 
 def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:

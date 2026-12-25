@@ -61,6 +61,17 @@ class WorkerIPCProtocolTests(unittest.TestCase):
                 with self.assertRaises(WorkerIPCError):
                     self.encode(payload=payload)
 
+    def test_rejects_lone_surrogates_in_payload_values_and_keys(self):
+        for payload in (
+            {"bad": "\\ud800"},
+            {"\\udfff": "bad"},
+        ):
+            with self.subTest(payload=payload):
+                with self.assertRaisesRegex(
+                    WorkerIPCError, "message_payload_unicode_invalid",
+                ):
+                    self.encode(payload=payload)
+
     def test_rejects_excessively_deep_payloads(self):
         payload = {}
         current = payload
