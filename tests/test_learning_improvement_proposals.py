@@ -64,6 +64,17 @@ class ImprovementProposalStoreTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 store.generate({"total": 5, "contains_conversation_content": True})
 
+    def test_tampered_proposal_identifier_is_rejected(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "proposals.json"
+            store = ImprovementProposalStore(path)
+            proposal = store.generate(self._summary())[0]
+            data = json.loads(path.read_text(encoding="utf-8"))
+            data["proposals"][0]["proposal_id"] = "insight-" + ("0" * 20)
+            path.write_text(json.dumps(data), encoding="utf-8")
+            with self.assertRaisesRegex(ImprovementProposalError, "record_invalid"):
+                store.list_proposals()
+
 
 class OwnerImprovementProposalTests(unittest.TestCase):
     def test_proposals_are_owner_scoped_and_erased_on_consent_revocation(self):
