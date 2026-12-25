@@ -47,21 +47,28 @@ class ProviderApplicationRuntimeTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "provider_application_runtime_closed"):
             runtime.catalog()
 
-    def test_cloud_authorization_dependencies_cannot_be_silently_ignored(self):
+    def test_non_hybrid_provider_switch_does_not_receive_cloud_authority(self):
+        provider = Mock()
+        manager = Mock()
+        adapter = Mock(provider=provider, stream_model=Mock())
         with tempfile.TemporaryDirectory() as directory, patch(
-            "core.provider_application_runtime.create_provider"
-        ) as create:
-            with self.assertRaisesRegex(
-                ValueError, "only valid for the hybrid provider"
-            ):
-                build_provider_application_runtime(
-                    {"provider": "openai"},
-                    state_path=Path(directory) / "selection.json",
-                    environ={},
-                    cloud_authorization_gateway=object(),
-                    cloud_policy_revision="policy-v1",
-                )
-            create.assert_not_called()
+            "core.provider_application_runtime.create_provider", return_value=provider
+        ) as create, patch(
+            "core.provider_application_runtime.ProviderAgentAdapter", return_value=adapter
+        ), patch(
+            "core.provider_application_runtime.ProviderRuntimeManager", return_value=manager
+        ) as manager_type:
+            runtime = build_provider_application_runtime(
+                {"provider": "hybrid"},
+                state_path=Path(directory) / "selection.json",
+                environ={},
+                cloud_authorization_gateway=object(),
+                cloud_policy_revision="policy-v1",
+            )
+            switched_factory = manager_type.call_args.kwargs["provider_factory"]
+            switched_factory({"provider": "openai"}, environ={})
+            self.assertEqual(create.call_args.kwargs, {"environ": {}})
+            runtime.close()
 
     def test_manager_construction_failure_closes_initial_provider(self):
         provider = Mock()
