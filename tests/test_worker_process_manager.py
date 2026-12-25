@@ -407,6 +407,43 @@ class WorkerProcessManagerTests(unittest.TestCase):
         self.assertTrue(prune_done.is_set())
         self.assertFalse(prune.is_alive())
 
+    def test_snapshot_reports_uncertain_health_probe_without_losing_worker(self):
+        self.manager.start(worker_id="research-worker", supervisor=self.supervisor)
+        original_handle, stop_event = self.manager._handles["research-worker"]
+
+        class FailingHealthHandle:
+            def is_alive(self):
+                raise OSError("temporary process query failure")
+
+            def join(self, timeout):
+                original_handle.join(timeout)
+
+        self.manager._handles["research-worker"] = (FailingHealthHandle(), stop_event)
+        self.assertEqual(
+            self.manager.snapshot(worker_id="research-worker"),
+            {"worker_id": "research-worker", "status": "health_check_failed"},
+        )
+        self.assertEqual(
+            self.manager.snapshot(),
+            ({"worker_id": "research-worker", "status": "health_check_failed"},),
+        )
+        self.assertIn("research-worker", self.manager._handles)
+
+    def test_prune_retains_worker_when_health_probe_fails(self):
+        self.manager.start(worker_id="research-worker", supervisor=self.supervisor)
+        original_handle, stop_event = self.manager._handles["research-worker"]
+
+        class FailingHealthHandle:
+            def is_alive(self):
+                raise OSError("temporary process query failure")
+
+            def join(self, timeout):
+                original_handle.join(timeout)
+
+        self.manager._handles["research-worker"] = (FailingHealthHandle(), stop_event)
+        self.assertEqual(self.manager.prune_exited(), ())
+        self.assertIn("research-worker", self.manager._handles)
+
     def test_exited_handles_are_pruned_without_restart(self):
         self.manager.start(worker_id="research-worker", supervisor=self.supervisor)
         self.adapter.handles[0].alive = False
