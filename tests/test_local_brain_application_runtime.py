@@ -65,6 +65,28 @@ class LocalBrainApplicationRuntimeTests(unittest.TestCase):
         )
 
 
+    def test_factory_passes_cloud_authorization_gateway_and_policy_to_provider_runtime(self):
+        gateway, revision = object(), "policy-v1"
+        provider_runtime = Mock()
+        provider_runtime.manager.current_provider.return_value = Mock()
+        provider_runtime.closed = False
+        workers = self._workers()
+        with tempfile.TemporaryDirectory() as directory, patch(
+            "core.local_brain_application_runtime.build_provider_application_runtime",
+            return_value=provider_runtime,
+        ) as build_provider, patch(
+            "core.local_brain_application_runtime.build_local_worker_runtime",
+            return_value=workers,
+        ):
+            build_local_brain_application_runtime(
+                {"workspace": directory, "max_agent_steps": 4},
+                cloud_authorization_gateway=gateway,
+                cloud_policy_revision=revision,
+            )
+        kwargs = build_provider.call_args.kwargs
+        self.assertIs(kwargs["cloud_authorization_gateway"], gateway)
+        self.assertEqual(kwargs["cloud_policy_revision"], revision)
+
     def test_factory_composes_specialist_intent_planner(self):
         provider_runtime = Mock()
         provider_runtime.manager.current_provider.return_value = Mock()
