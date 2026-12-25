@@ -36,6 +36,21 @@ class DeviceAgentClientTests(unittest.TestCase):
         local = DeviceAgentClient("http://127.0.0.1:8000", "x" * 32, sequence_path=self.sequence)
         self.assertTrue(local.endpoint.startswith("http://"))
 
+    def test_device_credential_accepts_only_url_safe_bearer_tokens(self):
+        for token in ("x" * 19, "x" * 257, "token with spaces and enough length",
+                      "x" * 31 + "\\n", "é" * 32, "x" * 31 + "/"):
+            with self.subTest(token=repr(token)):
+                with self.assertRaisesRegex(ValueError, "invalid device credential"):
+                    DeviceAgentClient(
+                        "https://yuki.example.test", token,
+                        sequence_path=self.sequence,
+                    )
+        valid = DeviceAgentClient(
+            "https://yuki.example.test", "Abcdefghijklmnopqrstuvwxyz_0123456789-",
+            sequence_path=self.sequence,
+        )
+        self.assertEqual(valid.token, "Abcdefghijklmnopqrstuvwxyz_0123456789-")
+
     def test_endpoint_rejects_embedded_credentials_and_malformed_authority(self):
         invalid_endpoints = (
             "https://user:password@yuki.example.test",
