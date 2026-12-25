@@ -62,7 +62,11 @@ class ImprovementProposalStore:
                 or not isinstance(data.get("proposals"), list)
                 or len(data["proposals"]) > _MAX_PROPOSALS):
             raise ImprovementProposalError("proposal_store_schema_invalid")
-        return [self._validate(item) for item in data["proposals"]]
+        proposals = [self._validate(item) for item in data["proposals"]]
+        identifiers = [item.proposal_id for item in proposals]
+        if len(identifiers) != len(set(identifiers)):
+            raise ImprovementProposalError("proposal_store_duplicate_ids")
+        return proposals
 
     @staticmethod
     def _validate(item: Any) -> ImprovementProposal:
@@ -78,6 +82,7 @@ class ImprovementProposalStore:
         if (not isinstance(proposal.proposal_id, str)
                 or len(proposal.proposal_id) != 28
                 or not proposal.proposal_id.startswith("insight-")
+                or proposal.proposal_id != "insight-" + proposal.evidence_digest[:20]
                 or not isinstance(proposal.task_type, str)
                 or proposal.task_type not in {
                     "coding", "research", "writing", "planning",
