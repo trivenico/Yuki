@@ -123,6 +123,15 @@ def build_parser() -> argparse.ArgumentParser:
     reconcile = learning_commands.add_parser("reconcile", help="Replay bounded consent-eligible task outcomes")
     reconcile.add_argument("--limit", type=int, default=100, help="Maximum task events to inspect (1-100)")
 
+    proposals = learning_commands.add_parser("proposals", help="Review consented, evidence-backed learning proposals")
+    proposal_commands = proposals.add_subparsers(dest="proposal_command", required=True)
+    proposal_commands.add_parser("list", help="List pending owner-scoped proposals")
+    generate_proposals = proposal_commands.add_parser("generate", help="Generate advisory proposals from aggregate task evidence")
+    generate_proposals.add_argument("--min-samples", type=int, default=5)
+    generate_proposals.add_argument("--failure-threshold", type=float, default=0.4)
+    dismiss_proposal = proposal_commands.add_parser("dismiss", help="Dismiss a pending proposal after confirmation")
+    dismiss_proposal.add_argument("proposal_id")
+
     intelligence = sub.add_parser("intelligence", help="Inspect measurable intelligence foundations")
     intelligence_commands = intelligence.add_subparsers(dest="intelligence_command", required=True)
     intelligence_commands.add_parser("status", help="Show read-only provider and intelligence foundation status")
@@ -408,6 +417,77 @@ def _run_learning_consent_command(args, *, config_loader, input_fn, output_fn) -
         return 0
     except Exception as exc:
         output_fn(f"Yuki learning consent operation failed ({type(exc).__name__}).")
+        return 4
+
+
+def _run_learning_proposals_command(
+    args, *, config_loader, input_fn, output_fn,
+) -> int:
+    """Review owner-scoped advisory proposals without initializing a provider."""
+    try:
+        from automation.local_worker_runtime import LOCAL_OPERATOR_ACTOR
+        from learning.service import OwnerLearningService
+
+        if (args.proposal_command == "generate" and (
+            type(args.min_samples) is not int or not 1 <= args.min_samples <= 10_000
+            or isinstance(args.failure_threshold, bool)
+            or not isinstance(args.failure_threshold, (int, float))
+            or not 0 <= args.failure_threshold <= 1
+        )):
+            raise ValueError("invalid_proposal_generation_options")
+        config = config_loader()
+        workspace_value = config.get("workspace") if isinstance(config, dict) else None
+        if not isinstance(workspace_value, (str, Path)) or not str(workspace_value).strip():
+            raise ValueError("configured_workspace_required")
+        workspace = Path(workspace_value).expanduser()
+        workspace.mkdir(parents=True, exist_ok=True)
+        service = OwnerLearningService(workspace / "learning")
+        consent = service.get_consent(LOCAL_OPERATOR_ACTOR)
+        if consent.get("local_learning") is not True:
+            output_fn("Yuki: Enable local learning consent before reviewing proposals.")
+            return 3
+
+        if args.proposal_command == "list":
+            proposals = service.list_improvement_proposals(LOCAL_OPERATOR_ACTOR)
+            _write_json({
+                "proposals": [asdict(item) for item in proposals],
+                "count": len(proposals),
+                "recommendation_only": True,
+                "auto_applied": False,
+            }, output_fn)
+            return 0
+        if args.proposal_command == "generate":
+            proposals = service.generate_improvement_proposals(
+                LOCAL_OPERATOR_ACTOR,
+                min_samples=args.min_samples,
+                failure_threshold=args.failure_threshold,
+            )
+            _write_json({
+                "proposals": [asdict(item) for item in proposals],
+                "count": len(proposals),
+                "recommendation_only": True,
+                "auto_applied": False,
+            }, output_fn)
+            return 0
+        if args.proposal_command == "dismiss":
+            confirmation = input_fn(
+                f"Dismiss learning proposal {args.proposal_id}? [y/N] "
+            )
+            if not isinstance(confirmation, str) or confirmation.strip().lower() not in {"y", "yes"}:
+                output_fn("Yuki: Proposal was not dismissed.")
+                return 2
+            proposal = service.dismiss_improvement_proposal(
+                LOCAL_OPERATOR_ACTOR, args.proposal_id,
+            )
+            _write_json({
+                "proposal": asdict(proposal),
+                "recommendation_only": True,
+                "auto_applied": False,
+            }, output_fn)
+            return 0
+        return 2
+    except Exception as exc:
+        output_fn(f"Yuki learning proposal operation failed ({type(exc).__name__}).")
         return 4
 
 
@@ -908,6 +988,12 @@ def run_cli(
     if args.command == "learning" and args.learning_command == "reconcile":
         return _run_learning_reconciliation_command(args, config_loader=config_loader,
             output_fn=output_fn)
+
+    if args.command == "learning" and args.learning_command == "proposals":
+        return _run_learning_proposals_command(
+            args, config_loader=config_loader, input_fn=input_fn,
+            output_fn=output_fn,
+        )
 
     if args.command == "chat":
         runtime = None
