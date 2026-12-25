@@ -196,7 +196,10 @@ class AgentOrchestrator:
                 )
                 # Bind the decision to this exact task contract without copying
                 # potentially sensitive task text into approval/audit reasons.
-                if task.requires_approval and not self._permission_gate.request(
+                # Plan metadata may request additional approval, but it must
+                # never waive the execution boundary. Every handler invocation
+                # requires a fresh decision bound to this exact task contract.
+                if not self._permission_gate.request(
                     approval_action,
                     (
                         f"Approve task {task.task_id} for agent {agent.name}; "
